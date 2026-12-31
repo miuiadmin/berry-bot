@@ -1125,6 +1125,75 @@ impl Notifier {
         self.send_detached(message, sinks);
     }
 
+    /// Berry 2.1 (`2.1-W2-03` / `HS-03`): deliver a `NoticeRecord` to `sinks`
+    /// synchronously (awaited) so the Outbox worker sees real HTTP failure and
+    /// triggers exponential-backoff retries instead of marking fire-and-forget
+    /// rows as `sent`.
+    pub async fn deliver_notice(
+        &self,
+        sinks: Sinks,
+        session_id: &str,
+        kind: &str,
+        title: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        if !self.config.has_sink(sinks) {
+            return Ok(());
+        }
+        let now = crate::state::now_ms();
+        let message = NotificationMessage {
+            kind: kind.to_string(),
+            event_id: format!(
+                "notice:{session_id}:{kind}:{now}:{}",
+                TEXT_SEQ.fetch_add(1, Ordering::Relaxed)
+            ),
+            session_id: session_id.to_string(),
+            title: truncate_chars(title, MAX_TEXT_CHARS),
+            text: truncate_chars(text, MAX_TEXT_CHARS),
+            timestamp: now,
+        };
+        let (before_taken, before_failed) = {
+            let guard = self
+                .tallies
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (
+                guard.iter().map(|t| u64::from(t.taken)).sum::<u64>(),
+                guard.iter().map(|t| u64::from(t.failed)).sum::<u64>(),
+            )
+        };
+        let sanitized = sanitize_notification(&message);
+        let hub = self.hub();
+        send_notification_message(
+            &self.client,
+            &self.config,
+            &self.serverchan_budget,
+            &self.tallies,
+            hub.as_ref(),
+            &sanitized,
+            sinks,
+        )
+        .await;
+        let (after_taken, after_failed) = {
+            let guard = self
+                .tallies
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (
+                guard.iter().map(|t| u64::from(t.taken)).sum::<u64>(),
+                guard.iter().map(|t| u64::from(t.failed)).sum::<u64>(),
+            )
+        };
+        let delta_taken = after_taken.saturating_sub(before_taken);
+        let delta_failed = after_failed.saturating_sub(before_failed);
+        if delta_failed > 0 && delta_taken == 0 {
+            return Err(format!(
+                "notification sink delivery failed ({delta_failed} failed, 0 delivered)"
+            ));
+        }
+        Ok(())
+    }
+
     fn send_detached(&self, message: NotificationMessage, sinks: Sinks) {
         if !self.config.has_sink(sinks) {
             return;

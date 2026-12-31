@@ -968,7 +968,7 @@ fn is_skill_file(path: &Path, agent: &str) -> bool {
     })
 }
 
-fn read_file(path: &Path, cwd: &Path, agent: &str) -> Result<LocalFile, RpcError> {
+pub(crate) fn read_file(path: &Path, cwd: &Path, agent: &str) -> Result<LocalFile, RpcError> {
     let canonical = fs::canonicalize(path).map_err(|err| {
         RpcError::new(
             "local_not_found",
@@ -1036,7 +1036,7 @@ enum Match {
     Path,
 }
 
-fn search_files(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
+pub(crate) fn search_files(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
     let needle = query.to_lowercase();
     let start = Instant::now();
     let mut queue = VecDeque::from([cwd.to_path_buf()]);

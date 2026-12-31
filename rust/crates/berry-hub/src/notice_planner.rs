@@ -659,14 +659,16 @@ async fn deliver_one(
             if !notifier.config().has_sink(sinks) {
                 return Ok(DeliveryResult::NoReceiver);
             }
-            notifier.notify_notice_detached(
-                sinks,
-                row.session_id.as_deref().unwrap_or("-"),
-                &record.code,
-                &title,
-                &text,
-            );
-            Ok(DeliveryResult::Sent)
+            notifier
+                .deliver_notice(
+                    sinks,
+                    row.session_id.as_deref().unwrap_or("-"),
+                    &record.code,
+                    &title,
+                    &text,
+                )
+                .await
+                .map(|()| DeliveryResult::Sent)
         }
         _ => Ok(DeliveryResult::NoReceiver),
     }

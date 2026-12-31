@@ -239,17 +239,116 @@ async fn dispatch_request(
                 };
             }
             if tool == "local/skill_list" || tool == "skill_list" {
-                let cwd = cfg
-                    .cwd
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
+                let Some(cwd_path) = cfg.cwd.as_deref() else {
+                    return SocketResponse {
+                        http_status: 200,
+                        body: json!({
+                            "status": "ok",
+                            "site": "local",
+                            "cwd": "",
+                            "skills": [],
+                        }),
+                    };
+                };
+                let agent = req
+                    .args
+                    .get("agent")
+                    .and_then(Value::as_str)
+                    .unwrap_or("claude");
+                let skills = crate::local::skills(cwd_path, agent);
                 return SocketResponse {
                     http_status: 200,
                     body: json!({
                         "status": "ok",
                         "site": "local",
-                        "cwd": cwd,
+                        "cwd": cwd_path.display().to_string(),
+                        "skills": skills,
+                    }),
+                };
+            }
+            if tool == "local/skill_lookup" || tool == "skill_lookup" {
+                let name = req
+                    .args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let Some(cwd_path) = cfg.cwd.as_deref() else {
+                    return SocketResponse {
+                        http_status: 404,
+                        body: json!({"status": "error", "error": {"code": "no_cwd", "message": "session has no cwd"}}),
+                    };
+                };
+                let agent = req
+                    .args
+                    .get("agent")
+                    .and_then(Value::as_str)
+                    .unwrap_or("claude");
+                let skills = crate::local::skills(cwd_path, agent);
+                let Some(found) = skills.into_iter().find(|s| s.name == name) else {
+                    return SocketResponse {
+                        http_status: 404,
+                        body: json!({"status": "error", "error": {"code": "skill_not_found", "message": format!("skill not found: {name}")}}),
+                    };
+                };
+                match crate::local::read_file(std::path::Path::new(&found.path), cwd_path, agent) {
+                    Ok(file) => {
+                        return SocketResponse {
+                            http_status: 200,
+                            body: json!({
+                                "status": "ok",
+                                "site": "local",
+                                "name": found.name,
+                                "path": found.path,
+                                "content": file.content,
+                                "truncated": file.truncated,
+                            }),
+                        };
+                    }
+                    Err(err) => {
+                        return SocketResponse {
+                            http_status: 404,
+                            body: json!({"status": "error", "error": {"code": err.code, "message": err.message}}),
+                        };
+                    }
+                }
+            }
+            if tool == "local/search_content" || tool == "search_content" {
+                let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
+                let limit = req.args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let (matches, truncated) = match cfg.cwd.as_deref() {
+                    Some(cwd_path) => bounded_search_content(cwd_path, query, limit),
+                    None => (Vec::new(), false),
+                };
+                return SocketResponse {
+                    http_status: 200,
+                    body: json!({
+                        "status": "ok",
+                        "site": "local",
+                        "query": query,
+                        "matches": matches,
+                        "truncated": truncated,
+                    }),
+                };
+            }
+            if tool == "local/search_files" {
+                let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
+                let limit = req
+                    .args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(50)
+                    .clamp(1, 200) as usize;
+                let paths = match cfg.cwd.as_deref() {
+                    Some(cwd_path) => crate::local::search_files(cwd_path, query, limit),
+                    None => Vec::new(),
+                };
+                return SocketResponse {
+                    http_status: 200,
+                    body: json!({
+                        "status": "ok",
+                        "site": "local",
+                        "paths": paths,
                     }),
                 };
             }
@@ -330,4 +429,104 @@ mod tests {
         drop(handle);
         assert!(!path.exists(), "socket must be unlinked on Drop");
     }
+
+    #[test]
+    fn bounded_search_content_finds_matches_and_skips_git() {
+        let root = std::env::temp_dir().join(format!(
+            "berry-search-content-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/secret.txt"), "needle_token").unwrap();
+        std::fs::write(root.join("hello.rs"), "fn main() { /* needle_token */ }\n").unwrap();
+        let (hits, truncated) = super::bounded_search_content(&root, "needle_token", 10);
+        assert!(!truncated);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["path"], "hello.rs");
+        assert_eq!(hits[0]["line"], 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Bounded workspace content search (`RC-L1` / `local/search_content`):
+/// walks `cwd` skipping VCS/build directories, caps file size at 1 MiB,
+/// files scanned at 200, and total matches at `max_matches` (clamped 1..=50).
+fn bounded_search_content(
+    cwd: &std::path::Path,
+    query: &str,
+    max_matches: usize,
+) -> (Vec<Value>, bool) {
+    const MAX_FILES: usize = 200;
+    const MAX_FILE_BYTES: u64 = 1024 * 1024;
+    const MAX_LINE_CHARS: usize = 240;
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() || !cwd.is_dir() {
+        return (Vec::new(), false);
+    }
+    let cap = max_matches.clamp(1, 50);
+    let mut matches = Vec::new();
+    let mut truncated = false;
+    let mut scanned = 0usize;
+    let mut stack = vec![cwd.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if path.is_dir() {
+                if matches!(
+                    name_str.as_ref(),
+                    ".git" | "node_modules" | "target" | "dist" | ".next" | ".turbo" | "build"
+                ) {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !path.is_file() {
+                continue;
+            }
+            if scanned >= MAX_FILES {
+                truncated = true;
+                break;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            scanned += 1;
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(cwd)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_ascii_lowercase().contains(&needle) {
+                    let snippet: String = line.chars().take(MAX_LINE_CHARS).collect();
+                    matches.push(json!({
+                        "path": rel,
+                        "line": idx + 1,
+                        "text": snippet,
+                    }));
+                    if matches.len() >= cap {
+                        truncated = true;
+                        return (matches, truncated);
+                    }
+                }
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+    (matches, truncated)
 }
