@@ -207,6 +207,9 @@ pub(super) async fn run_read_loop_with_ping(
                             changes: notice.changes,
                         });
                     }
+                    HubFrame::MachinesChanged(machines) => {
+                        inner.notify(ClientNotification::MachinesChanged { machines });
+                    }
                     HubFrame::Error(err) => {
                         inner.notify(ClientNotification::Error {
                             message: format!("{}: {}", err.code, err.message),

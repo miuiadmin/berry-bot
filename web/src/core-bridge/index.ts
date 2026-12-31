@@ -155,6 +155,7 @@ export class BerryCoreBridge {
     private readonly berryEventListeners = new Set<BerryEventListener>()
     private readonly sessionsChangedListeners = new Set<SessionsChangedListener>()
     private readonly botsChangedListeners = new Set<BotsChangedListener>()
+    private readonly machinesChangedListeners = new Set<(machines: Array<Record<string, unknown>>) => void>()
     private listWants = 0
     private listWantedNamespace: string | null = null
     private listScopeAcked = false
@@ -348,6 +349,7 @@ export class BerryCoreBridge {
         this.berryEventListeners.clear()
         this.sessionsChangedListeners.clear()
         this.botsChangedListeners.clear()
+        this.machinesChangedListeners.clear()
     }
 
     // -- connection info / listeners ---------------------------------------
@@ -408,6 +410,14 @@ export class BerryCoreBridge {
         this.botsChangedListeners.add(listener)
         return () => {
             this.botsChangedListeners.delete(listener)
+        }
+    }
+
+    /** Real-time `hub.machines.changed` push listener (`WB-P10`). */
+    onMachinesChanged(listener: (machines: Array<Record<string, unknown>>) => void): () => void {
+        this.machinesChangedListeners.add(listener)
+        return () => {
+            this.machinesChangedListeners.delete(listener)
         }
     }
 
@@ -611,6 +621,18 @@ export class BerryCoreBridge {
                 for (const listener of [...this.botsChangedListeners]) {
                     try {
                         listener(changes)
+                    } catch {
+                        /* listener errors must not break the transport */
+                    }
+                }
+                return
+            }
+            case 'machines_changed': {
+                const record = parseJsonRecord(item.payload, 'machines_changed notification')
+                const machines = (Array.isArray(record.machines) ? record.machines : []).filter(isRecord)
+                for (const listener of [...this.machinesChangedListeners]) {
+                    try {
+                        listener(machines)
                     } catch {
                         /* listener errors must not break the transport */
                     }

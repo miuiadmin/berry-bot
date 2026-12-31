@@ -3,9 +3,9 @@ set -euo pipefail
 # Run from repository root. The same compiled executable also ships as the headless CLI.
 [[ $(uname -s) == Darwin ]] || { echo 'macOS toolchain required' >&2; exit 1; }
 arch=$(uname -m); [[ $arch != x86_64 ]] || arch=x64
-binary=${BERRY_DESKTOP_BINARY:-cli/dist-exe/bun-darwin-$arch/berry-bot}
-if [[ -z ${BERRY_DESKTOP_BINARY:-} ]]; then bun run --cwd cli build:exe --target "bun-darwin-$arch"; fi
-version=$(bun -e 'process.stdout.write(require("./cli/package.json").version)')
+binary=${BERRY_DESKTOP_BINARY:-rust/target/release/berry-runner}
+if [[ -z ${BERRY_DESKTOP_BINARY:-} ]]; then cargo build --release --manifest-path rust/Cargo.toml -p berry-runner; fi
+version=$(awk -F'"' '/^version = / { print $2; exit }' rust/Cargo.toml)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
 out=${1:?Use: desktop/macos/build.sh OUTPUT_DIRECTORY}
 mkdir -p "$out"

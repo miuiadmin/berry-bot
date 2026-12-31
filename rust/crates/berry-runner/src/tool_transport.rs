@@ -331,6 +331,21 @@ async fn dispatch_request(
                     }),
                 };
             }
+            if tool == "local/display_image" || tool == "display_image" {
+                let cwd = cfg
+                    .cwd
+                    .as_deref()
+                    .unwrap_or_else(|| std::path::Path::new("."));
+                let result = crate::mcp_bridge::display_image(&req.args, cwd);
+                return SocketResponse {
+                    http_status: 200,
+                    body: json!({
+                        "status": "ok",
+                        "site": "local",
+                        "result": result,
+                    }),
+                };
+            }
             if tool == "local/search_files" {
                 let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
                 let limit = req

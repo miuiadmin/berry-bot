@@ -97,6 +97,7 @@ fn notification_kind(notification: &ClientNotification) -> &'static str {
         ClientNotification::Event { .. } => "event",
         ClientNotification::SessionsChanged { .. } => "sessions_changed",
         ClientNotification::BotsChanged { .. } => "bots_changed",
+        ClientNotification::MachinesChanged { .. } => "machines_changed",
         ClientNotification::ScopeSubscribed { .. } => "scope_subscribed",
     }
 }

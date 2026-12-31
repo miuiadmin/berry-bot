@@ -272,7 +272,7 @@ fn fail(message: impl Into<String>) -> Value {
     })
 }
 
-fn display_image(arguments: &Value, cwd: &Path) -> Value {
+pub(crate) fn display_image(arguments: &Value, cwd: &Path) -> Value {
     let raw_path = arguments
         .get("path")
         .and_then(Value::as_str)

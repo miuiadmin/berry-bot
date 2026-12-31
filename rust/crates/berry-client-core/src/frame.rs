@@ -39,6 +39,8 @@ pub enum HubFrame {
     SessionsChanged(HubSessionsChanged),
     /// `hub.bots.changed` notice: bots of the subscribed list scope moved.
     BotsChanged(HubBotsChanged),
+    /// `hub.machines.changed` notice (`WB-P10`): runner online/offline/upgrade moved.
+    MachinesChanged(Vec<Value>),
     /// `hub.snapshot-required` notification.
     SnapshotRequired(HubSnapshotRequired),
     /// `hub.event-gap` notification (raw payload preserved).
@@ -158,6 +160,14 @@ pub fn parse_hub_frame(frame: &Value) -> HubFrame {
             Ok(notice) => HubFrame::BotsChanged(notice),
             Err(_) => HubFrame::Other(frame.clone()),
         },
+        "hub.machines.changed" => {
+            let machines = params
+                .get("machines")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            HubFrame::MachinesChanged(machines)
+        }
         methods::HUB_EVENT => match from_json_value::<HubEventNotification>(&params) {
             Ok(notification) => HubFrame::Event(Box::new(notification)),
             Err(_) => HubFrame::Other(frame.clone()),

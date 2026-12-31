@@ -237,6 +237,8 @@ pub enum ClientNotification {
     SessionsChanged { sessions: Vec<SessionListChange> },
     /// `hub.bots.changed`: bots of the subscribed list scope changed.
     BotsChanged { changes: Vec<BotChange> },
+    /// `hub.machines.changed`: runner machine status changed (`WB-P10`).
+    MachinesChanged { machines: Vec<serde_json::Value> },
     /// The hub acknowledged a `scope: "namespace"` subscription.
     ScopeSubscribed { namespace: Option<String> },
 }

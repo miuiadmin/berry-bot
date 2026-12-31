@@ -388,6 +388,15 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         })
         cleanups.push(stopBotNotices)
 
+        const stopMachineNotices = bridge.onMachinesChanged((machines) => {
+            if (disposed) return
+            for (const m of machines) {
+                const machineId = typeof m.machineId === 'string' ? m.machineId : undefined
+                emitNet({ type: 'machine-updated', machineId } as unknown as SyncEvent)
+            }
+        })
+        cleanups.push(stopMachineNotices)
+
         if (pollIntervalMs > 0) {
             const clearFallback = (): void => {
                 if (fallbackTimer !== null) {
