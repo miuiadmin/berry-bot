@@ -1336,7 +1336,10 @@ fn run_opens_at(types: &[String]) -> Option<&str> {
         .find(|t| {
             !matches!(
                 t.as_str(),
-                "session.title.changed" | "prompt.queued" | "prompt.consumed"
+                "session.title.changed"
+                    | "prompt.queued"
+                    | "prompt.consumed"
+                    | "prompt.wait_changed"
             )
         })
         .map(String::as_str)

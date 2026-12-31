@@ -31,10 +31,14 @@ pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
             },
             None => false,
         };
-        (
-            true,
-            Some(if offline { "runner_offline" } else { "queue" }.to_string()),
-        )
+        // Only emit `waiting: true` when a prompt is genuinely blocked behind
+        // an active turn (`turn_active`) or an offline runner (`runner_offline`),
+        // avoiding transient 1 ms waiting noise on immediate idle pass-through.
+        if offline {
+            (true, Some("runner_offline".to_string()))
+        } else {
+            (false, None)
+        }
     };
 
     // Change-only semantics: skip emitting if persisted waiting state already
@@ -69,6 +73,7 @@ pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
         },
     );
     ev.timestamp = now_ms();
+    ev.origin = Some(berry_protocol::Origin::Live);
     match state.store.append_event(session_id, ev).await {
         Ok(appended) => {
             if !appended.deduplicated {
