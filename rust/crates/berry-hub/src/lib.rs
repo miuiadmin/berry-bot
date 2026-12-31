@@ -46,6 +46,7 @@ pub mod relay;
 pub mod runner_builds;
 pub mod search_usage_http;
 pub mod session_events;
+pub(crate) mod session_fence;
 pub mod session_ops;
 pub mod session_restarts;
 pub mod session_tasks;

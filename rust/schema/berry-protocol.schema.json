@@ -21116,6 +21116,22 @@
             "null"
           ]
         },
+        "expectedEpoch": {
+          "description": "Unified write fence (`2.1-W2-03` / `RC-M2`): the source session's\nepoch the caller observed; a mismatch is 409 `session_changed`.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "expectedLastSeq": {
+          "description": "The source session's `lastSeq` the caller observed; a mismatch is\n409 `session_changed`.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "newId": {
           "default": null,
           "type": [
@@ -28485,7 +28501,7 @@
           ]
         },
         "op": {
-          "description": "One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,\n`pathExists`, `readFile`, `searchFiles`, `gitStatus`,\n`gitDiffNumstat`, `gitDiffFile`, `gitWorktreeCreate`,\n`cursorChatStore`, `agentSessions`, `agentSessionTranscript`,\n`prepareBotHome`, `runner.restart`.",
+          "description": "One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,\n`pathExists`, `readFile`, `searchFiles`, `gitStatus`,\n`gitDiffNumstat`, `gitDiffFile`, `gitWorktreeCreate`,\n`gitWorktreeRemove`, `cursorChatStore`, `agentSessions`,\n`agentSessionTranscript`, `prepareBotHome`, `runner.restart`.",
           "type": "string"
         },
         "path": {
@@ -34297,6 +34313,21 @@
           "description": "Take the session back to a message instead of to an event: it and\neverything after it go from the conversation, the rows from it on and\nthe events of its turn on, and what came before stays. The message may\nbe given by id or by local id; one the session does not have is 404\n`message_not_found`.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "expectedEpoch": {
+          "description": "Unified write fence (`2.1-W2-03` / `RC-M2`): expected `(epoch, lastSeq)`;\na mismatch is 409 `session_changed` with the current values in details.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "expectedLastSeq": {
+          "format": "int64",
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -48303,6 +48334,21 @@
       "additionalProperties": false,
       "description": "`POST /api/v1/sessions/{id}/messages/truncate` body (B-04): deletes all\nprojected messages whose `seq >= fromSeq` (0 <= fromSeq).",
       "properties": {
+        "expectedEpoch": {
+          "description": "Unified write fence (`2.1-W2-03` / `RC-M2`): expected `(epoch, lastSeq)`;\na mismatch is 409 `session_changed` with the current values in details.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "expectedLastSeq": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fromSeq": {
           "format": "int64",
           "type": "integer"

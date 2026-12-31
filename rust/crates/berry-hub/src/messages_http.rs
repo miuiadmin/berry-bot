@@ -559,25 +559,26 @@ async fn delete_session_message(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, message_id)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<MessageDeleteResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    fetch_session_for_caller(&state, &caller, &id).await?;
+    let expected = crate::session_fence::FenceExpectation::from_query(&query)?;
+    // Unified write fence (`2.1-W2-03` / `RC-M2`): gate + optimistic
+    // expectation, refuse while a turn is active, then settle side state.
+    let (fence, session) = crate::session_fence::SessionFence::enter(&state, &id, expected).await?;
+    crate::session_fence::SessionFence::require_idle(&state, &id).await?;
     let outcome = state
         .store
         .delete_message(&id, &message_id)
         .await
         .map_err(ApiError::from_store)?;
-    // Berry 2.1 (`RC-M2` P1): whenever projected messages are deleted, clear
-    // any stale native_session_id and refresh `seedHistory` so the next turn's
-    // resume never resurrects deleted messages from native CLI transcripts.
+    // Whenever projected messages are deleted, clear the native session id,
+    // checkpoints, pending resume prompts and active task schedules, and
+    // refresh `seedHistory` so the next turn's resume never resurrects deleted
+    // messages from native CLI transcripts.
     if outcome.deleted_count > 0 {
-        if session.native_session_id.is_some() {
-            state
-                .store
-                .clear_native_session(&id)
-                .await
-                .map_err(ApiError::from_store)?;
-        }
+        crate::session_fence::settle_history(&state, &id).await?;
         crate::session_ops::seed_history(&state, &id).await?;
     } else if session
         .metadata
@@ -586,6 +587,10 @@ async fn delete_session_message(
         .is_some()
     {
         crate::session_ops::seed_history(&state, &id).await?;
+    }
+    drop(fence);
+    if outcome.deleted_count > 0 {
+        crate::session_ops::drop_runner_session(&state, &session).await;
     }
     Ok(Json(MessageDeleteResponse {
         deleted_message_ids: outcome.deleted_message_ids,
@@ -674,26 +679,26 @@ async fn truncate_session_messages(
 ) -> Result<Json<MessageDeleteResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let req = parse_json(body)?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    fetch_session_for_caller(&state, &caller, &id).await?;
     if req.from_seq < 0 {
         return Err(ApiError::bad_request(
             "invalid_request",
             "fromSeq must be >= 0",
         ));
     }
+    let expected = crate::session_fence::FenceExpectation::from_parts(
+        req.expected_epoch,
+        req.expected_last_seq,
+    )?;
+    let (fence, session) = crate::session_fence::SessionFence::enter(&state, &id, expected).await?;
+    crate::session_fence::SessionFence::require_idle(&state, &id).await?;
     let outcome = state
         .store
         .truncate_messages(&id, req.from_seq)
         .await
         .map_err(ApiError::from_store)?;
     if outcome.deleted_count > 0 {
-        if session.native_session_id.is_some() {
-            state
-                .store
-                .clear_native_session(&id)
-                .await
-                .map_err(ApiError::from_store)?;
-        }
+        crate::session_fence::settle_history(&state, &id).await?;
         crate::session_ops::seed_history(&state, &id).await?;
     } else if session
         .metadata
@@ -702,6 +707,10 @@ async fn truncate_session_messages(
         .is_some()
     {
         crate::session_ops::seed_history(&state, &id).await?;
+    }
+    drop(fence);
+    if outcome.deleted_count > 0 {
+        crate::session_ops::drop_runner_session(&state, &session).await;
     }
     Ok(Json(MessageDeleteResponse {
         deleted_message_ids: outcome.deleted_message_ids,

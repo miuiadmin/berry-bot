@@ -477,6 +477,8 @@ impl RestClient {
             upto_seq,
             tag: tag.filter(|s| !s.is_empty()).map(str::to_string),
             new_id: new_id.filter(|s| !s.is_empty()).map(str::to_string),
+            expected_epoch: None,
+            expected_last_seq: None,
         };
         let path = format!("{}/fork", session_path(session_id));
         let url = self.url(&path, &[]);
@@ -502,6 +504,8 @@ impl RestClient {
         let body = RewindSessionRequest {
             to_seq: Some(to_seq),
             before_message_id: None,
+            expected_epoch: None,
+            expected_last_seq: None,
         };
         let path = format!("{}/rewind", session_path(session_id));
         let url = self.url(&path, &[]);

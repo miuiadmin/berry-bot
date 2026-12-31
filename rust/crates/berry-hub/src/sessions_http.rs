@@ -1031,10 +1031,12 @@ async fn delete_session(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, ApiError> {
     let caller = require_client(&state, &headers).await?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    if session.status != "archived" {
+    let initial = fetch_session_for_caller(&state, &caller, &id).await?;
+    let expected = crate::session_fence::FenceExpectation::from_query(&query)?;
+    if initial.status != "archived" {
         return Err(ApiError::conflict(
             "session_not_archived",
             "only archived sessions can be deleted; archive the session first",
@@ -1042,7 +1044,8 @@ async fn delete_session(
     }
     // An archived session's turn was told to stop as it was archived, and
     // its runner says so a moment later: wait for that word rather than
-    // refuse a session its owner is done with.
+    // refuse a session its owner is done with. The wait runs *outside* the
+    // write fence so runner events can still settle the turn.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
         let queued = state
@@ -1062,13 +1065,51 @@ async fn delete_session(
                 ));
             }
             // The turn outlived its cancel — its runner is gone, or took no
-            // heed — and the session is being deleted: the hub ends it.
+            // heed — and the session is being deleted: the hub ends it here,
+            // outside the write fence (ending a turn may dispatch the next
+            // queued prompt and so re-take `queue_gate`).
             crate::queue::abandon_active_turn(&state, &id, "session_deleted").await;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+    // Unified write fence (`2.1-W2-03` / `RC-M2`): delete holds `queue_gate`
+    // and checks `(expectedEpoch, expectedLastSeq)` before touching anything.
+    let (fence, session) = crate::session_fence::SessionFence::enter(&state, &id, expected).await?;
+    if session.status != "archived" {
+        return Err(ApiError::conflict(
+            "session_not_archived",
+            "only archived sessions can be deleted; archive the session first",
+        ));
+    }
+    if state
+        .store
+        .count_queued_prompts(&id)
+        .await
+        .map_err(ApiError::from_store)?
+        > 0
+    {
+        return Err(ApiError::conflict(
+            "session_busy",
+            "session has queued prompts or an active turn",
+        ));
+    }
+    if crate::queue::active_turn(&state, &id).await.is_some() {
+        // A turn appeared between the wait and the fence (an archived session
+        // should take none): refuse rather than end it under `queue_gate`.
+        return Err(ApiError::conflict(
+            "session_busy",
+            "session has an active turn",
+        ));
+    }
     state.model_catalog.revoke_session(&id).await;
+    state.stale_turns.write().await.remove(&id);
+    state
+        .store
+        .delete_session_cascade(&id)
+        .await
+        .map_err(ApiError::from_store)?;
+    drop(fence);
     // The machine's runner forgets the session too — the agent's own session
     // id it kept for it — so that nothing of this conversation is resumed by
     // a later session made under the same id. Best effort: the runner keeps
@@ -1080,10 +1121,5 @@ async fn delete_session(
     crate::bots::home_chat_gone(&state, &id).await;
     state.receipts.forget_session(&state, &id).await;
     crate::list_changes::note(&state, &session.namespace, &id, "session").await;
-    state
-        .store
-        .delete_session_cascade(&id)
-        .await
-        .map_err(ApiError::from_store)?;
     Ok(StatusCode::NO_CONTENT)
 }

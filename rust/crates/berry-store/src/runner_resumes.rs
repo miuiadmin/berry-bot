@@ -126,6 +126,16 @@ impl Store {
         Ok(result.rows_affected())
     }
 
+    /// Drop every pending resume for a session (unified write fence: a
+    /// history mutation makes a cut turn no longer applicable).
+    pub async fn clear_runner_resumes_for_session(&self, session_id: &str) -> Result<u64> {
+        let result = sqlx::query("DELETE FROM runner_resume_prompts WHERE session_id = ?")
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
     /// Forget cut turns older than `before` (the resume window passed).
     pub async fn prune_runner_resumes(&self, before: i64) -> Result<u64> {
         let result = sqlx::query("DELETE FROM runner_resume_prompts WHERE created_at < ?")

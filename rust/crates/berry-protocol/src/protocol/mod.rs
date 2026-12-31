@@ -343,6 +343,14 @@ pub struct ForkSessionRequest {
     pub tag: Option<String>,
     #[serde(default)]
     pub new_id: Option<String>,
+    /// Unified write fence (`2.1-W2-03` / `RC-M2`): the source session's
+    /// epoch the caller observed; a mismatch is 409 `session_changed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_epoch: Option<i64>,
+    /// The source session's `lastSeq` the caller observed; a mismatch is
+    /// 409 `session_changed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_last_seq: Option<i64>,
 }
 
 /// `POST /api/v1/sessions/{id}/fork` 200 response (`{session: SessionDto}`):
@@ -372,6 +380,12 @@ pub struct RewindSessionRequest {
     /// `message_not_found`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_message_id: Option<String>,
+    /// Unified write fence (`2.1-W2-03` / `RC-M2`): expected `(epoch, lastSeq)`;
+    /// a mismatch is 409 `session_changed` with the current values in details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_epoch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_last_seq: Option<i64>,
 }
 
 /// `POST /api/v1/sessions/{id}/rewind` 200 response (`{session: SessionDto}`):
@@ -521,6 +535,12 @@ pub struct MessageDeleteResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TruncateMessagesRequest {
     pub from_seq: i64,
+    /// Unified write fence (`2.1-W2-03` / `RC-M2`): expected `(epoch, lastSeq)`;
+    /// a mismatch is 409 `session_changed` with the current values in details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_epoch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_last_seq: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -2044,17 +2064,23 @@ mod tests {
             before_message_id: Some("local-1".into()),
             tag: Some("branch".into()),
             new_id: Some("fork-1".into()),
+            expected_epoch: Some(1),
+            expected_last_seq: Some(9),
         };
         let v = serde_json::to_value(&req).unwrap();
         assert_eq!(v["uptoSeq"], 3);
         assert_eq!(v["tag"], "branch");
         assert_eq!(v["newId"], "fork-1");
         assert_eq!(v["beforeMessageId"], "local-1");
+        assert_eq!(v["expectedEpoch"], 1);
+        assert_eq!(v["expectedLastSeq"], 9);
         let round: ForkSessionRequest = serde_json::from_value(v).unwrap();
         assert_eq!(round.before_message_id.as_deref(), Some("local-1"));
         assert_eq!(round.upto_seq, Some(3));
         assert_eq!(round.tag.as_deref(), Some("branch"));
         assert_eq!(round.new_id.as_deref(), Some("fork-1"));
+        assert_eq!(round.expected_epoch, Some(1));
+        assert_eq!(round.expected_last_seq, Some(9));
 
         // Every fork field is optional on the wire (`{}` = full fork).
         let empty: ForkSessionRequest = serde_json::from_value(serde_json::json!({})).unwrap();
@@ -2065,6 +2091,8 @@ mod tests {
         let rewind = RewindSessionRequest {
             to_seq: Some(2),
             before_message_id: None,
+            expected_epoch: None,
+            expected_last_seq: None,
         };
         let v = serde_json::to_value(&rewind).unwrap();
         assert_eq!(v["toSeq"], 2);

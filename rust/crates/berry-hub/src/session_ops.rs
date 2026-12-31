@@ -2,11 +2,12 @@
 //! command the hub sent, a machine's name, a session restarted, and a
 //! conversation cleared.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use berry_protocol::methods;
 use berry_store::SessionRow;
@@ -245,55 +246,50 @@ pub(crate) async fn clear_session(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let caller = require_client(&state, &headers).await?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let outcome = {
-        let _gate = state.queue_gate.lock().await;
-        if crate::queue::active_turn(&state, &id).await.is_some() {
-            return Err(ApiError::conflict(
-                "turn_active",
-                format!("session {id} has an active turn; cancel it before clearing"),
-            ));
-        }
-        if state
-            .store
-            .count_queued_prompts(&id)
-            .await
-            .map_err(ApiError::from_store)?
-            > 0
-        {
-            return Err(ApiError::conflict(
-                "session_busy",
-                "session has queued prompts; cancel them before clearing",
-            ));
-        }
-        let outcome = state
-            .store
-            .truncate_messages(&id, 0)
-            .await
-            .map_err(ApiError::from_store)?;
-        // Back to event 0: the new epoch holds nothing of the conversation.
-        state
-            .store
-            .rewind_session(&id, 0)
-            .await
-            .map_err(ApiError::from_store)?;
-        outcome
-    };
-    if let Some(agent) = session.agent.as_deref() {
-        state
-            .store
-            .set_session_native_id(&id, agent, None)
-            .await
-            .map_err(ApiError::from_store)?;
+    fetch_session_for_caller(&state, &caller, &id).await?;
+    let expected = crate::session_fence::FenceExpectation::from_query(&query)?;
+    // Unified write fence (`2.1-W2-03` / `RC-M2`): gate + optimistic check,
+    // idle check, epoch advance, side-state settlement and seed removal all
+    // happen before a prompt can dispatch again.
+    let (fence, session) = crate::session_fence::SessionFence::enter(&state, &id, expected).await?;
+    if crate::queue::active_turn(&state, &id).await.is_some() {
+        return Err(ApiError::conflict(
+            "turn_active",
+            format!("session {id} has an active turn; cancel it before clearing"),
+        ));
     }
+    if state
+        .store
+        .count_queued_prompts(&id)
+        .await
+        .map_err(ApiError::from_store)?
+        > 0
+    {
+        return Err(ApiError::conflict(
+            "session_busy",
+            "session has queued prompts; cancel them before clearing",
+        ));
+    }
+    let outcome = state
+        .store
+        .truncate_messages(&id, 0)
+        .await
+        .map_err(ApiError::from_store)?;
+    // Back to event 0: the new epoch holds nothing of the conversation.
+    state
+        .store
+        .rewind_session(&id, 0)
+        .await
+        .map_err(ApiError::from_store)?;
+    crate::session_fence::settle_history(&state, &id).await?;
     // The conversation starts over: a seed left from a fork/rewind would
     // re-introduce the messages just erased on the next prompt.
     forget_seed(&state, &id).await;
+    drop(fence);
     drop_runner_session(&state, &session).await;
-    // The old epoch's bookkeeping is nobody's now.
-    state.stale_turns.write().await.remove(&id);
     broadcast_snapshot_required(&state, &id, "epoch_changed").await;
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
     let dto = decorate_session_dto_for_caller(&state, &caller, &row).await?;

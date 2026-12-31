@@ -137,7 +137,11 @@ async fn fork_session(
     if let Some(new_id) = req.new_id.as_deref() {
         validate_client_session_id("newId", new_id)?;
     }
-    let _source = fetch_session_for_caller(&state, &caller, &id).await?;
+    fetch_session_for_caller(&state, &caller, &id).await?;
+    let expected = crate::session_fence::FenceExpectation::from_parts(
+        req.expected_epoch,
+        req.expected_last_seq,
+    )?;
     // M-10: refuse forks that would copy more than `fork_max_events` events
     // (`0` = unlimited) before any copy is written.
     let max_events = state.config.fork_max_events;
@@ -146,6 +150,10 @@ async fn fork_session(
     } else {
         Some(max_events.min(usize::MAX as u64) as usize)
     };
+    // Unified write fence: the source snapshot is read under `queue_gate`
+    // with the optimistic `(expectedEpoch, expectedLastSeq)` check, so a
+    // concurrent prompt/rewind/delete cannot race the fork boundary.
+    let (fence, _source) = crate::session_fence::SessionFence::enter(&state, &id, expected).await?;
     // A fork at a message (B1): what came before it — the message itself and
     // all after it stay with the source.
     let row = match req.before_message_id.as_deref().map(str::trim) {
@@ -179,6 +187,7 @@ async fn fork_session(
     // The fork begins a native session of its own: the agent is told the
     // conversation the fork kept with its first prompt.
     crate::session_ops::seed_history(&state, &row.id).await?;
+    drop(fence);
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     let fresh = fetch_session_for_caller(&state, &caller, &row.id).await?;
     let mut session = crate::session_view::session_dto(&fresh, false);
@@ -209,7 +218,15 @@ async fn rewind_session(
 ) -> Result<Json<RewindSessionResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let req = parse_json(body)?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    fetch_session_for_caller(&state, &caller, &id).await?;
+    let expected = crate::session_fence::FenceExpectation::from_parts(
+        req.expected_epoch,
+        req.expected_last_seq,
+    )?;
+    // Unified write fence (`2.1-W2-03` / `RC-M2`): one gate + optimistic
+    // expectation, then stop/refuse active work, mutate, and settle the
+    // derived state (checkpoints, resume prompts, native id, tasks, seed).
+    let (fence, session) = crate::session_fence::SessionFence::enter(&state, &id, expected).await?;
     // Back to a message (B1): it and everything after it leave the
     // conversation; the log keeps the events before its turn.
     let cut = match req.before_message_id.as_deref().map(str::trim) {
@@ -230,72 +247,56 @@ async fn rewind_session(
             ));
         }
     };
-    {
-        let _gate = state.queue_gate.lock().await;
-        if crate::queue::active_turn(&state, &id).await.is_some() {
-            return Err(ApiError::conflict(
-                "turn_active",
-                format!("session {id} has an active turn; cancel it before rewinding"),
-            ));
+    crate::session_fence::SessionFence::require_idle(&state, &id).await?;
+    let row = state
+        .store
+        .rewind_session(&id, to_seq)
+        .await
+        .map_err(ApiError::from_store)?;
+    match &cut {
+        Some((_, cut)) => {
+            state
+                .store
+                .truncate_messages(&id, cut.from_seq)
+                .await
+                .map_err(ApiError::from_store)?;
         }
-        let row = state
-            .store
-            .rewind_session(&id, to_seq)
-            .await
-            .map_err(ApiError::from_store)?;
-        match &cut {
-            Some((_, cut)) => {
-                state
-                    .store
-                    .truncate_messages(&id, cut.from_seq)
-                    .await
-                    .map_err(ApiError::from_store)?;
-            }
-            None => {
-                // Raw toSeq: keep the projected messages the kept events
-                // cover — created no later than the last of them (none when
-                // the log was emptied). The old epoch's rows stay for audit,
-                // so the cutoff is read from the epoch just left behind.
-                let old_epoch = row.epoch.saturating_sub(1);
-                match state
-                    .store
-                    .event_timestamp_upto(&id, old_epoch, to_seq)
-                    .await
-                    .map_err(ApiError::from_store)?
-                {
-                    Some(cutoff) => {
-                        state
-                            .store
-                            .truncate_messages_after(&id, cutoff)
-                            .await
-                            .map_err(ApiError::from_store)?;
-                    }
-                    None => {
-                        state
-                            .store
-                            .truncate_messages(&id, 0)
-                            .await
-                            .map_err(ApiError::from_store)?;
-                    }
+        None => {
+            // Raw toSeq: keep the projected messages the kept events
+            // cover — created no later than the last of them (none when
+            // the log was emptied). The old epoch's rows stay for audit,
+            // so the cutoff is read from the epoch just left behind.
+            let old_epoch = row.epoch.saturating_sub(1);
+            match state
+                .store
+                .event_timestamp_upto(&id, old_epoch, to_seq)
+                .await
+                .map_err(ApiError::from_store)?
+            {
+                Some(cutoff) => {
+                    state
+                        .store
+                        .truncate_messages_after(&id, cutoff)
+                        .await
+                        .map_err(ApiError::from_store)?;
+                }
+                None => {
+                    state
+                        .store
+                        .truncate_messages(&id, 0)
+                        .await
+                        .map_err(ApiError::from_store)?;
                 }
             }
         }
-        // A rewind invalidates superseded-turn bookkeeping from the old epoch.
-        state.stale_turns.write().await.remove(&id);
-        let _ = row;
     }
     // The agent's own session knows the part that was taken back: the next
     // prompt begins a native session of its own, and the runner drops what
     // it cached. What was kept is told to the agent with that next prompt.
-    if let Some(agent) = session.agent.as_deref() {
-        state
-            .store
-            .set_session_native_id(&id, agent, None)
-            .await
-            .map_err(ApiError::from_store)?;
-    }
-    crate::session_ops::drop_runner_session(&state, &session).await;
+    crate::session_fence::settle_history(&state, &id).await?;
     crate::session_ops::seed_history(&state, &id).await?;
+    drop(fence);
+    crate::session_ops::drop_runner_session(&state, &session).await;
     crate::state::broadcast_snapshot_required(&state, &id, "epoch_changed").await;
     crate::list_changes::note(&state, &session.namespace, &id, "session").await;
     let fresh = fetch_session_for_caller(&state, &caller, &id).await?;

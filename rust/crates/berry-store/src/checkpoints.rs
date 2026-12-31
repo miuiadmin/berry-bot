@@ -368,6 +368,21 @@ impl Store {
         Ok(out)
     }
 
+    /// Clear the side state a history mutation (delete / rewind / fork) must
+    /// not leave behind: the session checkpoint projection cache and any
+    /// pending runner upgrade resume prompts. Idempotent; the caller already
+    /// holds the hub write fence.
+    pub async fn clear_history_side_state(&self, session_id: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        delete_session_checkpoint_in_tx(&mut tx, session_id).await?;
+        sqlx::query("DELETE FROM runner_resume_prompts WHERE session_id = ?")
+            .bind(session_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Upsert one vertically split heavy state facet item (`session_state_blobs`).
     pub async fn upsert_state_blob(
         &self,
