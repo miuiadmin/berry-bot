@@ -1596,7 +1596,7 @@ async fn open_via_machine(
         headers.insert(name.as_str().to_string(), value.to_string());
     }
     let call_id = state.gen_id("rc");
-    let buffer = AnswerBuffer::new(&call_id, handle.tx.clone());
+    let buffer = AnswerBuffer::new(&call_id, handle.relay_tx.clone());
     let closed = Arc::new(Mutex::new(None));
     let slot = RelayCallSlot {
         call_id: call_id.clone(),
@@ -1633,7 +1633,7 @@ async fn open_via_machine(
             };
             if let Ok(val) = serde_json::to_value(&chunk_params) {
                 let frame = crate::ws_util::notification(methods::HUB_RELAY_REQ_CHUNK, val);
-                if handle.tx.send(frame.to_string()).await.is_err() {
+                if handle.relay_tx.send(frame.to_string()).await.is_err() {
                     record.finish(
                         "error",
                         Some("runner disconnected while sending relay request chunks".to_string()),
@@ -1923,7 +1923,7 @@ async fn machine_http(
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), String> {
     let call_id = state.gen_id("http");
-    let answer = AnswerBuffer::new(&call_id, handle.tx.clone());
+    let answer = AnswerBuffer::new(&call_id, handle.relay_tx.clone());
     let closed: Arc<Mutex<Option<CallClosed>>> = Arc::new(Mutex::new(None));
     state
         .relay_calls

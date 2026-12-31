@@ -119,6 +119,7 @@ mod tests {
             conn_id: 1,
             connected_at_ms: 0,
             tx: tokio::sync::mpsc::channel(1).0,
+            relay_tx: tokio::sync::mpsc::channel(1).0,
             shutdown: std::sync::Arc::new(tokio::sync::Notify::new()),
             namespace: "default".to_string(),
             agents: agents.map(|offered| {

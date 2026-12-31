@@ -188,6 +188,7 @@ pub async fn runner_ws_handler(
 async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
+    let (relay_tx, mut relay_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
     let mut writer_shutdown = state.shutdown.subscribe();
     let conn_id = state.next_conn_id();
     let write_wait = Duration::from_millis(state.config.socket_write_wait_ms.max(1));
@@ -199,6 +200,25 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
             tokio::select! {
                 biased;
                 _ = writer_shutdown.changed() => {}
+                text = relay_rx.recv() => match text {
+                    Some(text) => {
+                        if let Err(reason) = crate::ws_util::send_on_socket(
+                            &mut sink,
+                            Message::Text(text.into()),
+                            write_wait,
+                        )
+                        .await
+                        {
+                            tracing::warn!(
+                                conn_id,
+                                reason,
+                                "the runner stopped taking relay frames off its socket; closing the connection"
+                            );
+                            break;
+                        }
+                    }
+                    None => break,
+                },
                 text = out_rx.recv() => match text {
                     Some(text) => {
                         if let Err(reason) = crate::ws_util::send_on_socket(
@@ -300,6 +320,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                             &mut namespace,
                             &shutdown,
                             &out_tx,
+                            &relay_tx,
                             text.as_str(),
                         ))
                         .catch_unwind()
@@ -478,9 +499,11 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // no way back.
     crate::relay::runner_went_away(&state, conn_id);
     drop(out_tx);
+    drop(relay_tx);
     writer.abort();
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_frame(
     state: &AppState,
     conn_id: u64,
@@ -488,6 +511,7 @@ async fn handle_frame(
     namespace: &mut Option<String>,
     shutdown: &Arc<Notify>,
     out_tx: &mpsc::Sender<String>,
+    relay_tx: &mpsc::Sender<String>,
     text: &str,
 ) -> bool {
     let frame: AnyFrame = match serde_json::from_str(text) {
@@ -524,7 +548,7 @@ async fn handle_frame(
     match method.as_str() {
         methods::RUNNER_HELLO => {
             handle_hello(
-                state, conn_id, machine_id, namespace, shutdown, out_tx, id, params,
+                state, conn_id, machine_id, namespace, shutdown, out_tx, relay_tx, id, params,
             )
             .await
         }
@@ -705,6 +729,7 @@ async fn handle_hello(
     namespace: &mut Option<String>,
     shutdown: &Arc<Notify>,
     out_tx: &mpsc::Sender<String>,
+    relay_tx: &mpsc::Sender<String>,
     id: Option<String>,
     params: Value,
 ) -> bool {
@@ -841,6 +866,7 @@ async fn handle_hello(
         conn_id,
         connected_at_ms: crate::state::now_ms(),
         tx: out_tx.clone(),
+        relay_tx: relay_tx.clone(),
         shutdown: shutdown.clone(),
         namespace: hello_namespace.clone(),
         agents: crate::availability::advertised_agents(hello.capabilities.as_ref()),

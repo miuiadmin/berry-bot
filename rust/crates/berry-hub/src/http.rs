@@ -176,6 +176,10 @@ pub fn router(state: AppState) -> Router {
             axum::routing::any(crate::relay::relay),
         )
         .route("/ws/v1/runner", get(crate::ws_runner::runner_ws_handler))
+        .route(
+            "/ws/v1/runner-relay",
+            get(crate::ws_runner::runner_ws_handler),
+        )
         .route("/ws/v1/client", get(crate::ws_client::client_ws_handler))
         .route("/ws/v1/terminal", get(crate::terminal::terminal_ws_handler))
         .layer(middleware::from_fn_with_state(

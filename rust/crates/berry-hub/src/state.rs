@@ -43,6 +43,11 @@ pub struct RunnerHandle {
     /// build — the clock of the canary rule in `runner_builds`.
     pub connected_at_ms: i64,
     pub tx: mpsc::Sender<String>,
+    /// Berry 2.1 (`2.1-W2-02`): dedicated high-priority outbound lane for
+    /// cross-machine model relay (`hub.relay_open`, `hub.relay_req_chunk`,
+    /// `hub.relay_close`) drained ahead of standard traffic in the biased WS
+    /// writer loop to eliminate head-of-line TTFT stalls.
+    pub relay_tx: mpsc::Sender<String>,
     /// Notified (with a stored permit) when this connection is replaced.
     pub shutdown: Arc<Notify>,
     /// Machine namespace asserted by the runner in `runner.hello`
@@ -977,7 +982,12 @@ pub async fn runner_request(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(id.clone(), tx);
     let frame = json!({"id": id, "method": method, "params": params});
-    if let Err(err) = crate::http::send_command_frame(&handle.tx, &frame).await {
+    let lane = if method.starts_with("hub.relay_") {
+        &handle.relay_tx
+    } else {
+        &handle.tx
+    };
+    if let Err(err) = crate::http::send_command_frame(lane, &frame).await {
         state
             .runner_rpc
             .lock()
