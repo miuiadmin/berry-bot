@@ -11,7 +11,8 @@ import { getToolResultViewComponent } from '@/components/ToolCard/views/_results
 import { TaskChildLabel, TaskStateIcon } from '@/components/ToolCard/helpers'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
-import { formatDuration, getEventPresentation } from '@/chat/presentation'
+import { formatDuration } from '@/chat/presentation'
+import { SystemEventNotice } from '@/components/SystemEventNotice'
 import { useTranslation } from '@/lib/use-translation'
 import { isSubagentToolName } from '@/chat/subagentTool'
 
@@ -283,15 +284,9 @@ function TraceChildRow({ child, metadata, expanded, onToggle, mode }: TraceChild
     }
 
     if (child.kind === 'agent-event') {
-        const presentation = getEventPresentation(child.event)
         return (
-            <div className={isSessionMode
-                ? 'flex items-center gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-2 text-xs text-[var(--app-hint)]'
-                : 'flex items-center gap-2 text-xs text-[var(--app-hint)]'
-            }>
-                <span className="w-3 text-center select-none">•</span>
-                {presentation.icon ? <span aria-hidden="true">{presentation.icon}</span> : null}
-                <span>{presentation.text}</span>
+            <div className={isSessionMode ? 'min-w-0' : 'min-w-0 opacity-80'}>
+                <SystemEventNotice event={child.event} testId={`trace-event-${child.id}`} />
             </div>
         )
     }

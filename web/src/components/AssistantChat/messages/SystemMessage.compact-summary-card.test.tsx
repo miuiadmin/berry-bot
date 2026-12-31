@@ -46,13 +46,15 @@ describe('CompactSummaryCard', () => {
 })
 
 describe('compaction facts and empty outcomes', () => {
-    it.each(['', '  \n '])('uses the ordinary status-line style when no information is available (%j)', text => {
+    it.each(['', '  \n '])('uses the shared notice card when no information is available (%j)', text => {
         const { container } = render(<I18nProvider><CompactSummaryCard delta={null} text={text} /></I18nProvider>)
         expect(screen.getByText('Context compacted')).toBeTruthy()
         expect(screen.getByTestId('timestamp')).toBeTruthy()
         expect(screen.queryByRole('button')).toBeNull()
-        expect(container.querySelector('.border')).toBeNull()
-        expect(container.querySelector('.opacity-80')).not.toBeNull()
+        const card = container.querySelector('[data-notice-card="true"]')
+        expect(card).not.toBeNull()
+        expect(card).toHaveAttribute('data-notice-tone', 'info')
+        expect(card?.textContent).toContain('Context compacted')
     })
     it('shows token information without an empty disclosure', () => {
         render(<I18nProvider><CompactSummaryCard delta="~18,335 tokens after (estimated)" text="" /></I18nProvider>)

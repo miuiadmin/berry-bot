@@ -1,4 +1,6 @@
 import { useTranslation } from '@/lib/use-translation'
+import { NoticeCard } from '@/components/NoticeCard'
+import { InfoIcon } from '@/components/icons'
 
 /**
  * tiann/hapi#893 (scratchlist v2): one-time banner shown after a v2-
@@ -36,29 +38,23 @@ export function ScratchlistMigrationBanner({
         return null
     }
     return (
-        <div className="px-3 pt-3" data-testid="scratchlist-migration-banner">
-            <div
-                role="status"
-                aria-live="polite"
-                className="mx-auto flex w-full max-w-content items-start gap-3 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-3 text-sm text-[var(--app-text)]"
-            >
-                <div className="min-w-0 flex-1">
-                    <div className="font-medium">
-                        {t('scratchlist.migrationBanner.title')}
-                    </div>
-                    <div className="text-xs text-[var(--app-hint)]">
-                        {t('scratchlist.migrationBanner.body')}
-                    </div>
-                </div>
+        <NoticeCard
+            testId="scratchlist-migration-banner"
+            tone="info"
+            icon={<InfoIcon className="h-4 w-4" />}
+            title={t('scratchlist.migrationBanner.title')}
+        >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{t('scratchlist.migrationBanner.body')}</span>
                 <button
                     type="button"
                     onClick={onDismiss}
-                    className="shrink-0 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1 text-xs font-medium text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)]"
+                    className="inline-flex h-7 shrink-0 items-center rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-ui-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                     data-testid="scratchlist-migration-banner-dismiss"
                 >
                     {t('scratchlist.migrationBanner.dismiss')}
                 </button>
             </div>
-        </div>
+        </NoticeCard>
     )
 }

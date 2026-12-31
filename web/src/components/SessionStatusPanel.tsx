@@ -263,7 +263,7 @@ export function SessionStatusPanel({
                     type="button"
                     data-testid="session-status-trigger"
                     aria-label={t('session.status.title')}
-                    className="mx-3 mt-3 flex min-w-0 max-w-[calc(100%-1.5rem)] cursor-pointer items-center gap-2 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2 text-left text-xs text-[var(--app-fg)] transition-colors hover:bg-[var(--app-hover-bg)]"
+                    className="mx-3 mt-3 flex min-w-0 max-w-[calc(100%-1.5rem)] cursor-pointer items-center gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-3 py-2.5 text-left text-ui-base text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)]"
                 >
                     <span className="min-w-0 truncate font-medium">{summaryText || t('session.status.title')}</span>
                     <span className="ml-auto shrink-0 text-[10px] text-[var(--app-hint)]" aria-hidden="true">▾</span>

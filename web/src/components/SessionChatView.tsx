@@ -133,6 +133,9 @@ import { CursorMigrationBanner } from '@/components/CursorMigrationBanner'
 import { ModelErrorBanner, hasActiveModelError, isBridgeSettling, shouldKeepPendingBridge, visibleBridgeFailureReason } from '@/components/ModelErrorBanner'
 import { TeamPanel } from '@/components/TeamPanel'
 import { SessionStatusPanel } from '@/components/SessionStatusPanel'
+import { NoticeCard } from '@/components/NoticeCard'
+import { AlertTriangleIcon } from '@/components/ToolCard/icons'
+import { InfoIcon } from '@/components/icons'
 import { usePlatform } from '@/hooks/usePlatform'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
 import { useConciseChatMode } from '@/hooks/useConciseChatMode'
@@ -745,9 +748,14 @@ export function useSessionChatView(ctx: any) {
             )}
 
             {inactiveBanner && !restoring ? (
-                <div className="mx-auto w-full max-w-content bg-[var(--app-subtle-bg)] p-3 text-center text-sm text-[var(--app-hint)]">
-                    {t(inactiveBanner)}
-                </div>
+                <NoticeCard
+                    inline
+                    className="px-3 pt-3"
+                    testId="inactive-session-banner"
+                    tone="info"
+                    icon={<InfoIcon className="h-4 w-4" />}
+                    title={t(inactiveBanner)}
+                />
             ) : null}
 
             <ToolSemanticsProvider api={props.api}>
@@ -858,13 +866,23 @@ export function useSessionChatView(ctx: any) {
                         <div className={(terminalVisible && canViewAgentTerminal) ? 'hidden' : 'flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col'}>
 
                     {props.session.metadata?.conversationBranch ? (
-                        <div className="border-b border-[var(--app-divider)] p-3 text-xs text-[var(--app-hint)]">
-                            <Link to="/sessions/$sessionId" params={{ sessionId: props.session.metadata.conversationBranch.sourceSessionId }} className="underline">
-                                {t('branch.source')}
-                            </Link>{' · '}{t('branch.filesNotice')}
+                        <NoticeCard
+                            inline
+                            className="px-3 pt-3"
+                            testId="conversation-branch-notice"
+                            tone="info"
+                            icon={<InfoIcon className="h-4 w-4" />}
+                            title={(
+                                <span className="break-words">
+                                    <Link to="/sessions/$sessionId" params={{ sessionId: props.session.metadata.conversationBranch.sourceSessionId }} className="underline">
+                                        {t('branch.source')}
+                                    </Link>{' · '}{t('branch.filesNotice')}
+                                </span>
+                            )}
+                        >
                             {props.session.metadata.conversationBranch.state !== 'started'
                                 ? <p role="status">{t('branch.uncertain')}</p> : null}
-                        </div>
+                        </NoticeCard>
                     ) : null}
                     {branchPoint && props.session.metadata?.machineId ? <BranchConversationDialog
                         api={props.api}
@@ -958,11 +976,14 @@ export function useSessionChatView(ctx: any) {
                     {/* A panel open over the conversation takes the composer's place on a phone. */}
                     <div className={`min-w-0 w-full max-w-full${outlineOpen || pendingOpen ? ' max-sm:hidden' : ''}`}>
                         {codexCollaborationModeSupported && codexModelsState.error ? (
-                            <div className="px-3 pb-2">
-                                <div className="mx-auto w-full max-w-content rounded-md bg-[var(--app-subtle-bg)] p-3 text-sm text-red-600">
-                                    {t('session.codexModelsLoadFailed')}: {codexModelsState.error}
-                                </div>
-                            </div>
+                            <NoticeCard
+                                inline
+                                className="px-3 pb-2"
+                                testId="codex-models-load-failed"
+                                tone="warning"
+                                icon={<AlertTriangleIcon className="h-4 w-4" />}
+                                title={`${t('session.codexModelsLoadFailed')}: ${codexModelsState.error}`}
+                            />
                         ) : null}
 
                         {/*

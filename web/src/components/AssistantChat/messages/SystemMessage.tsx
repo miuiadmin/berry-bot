@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { MessagePrimitive, useAuiState } from '@assistant-ui/react'
-import { getEventPresentation } from '@/chat/presentation'
 import type { AgentEvent } from '@/chat/types'
 import type { HappyChatMessageMetadata } from '@/lib/assistant-runtime'
 import { getConversationMessageAnchorId } from '@/chat/outline'
@@ -10,6 +9,9 @@ import { CodeBlock } from '@/components/CodeBlock'
 import { parseGoalStatusMessage } from '@/components/ToolCard/goalTools'
 import { GoalSummary } from '@/components/ToolCard/views/GoalView'
 import { useTranslation } from '@/lib/use-translation'
+import { NoticeCard } from '@/components/NoticeCard'
+import { SystemEventNotice } from '@/components/SystemEventNotice'
+import { MessageSquareIcon, PackageIcon } from '@/components/ToolCard/icons'
 
 export function formatTokenDelta(event: AgentEvent | undefined): string | null {
     if (!event || event.type !== 'compact-summary') return null
@@ -26,54 +28,55 @@ export function formatTokenDelta(event: AgentEvent | undefined): string | null {
     return null
 }
 
-function SystemStatusLine({ icon, text }: { icon: string | null; text: string }) {
-    return (
-        <div className="mx-auto w-fit max-w-[92%] px-2 text-center text-xs text-[var(--app-hint)] opacity-80">
-            <span className="inline-flex items-center gap-1">
-                {icon ? <span aria-hidden="true">{icon}</span> : null}
-                <span>{text}</span>
-                <MessageTimestamp className="text-[10px]" />
-            </span>
-        </div>
-    )
-}
-
-// Compaction summaries are long; keep them collapsed by default and let the
-// chevron reveal the body on demand. Toggle state is intentionally local and
-// non-persistent — revisiting a session collapses the card again.
+/**
+ * Compaction summaries are long; keep them collapsed by default and let the
+ * chevron reveal the body on demand, in the same notice card as every other
+ * system event.
+ */
 export function CompactSummaryCard({ delta, text }: { delta: string | null; text: string }) {
     const [expanded, setExpanded] = useState(false)
     const { t } = useTranslation()
     const hasSummary = text.trim().length > 0
-    const Header = hasSummary ? 'button' : 'div'
-    if (!hasSummary && !delta) return <SystemStatusLine icon="📦" text={t('system.contextCompacted')} />
-    return (
-        <div className="mx-auto max-w-[92%] rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2">
-            <Header
-                type={hasSummary ? 'button' : undefined}
-                aria-expanded={hasSummary ? expanded : undefined}
-                onClick={hasSummary ? () => setExpanded((v) => !v) : undefined}
-                className="flex w-full items-center gap-1.5 text-left text-xs text-[var(--app-hint)]"
-            >
-                <span aria-hidden="true">📦</span>
-                <span className="font-medium">{t('system.contextCompacted')}</span>
-                {delta ? <span className="font-normal">· {delta}</span> : null}
-                <MessageTimestamp className="text-[10px]" />
-                {hasSummary ? <svg
+    const header = (
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+            <span className="min-w-0 truncate">{t('system.contextCompacted')}</span>
+            {delta ? <span className="font-normal text-[var(--app-fg-subtle)]">· {delta}</span> : null}
+            <MessageTimestamp className="text-ui-sm font-normal text-[var(--app-fg-subtle)]" />
+            {hasSummary ? (
+                <svg
                     aria-hidden="true"
                     viewBox="0 0 16 16"
                     fill="none"
-                    className={`ml-auto h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
                 >
                     <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg> : null}
-            </Header>
+                </svg>
+            ) : null}
+        </span>
+    )
+    return (
+        <NoticeCard
+            inline
+            testId="compact-summary-card"
+            tone="info"
+            icon={<PackageIcon className="h-4 w-4" />}
+            title={hasSummary ? (
+                <button
+                    type="button"
+                    aria-expanded={expanded}
+                    onClick={() => setExpanded((v) => !v)}
+                    className="min-w-0 max-w-full text-left font-medium text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                >
+                    {header}
+                </button>
+            ) : header}
+        >
             {hasSummary && expanded ? (
                 <div className="max-h-96 overflow-y-auto pr-1">
                     <MarkdownRenderer standalone content={text} />
                 </div>
             ) : null}
-        </div>
+        </NoticeCard>
     )
 }
 
@@ -102,29 +105,31 @@ export function HappySystemMessage() {
 
     if (role !== 'system') return null
 
-    const icon = event ? getEventPresentation(event).icon : null
     const goalMessage = event?.type === 'message' && typeof event.message === 'string' ? event.message : null
     const goal = goalMessage !== null ? parseGoalStatusMessage(goalMessage) : null
     if (goal && goalMessage !== null) {
         return (
             <MessagePrimitive.Root id={getConversationMessageAnchorId(messageId)} className="scroll-mt-4 py-1">
-                <section aria-label={t('session.status.goal')} className="mx-auto max-w-[92%] rounded-[20px] bg-[var(--app-tool-card-bg)] p-3 text-left">
-                    <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--app-fg)]">
-                        <span>{t('session.status.goal')}</span>
-                        <MessageTimestamp className="text-[10px] font-normal text-[var(--app-hint)]" />
-                    </div>
+                <NoticeCard
+                    inline
+                    testId="goal-status-card"
+                    tone="info"
+                    icon={<MessageSquareIcon className="h-4 w-4" />}
+                    title={t('session.status.goal')}
+                    subtitle={<MessageTimestamp className="text-ui-sm font-normal" />}
+                >
                     <GoalSummary result={goal} surface="inline" />
-                    <details className="mt-3 min-w-0 text-xs text-[var(--app-hint)]">
+                    <details className="mt-3 min-w-0">
                         <summary className="cursor-pointer py-1">{t('tool.goal.raw')}</summary>
                         <CodeBlock code={goalMessage} language="json" />
                     </details>
-                </section>
+                </NoticeCard>
             </MessagePrimitive.Root>
         )
     }
 
     // Available summary/token facts determine the presentation. A boundary
-    // without either remains an ordinary status line.
+    // without either remains an ordinary status notice.
     if (compactSummary && compactSummary.type === 'compact-summary') {
         const delta = formatTokenDelta(compactSummary)
         return (
@@ -134,13 +139,18 @@ export function HappySystemMessage() {
         )
     }
 
+    const noticeEvent: AgentEvent = event ?? { type: 'message', message: text }
     return (
         <MessagePrimitive.Root
             id={getConversationMessageAnchorId(messageId)}
             data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
             className="scroll-mt-4 py-1"
         >
-            <SystemStatusLine icon={icon} text={text} />
+            <SystemEventNotice
+                event={noticeEvent}
+                testId={`system-event-${messageId}`}
+                subtitle={<MessageTimestamp className="text-ui-sm font-normal" />}
+            />
         </MessagePrimitive.Root>
     )
 }

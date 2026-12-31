@@ -24,6 +24,9 @@
 
 import type { Metadata } from '@/types/api'
 import { useTranslation } from '@/lib/use-translation'
+import { NoticeCard } from '@/components/NoticeCard'
+import { AlertTriangleIcon } from '@/components/ToolCard/icons'
+import { LoaderIcon } from '@/components/icons'
 
 export function isCursorMigrationInProgress(metadata: Metadata | undefined | null): boolean {
     if (!metadata) return false
@@ -48,46 +51,28 @@ export function CursorMigrationBanner({ metadata }: { metadata: Metadata | undef
     const { t } = useTranslation()
     if (isCursorMigrationInProgress(metadata)) {
         return (
-            <div className="px-3 pt-3" data-testid="cursor-migration-banner">
-                <div
-                    role="status"
-                    aria-live="polite"
-                    className="mx-auto flex w-full max-w-content items-start gap-3 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-3 text-sm text-[var(--app-text)]"
-                >
-                    <span
-                        aria-hidden="true"
-                        className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
-                    />
-                    <div className="min-w-0 flex-1">
-                        <div className="font-medium">{t('session.cursorMigration.banner.title')}</div>
-                        <div className="text-xs text-[var(--app-hint)]">
-                            {t('session.cursorMigration.banner.body')}
-                        </div>
-                    </div>
-                </div>
-            </div>
+            <NoticeCard
+                testId="cursor-migration-banner"
+                tone="info"
+                icon={<LoaderIcon className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
+                title={t('session.cursorMigration.banner.title')}
+            >
+                {t('session.cursorMigration.banner.body')}
+            </NoticeCard>
         )
     }
     if (isCursorMigrationAmbiguous(metadata)) {
         return (
-            <div className="px-3 pt-3" data-testid="cursor-migration-banner-ambiguous">
-                <div
-                    role="alert"
-                    aria-live="polite"
-                    className="mx-auto flex w-full max-w-content items-start gap-3 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-3 text-sm text-[var(--app-text)]"
-                >
-                    <span
-                        aria-hidden="true"
-                        className="mt-0.5 inline-block h-4 w-4 shrink-0 rounded-full border-2 border-current"
-                    >!</span>
-                    <div className="min-w-0 flex-1">
-                        <div className="font-medium">{t('session.cursorMigration.bannerAmbiguous.title')}</div>
-                        <div className="text-xs text-[var(--app-hint)]">
-                            {t('session.cursorMigration.bannerAmbiguous.body')}
-                        </div>
-                    </div>
-                </div>
-            </div>
+            <NoticeCard
+                testId="cursor-migration-banner-ambiguous"
+                role="alert"
+                ariaLive="polite"
+                tone="warning"
+                icon={<AlertTriangleIcon className="h-4 w-4" />}
+                title={t('session.cursorMigration.bannerAmbiguous.title')}
+            >
+                {t('session.cursorMigration.bannerAmbiguous.body')}
+            </NoticeCard>
         )
     }
     return null

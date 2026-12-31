@@ -21,6 +21,9 @@ import { HappyAssistantMessage } from '@/components/AssistantChat/messages/Assis
 import { HappyUserMessage } from '@/components/AssistantChat/messages/UserMessage'
 import { HappySystemMessage } from '@/components/AssistantChat/messages/SystemMessage'
 import { FloatingStatusPill } from '@/components/FloatingStatusPill'
+import { NoticeCard } from '@/components/NoticeCard'
+import { AlertTriangleIcon } from '@/components/ToolCard/icons'
+import { InfoIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/Spinner'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
@@ -850,12 +853,14 @@ export function useHappyThreadView(ctx: any) {
                                 && typeof props.session.prunedBeforeSeq === 'number'
                                 && props.session.prunedBeforeSeq > 0
                                 && props.rawMessagesCount > 0 ? (
-                                    <div
-                                        data-testid="history-pruned-notice"
-                                        className="mb-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-1.5 text-center text-xs text-[var(--app-hint)]"
-                                    >
-                                        {t('chat.historyPrunedNotice', { seq: props.session.prunedBeforeSeq })}
-                                    </div>
+                                    <NoticeCard
+                                        inline
+                                        className="mb-3"
+                                        testId="history-pruned-notice"
+                                        tone="info"
+                                        icon={<InfoIcon className="h-4 w-4" />}
+                                        title={t('chat.historyPrunedNotice', { seq: props.session.prunedBeforeSeq })}
+                                    />
                                 ) : null}
                             {showSkeleton ? (
                                 <MessageSkeleton />
@@ -866,9 +871,14 @@ export function useHappyThreadView(ctx: any) {
                             ) : (
                                 <>
                                     {props.messagesWarning && !loadFailed && !props.pageLoadError ? (
-                                        <div className="mb-3 rounded-md bg-amber-500/10 p-2 text-xs">
-                                            {props.messagesWarning}
-                                        </div>
+                                        <NoticeCard
+                                            inline
+                                            className="mb-3"
+                                            testId="messages-warning"
+                                            tone="warning"
+                                            icon={<AlertTriangleIcon className="h-4 w-4" />}
+                                            title={props.messagesWarning}
+                                        />
                                     ) : null}
 
                                     {import.meta.env.DEV && props.normalizedMessagesCount === 0 && props.rawMessagesCount > 0 ? (

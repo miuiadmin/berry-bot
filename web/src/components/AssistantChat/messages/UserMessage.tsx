@@ -12,6 +12,8 @@ import { getConversationMessageAnchorId } from '@/chat/outline'
 import { MessageActions, isConversationHistoryBlocked } from '@/components/AssistantChat/messages/MessageActions'
 import { useTranslation } from '@/lib/use-translation'
 import { MessageTimestamp } from '@/components/AssistantChat/messages/MessageTimestamp'
+import { NoticeCard } from '@/components/NoticeCard'
+import { InfoIcon } from '@/components/icons'
 
 // See AssistantMessage.tsx: prop-less row rendered per message id; memo()
 // keeps unrelated thread re-renders from walking every user row.
@@ -85,13 +87,14 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
                 data-berry-message-role="system-note"
                 className="happy-message min-w-0 w-full max-w-full overflow-x-hidden scroll-mt-4 px-1"
             >
-                <div className="mx-auto w-fit min-w-0 max-w-[92%] px-2 text-center text-xs text-[var(--app-hint)] opacity-80">
-                    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1">
-                        <span aria-hidden="true">•</span>
-                        <span className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-left">{text}</span>
-                        <MessageTimestamp className="text-[10px]" />
-                    </span>
-                </div>
+                <NoticeCard
+                    inline
+                    testId="system-note-notice"
+                    tone="info"
+                    icon={<InfoIcon className="h-4 w-4" />}
+                    title={<span className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</span>}
+                    subtitle={<MessageTimestamp className="text-ui-sm font-normal" />}
+                />
             </MessagePrimitive.Root>
         )
     }

@@ -7,7 +7,8 @@ import { isObject, safeStringify } from '@berry/protocol'
 import { ApiError, ApiTimeoutError, apiErrorMessage } from '@/api/client'
 import { isSubagentToolName } from '@/chat/subagentTool'
 import { ToolGroupCard } from '@/components/ToolCard/ToolGroupCard'
-import { getEventPresentation } from '@/chat/presentation'
+import { formatMessageTimestamp } from '@/chat/presentation'
+import { SystemEventNotice } from '@/components/SystemEventNotice'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
 import { MessageStatusIndicator } from '@/components/AssistantChat/messages/MessageStatusIndicator'
@@ -399,15 +400,14 @@ function HappyNestedBlockList(props: {
                 }
 
                 if (block.kind === 'agent-event') {
-                    const presentation = getEventPresentation(block.event)
+                    const at = new Date(block.createdAt)
                     return (
                         <div key={`event:${block.id}`} className="py-1">
-                            <div className="mx-auto w-fit max-w-[92%] px-2 text-center text-ui-sm text-[var(--app-fg-subtle)]">
-                                <span className="inline-flex items-center gap-1">
-                                    {presentation.icon ? <span aria-hidden="true">{presentation.icon}</span> : null}
-                                    <span>{presentation.text}</span>
-                                </span>
-                            </div>
+                            <SystemEventNotice
+                                event={block.event}
+                                testId={`nested-event-${block.id}`}
+                                subtitle={<time className="text-ui-sm font-normal" dateTime={at.toISOString()}>{formatMessageTimestamp(at)}</time>}
+                            />
                         </div>
                     )
                 }

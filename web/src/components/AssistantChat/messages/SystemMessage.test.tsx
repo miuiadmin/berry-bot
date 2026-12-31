@@ -81,13 +81,16 @@ describe('common compaction information presentation', () => {
         message.metadata.custom = { kind: 'compact-summary', event: { type: 'compact-summary', summary, ...facts } }
         return render(<I18nProvider><HappySystemMessage /></I18nProvider>)
     }
-    it('uses the same ordinary status-line component for start and no-info completion', () => {
+    it('uses the same notice card for start and no-info completion', () => {
         const started = show('Compaction started')
-        const style = started.container.querySelector('.opacity-80')?.className
+        const startCard = started.container.querySelector('[data-notice-card="true"]')
+        expect(startCard).not.toBeNull()
+        const style = startCard?.className
         started.unmount()
         const completed = compact('')
-        expect(completed.container.querySelector('.opacity-80')?.className).toBe(style)
-        expect(completed.container.querySelector('.border')).toBeNull()
+        const completedCard = completed.container.querySelector('[data-notice-card="true"]')
+        expect(completedCard).not.toBeNull()
+        expect(completedCard?.className).toBe(style)
         expect(screen.queryByRole('button')).toBeNull()
     })
     it('shows an after-only estimate without a before value or disclosure', () => {
@@ -104,5 +107,33 @@ describe('common compaction information presentation', () => {
         fireEvent.click(toggle)
         expect(toggle).toHaveAttribute('aria-expanded', 'true')
         expect(screen.getByText('Checkpoint body')).toBeInTheDocument()
+    })
+})
+
+describe('system event notices', () => {
+    it('wraps a title change in the shared notice card', () => {
+        message.content = [{ type: 'text', text: 'Title changed to "New title"' }]
+        message.metadata.custom = { kind: 'event', event: { type: 'title-changed', title: 'New title' } }
+        const { container } = render(<I18nProvider><HappySystemMessage /></I18nProvider>)
+        const card = container.querySelector('[data-notice-card="true"]')
+        expect(card).not.toBeNull()
+        expect(card).toHaveAttribute('data-notice-tone', 'info')
+        expect(card).toHaveTextContent('Title changed to "New title"')
+        expect(card).toHaveTextContent('12:00')
+    })
+
+    it('uses the warning tone for error and API-error events', () => {
+        for (const event of [
+            { type: 'error', message: 'server_error' },
+            { type: 'api-error', retryAttempt: 1, maxRetries: 3, error: 'overloaded' },
+        ]) {
+            message.content = [{ type: 'text', text: 'event' }]
+            message.metadata.custom = { kind: 'event', event }
+            const view = render(<I18nProvider><HappySystemMessage /></I18nProvider>)
+            const card = view.container.querySelector('[data-notice-card="true"]')
+            expect(card).not.toBeNull()
+            expect(card).toHaveAttribute('data-notice-tone', 'warning')
+            view.unmount()
+        }
     })
 })
