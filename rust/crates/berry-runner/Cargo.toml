@@ -44,6 +44,7 @@ portable-pty = "0.9"
 sha2.workspace = true
 hex.workspace = true
 libc = "0.2"
+ring = "=0.17.14"
 reqwest.workspace = true
 axum.workspace = true
 

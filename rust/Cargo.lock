@@ -481,6 +481,7 @@ dependencies = [
  "libc",
  "portable-pty",
  "reqwest",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

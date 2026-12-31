@@ -443,18 +443,6 @@ export const settingsRoutes: RouteDef[] = [
             return { body: { items: [] } }
         }
     },
-    {
-        method: 'GET',
-        pattern: /^\/api\/maintenance\/hub-upgrade$/,
-        name: 'hubUpgradeStatus',
-        handler: handleHubUpgradeStatus
-    },
-    {
-        method: 'GET',
-        pattern: /^\/api\/maintenance\/db-prune$/,
-        name: 'dbPruneStatus',
-        handler: handleDbPruneStatus
-    }
 ]
 
 // Keep the helper imports referenced (used by future write routes / tests).

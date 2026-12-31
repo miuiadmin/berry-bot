@@ -308,12 +308,6 @@ export const searchRoutes: RouteDef[] = [
     },
     {
         method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/messages/${MESSAGE_ID}/context$`),
-        name: 'getMessageContext',
-        handler: handleMessageContext
-    },
-    {
-        method: 'GET',
         pattern: new RegExp(`^/api/sessions/${SESSION_ID}/messages/${MESSAGE_ID}$`),
         name: 'getMessage',
         handler: handleGetMessage

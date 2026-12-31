@@ -494,18 +494,6 @@ export const sessionRoutes: RouteDef[] = [
         handler: handleAgentAvailability
     },
     {
-        method: 'POST',
-        pattern: new RegExp(`^/api/machines/${ID}/paths/exists$`),
-        name: 'checkMachinePathsExists',
-        handler: handlePathsExists
-    },
-    {
-        method: 'POST',
-        pattern: new RegExp(`^/api/machines/${ID}/list-directory$`),
-        name: 'listMachineDirectory',
-        handler: handleMachineListDirectory
-    },
-    {
         method: 'GET',
         pattern: new RegExp(`^/api/(machines|sessions)/${ID}/(${FLAVOR_PATTERN})-(models|reasoning-effort-options|model-variants)$`),
         name: 'getFlavorModels',

@@ -207,7 +207,7 @@ fn client_capabilities() -> berry_protocol::ClientCapabilities {
 
 /// `GET /api/v1/bootstrap` — unauthenticated cold-start discovery. Never
 /// returns secrets (tokens / DSNs); `loginMethods` only names mechanisms.
-pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<BootstrapResponse>, ApiError> {
+pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<serde_json::Value>, ApiError> {
     let user_count = state
         .store
         .count_users()
@@ -218,7 +218,7 @@ pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<BootstrapRe
     if state.config.client_token.is_some() {
         login_methods.push("adminToken".to_string());
     }
-    Ok(Json(BootstrapResponse {
+    let dto = BootstrapResponse {
         hub_version: state.config.hub_version.clone(),
         protocol_version: PROTOCOL_VERSION,
         api_version: API_VERSION,
@@ -227,7 +227,15 @@ pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<BootstrapRe
         features: build_features(&state, &settings),
         settings: public_subset(&settings),
         client_capabilities: Some(client_capabilities()),
-    }))
+    };
+    let mut body = serde_json::to_value(dto).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert(
+            "serverTime".to_string(),
+            serde_json::json!(crate::state::now_ms()),
+        );
+    }
+    Ok(Json(body))
 }
 
 /// `GET /api/v1/features` — client auth (Admin or User).

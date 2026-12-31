@@ -148,17 +148,22 @@ async fn stage_beside(
         .filter(|size| *size > 0)
         .map(|size| size.saturating_add(1))
         .unwrap_or(usize::try_from(MAX_BUILD_BYTES).unwrap_or(usize::MAX));
-    let sent = tokio::time::timeout(
-        FETCH_TIMEOUT,
-        client
-            .get(&url)
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {}", params.download_token.trim()),
-            )
-            .send(),
-    )
-    .await;
+    // Berry 2.1 (`RC-P4`): resume an existing partial `.download` via HTTP
+    // `Range: bytes=<offset>-` when present and smaller than the expected cap.
+    let existing_len: u64 = tokio::fs::metadata(&partial)
+        .await
+        .ok()
+        .map(|m| m.len())
+        .filter(|len| *len > 0 && (*len as usize) < cap)
+        .unwrap_or(0);
+    let mut req = client.get(&url).header(
+        reqwest::header::AUTHORIZATION,
+        format!("Bearer {}", params.download_token.trim()),
+    );
+    if existing_len > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
+    }
+    let sent = tokio::time::timeout(FETCH_TIMEOUT, req.send()).await;
     let fetched = match sent {
         Ok(Ok(response)) => response,
         Ok(Err(err)) => {
@@ -189,12 +194,24 @@ async fn stage_beside(
             format!("the build could not be written beside the executable: {err}"),
         )
     };
-    let mut file = tokio::fs::File::create(&partial)
-        .await
-        .map_err(write_failed)?;
-    let mut fetched = fetched;
     let mut hasher = Sha256::new();
     let mut written: usize = 0;
+    let resumed = existing_len > 0 && fetched.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let mut file = if resumed {
+        let prefix = tokio::fs::read(&partial).await.map_err(write_failed)?;
+        hasher.update(&prefix);
+        written = prefix.len();
+        tokio::fs::OpenOptions::new()
+            .append(true)
+            .open(&partial)
+            .await
+            .map_err(write_failed)?
+    } else {
+        tokio::fs::File::create(&partial)
+            .await
+            .map_err(write_failed)?
+    };
+    let mut fetched = fetched;
     let mut too_large = false;
     let mut failed: Option<RpcError> = None;
     loop {

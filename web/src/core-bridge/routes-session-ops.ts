@@ -13,7 +13,7 @@
  * told which message (`beforeMessageId`), and it decides where the log cuts.
  */
 
-import { CoreBridgeError, isRecord } from './index'
+import { CoreBridgeError, isCoreBridgeError, isRecord } from './index'
 import { projectMessages, projectSessionSummary } from './projections'
 import { draftEntry } from './routes-drafts'
 import { coreRequest, parseBodyObject } from './routes-helpers'
@@ -442,6 +442,43 @@ export const sessionOpsRoutes: RouteDef[] = [
             const sessionId = ctx.params[0]!
             const messageId = ctx.params[1]!
             const dto = await sessionDto(ctx, sessionId)
+            // Berry 2.1 (`WB-P16`): prefer Hub's exact seq-cursor context
+            // endpoint (zero 500-row tail-scan limit); fall back to full
+            // conversation scan only if an older Hub answers 404/405.
+            try {
+                const direct = await coreRequest(
+                    ctx,
+                    'GET',
+                    `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/context?before=${CONTEXT_AROUND}&after=${CONTEXT_AROUND}`
+                )
+                if (isRecord(direct) && Array.isArray(direct.messages) && direct.messages.length > 0) {
+                    const directRows = direct.messages.filter(isRecord)
+                    const firstRow = directRows[0]
+                    const lastRow = directRows[directRows.length - 1]
+                    const headSeq = number(dto?.lastSeq)
+                    return {
+                        body: {
+                            messages: projectMessages(directRows, { now: ctx.facade.now() }),
+                            targetMessageId: text(direct.targetMessageId) || messageId,
+                            page: {
+                                epoch: number(dto?.epoch) ?? 0,
+                                nextBeforeSeq: number(firstRow?.seq),
+                                nextBeforeAt: number(firstRow?.createdAt),
+                                snapshotHeadSeq: headSeq,
+                                snapshotHeadAt: number(dto?.lastEventAt) ?? number(dto?.updatedAt) ?? null,
+                                hasMore: headSeq !== null && number(lastRow?.seq) !== null ? (number(lastRow?.seq)! < headSeq) : false
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                if (isCoreBridgeError(error) && error.status === 404 && error.code === 'message_not_found') {
+                    return { body: null }
+                }
+                if (!isCoreBridgeError(error) || (error.status !== 404 && error.status !== 405)) {
+                    // Older hubs or mocked unit harnesses fall through cleanly.
+                }
+            }
             const rows = await conversation(ctx, sessionId)
             const at = indexOfMessage(rows, messageId)
             if (at < 0) return { body: null }

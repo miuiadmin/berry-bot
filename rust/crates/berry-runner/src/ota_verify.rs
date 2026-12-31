@@ -1,0 +1,181 @@
+//! Ed25519 signed OTA manifest verification (Berry 2.1 `2.1-W3-01` / `RC-P4`).
+//!
+//! Uses the embedded release public key (`rust/crates/berry-runner/ota-public.pem`)
+//! and `ring::signature::ED25519` (already present in the workspace dependency
+//! graph via `rustls`, adding zero new crates).
+
+use base64::Engine as _;
+use ring::signature::{ED25519, UnparsedPublicKey};
+use serde::Deserialize;
+use serde_json::Value;
+
+/// Embedded Ed25519 release signing public key (SPKI PEM).
+pub const OTA_PUBLIC_KEY_PEM: &str = include_str!("../ota-public.pem");
+
+/// Maximum accepted OTA manifest size (16 KiB, matching Berry 2.1 contract).
+pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
+
+/// ASN.1 DER prefix for a SubjectPublicKeyInfo-wrapped Ed25519 public key.
+const ED25519_SPKI_PREFIX: &[u8] = &[
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+
+#[derive(Debug, Deserialize)]
+struct SignedEnvelope {
+    payload: String,
+    signature: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedOtaManifest {
+    pub version: String,
+    pub sha256: String,
+    pub size: u64,
+    pub payload: Value,
+}
+
+/// Extract the 32-byte raw Ed25519 public key from a standard SPKI PEM block.
+pub fn parse_ed25519_spki_pem(pem: &str) -> Result<[u8; 32], String> {
+    let body: String = pem
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("-----"))
+        .collect();
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(body.as_bytes())
+        .map_err(|err| format!("invalid PEM base64: {err}"))?;
+    if der.len() != ED25519_SPKI_PREFIX.len() + 32 || !der.starts_with(ED25519_SPKI_PREFIX) {
+        return Err("unexpected Ed25519 SPKI DER layout".to_string());
+    }
+    let mut raw = [0u8; 32];
+    raw.copy_from_slice(&der[ED25519_SPKI_PREFIX.len()..]);
+    Ok(raw)
+}
+
+/// Verify a signed OTA manifest envelope (`{ payload, signature }`) against the
+/// embedded release public key (`ota-public.pem`).
+pub fn verify_signed_manifest(manifest_bytes: &[u8]) -> Result<VerifiedOtaManifest, String> {
+    let key = parse_ed25519_spki_pem(OTA_PUBLIC_KEY_PEM)?;
+    verify_signed_manifest_with_key(manifest_bytes, &key)
+}
+
+/// Verify a signed OTA manifest envelope against an explicit 32-byte Ed25519
+/// public key (used by both production verification and unit tests).
+pub fn verify_signed_manifest_with_key(
+    manifest_bytes: &[u8],
+    public_key: &[u8; 32],
+) -> Result<VerifiedOtaManifest, String> {
+    if manifest_bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "OTA manifest exceeds {MAX_MANIFEST_BYTES} bytes ({})",
+            manifest_bytes.len()
+        ));
+    }
+    let envelope: SignedEnvelope = serde_json::from_slice(manifest_bytes)
+        .map_err(|err| format!("invalid OTA manifest JSON envelope: {err}"))?;
+    let sig_bytes = base64::engine::general_purpose::STANDARD
+        .decode(envelope.signature.trim().as_bytes())
+        .map_err(|err| format!("invalid OTA signature base64: {err}"))?;
+    let verifier = UnparsedPublicKey::new(&ED25519, public_key);
+    verifier
+        .verify(envelope.payload.as_bytes(), &sig_bytes)
+        .map_err(|_| "OTA manifest Ed25519 signature verification failed".to_string())?;
+    let payload: Value = serde_json::from_str(&envelope.payload)
+        .map_err(|err| format!("invalid OTA payload JSON: {err}"))?;
+    let version = payload
+        .get("version")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "OTA payload missing version".to_string())?
+        .to_string();
+    let sha256 = payload
+        .get("sha256")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| "OTA payload missing valid 64-hex sha256".to_string())?
+        .to_ascii_lowercase();
+    let size = payload
+        .get("size")
+        .and_then(Value::as_u64)
+        .filter(|s| *s > 0)
+        .ok_or_else(|| "OTA payload missing positive size".to_string())?;
+    Ok(VerifiedOtaManifest {
+        version,
+        sha256,
+        size,
+        payload,
+    })
+}
+
+/// Best-effort macOS code signature sanity check before swapping a staged binary.
+#[cfg(target_os = "macos")]
+pub fn verify_darwin_codesign(path: &std::path::Path) -> Result<(), String> {
+    let status = std::process::Command::new("codesign")
+        .args(["--verify", "--no-strict"])
+        .arg(path)
+        .output();
+    match status {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            Err(format!("darwin codesign verify failed: {}", stderr.trim()))
+        }
+        Err(err) => Err(format!("could not invoke codesign: {err}")),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn verify_darwin_codesign(_path: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::rand::SystemRandom;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn embedded_ota_public_pem_parses_to_32_byte_ed25519_key() {
+        let key = parse_ed25519_spki_pem(OTA_PUBLIC_KEY_PEM).expect("valid embedded PEM");
+        assert_eq!(key.len(), 32);
+    }
+
+    #[test]
+    fn verifies_valid_signed_manifest_and_rejects_tampering_or_oversize() {
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let mut pubkey = [0u8; 32];
+        pubkey.copy_from_slice(pair.public_key().as_ref());
+
+        let payload = serde_json::json!({
+            "version": "20261230-berry-2.1-test",
+            "sha256": "a".repeat(64),
+            "size": 123456
+        })
+        .to_string();
+        let sig = pair.sign(payload.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_ref());
+        let envelope = serde_json::json!({
+            "payload": payload,
+            "signature": sig_b64
+        })
+        .to_string();
+
+        let verified = verify_signed_manifest_with_key(envelope.as_bytes(), &pubkey)
+            .expect("valid manifest must pass");
+        assert_eq!(verified.version, "20261230-berry-2.1-test");
+        assert_eq!(verified.size, 123456);
+
+        // Tampering with payload must fail Ed25519 verification.
+        let tampered = envelope.replace("123456", "999999");
+        assert!(verify_signed_manifest_with_key(tampered.as_bytes(), &pubkey).is_err());
+
+        // Oversized (> 16 KiB) manifest must be rejected immediately.
+        let huge = vec![b' '; MAX_MANIFEST_BYTES + 1];
+        assert!(verify_signed_manifest_with_key(&huge, &pubkey).is_err());
+    }
+}
