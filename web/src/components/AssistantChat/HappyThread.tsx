@@ -78,8 +78,8 @@ import { useRenderTiming } from '@/hooks/useRenderTiming'
 import { useHappyThreadView } from './HappyThreadView'
 import { useHappyThreadEffects } from './HappyThreadEffects'
 export * from './HappyThreadHelpers'
-import { AUTO_SCROLL_RESUME_THRESHOLD_PX, COVERAGE_FAILURE_RETRY_DELAY_MS, ConversationOutlinePanel, INITIAL_SCROLL_SETTLE_DELAYS_MS, INITIAL_SCROLL_SETTLE_MS, MANUAL_SCROLL_EPSILON_PX, MAX_COVERAGE_LOAD_RETRIES, MAX_SEARCH_TARGET_CONTEXT_RETRIES, MAX_SEARCH_TARGET_QUERY_RETRIES, MAX_SEARCH_TARGET_RENDER_RETRIES, MessageLoadFailure, MessageSkeleton, NewMessagesIndicator, PENDING_REQUEST_TARGET_CLEANUP_MS, PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS, POINTER_CANCEL_INTENT_WINDOW_MS, SCROLL_INPUT_RECENCY_MS, SEARCH_TARGET_HIGHLIGHT_CLASS, SEARCH_TARGET_MATCH_ATTRIBUTE, SEARCH_TARGET_QUERY_RETRY_DELAY_MS, SEARCH_TARGET_SCROLL_CLEANUP_MS, SEARCH_TARGET_SCROLL_DELAYS_MS, ScrollToBottomButton, THREAD_MESSAGE_COMPONENTS, ThreadMessagesById, UPWARD_SCROLL_KEYS, WHEEL_GESTURE_GAP_MS, WHEEL_SKELETON_CONTINUATION_GAP_MS, WINDOW_CHURN_MS, anchorMessageIdFromAnchor, cancelResidualScrollMomentum, capturePrependFirstCardMetrics, captureScrollAnchor, createSearchMatchMarker, findNearestMessageElement, getHistoryCoverageRetryDelay, getPullToLoadState, getScrollIntent, getScrollToBottomButtonVisibility, isNestedScrollEvent, locateOutlineTargetMessage, prefersReducedMotion, prependMissingUserSnapshot, removeSearchMatchMarker, restoreScrollAnchor, scrollSearchTargetIntoView, shouldCancelInitialScrollSettling, shouldLoadOlderForViewport, shouldRenderScrollToBottomButton, shouldShowScrollToBottomButton, threadIdMatchesSourceMessage } from './HappyThreadHelpers'
-import type { HistoryLoadSource, HistoryLoaderState, PendingScrollRestore, PullToLoadState, ScrollAnchor, ScrollIntent, SearchTargetPhase, ShareTurnSnapshot, ShareTurnState, ThreadRenderWindowHandle } from './HappyThreadHelpers'
+import { AUTO_SCROLL_RESUME_THRESHOLD_PX, COVERAGE_FAILURE_RETRY_DELAY_MS, ConversationOutlinePanel, INITIAL_SCROLL_SETTLE_DELAYS_MS, INITIAL_SCROLL_SETTLE_MS, MANUAL_SCROLL_EPSILON_PX, MAX_COVERAGE_LOAD_RETRIES, MAX_SEARCH_TARGET_CONTEXT_RETRIES, MAX_SEARCH_TARGET_QUERY_RETRIES, MAX_SEARCH_TARGET_RENDER_RETRIES, MessageLoadFailure, MessageSkeleton, NewMessagesIndicator, PENDING_REQUEST_TARGET_CLEANUP_MS, PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS, POINTER_CANCEL_INTENT_WINDOW_MS, SCROLL_INPUT_RECENCY_MS, SEARCH_TARGET_HIGHLIGHT_CLASS, SEARCH_TARGET_MATCH_ATTRIBUTE, SEARCH_TARGET_QUERY_RETRY_DELAY_MS, SEARCH_TARGET_SCROLL_CLEANUP_MS, SEARCH_TARGET_SCROLL_DELAYS_MS, ScrollToBottomButton, THREAD_MESSAGE_COMPONENTS, ThreadMessagesById, UPWARD_SCROLL_KEYS, WHEEL_GESTURE_GAP_MS, WHEEL_SKELETON_CONTINUATION_GAP_MS, WINDOW_CHURN_MS, anchorMessageIdFromAnchor, cancelResidualScrollMomentum, capturePrependFirstCardMetrics, captureScrollAnchor, createSearchMatchMarker, findNearestMessageElement, getHistoryCoverageRetryDelay, getPullToLoadState, getScrollIntent, getScrollToBottomButtonVisibility, hasUserScrollPriority, isNestedScrollEvent, locateOutlineTargetMessage, prefersReducedMotion, prependMissingUserSnapshot, removeSearchMatchMarker, restoreScrollAnchor, scrollSearchTargetIntoView, shouldCancelInitialScrollSettling, shouldLoadOlderForViewport, shouldRenderScrollToBottomButton, shouldShowScrollToBottomButton, threadIdMatchesSourceMessage } from './HappyThreadHelpers'
+import type { HistoryLoadSource, HistoryLoaderState, PendingScrollRestore, PullToLoadState, ScrollAnchor, ScrollIntent, SearchTargetPhase, ShareTurnSnapshot, ShareTurnState, ThreadRenderWindowHandle, UserScrollPriority } from './HappyThreadHelpers'
 
 export const HappyThread = memo(function HappyThread(props: {
     api: ApiClient
@@ -396,6 +396,8 @@ export const HappyThread = memo(function HappyThread(props: {
     const lastScrollTopRef = useRef(0)
     /** When the reader last gave scroll input in this viewport (wheel, finger, pointer, scroll key); 0 before any. */
     const scrollInputAtRef = useRef(0)
+    /** A live finger/mouse/wheel gesture outranks every automatic tail placement. */
+    const userScrollPriorityRef = useRef<UserScrollPriority>({ pointerActive: false, touchActive: false, until: 0 })
     /** When the thread last put the viewport at the tail itself, or applied a new window. */
     const tailPinnedAtRef = useRef(0)
     /**
@@ -1109,6 +1111,9 @@ export const HappyThread = memo(function HappyThread(props: {
         const handleKeyDown = (event: KeyboardEvent) => {
             if (isNestedScrollEvent(event)) {
                 noteScrollInput()
+                if (UPWARD_SCROLL_KEYS.has(event.key)) {
+                    userScrollPriorityRef.current.until = Math.max(userScrollPriorityRef.current.until, Date.now() + 600)
+                }
                 return
             }
             if (!UPWARD_SCROLL_KEYS.has(event.key)) {
@@ -1133,6 +1138,7 @@ export const HappyThread = memo(function HappyThread(props: {
             // Keep this gesture armed until consumed, completed, or cancelled.
             keyboardResumeActive = true
             noteScrollInput()
+            userScrollPriorityRef.current.until = Math.max(userScrollPriorityRef.current.until, Date.now() + 1_000)
             if (needsViewportCoverageRef.current({ includePreloadMargin: true })) {
                 keyboardResumeActive = false
                 void requestOlderRef.current('user')
@@ -1146,10 +1152,15 @@ export const HappyThread = memo(function HappyThread(props: {
             pointerResumeUntil = 0
             pointerResumeLatched = false
             pointerBeganOnSkeleton = gestureAimedAtSkeleton()
+            // A gesture that starts on the loading skeleton is not yet a
+            // deliberate scroll of the conversation; the initial landing keeps
+            // its priority over it.
+            userScrollPriorityRef.current.pointerActive = !pointerBeganOnSkeleton
         }
 
         const handlePointerDown = (event: PointerEvent) => {
             if (isNestedScrollEvent(event)) {
+                if (event.button === 0) userScrollPriorityRef.current.pointerActive = true
                 noteScrollInput()
                 return
             }
@@ -1173,6 +1184,7 @@ export const HappyThread = memo(function HappyThread(props: {
         // then scope it back to the chat viewport by coordinates.
         const handleWindowPointerDown = (event: PointerEvent) => {
             if (isNestedScrollEvent(event)) {
+                if (event.button === 0) userScrollPriorityRef.current.pointerActive = true
                 noteScrollInput()
                 return
             }
@@ -1184,6 +1196,7 @@ export const HappyThread = memo(function HappyThread(props: {
 
         const handleWindowMouseDown = (event: MouseEvent) => {
             if (isNestedScrollEvent(event)) {
+                if (event.button === 0) userScrollPriorityRef.current.pointerActive = true
                 noteScrollInput()
                 return
             }
@@ -1198,9 +1211,11 @@ export const HappyThread = memo(function HappyThread(props: {
             pointerResumeUntil = 0
             pointerResumeLatched = false
             pointerBeganOnSkeleton = false
+            userScrollPriorityRef.current.pointerActive = false
         }
 
         const handlePointerCancel = (event: PointerEvent) => {
+            userScrollPriorityRef.current.pointerActive = false
             if (isNestedScrollEvent(event)) return
             const hadActivePointer = pointerResumeActive
             pointerResumeActive = false
@@ -1209,6 +1224,9 @@ export const HappyThread = memo(function HappyThread(props: {
                 // dispatch the resulting scroll event. Retain that explicit input
                 // briefly so initial bottom-settling cannot reclaim the viewport.
                 pointerResumeUntil = Date.now() + POINTER_CANCEL_INTENT_WINDOW_MS
+                if (!pointerBeganOnSkeleton) {
+                    userScrollPriorityRef.current.until = Math.max(userScrollPriorityRef.current.until, pointerResumeUntil)
+                }
                 return
             }
             pointerResumeUntil = 0
@@ -1217,7 +1235,12 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleWheel = (event: WheelEvent) => {
+            const now = Date.now()
+            const beganOnSkeleton = gestureAimedAtSkeleton()
             if (isNestedScrollEvent(event)) {
+                if (event.deltaY < 0 && !beganOnSkeleton && viewport.scrollHeight > viewport.clientHeight + 1) {
+                    userScrollPriorityRef.current.until = Math.max(userScrollPriorityRef.current.until, now + WHEEL_GESTURE_GAP_MS)
+                }
                 noteScrollInput()
                 return
             }
@@ -1232,11 +1255,8 @@ export const HappyThread = memo(function HappyThread(props: {
                 syncGesturePark()
                 return
             }
-            // One trigger per gesture: a trackpad swipe is a burst of wheel
-            // events. Remember the gesture before the following scroll event
-            // so an approach from outside the preload area is also classified
-            // as explicit user intent.
-            const now = Date.now()
+            // Even when the reader scrolled away from the threshold, remember the
+            // gesture for a short while so the next scroll event sees input.
             if (now - lastWheelAt > WHEEL_GESTURE_GAP_MS) {
                 wheelLatched = false
                 // Where this gesture began decides whether it is intent at all.
@@ -1261,6 +1281,12 @@ export const HappyThread = memo(function HappyThread(props: {
                 // the conversation.
                 return
             }
+            // A wheel on a conversation that cannot scroll has nowhere to go;
+            // keep the priority window for scrollable threads only so a short
+            // exhausted thread still follows the tail when streaming grows it.
+            if (event.deltaY < 0 && viewport.scrollHeight > viewport.clientHeight + 1) {
+                userScrollPriorityRef.current.until = Math.max(userScrollPriorityRef.current.until, now + WHEEL_GESTURE_GAP_MS)
+            }
             if (!needsViewportCoverageRef.current({ includePreloadMargin: true }) || wheelLatched) {
                 return
             }
@@ -1270,6 +1296,9 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleTouchStart = (event: TouchEvent) => {
+            if (!gestureAimedAtSkeleton()) {
+                userScrollPriorityRef.current.touchActive = true
+            }
             if (isNestedScrollEvent(event)) {
                 noteScrollInput()
                 return
@@ -1327,6 +1356,8 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleTouchEnd = (event: TouchEvent) => {
+            userScrollPriorityRef.current.touchActive = false
+            userScrollPriorityRef.current.until = Math.max(userScrollPriorityRef.current.until, Date.now() + 200)
             if (isNestedScrollEvent(event)) return
             const shouldLoad = pullStartY !== null
                 && pullToLoadStateRef.current === 'ready'
@@ -1340,6 +1371,8 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleTouchCancel = (event: TouchEvent) => {
+            userScrollPriorityRef.current.touchActive = false
+            userScrollPriorityRef.current.until = Math.max(userScrollPriorityRef.current.until, Date.now() + 200)
             if (isNestedScrollEvent(event)) return
             pullStartY = null
             updatePullToLoadState('idle')
@@ -1393,6 +1426,9 @@ export const HappyThread = memo(function HappyThread(props: {
             window.removeEventListener('pointercancel', handlePointerCancel)
             window.removeEventListener('blur', clearPointerIntent)
             window.removeEventListener('blur', clearKeyboardIntent)
+            userScrollPriorityRef.current.pointerActive = false
+            userScrollPriorityRef.current.touchActive = false
+            userScrollPriorityRef.current.until = 0
             if (parkTimer !== null) {
                 window.clearTimeout(parkTimer)
                 parkTimer = null
@@ -1431,6 +1467,6 @@ export const HappyThread = memo(function HappyThread(props: {
         startHistoryLoadAttemptRef, statusPillTop, syncGestureParkRef, t, tailPinnedAtRef,
         tailScrollInProgressRef, tailWindowRef, targetSearchQuery, terminalToolDisplayMode,
         threadRenderWindowRef, topSentinelRef, updateScrollbarGutter, userCancelledInitialTailRef,
-        velocityTrackerRef, viewportRef, wheelGestureLatchRef
+        velocityTrackerRef, viewportRef, userScrollPriorityRef, wheelGestureLatchRef
     })
 })

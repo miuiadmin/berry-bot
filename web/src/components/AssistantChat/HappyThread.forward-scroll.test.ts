@@ -71,6 +71,15 @@ describe('programmatic jump momentum kill', () => {
             source.indexOf('}, [])', source.indexOf('const scrollToBottomInstant = useCallback'))
         )
         expect(fn).toContain('cancelResidualScrollMomentum(viewport)')
+        expect(fn).toContain('options?.cancelMomentum === true')
+        expect(fn).toContain('hasUserScrollPriority(userScrollPriorityRef?.current)')
+    })
+
+    it('content growth follows only when the reader is not mid-gesture and never kills momentum', () => {
+        const view = readFileSync(resolve(__dirname, 'HappyThreadView.tsx'), 'utf8')
+        expect(view).toContain('hasUserScrollPriority(userScrollPriorityRef?.current)')
+        expect(view).toContain('scrollToBottomInstant({ cancelMomentum: false })')
+        expect(view).not.toContain('handlers.scrollToBottomInstant()')
     })
 })
 

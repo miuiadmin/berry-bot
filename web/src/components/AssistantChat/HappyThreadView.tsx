@@ -78,7 +78,7 @@ import {
 import { deadlinePassed } from '@berry/protocol/wait'
 import { useRenderTiming } from '@/hooks/useRenderTiming'
 
-import { ConversationOutlinePanel, MessageLoadFailure, MessageSkeleton, NewMessagesIndicator, SCROLL_INPUT_RECENCY_MS, ScrollToBottomButton, THREAD_MESSAGE_COMPONENTS, ThreadMessagesById, cancelResidualScrollMomentum, captureScrollAnchor, findNearestMessageElement, prefersReducedMotion, prependMissingUserSnapshot, restoreScrollAnchor, shouldRenderScrollToBottomButton } from './HappyThreadHelpers'
+import { ConversationOutlinePanel, MessageLoadFailure, MessageSkeleton, NewMessagesIndicator, SCROLL_INPUT_RECENCY_MS, ScrollToBottomButton, THREAD_MESSAGE_COMPONENTS, ThreadMessagesById, cancelResidualScrollMomentum, captureScrollAnchor, findNearestMessageElement, hasUserScrollPriority, prefersReducedMotion, prependMissingUserSnapshot, restoreScrollAnchor, shouldRenderScrollToBottomButton } from './HappyThreadHelpers'
 import type { ScrollAnchor, ShareTurnSnapshot } from './HappyThreadHelpers'
 
 export function useHappyThreadView(ctx: any) {
@@ -98,7 +98,7 @@ export function useHappyThreadView(ctx: any) {
         setShareTurn, settlePendingLoad, shareMetadataItems, shareTitle, shareTurn, shareTurnIdRef,
         showScrollToBottom, showSessionSummaryInChat, statusPillTop, t, tailPinnedAtRef,
         tailScrollInProgressRef, tailWindowRef, targetSearchQuery, terminalToolDisplayMode,
-        threadRenderWindowRef, topSentinelRef, updateScrollbarGutter, viewportRef
+        threadRenderWindowRef, topSentinelRef, updateScrollbarGutter, userScrollPriorityRef, viewportRef
     } = ctx
 
     const unifiedResizeHandlersRef = useRef({
@@ -180,6 +180,9 @@ export function useHappyThreadView(ctx: any) {
          * instead (the tracker refuses to fight an active reader).
          */
         const compensateReadingAnchorDrift = () => {
+            // A live gesture owns the scroll position: never arithmetic-shift
+            // the viewport under the reader's finger or wheel.
+            if (hasUserScrollPriority(userScrollPriorityRef?.current)) return
             const tracker = readingAnchorTrackerRef.current
             const anchorId = tracker?.anchorId
             if (!tracker || !anchorId) return
@@ -244,15 +247,21 @@ export function useHappyThreadView(ctx: any) {
                 // content may resize). Keep a smooth tail jump aligned with the
                 // newest content until it reaches the bottom; otherwise the
                 // browser's original smooth-scroll target can become stale.
-                if (tailScrollInProgressRef.current && !handlers.hasBlockingScrollRestore()) {
+                if (
+                    !hasUserScrollPriority(userScrollPriorityRef?.current)
+                    && tailScrollInProgressRef.current
+                    && !handlers.hasBlockingScrollRestore()
+                ) {
                     handlers.scrollToBottomSmooth()
                 } else if (
-                    autoScrollEnabledRef.current
+                    !hasUserScrollPriority(userScrollPriorityRef?.current)
+                    && autoScrollEnabledRef.current
                     && atBottomRef.current
                     && !searchTargetHistoryLockRef.current
                     && !handlers.hasBlockingScrollRestore()
                 ) {
-                    handlers.scrollToBottomInstant()
+                    // Passive growth follow: never cancels native momentum.
+                    handlers.scrollToBottomInstant({ cancelMomentum: false })
                 }
                 // Late content growth can leave the viewport near the top without
                 // a scroll event. Submit demand through the same controller; an
@@ -330,6 +339,8 @@ export function useHappyThreadView(ctx: any) {
     ) => {
         // A search jump owns the viewport; a smooth jump to the tail is on its way there.
         if (searchTargetHistoryLockRef.current || tailScrollInProgressRef.current) return
+        // A live finger/wheel gesture outranks a late window placement too.
+        if (hasUserScrollPriority(userScrollPriorityRef?.current)) return
         const settle = () => {
             lastScrollTopRef.current = viewport.scrollTop
             adoptReadingAnchorRef.current()
@@ -409,7 +420,7 @@ export function useHappyThreadView(ctx: any) {
                 && atBottomRef.current
                 && !searchTargetHistoryLockRef.current
             if (shouldPreserveTail) {
-                scrollToBottomInstant()
+                scrollToBottomInstant({ cancelMomentum: false })
             } else {
                 let restoredByAnchor = false
                 if (pending.anchor) {
@@ -487,7 +498,7 @@ export function useHappyThreadView(ctx: any) {
             && autoScrollEnabledRef.current
             && !hasBlockingScrollRestore()
         if (followsTail) {
-            scrollToBottomInstant()
+            scrollToBottomInstant({ cancelMomentum: false })
             tailWindowRef.current = {
                 appliedAt: Date.now(),
                 maxScrollTop: viewport.scrollHeight - viewport.clientHeight,
@@ -543,7 +554,7 @@ export function useHappyThreadView(ctx: any) {
             && autoScrollEnabledRef.current
             && !hasBlockingScrollRestore()
         ) {
-            scrollToBottomInstant()
+            scrollToBottomInstant({ cancelMomentum: false })
             tailWindowRef.current = {
                 appliedAt: Date.now(),
                 maxScrollTop: viewport.scrollHeight - viewport.clientHeight,

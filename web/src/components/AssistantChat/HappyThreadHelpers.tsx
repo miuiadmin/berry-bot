@@ -374,6 +374,22 @@ export function restoreScrollAnchor(viewport: HTMLElement, anchor: ScrollAnchor)
 }
 
 /**
+ * A user's own scroll gesture outranks every automatic placement of the
+ * viewport. While a finger/mouse button is down, or just after a wheel/key
+ * gesture, content growth must neither re-pin the tail nor freeze the
+ * scroller to kill momentum.
+ */
+export type UserScrollPriority = {
+    pointerActive: boolean
+    touchActive: boolean
+    until: number
+}
+
+export function hasUserScrollPriority(priority: UserScrollPriority | null | undefined, now = Date.now()): boolean {
+    return Boolean(priority && (priority.pointerActive || priority.touchActive || priority.until > now))
+}
+
+/**
  * End an in-flight fling after programmatic scroll compensation. Native
  * momentum keeps its velocity across a programmatic scrollTop change, so a
  * fast upward fling that triggered an older-page load would carry straight

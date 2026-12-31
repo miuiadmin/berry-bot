@@ -76,7 +76,7 @@ import { deadlinePassed } from '@berry/protocol/wait'
 import { useRenderTiming } from '@/hooks/useRenderTiming'
 
 import { useHappyThreadView } from './HappyThreadView'
-import { AUTO_SCROLL_RESUME_THRESHOLD_PX, COVERAGE_FAILURE_RETRY_DELAY_MS, INITIAL_SCROLL_SETTLE_DELAYS_MS, INITIAL_SCROLL_SETTLE_MS, MAX_COVERAGE_LOAD_RETRIES, MAX_SEARCH_TARGET_CONTEXT_RETRIES, MAX_SEARCH_TARGET_QUERY_RETRIES, MAX_SEARCH_TARGET_RENDER_RETRIES, PENDING_REQUEST_TARGET_CLEANUP_MS, PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS, SCROLL_INPUT_RECENCY_MS, SEARCH_TARGET_HIGHLIGHT_CLASS, SEARCH_TARGET_QUERY_RETRY_DELAY_MS, anchorMessageIdFromAnchor, cancelResidualScrollMomentum, capturePrependFirstCardMetrics, captureScrollAnchor, createSearchMatchMarker, getHistoryCoverageRetryDelay, locateOutlineTargetMessage, scrollSearchTargetIntoView, shouldLoadOlderForViewport, threadIdMatchesSourceMessage } from './HappyThreadHelpers'
+import { AUTO_SCROLL_RESUME_THRESHOLD_PX, COVERAGE_FAILURE_RETRY_DELAY_MS, INITIAL_SCROLL_SETTLE_DELAYS_MS, INITIAL_SCROLL_SETTLE_MS, MAX_COVERAGE_LOAD_RETRIES, MAX_SEARCH_TARGET_CONTEXT_RETRIES, MAX_SEARCH_TARGET_QUERY_RETRIES, MAX_SEARCH_TARGET_RENDER_RETRIES, PENDING_REQUEST_TARGET_CLEANUP_MS, PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS, SCROLL_INPUT_RECENCY_MS, SEARCH_TARGET_HIGHLIGHT_CLASS, SEARCH_TARGET_QUERY_RETRY_DELAY_MS, anchorMessageIdFromAnchor, cancelResidualScrollMomentum, capturePrependFirstCardMetrics, captureScrollAnchor, createSearchMatchMarker, getHistoryCoverageRetryDelay, hasUserScrollPriority, locateOutlineTargetMessage, scrollSearchTargetIntoView, shouldLoadOlderForViewport, threadIdMatchesSourceMessage } from './HappyThreadHelpers'
 import type { HistoryLoadSource, HistoryLoaderState } from './HappyThreadHelpers'
 
 export function useHappyThreadEffects(ctx: any) {
@@ -109,29 +109,30 @@ export function useHappyThreadEffects(ctx: any) {
         startHistoryLoadAttemptRef, statusPillTop, syncGestureParkRef, t, tailPinnedAtRef,
         tailScrollInProgressRef, tailWindowRef, targetSearchQuery, terminalToolDisplayMode,
         threadRenderWindowRef, topSentinelRef, updateScrollbarGutter, userCancelledInitialTailRef,
-        velocityTrackerRef, viewportRef, wheelGestureLatchRef
+        velocityTrackerRef, viewportRef, userScrollPriorityRef, wheelGestureLatchRef
     } = ctx
 
-    const scrollToBottomInstant = useCallback(() => {
+    const scrollToBottomInstant = useCallback((options?: { cancelMomentum?: boolean }) => {
         if (searchTargetHistoryLockRef.current) return
+        // A finger, mouse button or wheel gesture owns the viewport. Content
+        // that streams in under it must not yank the tail or freeze the
+        // scroller for a frame; after the gesture ends, the next growth can
+        // pin the tail again if the reader is still at the bottom.
+        if (hasUserScrollPriority(userScrollPriorityRef?.current)) return
         const viewport = viewportRef.current
         setShowScrollToBottom(false)
         if (viewport) {
             viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'instant' })
             lastScrollTopRef.current = viewport.scrollTop
             tailPinnedAtRef.current = Date.now()
-            // A programmatic relocation ends the gesture that caused it: the
-            // native fling momentum otherwise keeps scrolling from the NEW
-            // position (cached re-entry swap -> jump to bottom -> residual
-            // upward fling carries the viewport deep into history, the same
-            // failure the older-page kill covers). There is no gesture to end
-            // when the reader gave no scroll input lately, and taking the
-            // viewport out of the scroll chain for a frame only to put it back
-            // costs a relayout each time: opening a long chat follows the tail
-            // a dozen times in a row, and each of those frames is a chance for
-            // the browser to seat the viewport at the top of the history —
-            // the chat flashing between old and new rows.
-            if (Date.now() - scrollInputAtRef.current < SCROLL_INPUT_RECENCY_MS) {
+            // Only an explicit relocation (the first landing / jump) ends
+            // recent residual momentum. Passive tail-follow during streaming
+            // must leave the reader's native scroll untouched.
+            if (
+                options?.cancelMomentum === true
+                && Date.now() - scrollInputAtRef.current < SCROLL_INPUT_RECENCY_MS
+                && !hasUserScrollPriority(userScrollPriorityRef?.current)
+            ) {
                 cancelResidualScrollMomentum(viewport)
             }
             checkVisibleReceipt()
@@ -283,7 +284,7 @@ export function useHappyThreadEffects(ctx: any) {
         autoScrollEnabledRef.current = true
         atBottomRef.current = true
         onViewModeChangeRef.current('tail')
-        scrollToBottomInstant()
+        scrollToBottomInstant({ cancelMomentum: true })
 
         initialScrollDeadlineRef.current = Date.now() + INITIAL_SCROLL_SETTLE_MS
         clearInitialScrollTimers()
@@ -296,7 +297,7 @@ export function useHappyThreadEffects(ctx: any) {
             ) {
                 return
             }
-            scrollToBottomInstant()
+            scrollToBottomInstant({ cancelMomentum: false })
         }, delay))
         // The first rows just landed. A gesture that began on the skeleton and
         // is still running must not dump its remainder on them.

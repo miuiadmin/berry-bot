@@ -11,6 +11,7 @@ import {
     getPullToLoadState,
     getScrollIntent,
     getScrollToBottomButtonVisibility,
+    hasUserScrollPriority,
     isNestedScrollEvent,
     locateOutlineTargetMessage,
     prependMissingUserSnapshot,
@@ -864,6 +865,17 @@ describe('share turn snapshots', () => {
         const fallback = { html: '', text: 'prompt', role: 'user' as const }
 
         expect(prependMissingUserSnapshot([user], fallback)).toEqual([user])
+    })
+})
+
+describe('user scroll priority', () => {
+    it('treats a live pointer, touch or recent wheel/key hold as owning the viewport', () => {
+        expect(hasUserScrollPriority(null, 1_000)).toBe(false)
+        expect(hasUserScrollPriority({ pointerActive: false, touchActive: false, until: 0 }, 1_000)).toBe(false)
+        expect(hasUserScrollPriority({ pointerActive: true, touchActive: false, until: 0 }, 1_000)).toBe(true)
+        expect(hasUserScrollPriority({ pointerActive: false, touchActive: true, until: 0 }, 1_000)).toBe(true)
+        expect(hasUserScrollPriority({ pointerActive: false, touchActive: false, until: 1_001 }, 1_000)).toBe(true)
+        expect(hasUserScrollPriority({ pointerActive: false, touchActive: false, until: 1_000 }, 1_000)).toBe(false)
     })
 })
 

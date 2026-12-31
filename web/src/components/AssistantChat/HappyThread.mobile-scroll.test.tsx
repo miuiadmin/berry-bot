@@ -251,6 +251,32 @@ describe('mobile initial scroll settling', () => {
         expect(queryByRole('button', { name: /scroll to bottom/i })).toBeNull()
     })
 
+    it('lets an active finger own the viewport while streaming grows content', () => {
+        const { viewport } = renderThread()
+        act(() => { vi.advanceTimersByTime(3_000) })
+        expect(viewport.scrollTop).toBe(702)
+
+        const touchStart = new Event('touchstart', { bubbles: true })
+        Object.defineProperty(touchStart, 'touches', { value: [{ clientY: 400 }] })
+        fireEvent(viewport, touchStart)
+
+        Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 1_900 })
+        act(() => { resizeCallbacks.at(-1)?.() })
+
+        // Growth while a finger is down must not re-pin the tail or freeze
+        // native scrolling to kill momentum.
+        expect(viewport.scrollTop).toBe(702)
+        expect(viewport.style.overflow).not.toBe('hidden')
+        expect(viewport.dataset.berryMomentumKill).toBeUndefined()
+
+        fireEvent(viewport, new Event('touchend', { bubbles: true }))
+        act(() => { vi.advanceTimersByTime(250) })
+        act(() => { resizeCallbacks.at(-1)?.() })
+        act(() => { vi.advanceTimersByTime(50) })
+        // Once the gesture has settled, tail-follow may take over again.
+        expect(viewport.scrollTop).toBe(1_370)
+    })
+
     it('treats a nested scroll gesture as real input when chaining scrolls the outer thread', () => {
         const { viewport, queryByRole } = renderThread()
         act(() => { vi.advanceTimersByTime(3_000) })
