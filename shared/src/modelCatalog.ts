@@ -205,9 +205,11 @@ export const ModelCatalogSourceSchema = z.object({
      */
     machineId: z.string().min(1).max(128).optional(),
     /**
-     * The machine whose runner relays this source for every caller (a shared
-     * model gateway on that machine's loopback). Unlike `machineId`, the hub
-     * relays calls through this machine from every other machine too.
+     * Pin this gateway's relay to one machine (for a shared engine on that
+     * machine's loopback): every caller's calls go through that runner. Unlike
+     * `machineId`, the hub relays calls through this machine from every other
+     * machine too. Absent means the caller's own machine. Changing it clears
+     * the stored key.
      */
     relayMachineId: z.string().min(1).max(128).optional(),
     /**
@@ -216,12 +218,6 @@ export const ModelCatalogSourceSchema = z.object({
      * and tokens are this gateway's. A session or a token that names one of
      * these means this gateway.
      */
-    /**
-     * Pin this gateway's relay to one machine (for a shared engine on that
-     * machine's loopback): every caller's calls go through that runner. Absent
-     * means the caller's own machine. Changing it clears the stored key.
-     */
-    relayMachineId: z.string().min(1).max(128).optional(),
     formerIds: z.array(z.string().regex(MODEL_SOURCE_ID_PATTERN)).max(64).optional(),
     /**
      * Ids of gateways whose Claude Code side was filed under this one when

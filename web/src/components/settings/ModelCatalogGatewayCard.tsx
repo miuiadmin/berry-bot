@@ -1,6 +1,5 @@
 import { useId, useEffect, useState } from 'react'
 import type {
-    ModelCatalogAgent,
     ModelCatalogMachineStatus,
     ModelCatalogSourceView,
     UpdateModelCatalogSourceRequest,
@@ -22,8 +21,10 @@ export const HOLDER_OFFLINE_CLASS = `${HOLDER_CHIP_CLASS} border-[var(--app-bord
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
-const AGENT_LABEL_KEY = { claude: 'settings.models.flavor.claude', dsh: 'settings.models.flavor.dsh' } as const
-const AGENTS: readonly ModelCatalogAgent[] = ['claude', 'dsh']
+/** Only Claude Code and dsh have machine-side key records (`holds`); codex keys live on the gateway itself. */
+type KeyHolderAgent = 'claude' | 'dsh'
+const AGENT_LABEL_KEY: Record<KeyHolderAgent, string> = { claude: 'settings.models.flavor.claude', dsh: 'settings.models.flavor.dsh' }
+const AGENTS: readonly KeyHolderAgent[] = ['claude', 'dsh']
 
 type Change = (patch: UpdateModelCatalogSourceRequest) => Promise<unknown>
 
@@ -215,7 +216,7 @@ function SourceAddress(props: { source: ModelCatalogSourceView; disabled: boolea
  */
 function keyHoldersOf(
     source: ModelCatalogSourceView,
-    agent: ModelCatalogAgent,
+    agent: KeyHolderAgent,
     machines: readonly ModelCatalogMachineStatus[]
 ): readonly ModelCatalogMachineStatus[] {
     return machines.filter((machine) => (
@@ -252,7 +253,7 @@ function sameTriedAt(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, numb
  */
 function SourceKeyHolders(props: {
     source: ModelCatalogSourceView
-    agent: ModelCatalogAgent
+    agent: KeyHolderAgent
     machines: readonly ModelCatalogMachineStatus[]
 }) {
     const { t } = useTranslation()

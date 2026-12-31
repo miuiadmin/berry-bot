@@ -1,4 +1,4 @@
-import type { ModelCatalogAgent, ModelCatalogMachineStatus } from '@berry/protocol/modelCatalog'
+import type { ModelCatalogMachineStatus } from '@berry/protocol/modelCatalog'
 import { formatCallTime } from '@/components/settings/ModelCatalogCalls'
 import { HOLDER_OFFLINE_CLASS, HOLDER_ONLINE_CLASS } from '@/components/settings/ModelCatalogGatewayCard'
 import { useTranslation } from '@/lib/use-translation'
@@ -8,7 +8,8 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 /** A line under a machine's name, in the muted color of what it does with each agent. */
 const AGENT_LINE_CLASS = 'text-[var(--app-hint)]'
 
-const AGENTS: readonly ModelCatalogAgent[] = ['claude', 'dsh']
+type MachineAgent = 'claude' | 'dsh'
+const AGENTS: readonly MachineAgent[] = ['claude', 'dsh']
 
 /** Why a read of a machine failed, as the hub codes it. A code that is not here is shown as it is. */
 const READ_ERROR_CODES = ['timeout', 'runner-not-connected', 'bad-answer', 'runner-error', 'busy', 'not-capable'] as const
@@ -19,7 +20,7 @@ export function readErrorWords(t: Translate, code: string): string {
 }
 
 /** What a machine does with an agent, in words; the hub's own note follows when it gave one. */
-export function agentStatusLine(t: Translate, agent: ModelCatalogAgent, status: ModelCatalogMachineStatus[ModelCatalogAgent]): string {
+export function agentStatusLine(t: Translate, agent: MachineAgent, status: ModelCatalogMachineStatus[MachineAgent]): string {
     const note = status.note ? ` — ${status.note}` : ''
     return `${t(`settings.models.flavor.${agent}`)} · ${t(`modelCatalog.machine.agentStatus.${status.status}`)}${note}`
 }
