@@ -189,6 +189,58 @@ impl Store {
         Ok(out)
     }
 
+    /// Paginated full-text message search (`WB-P16`): returns `(hits, has_more)`.
+    pub async fn search_messages_paged(
+        &self,
+        query: &str,
+        session_id: Option<&str>,
+        namespace: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<MessageSearchHit>, bool)> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok((Vec::new(), false));
+        }
+        let limit = limit.clamp(1, 500);
+        let offset = offset.max(0);
+        let fetch = limit.saturating_add(1);
+        let mut sql = String::from(
+            "SELECT ms.session_id, ms.message_id, ms.seq, m.role, m.created_at, ms.text, \
+                    s.tag AS session_tag, s.title AS session_title, \
+                    MATCH(ms.text) AGAINST(? IN NATURAL LANGUAGE MODE) AS score \
+             FROM message_search ms \
+             JOIN messages m ON m.id = ms.message_id AND m.session_id = ms.session_id \
+             JOIN sessions s ON s.id = ms.session_id \
+             WHERE MATCH(ms.text) AGAINST(? IN NATURAL LANGUAGE MODE)",
+        );
+        if session_id.is_some() {
+            sql.push_str(" AND ms.session_id = ?");
+        }
+        if namespace.is_some() {
+            sql.push_str(" AND s.namespace = ?");
+        }
+        sql.push_str(" ORDER BY score DESC, m.created_at DESC, m.id ASC LIMIT ? OFFSET ?");
+
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(query)
+            .bind(query);
+        if let Some(session_id) = session_id {
+            q = q.bind(session_id);
+        }
+        if let Some(namespace) = namespace {
+            q = q.bind(namespace);
+        }
+        let q = q.bind(fetch).bind(offset);
+        let rows = q.fetch_all(&self.read_pool).await?;
+        let has_more = (rows.len() as i64) > limit;
+        let mut out = Vec::with_capacity(rows.len().min(limit as usize));
+        for row in rows.iter().take(limit as usize) {
+            out.push(row_to_hit(row, query)?);
+        }
+        Ok((out, has_more))
+    }
+
     /// Substring search over session metadata (`tag` / `title`, case-insensitive
     /// via the utf8mb4_unicode_ci collation). `namespace` filters when provided
     /// (`None` = all namespaces). Ordered by `updated_at DESC`.

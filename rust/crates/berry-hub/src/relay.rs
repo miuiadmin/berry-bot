@@ -1308,14 +1308,7 @@ async fn relay_inner(
     // gateway's key). For every other gateway the hub's own call comes first,
     // and a machine takes over only when that call cannot even connect.
     let source_id = entry.source.id.clone();
-    let holder = relay_holder(
-        &state,
-        &snap,
-        &source_id,
-        &token_row.machine_id,
-        entry.source.relay_machine_id.as_deref(),
-    )
-    .await;
+    let holder = relay_holder(&state, &snap, &source_id, &token_row.machine_id).await;
     let machine_possible = body_bytes.len() <= berry_protocol::MAX_RELAY_REASSEMBLED_BYTES;
     let machine_first =
         machine_possible && holder.is_some() && state.relay_routes.is_unreachable(&source_id, now);
@@ -1541,23 +1534,9 @@ async fn relay_holder(
     snap: &Snapshot,
     source: &str,
     caller: &str,
-    pinned_machine: Option<&str>,
 ) -> Option<(String, RunnerHandle)> {
     let runners = state.runners.read().await;
     let source = source.to_string();
-    let asked = |machine_id: &str| {
-        runners
-            .get(machine_id)
-            .filter(|handle| handle.relays)
-            .cloned()
-            .map(|handle| (machine_id.to_string(), handle))
-    };
-    // A source pinned to a machine (a shared engine on that machine's
-    // loopback) is relayed through that machine for every caller, never the
-    // caller's own runner; an offline pinned machine leaves no holder.
-    if let Some(machine_id) = pinned_machine {
-        return asked(machine_id.trim());
-    }
     let holders: Vec<&berry_store::CatalogMachineRow> = snap
         .machines
         .iter()
@@ -1566,6 +1545,13 @@ async fn relay_holder(
                 || machine.record.held_here("dsh").contains(&source)
         })
         .collect();
+    let asked = |machine_id: &str| {
+        runners
+            .get(machine_id)
+            .filter(|handle| handle.relays)
+            .cloned()
+            .map(|handle| (machine_id.to_string(), handle))
+    };
     let from_caller = holders
         .iter()
         .any(|machine| machine.machine_id == caller)

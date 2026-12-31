@@ -134,4 +134,28 @@ impl Store {
             .await?;
         Ok(result.rows_affected())
     }
+
+    /// Recent runner recovery/resume ledger entries for one machine (`HB-M1`),
+    /// newest first.
+    pub async fn list_machine_resumes(
+        &self,
+        machine_id: &str,
+        limit: i64,
+    ) -> Result<Vec<RunnerResumeRow>> {
+        let cap = limit.clamp(1, 200);
+        let sql = format!(
+            "SELECT {RUNNER_RESUME_COLUMNS} FROM runner_resume_prompts \
+             WHERE machine_id = ? ORDER BY created_at DESC LIMIT ?"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(machine_id)
+            .bind(cap)
+            .fetch_all(&self.read_pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row_to_runner_resume(row)?);
+        }
+        Ok(out)
+    }
 }

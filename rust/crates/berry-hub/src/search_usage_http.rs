@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::{Json, Router};
-use berry_protocol::{SearchResponse, UsageSummaryResponse};
 use berry_store::{MessageSearchHit, SessionRow, UsageFilter};
 
 use crate::error::ApiError;
@@ -77,10 +76,15 @@ async fn search(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<SearchResponse>, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let q = parse_search_query(&query)?;
     let limit = parse_search_limit(&query);
+    let offset = query
+        .get("offset")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(0);
     let namespace = caller.namespace().map(str::to_string);
 
     let session_filter = query
@@ -89,15 +93,17 @@ async fn search(
         .filter(|s| !s.is_empty());
     if let Some(session_id) = session_filter {
         let _session = fetch_session_for_caller(&state, &caller, session_id).await?;
-        let hits = state
+        let (hits, has_more) = state
             .store
-            .search_messages(&q, Some(session_id), namespace.as_deref(), limit)
+            .search_messages_paged(&q, Some(session_id), namespace.as_deref(), limit, offset)
             .await
             .map_err(ApiError::from_store)?;
-        return Ok(Json(SearchResponse {
-            sessions: Vec::new(),
-            messages: hits.iter().map(MessageSearchHit::to_dto).collect(),
-        }));
+        return Ok(Json(serde_json::json!({
+            "sessions": Vec::<berry_protocol::SessionDto>::new(),
+            "messages": hits.iter().map(MessageSearchHit::to_dto).collect::<Vec<_>>(),
+            "hasMore": has_more,
+            "offset": offset,
+        })));
     }
 
     let sessions = state
@@ -105,15 +111,17 @@ async fn search(
         .search_sessions(&q, namespace.as_deref(), limit)
         .await
         .map_err(ApiError::from_store)?;
-    let hits = state
+    let (hits, has_more) = state
         .store
-        .search_messages(&q, None, namespace.as_deref(), limit)
+        .search_messages_paged(&q, None, namespace.as_deref(), limit, offset)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(SearchResponse {
-        sessions: sessions.iter().map(SessionRow::to_dto).collect(),
-        messages: hits.iter().map(MessageSearchHit::to_dto).collect(),
-    }))
+    Ok(Json(serde_json::json!({
+        "sessions": sessions.iter().map(SessionRow::to_dto).collect::<Vec<_>>(),
+        "messages": hits.iter().map(MessageSearchHit::to_dto).collect::<Vec<_>>(),
+        "hasMore": has_more,
+        "offset": offset,
+    })))
 }
 
 /// `GET /api/v1/sessions/{id}/messages/search?q=&limit=`
@@ -127,21 +135,28 @@ async fn search_session_messages(
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<SearchResponse>, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let _session = fetch_session_for_caller(&state, &caller, &id).await?;
     let q = parse_search_query(&query)?;
     let limit = parse_search_limit(&query);
+    let offset = query
+        .get("offset")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(0);
     let namespace = caller.namespace().map(str::to_string);
-    let hits = state
+    let (hits, has_more) = state
         .store
-        .search_messages(&q, Some(&id), namespace.as_deref(), limit)
+        .search_messages_paged(&q, Some(&id), namespace.as_deref(), limit, offset)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(SearchResponse {
-        sessions: Vec::new(),
-        messages: hits.iter().map(MessageSearchHit::to_dto).collect(),
-    }))
+    Ok(Json(serde_json::json!({
+        "sessions": Vec::<berry_protocol::SessionDto>::new(),
+        "messages": hits.iter().map(MessageSearchHit::to_dto).collect::<Vec<_>>(),
+        "hasMore": has_more,
+        "offset": offset,
+    })))
 }
 
 // ---------------------------------------------------------------------------
@@ -176,10 +191,22 @@ async fn usage_summary(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<UsageSummaryResponse>, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     let caller = require_client(&state, &headers).await?;
-    let from_ms = parse_usage_time(&query, "from")?;
+    let mut from_ms = parse_usage_time(&query, "from")?;
     let to_ms = parse_usage_time(&query, "to")?;
+    if from_ms.is_none()
+        && let Some(range) = query.get("range").map(|s| s.trim())
+    {
+        let now = crate::state::now_ms();
+        let day = 24_i64 * 60 * 60 * 1000;
+        from_ms = match range {
+            "7d" => Some(now - 7 * day),
+            "30d" => Some(now - 30 * day),
+            "all" => None,
+            _ => None,
+        };
+    }
     if let (Some(from), Some(to)) = (from_ms, to_ms)
         && from > to
     {
@@ -215,5 +242,12 @@ async fn usage_summary(
         .aggregate_usage(&filter)
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(summary.to_dto()))
+    let mut body = serde_json::to_value(summary.to_dto()).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("sessions".to_string(), serde_json::json!(summary.sessions));
+        obj.insert("requests".to_string(), serde_json::json!(summary.events));
+        obj.insert("byAgent".to_string(), serde_json::json!(summary.by_agent));
+        obj.insert("daily".to_string(), serde_json::json!(summary.daily));
+    }
+    Ok(Json(body))
 }

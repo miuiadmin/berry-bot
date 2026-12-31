@@ -251,6 +251,40 @@ async function handleUsageSummary(ctx: RouteContext): Promise<HandlerResult> {
             requests: num(row.events)
         }
     })
+    const byAgentRaw = Array.isArray(source.byAgent) ? source.byAgent.filter(isRecord) : []
+    const byAgent = byAgentRaw.map((row) => {
+        const aInput = num(row.inputTokens)
+        const aCacheRead = num(row.cacheReadTokens)
+        const aCacheCreation = num(row.cacheCreationTokens)
+        return {
+            key: typeof row.agent === 'string' ? row.agent : 'unknown',
+            inputTokens: aInput,
+            outputTokens: num(row.outputTokens),
+            cacheReadTokens: aCacheRead,
+            cacheCreationTokens: aCacheCreation,
+            totalTokens: num(row.totalTokens) || (aInput + num(row.outputTokens)),
+            uncachedTokens: uncachedOf(aInput, aCacheRead, aCacheCreation),
+            requests: num(row.events),
+            sessions: num(row.sessions)
+        }
+    })
+    const dailyRaw = Array.isArray(source.daily) ? source.daily.filter(isRecord) : []
+    const daily = dailyRaw.map((row) => {
+        const dInput = num(row.inputTokens)
+        const dCacheRead = num(row.cacheReadTokens)
+        const dCacheCreation = num(row.cacheCreationTokens)
+        return {
+            date: typeof row.date === 'string' ? row.date : '',
+            inputTokens: dInput,
+            outputTokens: num(row.outputTokens),
+            cacheReadTokens: dCacheRead,
+            cacheCreationTokens: dCacheCreation,
+            totalTokens: num(row.totalTokens) || (dInput + num(row.outputTokens)),
+            uncachedTokens: uncachedOf(dInput, dCacheRead, dCacheCreation),
+            requests: num(row.events),
+            sessions: num(row.sessions)
+        }
+    })
     const lastTimestamp = typeof source.lastTimestamp === 'number' ? source.lastTimestamp : null
     return {
         body: {
@@ -262,11 +296,11 @@ async function handleUsageSummary(ctx: RouteContext): Promise<HandlerResult> {
                 cacheCreationTokens,
                 totalTokens,
                 uncachedTokens: uncachedOf(inputTokens, cacheReadTokens, cacheCreationTokens),
-                requests: events,
-                sessions: 0
+                requests: num(source.requests) || events,
+                sessions: num(source.sessions)
             },
-            daily: [],
-            byAgent: [],
+            daily,
+            byAgent,
             byModel,
             updatedAt: lastTimestamp ?? now
         }
@@ -398,7 +432,16 @@ export const settingsRoutes: RouteDef[] = [
         method: 'GET',
         pattern: new RegExp(`^/api/machines/${ID}/recovery$`),
         name: 'getMachineRecovery',
-        handler: async () => ({ body: { items: [] } })
+        handler: async (ctx) => {
+            const machineId = decodeURIComponent(ctx.params[0] ?? '')
+            try {
+                const res = await coreRequest(ctx, 'GET', `/api/v1/machines/${encodeURIComponent(machineId)}/recovery`)
+                if (isRecord(res) && Array.isArray(res.items)) return { body: { items: res.items } }
+            } catch (error) {
+                if (isCoreBridgeError(error) && (error.status === 401 || error.status === 0)) throw error
+            }
+            return { body: { items: [] } }
+        }
     },
     {
         method: 'GET',

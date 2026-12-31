@@ -323,14 +323,6 @@ pub struct ModelCatalogSource {
     /// address of another machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
-    /// A gateway the hub reaches through one machine's runner for **every**
-    /// caller — a model gateway on that machine's loopback (the embedded
-    /// model gateway) offered to sessions on other machines. Unlike
-    /// `machine_id` (that machine only, called directly), this one is
-    /// hub-relayed for everyone: the hub calls the machine's runner over
-    /// `hub.relay_open` even when the call comes from another machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay_machine_id: Option<String>,
     /// Ids of gateways merged into this one (the same address, spelled
     /// another way): their models, sessions and tokens are this gateway's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1315,10 +1307,6 @@ pub struct ModelHealthResponse {
 pub struct CreateModelCatalogSourceRequest {
     pub name: String,
     pub base_url: String,
-    /// Pin this source's relay to one machine (for a shared engine on that
-    /// machine's loopback); every caller's calls go through that runner.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay_machine_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<CatalogSourceClaude>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1342,12 +1330,6 @@ pub struct UpdateModelCatalogSourceRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "double_option"
-    )]
-    pub relay_machine_id: Option<Option<String>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

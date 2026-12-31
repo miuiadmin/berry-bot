@@ -26,6 +26,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/machines/{id}",
             axum::routing::get(get_machine).patch(crate::session_ops::patch_machine),
         )
+        .route(
+            "/api/v1/machines/{id}/recovery",
+            axum::routing::get(get_machine_recovery),
+        )
         .route("/api/v1/models", axum::routing::get(list_models))
 }
 
@@ -315,4 +319,51 @@ async fn list_models(
         updated_at: Some(snap.updated_at),
         current_effort_id: session_effort,
     }))
+}
+/// `GET /api/v1/machines/{id}/recovery` (`HB-M1`): recent runner resume /
+/// recovery ledger entries recorded for `id`.
+async fn get_machine_recovery(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let Some(machine) = state
+        .store
+        .get_machine(&id)
+        .await
+        .map_err(ApiError::from_store)?
+    else {
+        return Err(ApiError::not_found(
+            "machine_not_found",
+            "machine not found",
+        ));
+    };
+    if let Some(ns) = caller.namespace()
+        && machine.namespace != ns
+    {
+        return Err(ApiError::not_found(
+            "machine_not_found",
+            "machine not found",
+        ));
+    }
+    let rows = state
+        .store
+        .list_machine_resumes(&id, 50)
+        .await
+        .map_err(ApiError::from_store)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "id": row.resume_id,
+                "machineId": row.machine_id,
+                "sessionId": row.session_id,
+                "messageId": row.message_id,
+                "targetSha256": row.target_sha256,
+                "createdAt": row.created_at,
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "items": items })))
 }

@@ -45,6 +45,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::delete(delete_session_message),
         )
         .route(
+            "/api/v1/sessions/{id}/messages/{message_id}/context",
+            axum::routing::get(get_message_context),
+        )
+        .route(
             "/api/v1/sessions/{id}/read",
             axum::routing::post(mark_session_read),
         )
@@ -588,6 +592,75 @@ async fn delete_session_message(
         deleted_count: outcome.deleted_count,
         expanded_reason: outcome.expanded_reason,
     }))
+}
+
+/// `GET /api/v1/sessions/{id}/messages/{message_id}/context?before=&after=`
+/// (`WB-P16`): exact seq-cursor window around `message_id` without scanning a
+/// fixed 500-row tail.
+async fn get_message_context(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, message_id)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let _session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let Some(target) = state
+        .store
+        .get_message(&id, &message_id)
+        .await
+        .map_err(ApiError::from_store)?
+    else {
+        return Err(ApiError::not_found(
+            "message_not_found",
+            "message not found",
+        ));
+    };
+    let before = query
+        .get("before")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(25)
+        .clamp(0, 200);
+    let after = query
+        .get("after")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(25)
+        .clamp(0, 200);
+    let before_rows = if before > 0 {
+        state
+            .store
+            .list_messages_window(&id, before, Some(target.seq), None)
+            .await
+            .map_err(ApiError::from_store)?
+    } else {
+        Vec::new()
+    };
+    let after_rows = if after > 0 {
+        state
+            .store
+            .list_messages_window(&id, after, None, Some(target.seq))
+            .await
+            .map_err(ApiError::from_store)?
+    } else {
+        Vec::new()
+    };
+    let mut messages = Vec::with_capacity(before_rows.len() + 1 + after_rows.len());
+    messages.extend(before_rows.into_iter().map(MessageDto::from));
+    let target_index = messages.len();
+    let target_seq = target.seq;
+    messages.push(MessageDto::from(target));
+    messages.extend(after_rows.into_iter().map(MessageDto::from));
+    let first_seq = messages.first().map(|m| m.seq);
+    let last_seq = messages.last().map(|m| m.seq);
+    Ok(Json(serde_json::json!({
+        "sessionId": id,
+        "targetMessageId": message_id,
+        "targetSeq": target_seq,
+        "targetIndex": target_index,
+        "beforeSeq": first_seq,
+        "afterSeq": last_seq,
+        "messages": messages,
+    })))
 }
 
 /// `POST /api/v1/sessions/{id}/messages/truncate` body `{fromSeq}` -> 200

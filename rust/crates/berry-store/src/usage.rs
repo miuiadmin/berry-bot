@@ -26,6 +26,7 @@
 use std::collections::BTreeMap;
 
 use berry_protocol::{ModelUsageSummary, UsageSummaryResponse};
+use serde::Serialize;
 use sqlx::Row;
 
 use crate::{Result, Store};
@@ -41,6 +42,36 @@ pub struct UsageFilter {
     pub to_ms: Option<i64>,
 }
 
+/// Per-day token/request bucket (`HB-P6`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyUsageSummary {
+    pub date: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_creation_tokens: i64,
+    pub thought_tokens: i64,
+    pub total_tokens: i64,
+    pub events: i64,
+    pub sessions: i64,
+}
+
+/// Per-agent-flavor token/request bucket (`HB-P6`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsageSummary {
+    pub agent: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_creation_tokens: i64,
+    pub thought_tokens: i64,
+    pub total_tokens: i64,
+    pub events: i64,
+    pub sessions: i64,
+}
+
 /// Aggregated usage across matching `usage.updated` events.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageSummary {
@@ -51,9 +82,12 @@ pub struct UsageSummary {
     pub thought_tokens: i64,
     pub total_tokens: i64,
     pub events: i64,
+    pub sessions: i64,
     pub first_timestamp: Option<i64>,
     pub last_timestamp: Option<i64>,
     pub by_model: Vec<ModelUsageSummary>,
+    pub by_agent: Vec<AgentUsageSummary>,
+    pub daily: Vec<DailyUsageSummary>,
 }
 
 impl UsageSummary {
@@ -180,6 +214,8 @@ fn from_and_where(filter: &UsageFilter) -> (String, Vec<BindValue>) {
     let mut sql = String::from(" FROM session_events e");
     if filter.namespace.is_some() {
         sql.push_str(" JOIN sessions s ON s.id = e.session_id");
+    } else {
+        sql.push_str(" LEFT JOIN sessions s ON s.id = e.session_id");
     }
     sql.push_str(" WHERE e.event_type = 'usage.updated' AND ");
     sql.push_str(&usage_validity_predicate());
@@ -227,6 +263,7 @@ impl Store {
 
         let mut totals_sql = String::from(
             "SELECT CAST(COUNT(*) AS SIGNED) AS events, \
+             CAST(COUNT(DISTINCT e.session_id) AS SIGNED) AS sessions, \
              CAST(COALESCE(SUM(",
         );
         totals_sql.push_str(&numeric_value("inputTokens"));
@@ -268,6 +305,50 @@ impl Store {
         model_sql.push_str(&model);
         model_sql.push_str(" USING utf8mb4) COLLATE utf8mb4_bin ASC");
 
+        let mut agent_sql = String::from(
+            "SELECT COALESCE(NULLIF(s.agent, ''), 'unknown') AS agent, \
+             CAST(COUNT(*) AS SIGNED) AS events, \
+             CAST(COUNT(DISTINCT e.session_id) AS SIGNED) AS sessions, \
+             CAST(COALESCE(SUM(",
+        );
+        agent_sql.push_str(&numeric_value("inputTokens"));
+        agent_sql.push_str("), 0) AS SIGNED) AS input_tokens, CAST(COALESCE(SUM(");
+        agent_sql.push_str(&numeric_value("outputTokens"));
+        agent_sql.push_str("), 0) AS SIGNED) AS output_tokens, CAST(COALESCE(SUM(");
+        agent_sql.push_str(&numeric_value("cacheReadTokens"));
+        agent_sql.push_str("), 0) AS SIGNED) AS cache_read_tokens, CAST(COALESCE(SUM(");
+        agent_sql.push_str(&numeric_value("cacheCreationTokens"));
+        agent_sql.push_str("), 0) AS SIGNED) AS cache_creation_tokens, CAST(COALESCE(SUM(");
+        agent_sql.push_str(&numeric_value("thoughtTokens"));
+        agent_sql.push_str("), 0) AS SIGNED) AS thought_tokens, CAST(COALESCE(SUM(");
+        agent_sql.push_str(&total_value());
+        agent_sql.push_str("), 0) AS SIGNED) AS total_tokens");
+        agent_sql.push_str(&from_where);
+        agent_sql.push_str(" GROUP BY COALESCE(NULLIF(s.agent, ''), 'unknown') ORDER BY total_tokens DESC, agent ASC");
+
+        let mut daily_sql = String::from(
+            "SELECT DATE_FORMAT(FROM_UNIXTIME(e.`timestamp` / 1000), '%Y-%m-%d') AS day, \
+             CAST(COUNT(*) AS SIGNED) AS events, \
+             CAST(COUNT(DISTINCT e.session_id) AS SIGNED) AS sessions, \
+             CAST(COALESCE(SUM(",
+        );
+        daily_sql.push_str(&numeric_value("inputTokens"));
+        daily_sql.push_str("), 0) AS SIGNED) AS input_tokens, CAST(COALESCE(SUM(");
+        daily_sql.push_str(&numeric_value("outputTokens"));
+        daily_sql.push_str("), 0) AS SIGNED) AS output_tokens, CAST(COALESCE(SUM(");
+        daily_sql.push_str(&numeric_value("cacheReadTokens"));
+        daily_sql.push_str("), 0) AS SIGNED) AS cache_read_tokens, CAST(COALESCE(SUM(");
+        daily_sql.push_str(&numeric_value("cacheCreationTokens"));
+        daily_sql.push_str("), 0) AS SIGNED) AS cache_creation_tokens, CAST(COALESCE(SUM(");
+        daily_sql.push_str(&numeric_value("thoughtTokens"));
+        daily_sql.push_str("), 0) AS SIGNED) AS thought_tokens, CAST(COALESCE(SUM(");
+        daily_sql.push_str(&total_value());
+        daily_sql.push_str("), 0) AS SIGNED) AS total_tokens");
+        daily_sql.push_str(&from_where);
+        daily_sql.push_str(
+            " GROUP BY DATE_FORMAT(FROM_UNIXTIME(e.`timestamp` / 1000), '%Y-%m-%d') ORDER BY day ASC",
+        );
+
         let mut tx = self.read_pool.begin().await?;
 
         let totals_rows = bind_usage!(sqlx::query(sqlx::AssertSqlSafe(totals_sql)), &binds)
@@ -278,11 +359,20 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?;
 
+        let agent_rows = bind_usage!(sqlx::query(sqlx::AssertSqlSafe(agent_sql)), &binds)
+            .fetch_all(&mut *tx)
+            .await?;
+
+        let daily_rows = bind_usage!(sqlx::query(sqlx::AssertSqlSafe(daily_sql)), &binds)
+            .fetch_all(&mut *tx)
+            .await?;
+
         tx.commit().await?;
 
         let mut summary = UsageSummary::default();
         if let Some(row) = totals_rows.first() {
             summary.events = row.try_get("events")?;
+            summary.sessions = row.try_get("sessions")?;
             summary.input_tokens = row.try_get("input_tokens")?;
             summary.output_tokens = row.try_get("output_tokens")?;
             summary.cache_read_tokens = row.try_get("cache_read_tokens")?;
@@ -311,6 +401,32 @@ impl Store {
             );
         }
         summary.by_model = by_model.into_values().collect();
+        for row in &agent_rows {
+            summary.by_agent.push(AgentUsageSummary {
+                agent: row.try_get("agent")?,
+                input_tokens: row.try_get("input_tokens")?,
+                output_tokens: row.try_get("output_tokens")?,
+                cache_read_tokens: row.try_get("cache_read_tokens")?,
+                cache_creation_tokens: row.try_get("cache_creation_tokens")?,
+                thought_tokens: row.try_get("thought_tokens")?,
+                total_tokens: row.try_get("total_tokens")?,
+                events: row.try_get("events")?,
+                sessions: row.try_get("sessions")?,
+            });
+        }
+        for row in &daily_rows {
+            summary.daily.push(DailyUsageSummary {
+                date: row.try_get("day")?,
+                input_tokens: row.try_get("input_tokens")?,
+                output_tokens: row.try_get("output_tokens")?,
+                cache_read_tokens: row.try_get("cache_read_tokens")?,
+                cache_creation_tokens: row.try_get("cache_creation_tokens")?,
+                thought_tokens: row.try_get("thought_tokens")?,
+                total_tokens: row.try_get("total_tokens")?,
+                events: row.try_get("events")?,
+                sessions: row.try_get("sessions")?,
+            });
+        }
         Ok(summary)
     }
 }
