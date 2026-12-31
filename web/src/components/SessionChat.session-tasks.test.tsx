@@ -195,7 +195,7 @@ describe('session tasks in the chat', () => {
         expect(within(panel).getByText('the report')).toBeTruthy()
         expect(within(panel).getByText('check progress')).toBeTruthy()
         // A panel open over the conversation takes the composer's place on a phone, as the outline does.
-        const composerBlock = () => screen.getByTestId('composer-shell').parentElement!
+        const composerBlock = () => screen.getByTestId('composer-shell').closest('[data-floating-composer]') as HTMLElement
         expect(composerBlock().className).toContain('max-sm:hidden')
 
         fireEvent.keyDown(panel, { key: 'Escape' })

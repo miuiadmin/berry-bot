@@ -180,6 +180,7 @@ import { useForkFlow } from '@/hooks/useForkFlow'
 import { registerSessionStore } from '@/realtime/realtimeClientTools'
 import { registerVoiceHooksStore, voiceHooks } from '@/realtime/hooks/voiceHooks'
 import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
+import { FloatingComposerLayer } from './AssistantChat/composer/FloatingComposerLayer'
 import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 
 // Code splitting: the agent terminal (xterm vendor ~417KB raw) and the voice
@@ -226,6 +227,8 @@ export function useSessionChatView(ctx: any) {
         terminalVisible, threadMetadata, unseenCount, uploadDraftSnapshotRef, visibleBlocks,
         visibleMessages, voice, voiceBackendReady, zcodeModelOptions
     } = ctx
+
+    const chatFlowRef = useRef<HTMLDivElement>(null)
 
     const handlePermissionModeChange = useCallback(async (mode: PermissionMode) => {
         try {
@@ -850,7 +853,7 @@ export function useSessionChatView(ctx: any) {
                 ) : null}
                 <AbortRestoreConsumer messages={normalizedMessages} onAbortRestore={props.onAbortRestore ?? (() => {})} />
                 <DragDropZone disabled={(!props.session.active && !inactiveCanResume) || props.isSending || pendingSchedule != null || isScratchlistParking}>
-                    <div className="relative flex min-h-0 flex-1 flex-col">
+                    <div ref={chatFlowRef} className="relative flex min-h-0 flex-1 flex-col">
                       {/* The pending panel opens over the terminal and the thread alike, and stops at the composer. */}
                       <div className="relative flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col">
                         {canViewAgentTerminal && terminalMounted && (
@@ -974,7 +977,7 @@ export function useSessionChatView(ctx: any) {
                       </div>
 
                     {/* A panel open over the conversation takes the composer's place on a phone. */}
-                    <div className={`min-w-0 w-full max-w-full${outlineOpen || pendingOpen ? ' max-sm:hidden' : ''}`}>
+                    <FloatingComposerLayer containerRef={chatFlowRef} hidden={outlineOpen || pendingOpen}>
                         {codexCollaborationModeSupported && codexModelsState.error ? (
                             <NoticeCard
                                 inline
@@ -1317,7 +1320,7 @@ export function useSessionChatView(ctx: any) {
                         onSendRefused={props.onSendBlocked}
                         pendingSendIntentRef={pendingSendIntentRef}
                         />
-                    </div>
+                    </FloatingComposerLayer>
                     </div>
                 </DragDropZone>
             </QueuedMessageActionsProvider>

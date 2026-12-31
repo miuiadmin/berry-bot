@@ -858,7 +858,7 @@ export function useHappyThreadView(ctx: any) {
                         className="app-scroll-y chat-scroll-y scrollbar-auto-hide min-h-0 min-w-0 w-full max-w-full flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
                         tabIndex={0}
                     >
-                        <div ref={contentRef} className="chat-scroll-content mx-auto w-full max-w-content min-w-0 p-3">
+                        <div ref={contentRef} className="chat-scroll-content mx-auto w-full max-w-content min-w-0 p-3" style={{ paddingBottom: 'calc(var(--berry-composer-inset, 0px) + 0.75rem)' }}>
                             <div ref={topSentinelRef} className="h-px w-full" aria-hidden="true" />
                             {!props.hasMoreMessages && !showSkeleton && !loadFailed
                                 && typeof props.session.prunedBeforeSeq === 'number'

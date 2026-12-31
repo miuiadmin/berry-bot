@@ -1441,3 +1441,10 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
     .composer-thought-slider-fill::before { transition: none; }
     .composer-thought-slider-bubble { display: none; }
 }
+
+
+/* Style 1.0 floating composer: when the editor expands, the overlay layer
+ * covers the conversation area so the full-screen editor fills it. */
+.composer-float-layer:has([data-expanded]) {
+    top: 0;
+}

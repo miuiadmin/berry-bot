@@ -704,7 +704,7 @@ export function useHappyComposerView(ctx: any) {
 
     const shellClassName = isExpanded
         ? `z-[60] flex min-h-0 min-w-0 w-full max-w-full flex-col bg-[var(--app-bg)] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] ${bottomPaddingClass} max-sm:fixed max-sm:inset-x-0 max-sm:top-0 max-sm:h-[var(--tg-viewport-stable-height,var(--app-viewport-height,100dvh))] max-sm:pt-[calc(0.5rem+env(safe-area-inset-top))] sm:absolute sm:inset-0 sm:pt-2`
-        : `min-w-0 w-full max-w-full bg-[var(--app-bg)] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] ${bottomPaddingClass} pt-2`
+        : `min-w-0 w-full max-w-full bg-transparent pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] ${bottomPaddingClass} pt-2`
     const innerClassName = isExpanded
         ? 'mx-auto flex min-h-0 min-w-0 w-full max-w-content flex-1 flex-col'
         : 'mx-auto min-w-0 w-full max-w-content'
