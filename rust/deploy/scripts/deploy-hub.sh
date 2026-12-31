@@ -154,8 +154,8 @@ mkdir -p "$D/migrations"
 cp "$WT"/rust/crates/berry-store/migrations/*.sql "$D/migrations/"
 printf 'commit=%s\nlabel=%s\nbuilt=%s\n' "$TIP" "$LABEL" "$(date '+%F %T')" > "$D/BUILD_INFO"
 # 只上传要换的：runner 走 deploy-runner.sh，它的 16 MB 不必每次跟着走这条慢链接
-rm -f "$D/berry-runner"
-grep -vE '  berry-runner$' "$D/SHA256SUMS" > "$D/SHA256SUMS.new" && mv -f "$D/SHA256SUMS.new" "$D/SHA256SUMS"
+rm -f "$D/berry-runner" "$D/berry"
+grep -vE '  (berry-runner|berry)$' "$D/SHA256SUMS" > "$D/SHA256SUMS.new" && mv -f "$D/SHA256SUMS.new" "$D/SHA256SUMS"
 if [ "$BUILD_ONLY" = 1 ]; then
   echo "✔ 只构建：$D（berry-hub、migrations/、BUILD_INFO）"; trap - EXIT; cleanup; exit 0
 fi

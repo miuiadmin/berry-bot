@@ -199,7 +199,7 @@ build_bins() {
   info "构建二进制（$([ "$RELEASE" = "1" ] && echo release || echo debug)；首次/冷缓存可能需几分钟）…"
   local profile_args=()
   [ "$RELEASE" = "1" ] && profile_args=(--release)
-  (cd "$RUST_DIR" && cargo build "${profile_args[@]}" -p berry-hub -p berry-runner -p berry-importer --bins)
+  (cd "$RUST_DIR" && cargo build "${profile_args[@]}" -p berry-hub -p berry-runner -p berry-importer -p berry-cli --bins)
 }
 
 ensure_mysql() {

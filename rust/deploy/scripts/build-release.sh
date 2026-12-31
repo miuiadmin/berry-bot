@@ -67,7 +67,7 @@ copy_bins() {
   local src_dir="$1" dest_dir="$2" label="$3"
   mkdir -p "$dest_dir"
   local found=0
-  for b in berry-hub berry-runner berry-importer; do
+  for b in berry-hub berry-runner berry-importer berry; do
     if [ -x "$src_dir/$b" ]; then
       cp "$src_dir/$b" "$dest_dir/$b"
       chmod +x "$dest_dir/$b"
@@ -77,7 +77,7 @@ copy_bins() {
     fi
   done
   [ "$found" -gt 0 ] || return 1
-  ( cd "$dest_dir" && for b in berry-hub berry-runner berry-importer; do
+  ( cd "$dest_dir" && for b in berry-hub berry-runner berry-importer berry; do
       [ -f "$b" ] && sha_cmd "$b"
     done > SHA256SUMS )
   echo "  → $dest_dir ($(du -sh "$dest_dir" | awk '{print $1}'))"
@@ -87,7 +87,7 @@ build_host() {
   local dest="$OUT_DIR/host-$HOST_TARGET"
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 构建本机 release ($HOST_TARGET) =="
-    (cd "$RUST_DIR" && cargo build --locked --release -p berry-hub -p berry-runner -p berry-importer --bins)
+    (cd "$RUST_DIR" && cargo build --locked --release -p berry-hub -p berry-runner -p berry-importer -p berry-cli --bins)
   fi
   copy_bins "$TARGET_DIR/release" "$dest" "host"
 }
@@ -101,7 +101,7 @@ build_cross() {
   fi
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 交叉构建 release ($triple) =="
-    (cd "$RUST_DIR" && cargo zigbuild --locked --release --target "$triple" -p berry-hub -p berry-runner -p berry-importer --bins)
+    (cd "$RUST_DIR" && cargo zigbuild --locked --release --target "$triple" -p berry-hub -p berry-runner -p berry-importer -p berry-cli --bins)
   fi
   copy_bins "$TARGET_DIR/$triple/release" "$dest" "$name"
 }
