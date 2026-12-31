@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/use-translation'
 import { isPasskeyCancelled, isPasskeySupported, signInWithPasskey } from '@/lib/passkey'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 import type { ServerUrlResult } from '@/hooks/useServerUrl'
 
 type LoginPromptProps = {
@@ -39,7 +40,8 @@ export function LoginPrompt(props: LoginPromptProps) {
     const [serverInput, setServerInput] = useState(props.serverUrl ?? '')
     const [serverError, setServerError] = useState<string | null>(null)
     const [isPasskeyLoading, setIsPasskeyLoading] = useState(false)
-    const canUsePasskey = !isBindMode && Boolean(props.onPasskeyLogin) && isPasskeySupported()
+    // Berry 2.1 (`W4-5` / `CB-06`): hide the retired legacy Passkey button in Rust core mode.
+    const canUsePasskey = !isCoreModeEnabled() && !isBindMode && Boolean(props.onPasskeyLogin) && isPasskeySupported()
 
     const handlePasskeyLogin = useCallback(async () => {
         if (!props.onPasskeyLogin) return

@@ -410,7 +410,7 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
         })))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&withRowHashes=1&minConversation=1')
         const req = h.requests.find((r) => r.path === '/api/v1/sessions/s1/timeline')!
-        expect(req.query).toEqual({ limit: '20' })
+        expect(req.query).toEqual({ limit: '20', minConversation: '1' })
         expect(h.requests.some((r) => r.path.endsWith('/transcript'))).toBe(false)
         const messages = res.json.messages as Array<Record<string, unknown>>
         expect(messages.map((m) => m.id)).toEqual(['m1', 'm2'])

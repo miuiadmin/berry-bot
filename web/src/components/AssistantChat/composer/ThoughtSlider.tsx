@@ -93,11 +93,12 @@ export function ThoughtSlider(props: {
         // If the hub never reflects the pick (refusal/rollback), let the thumb
         // fall back to the real value and allow choosing the same level again.
         if (clearTimerRef.current !== null) clearTimeout(clearTimerRef.current)
+        const EFFORT_ROLLBACK_WAIT_MS = 1500
         clearTimerRef.current = setTimeout(() => {
             clearTimerRef.current = null
             lastSentRef.current = currentValueRef.current
             if (!hasDesiredRef.current) setPreviewIndex(null)
-        }, 1500)
+        }, EFFORT_ROLLBACK_WAIT_MS)
     }
 
     const schedule = (nextIndex: number) => {

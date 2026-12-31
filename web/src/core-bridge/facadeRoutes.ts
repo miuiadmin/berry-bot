@@ -973,6 +973,11 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     }
 
     const hubQuery: Record<string, string | number | null | undefined> = { limit }
+    // Berry 2.1 (`WB-P12`): forward `previewMode` & `minConversation` to Hub `/timeline`.
+    const previewModeParam = ctx.query.get('previewMode')?.trim()
+    if (previewModeParam === '1' || previewModeParam === 'true') hubQuery.previewMode = '1'
+    const minConversationParam = ctx.query.get('minConversation')?.trim()
+    if (minConversationParam === '1' || minConversationParam === 'true') hubQuery.minConversation = '1'
     if (direction === 'before') {
         hubQuery.before = `${epoch}:${beforeSeq}`
     } else if (direction === 'after') {

@@ -4,10 +4,13 @@ import { useAppearance } from '@/hooks/useTheme'
 import { useFontScale } from '@/hooks/useFontScale'
 import { useComposerEnterBehavior } from '@/hooks/useComposerEnterBehavior'
 import { useAppContext } from '@/lib/app-context'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 import { settingsCategories } from '@/routes/settings/categories'
 import { ChevronRightIcon } from './SettingsPrimitives'
 
 const OWNER_ONLY_CATEGORIES = new Set(['models', 'storage', 'usage'])
+// Berry 2.1 (`W4-5` / `CB-06`): hide retired legacy Voice & SQLite Storage tabs in Rust core mode.
+const CORE_RETIRED_CATEGORIES = new Set(['voice', 'storage'])
 
 export function getNamespaceFromToken(token: string): string | null {
     try {
@@ -40,7 +43,11 @@ export function SettingsNav(props: { activeId?: string; mobile?: boolean }) {
         usage: t('settings.usage.summary'),
         about: `v${__APP_VERSION__}`,
     }
-    const visibleCategories = settingsCategories.filter((category) => !OWNER_ONLY_CATEGORIES.has(category.id) || getNamespaceFromToken(token) === 'default')
+    const coreMode = isCoreModeEnabled()
+    const visibleCategories = settingsCategories.filter((category) =>
+        (!coreMode || !CORE_RETIRED_CATEGORIES.has(category.id))
+        && (!OWNER_ONLY_CATEGORIES.has(category.id) || getNamespaceFromToken(token) === 'default')
+    )
 
     return (
         <nav aria-label={t('settings.title')} className={props.mobile ? 'divide-y divide-[var(--app-divider)]' : 'space-y-1 p-3'}>
