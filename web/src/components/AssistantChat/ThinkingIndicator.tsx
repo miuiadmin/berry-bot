@@ -81,7 +81,7 @@ export function ThinkingIndicator({
             data-berry-working-indicator="true"
             data-berry-share-action="true"
             data-zcode-stream-animate="true"
-            className={`inline-flex min-w-0 items-center gap-1.5 text-ui-base text-[var(--app-fg)]${className ? ` ${className}` : ''}`}
+            className={`inline-flex min-h-6 min-w-0 items-center gap-1.5 text-ui-base text-[var(--app-fg)]${className ? ` ${className}` : ''}`}
         >
             <span data-working-orbs-slot="true" className="flex size-4 shrink-0 items-center justify-center">
                 <BerryOrbs />

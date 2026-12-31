@@ -1269,6 +1269,15 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
   padding-bottom: 0;
 }
 
+/* Some parts arrive through a single assistant-ui wrapper div; strip the
+ * same vertical padding there so every work row starts at the list grid. */
+.zcode-work-rows > * > [data-berry-share-exclude="true"] {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
 .zcode-work-rows > .aui-reasoning-group {
   margin-top: 0;
   margin-bottom: 0;

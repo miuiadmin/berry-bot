@@ -515,7 +515,6 @@ function ToolCardInner(props: ToolCardProps) {
 
     const toolName = props.block.tool.name
     const toolTitle = presentation.title
-    const subtitle = presentation.subtitle ?? props.block.tool.description
     const taskSummary = renderTaskSummary(props.block, props.metadata, t)
     const subagentModel = isSubagentToolName(toolName)
         ? getSubagentModel(props.block.children, getInputStringAny(props.block.tool.input, ['model']))
@@ -533,9 +532,10 @@ function ToolCardInner(props: ToolCardProps) {
     const showsPermissionFooter = permissionFooterContent(permission, toolName, props.block.tool.input) !== null
     const hasBody = showInline || taskSummary !== null || showsPermissionFooter
     const bodyVisible = hasBody || detailsOpen
-    const inlineBodySpacing = props.block.tool.state === 'pending'
-        ? 'mt-3'
-        : (subtitle ? 'mt-1' : 'mt-0')
+    // The body wrapper already carries the one 8px offset from the row; the
+    // content inside never changes its own top margin as the tool changes
+    // state, so a pending → running → completed transition cannot jump.
+    const inlineBodySpacing = 'mt-0'
     const stateColor = toolStatusColorClass(props.block.tool.state)
     const genericTool = getToolGroupActionKind(props.block) === 'other'
     const actionLabel = genericTool && toolTitle

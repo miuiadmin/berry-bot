@@ -50,26 +50,22 @@ describe('ToolCard spacing', () => {
         renderDetailedBash('pwd')
         expect(document.querySelector('[data-berry-source-message-id="tool-call:tool-1"]')).not.toBeNull()
     })
-    it('matches the dialog gap when the timing header has a subtitle', () => {
-        const inlineBody = renderDetailedBash('echo hello && pwd')
-
-        expect(inlineBody).toHaveClass('mt-1')
-        expect(inlineBody).toHaveClass('gap-4')
-        expect(inlineBody).not.toHaveClass('mt-3')
-        expect(inlineBody).not.toHaveClass('gap-3')
+    it('keeps the same body top offset regardless of tool state or headline', () => {
+        for (const state of ['completed', 'pending'] as const) {
+            for (const command of ['echo hello && pwd', 'pwd']) {
+                const view = renderDetailedBash(command, state)
+                expect(view).toHaveClass('mt-0')
+                expect(view).not.toHaveClass('mt-1')
+                expect(view).not.toHaveClass('mt-3')
+                view!.remove()
+            }
+        }
     })
 
-    it('matches the dialog gap when the timing header has no subtitle', () => {
-        const inlineBody = renderDetailedBash('pwd')
-
-        expect(inlineBody).toHaveClass('mt-0')
-        expect(inlineBody).not.toHaveClass('mt-3')
-    })
-
-    it('keeps the original body spacing when pending tools have no timing summary', () => {
-        const inlineBody = renderDetailedBash('pwd', 'pending')
-
-        expect(inlineBody).toHaveClass('mt-3')
+    it('keeps the inline body layout regardless of tool state', () => {
+        const withSubtitle = renderDetailedBash('echo hello && pwd')
+        expect(withSubtitle).toHaveClass('gap-4')
+        expect(withSubtitle).not.toHaveClass('gap-3')
     })
 })
 

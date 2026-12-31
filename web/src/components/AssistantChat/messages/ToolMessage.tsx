@@ -489,7 +489,7 @@ function FlatFallbackTool(props: {
                 aria-expanded={open}
                 disabled={!props.hasDetails}
                 onClick={() => setOpen((value) => !value)}
-                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)] disabled:cursor-default"
+                className="zcode-work-row summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)] disabled:cursor-default"
             >
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-row:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current">
                     <WrenchIcon />
@@ -524,7 +524,10 @@ function FlatFallbackTool(props: {
                     data-zcode-stream-animate="true"
                     className="relative mt-2 ml-2 flex min-w-0 flex-col pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]"
                 >
-                    <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3">
+                    <div
+                        data-berry-nested-scroll="true"
+                        className="berry-inner-scroll flex max-h-[min(60dvh,32rem)] min-w-0 flex-col gap-3 overflow-y-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3"
+                    >
                         {props.argsText ? (
                             <CodeBlock code={props.argsText} language="json" title={props.inputTitle} />
                         ) : null}
