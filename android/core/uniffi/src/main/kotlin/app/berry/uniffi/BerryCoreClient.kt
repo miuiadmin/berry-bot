@@ -337,6 +337,20 @@ class BerryCoreClient private constructor(private val ffi: BerryClientFfi) : Aut
     suspend fun registerDevice(platform: String, pushToken: String, deviceId: String? = null): String =
         io { ffi.registerDevice(platform, pushToken, deviceId) }
 
+    /**
+     * Register (upsert) a native push device with its E2E key
+     * (`pushKey` = Base64 of the 32-byte `berry-push-v1` key) so the hub
+     * encrypts every notification for it. `platform` is `android` or `ios`;
+     * `namespace` is admin-only (users are pinned to their own namespace).
+     */
+    suspend fun registerNativeDevice(
+        platform: String,
+        pushToken: String,
+        pushKey: String,
+        deviceId: String? = null,
+        namespace: String? = null,
+    ): String = io { ffi.registerNativeDevice(platform, pushToken, deviceId, pushKey, namespace) }
+
     suspend fun listDevicesJson(): String = io { ffi.listDevicesJson() }
 
     suspend fun deleteDevice(id: String) = io { ffi.deleteDevice(id) }

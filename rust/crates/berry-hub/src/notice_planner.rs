@@ -241,6 +241,9 @@ pub fn channels_for(record: &NoticeRecord) -> Vec<(&'static str, &'static str)> 
     let spec = berry_protocol::notice_codes::spec(&record.code);
     let mut out = Vec::new();
     if spec.channels.contains(ChannelMask::PUSH) {
+        // Native first (lower outbox id): a delivered native push suppresses
+        // the Web Push fallback for the same notice — one OS notification.
+        out.push(("native_push", ""));
         out.push(("webpush", ""));
     }
     if spec.channels.contains(ChannelMask::WEBHOOK)
@@ -632,6 +635,19 @@ async fn deliver_one(
             let Some(session_id) = row.session_id.as_deref() else {
                 return Ok(DeliveryResult::NoReceiver);
             };
+            // One OS notification, not two: a native push already delivered
+            // for this notice suppresses the Web Push fallback.
+            if state.config.native_push.enabled()
+                && matches!(
+                    state
+                        .store
+                        .notice_sink_delivered(&row.notice_id, "native_push")
+                        .await,
+                    Ok(true)
+                )
+            {
+                return Ok(DeliveryResult::NoReceiver);
+            }
             let session = state
                 .store
                 .get_session(session_id)
@@ -660,6 +676,33 @@ async fn deliver_one(
                     failed = result.failed,
                     subscriptions = result.subscriptions,
                     "web push partially failed; not retrying already-delivered subscriptions"
+                );
+            }
+            Ok(DeliveryResult::Sent)
+        }
+        "native_push" => {
+            let Some(session_id) = row.session_id.as_deref() else {
+                return Ok(DeliveryResult::NoReceiver);
+            };
+            let session = state
+                .store
+                .get_session(session_id)
+                .await
+                .map_err(|err| err.to_string())?
+                .ok_or_else(|| "session not found".to_string())?;
+            let result =
+                crate::native_push::send_notice_push(state, record, &session, &title, &text)
+                    .await?;
+            if result.sent == 0 && result.failed == 0 {
+                return Ok(DeliveryResult::NoReceiver);
+            }
+            if result.failed > 0 {
+                tracing::warn!(
+                    notice_id = %row.notice_id,
+                    sent = result.sent,
+                    failed = result.failed,
+                    pruned = result.pruned,
+                    "native push partially failed; not retrying already-delivered devices"
                 );
             }
             Ok(DeliveryResult::Sent)

@@ -34087,8 +34087,22 @@
             "null"
           ]
         },
+        "namespace": {
+          "description": "Namespace the device belongs to. Users are pinned to their own\nnamespace (a different value is 403 `namespace_forbidden`); admins may\nset it (default `default`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "platform": {
           "type": "string"
+        },
+        "pushKey": {
+          "description": "Base64 of the device's 32-byte E2E push key (`berry-push-v1`). Native\nplatforms (android / ios) register with one; the hub encrypts every\nnative notification payload with it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "pushToken": {
           "type": "string"

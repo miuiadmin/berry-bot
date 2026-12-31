@@ -164,6 +164,9 @@ pub struct PushConfig {
     pub subject: Option<String>,
 }
 
+/// Default Android package name for FCM `restricted_package_name`.
+pub const DEFAULT_FCM_ANDROID_PACKAGE: &str = "com.berry.bot";
+
 impl fmt::Debug for PushConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The private key signs every push; it is never printed.
@@ -193,6 +196,164 @@ impl PushConfig {
     /// The contact pushes are signed for.
     pub fn subject(&self) -> &str {
         self.subject.as_deref().unwrap_or(DEFAULT_VAPID_SUBJECT)
+    }
+}
+
+/// Effective native push transport for one platform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePushTransport {
+    Off,
+    Relay,
+    Fcm,
+    Apns,
+}
+
+/// Native push (FCM / APNs, `berry-push-v1` E2E, optional relay) configuration
+/// (Berry 2.2 `2.2-W2-04`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativePushConfig {
+    /// `BERRY_ANDROID_PUSH`: `auto` (default: fcm when a service account is
+    /// configured, else relay when a relay URL is set, else off), `fcm`,
+    /// `relay` or `off`.
+    pub android_mode: String,
+    /// `BERRY_IOS_PUSH`: `relay`, `apns` or `off` (default `off`).
+    pub ios_mode: String,
+    /// `BERRY_PUSH_RELAY_URL`: relay base URL (`https://push.hapi.run`).
+    pub relay_url: Option<String>,
+    /// `FCM_SERVICE_ACCOUNT_PATH`: Firebase service account JSON for direct FCM v1.
+    pub fcm_service_account_path: Option<String>,
+    /// `FCM_ANDROID_PACKAGE`: restricted package name of FCM messages
+    /// (default `com.berry.bot`).
+    pub fcm_android_package: String,
+    /// `APNS_KEY_P8_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`,
+    /// `APNS_ENV` (`production` default, or `sandbox`).
+    pub apns_key_p8_path: Option<String>,
+    pub apns_key_id: Option<String>,
+    pub apns_team_id: Option<String>,
+    pub apns_bundle_id: Option<String>,
+    pub apns_env: String,
+    /// `BERRY_FCM_API_BASE` / `BERRY_APNS_BASE_URL`: endpoint overrides for
+    /// tests and self-hosted gateways (defaults: Google FCM v1 / Apple APNs).
+    pub fcm_api_base: Option<String>,
+    pub apns_base_url: Option<String>,
+}
+
+impl Default for NativePushConfig {
+    fn default() -> Self {
+        Self {
+            android_mode: "auto".to_string(),
+            ios_mode: "off".to_string(),
+            relay_url: None,
+            fcm_service_account_path: None,
+            fcm_android_package: DEFAULT_FCM_ANDROID_PACKAGE.to_string(),
+            apns_key_p8_path: None,
+            apns_key_id: None,
+            apns_team_id: None,
+            apns_bundle_id: None,
+            apns_env: "production".to_string(),
+            fcm_api_base: None,
+            apns_base_url: None,
+        }
+    }
+}
+
+impl NativePushConfig {
+    fn from_env() -> Self {
+        Self {
+            android_mode: env_non_empty("BERRY_ANDROID_PUSH")
+                .unwrap_or_else(|| "auto".to_string())
+                .to_ascii_lowercase(),
+            ios_mode: env_non_empty("BERRY_IOS_PUSH")
+                .unwrap_or_else(|| "off".to_string())
+                .to_ascii_lowercase(),
+            relay_url: env_non_empty("BERRY_PUSH_RELAY_URL")
+                .map(|url| url.trim_end_matches('/').to_string()),
+            fcm_service_account_path: env_non_empty("FCM_SERVICE_ACCOUNT_PATH"),
+            fcm_android_package: env_non_empty("FCM_ANDROID_PACKAGE")
+                .unwrap_or_else(|| DEFAULT_FCM_ANDROID_PACKAGE.to_string()),
+            apns_key_p8_path: env_non_empty("APNS_KEY_P8_PATH"),
+            apns_key_id: env_non_empty("APNS_KEY_ID"),
+            apns_team_id: env_non_empty("APNS_TEAM_ID"),
+            apns_bundle_id: env_non_empty("APNS_BUNDLE_ID"),
+            apns_env: env_non_empty("APNS_ENV")
+                .unwrap_or_else(|| "production".to_string())
+                .to_ascii_lowercase(),
+            fcm_api_base: env_non_empty("BERRY_FCM_API_BASE")
+                .map(|url| url.trim_end_matches('/').to_string()),
+            apns_base_url: env_non_empty("BERRY_APNS_BASE_URL")
+                .map(|url| url.trim_end_matches('/').to_string()),
+        }
+    }
+
+    /// Direct FCM is configured (service account file path given).
+    pub fn fcm_configured(&self) -> bool {
+        self.fcm_service_account_path.is_some()
+    }
+
+    /// Direct APNs is configured (key + ids + bundle given).
+    pub fn apns_configured(&self) -> bool {
+        self.apns_key_p8_path.is_some()
+            && self.apns_key_id.is_some()
+            && self.apns_team_id.is_some()
+            && self.apns_bundle_id.is_some()
+    }
+
+    /// The Android transport in effect (`auto` resolves from what is configured).
+    pub fn android_transport(&self) -> NativePushTransport {
+        match self.android_mode.as_str() {
+            "off" => NativePushTransport::Off,
+            "relay" => {
+                if self.relay_url.is_some() {
+                    NativePushTransport::Relay
+                } else {
+                    NativePushTransport::Off
+                }
+            }
+            "fcm" => {
+                if self.fcm_configured() {
+                    NativePushTransport::Fcm
+                } else {
+                    NativePushTransport::Off
+                }
+            }
+            // auto (and anything unknown)
+            _ => {
+                if self.fcm_configured() {
+                    NativePushTransport::Fcm
+                } else if self.relay_url.is_some() {
+                    NativePushTransport::Relay
+                } else {
+                    NativePushTransport::Off
+                }
+            }
+        }
+    }
+
+    /// The iOS transport in effect.
+    pub fn ios_transport(&self) -> NativePushTransport {
+        match self.ios_mode.as_str() {
+            "apns" => {
+                if self.apns_configured() {
+                    NativePushTransport::Apns
+                } else {
+                    NativePushTransport::Off
+                }
+            }
+            "relay" => {
+                if self.relay_url.is_some() {
+                    NativePushTransport::Relay
+                } else {
+                    NativePushTransport::Off
+                }
+            }
+            _ => NativePushTransport::Off,
+        }
+    }
+
+    /// Whether any native push transport is usable.
+    pub fn enabled(&self) -> bool {
+        self.android_transport() != NativePushTransport::Off
+            || self.ios_transport() != NativePushTransport::Off
     }
 }
 
@@ -326,6 +487,10 @@ pub struct Config {
     pub notify: NotifyConfig,
     /// Web Push (`BERRY_VAPID_*`): off without a private key.
     pub push: PushConfig,
+    /// Native push (FCM / APNs / relay, `BERRY_ANDROID_PUSH`, `BERRY_IOS_PUSH`,
+    /// `FCM_SERVICE_ACCOUNT_PATH`, `APNS_*`, `BERRY_PUSH_RELAY_URL`): off
+    /// without a configured transport.
+    pub native_push: NativePushConfig,
     /// `BERRY_NOTICE_PLANNER` (default true): the unified W5-6 notification
     /// planner/outbox owns notify-worthy NoticeRecords. Set to `0`/`off` to
     /// fall back to the legacy notify/push fan-out as an incident kill switch.
@@ -610,6 +775,7 @@ impl Config {
         let model_catalog_file = parse_catalog_file(env::var("BERRY_MODEL_CATALOG_FILE").ok());
         let notify = NotifyConfig::from_env();
         let push = PushConfig::from_env();
+        let native_push = NativePushConfig::from_env();
         let notice_planner = parse_on_off(env_non_empty("BERRY_NOTICE_PLANNER"), true);
         let blob_dir = env_non_empty("BERRY_BLOB_DIR")
             .map(PathBuf::from)
@@ -731,6 +897,7 @@ impl Config {
             model_catalog_file,
             notify,
             push,
+            native_push,
             notice_planner,
             blob_dir,
             max_upload_bytes,
@@ -971,6 +1138,7 @@ mod tests {
             model_catalog_file: None,
             notify: NotifyConfig::default(),
             push: PushConfig::default(),
+            native_push: NativePushConfig::default(),
             notice_planner: true,
             blob_dir: PathBuf::from(DEFAULT_BLOB_DIR),
             max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,

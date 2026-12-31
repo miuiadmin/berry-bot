@@ -361,6 +361,31 @@ impl BerryClientFfi {
         Ok(serde_json::to_string(&device)?)
     }
 
+    /// `POST /api/v1/devices` with the native push key (`push_key` = base64
+    /// of the device's 32-byte `berry-push-v1` E2E key) and an optional
+    /// namespace → `DeviceDto` JSON. The hub encrypts every native
+    /// notification for this device with that key.
+    pub async fn register_native_device(
+        &self,
+        platform: String,
+        push_token: String,
+        device_id: Option<String>,
+        push_key: String,
+        namespace: Option<String>,
+    ) -> Result<String, ClientFfiError> {
+        let device = self
+            .inner
+            .register_device_with(
+                &platform,
+                &push_token,
+                device_id.as_deref(),
+                Some(&push_key),
+                namespace.as_deref(),
+            )
+            .await?;
+        Ok(serde_json::to_string(&device)?)
+    }
+
     /// `GET /api/v1/devices` — registered push devices
     /// (`DeviceListResponse` JSON: `{devices: [DeviceDto]}`).
     pub async fn list_devices_json(&self) -> Result<String, ClientFfiError> {

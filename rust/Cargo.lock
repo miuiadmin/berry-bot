@@ -462,6 +462,7 @@ dependencies = [
 name = "berry-hub"
 version = "0.2.87"
 dependencies = [
+ "aes-gcm",
  "argon2",
  "axum",
  "base64 0.22.1",
@@ -474,6 +475,7 @@ dependencies = [
  "chacha20poly1305",
  "futures-util",
  "hex",
+ "jwt-simple",
  "rand 0.8.8",
  "reqwest",
  "serde",

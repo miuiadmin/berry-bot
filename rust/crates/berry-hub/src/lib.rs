@@ -33,6 +33,7 @@ pub mod model_catalog;
 pub mod model_catalog_http;
 pub mod model_keys;
 pub mod modes;
+pub mod native_push;
 pub mod notice_planner;
 pub mod notify;
 pub mod peer_tools;

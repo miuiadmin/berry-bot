@@ -11,7 +11,8 @@ use crate::models::DeviceRow;
 use crate::store::{gen_id, now_ms};
 use crate::{Result, Store, StoreError};
 
-const DEVICE_COLUMNS: &str = "id, user_id, platform, push_token, device_id, created_at, updated_at";
+const DEVICE_COLUMNS: &str =
+    "id, user_id, namespace, platform, push_token, push_key, device_id, created_at, updated_at";
 
 /// Lowercase hex SHA-256 of a push token: the stored uniqueness key.
 pub fn token_hash(push_token: &str) -> String {
@@ -22,12 +23,27 @@ fn row_to_device(row: &MySqlRow) -> Result<DeviceRow> {
     Ok(DeviceRow {
         id: row.try_get("id")?,
         user_id: row.try_get("user_id")?,
+        namespace: row.try_get("namespace")?,
         platform: row.try_get("platform")?,
         push_token: row.try_get("push_token")?,
+        push_key: row.try_get("push_key")?,
         device_id: row.try_get("device_id")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
+}
+
+/// One push-device registration: the ownership + routing metadata the hub
+/// stores for a device token.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DeviceRegistration<'a> {
+    pub user_id: Option<&'a str>,
+    pub namespace: Option<&'a str>,
+    pub platform: &'a str,
+    pub push_token: &'a str,
+    pub device_id: Option<&'a str>,
+    /// Base64 of the 32-byte E2E push key; `None` keeps the stored one.
+    pub push_key: Option<&'a str>,
 }
 
 impl Store {
@@ -50,6 +66,28 @@ impl Store {
         push_token: &str,
         device_id: Option<&str>,
     ) -> Result<DeviceRow> {
+        self.register_device(DeviceRegistration {
+            user_id,
+            platform,
+            push_token,
+            device_id,
+            ..DeviceRegistration::default()
+        })
+        .await
+    }
+
+    /// Register (or refresh) a push device with its full metadata: namespace,
+    /// E2E push key and ownership. Same ownership rules as [`Self::upsert_device`];
+    /// `namespace` and `push_key` are kept when the re-registration omits them.
+    pub async fn register_device(&self, reg: DeviceRegistration<'_>) -> Result<DeviceRow> {
+        let DeviceRegistration {
+            user_id,
+            namespace,
+            platform,
+            push_token,
+            device_id,
+            push_key,
+        } = reg;
         let hash = token_hash(push_token);
         for _ in 0..3 {
             let sql = format!(
@@ -72,11 +110,15 @@ impl Store {
                 }
                 let now = now_ms();
                 sqlx::query(
-                    "UPDATE devices SET user_id = COALESCE(user_id, ?), push_token = ?, \
-                     device_id = ?, updated_at = ? WHERE id = ?",
+                    "UPDATE devices SET user_id = COALESCE(user_id, ?), \
+                     namespace = COALESCE(?, namespace), push_token = ?, \
+                     push_key = COALESCE(?, push_key), device_id = ?, updated_at = ? \
+                     WHERE id = ?",
                 )
                 .bind(user_id)
+                .bind(namespace)
                 .bind(push_token)
+                .bind(push_key)
                 .bind(device_id)
                 .bind(now)
                 .bind(&existing.id)
@@ -91,14 +133,17 @@ impl Store {
             let id = gen_id("dev");
             let now = now_ms();
             let inserted = sqlx::query(
-                "INSERT INTO devices (id, user_id, platform, push_token, token_hash, device_id, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO devices (id, user_id, namespace, platform, push_token, token_hash, \
+                 push_key, device_id, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&id)
             .bind(user_id)
+            .bind(namespace)
             .bind(platform)
             .bind(push_token)
             .bind(&hash)
+            .bind(push_key)
             .bind(device_id)
             .bind(now)
             .bind(now)
@@ -164,6 +209,28 @@ impl Store {
                     .await?
             }
         };
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row_to_device(&row)?);
+        }
+        Ok(out)
+    }
+
+    /// Native push devices of one namespace (rows with a push key), ordered
+    /// oldest first.
+    pub async fn list_native_devices_for_namespace(
+        &self,
+        namespace: &str,
+    ) -> Result<Vec<DeviceRow>> {
+        let sql = format!(
+            "SELECT {DEVICE_COLUMNS} FROM devices \
+             WHERE namespace = ? AND push_key IS NOT NULL \
+             ORDER BY created_at ASC, id ASC"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(namespace)
+            .fetch_all(&self.pool)
+            .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             out.push(row_to_device(&row)?);

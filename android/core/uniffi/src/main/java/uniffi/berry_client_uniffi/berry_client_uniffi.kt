@@ -904,6 +904,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_device(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_native_device(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_remove_outbox_entry(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_replay_session_json(
@@ -1090,6 +1092,8 @@ internal object UniffiLib {
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_patch_session_json(`ptr`: Long,`id`: RustBuffer.ByValue,`patchJson`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_register_device(`ptr`: Long,`platform`: RustBuffer.ByValue,`pushToken`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_register_native_device(`ptr`: Long,`platform`: RustBuffer.ByValue,`pushToken`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`pushKey`: RustBuffer.ByValue,`namespace`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_remove_outbox_entry(`ptr`: Long,`clientMessageId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
@@ -1524,6 +1528,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_device() and 0xFFFF) != 48660) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_native_device() and 0xFFFF) != 19957) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_remove_outbox_entry() and 0xFFFF) != 24903) {
@@ -2389,6 +2396,14 @@ public interface BerryClientFfiInterface {
      * `DeviceDto` JSON. 400 `invalid_device` maps to a client error.
      */
     suspend fun `registerDevice`(`platform`: kotlin.String, `pushToken`: kotlin.String, `deviceId`: kotlin.String?): kotlin.String
+    
+    /**
+     * `POST /api/v1/devices` with the native push key (`push_key` = base64
+     * of the device's 32-byte `berry-push-v1` E2E key) and an optional
+     * namespace → `DeviceDto` JSON. The hub encrypts every native
+     * notification for this device with that key.
+     */
+    suspend fun `registerNativeDevice`(`platform`: kotlin.String, `pushToken`: kotlin.String, `deviceId`: kotlin.String?, `pushKey`: kotlin.String, `namespace`: kotlin.String?): kotlin.String
     
     /**
      * Drop one outbox entry without sending it. Returns `true` when an entry
@@ -3637,6 +3652,38 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         FfiConverterString.lower(`platform`),
         FfiConverterString.lower(`pushToken`),
         FfiConverterOptionalString.lower(`deviceId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `POST /api/v1/devices` with the native push key (`push_key` = base64
+     * of the device's 32-byte `berry-push-v1` E2E key) and an optional
+     * namespace → `DeviceDto` JSON. The hub encrypts every native
+     * notification for this device with that key.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `registerNativeDevice`(`platform`: kotlin.String, `pushToken`: kotlin.String, `deviceId`: kotlin.String?, `pushKey`: kotlin.String, `namespace`: kotlin.String?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_register_native_device(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`platform`),
+        FfiConverterString.lower(`pushToken`),
+        FfiConverterOptionalString.lower(`deviceId`),
+        FfiConverterString.lower(`pushKey`),
+        FfiConverterOptionalString.lower(`namespace`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },

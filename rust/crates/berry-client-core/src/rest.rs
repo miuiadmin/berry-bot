@@ -802,10 +802,27 @@ impl RestClient {
         push_token: &str,
         device_id: Option<&str>,
     ) -> Result<DeviceDto, ClientError> {
+        self.register_device_with(platform, push_token, device_id, None, None)
+            .await
+    }
+
+    /// `POST /api/v1/devices` with the native push metadata: `pushKey`
+    /// (base64 of the device's 32-byte E2E key, `berry-push-v1`) and an
+    /// optional `namespace` (admins only; users are pinned to their own).
+    pub async fn register_device_with(
+        &self,
+        platform: &str,
+        push_token: &str,
+        device_id: Option<&str>,
+        push_key: Option<&str>,
+        namespace: Option<&str>,
+    ) -> Result<DeviceDto, ClientError> {
         let body = RegisterDeviceRequest {
             platform: platform.to_string(),
             push_token: push_token.to_string(),
             device_id: device_id.filter(|s| !s.is_empty()).map(str::to_string),
+            push_key: push_key.filter(|s| !s.is_empty()).map(str::to_string),
+            namespace: namespace.filter(|s| !s.is_empty()).map(str::to_string),
         };
         let url = self.url("/api/v1/devices", &[]);
         let resp = self

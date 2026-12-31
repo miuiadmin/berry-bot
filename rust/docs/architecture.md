@@ -178,6 +178,12 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - 每条推送按浏览器的密钥加密（aes128gcm）、由 `BERRY_VAPID_PRIVATE_KEY` 签名（公钥由它导出，浏览器用 `GET /api/v1/push/key` 取），TTL 24 小时；推送服务答 404/410 的订阅删除，答其他的记一次失败。日志只写订阅端点的哈希前缀，从不写端点（知道端点的人就能向那个浏览器推）。发送在事件路径之外异步进行。
 - 中枢没有配 VAPID 私钥时不发推送，`GET /api/v1/push/key` 答 404 `push_not_configured`，旧 Web 的开关照旧显示为不可用。
 
+### 3.6b 原生推送：FCM v1 / APNs / 中继 + `berry-push-v1` 端到端加密（2.2-W2-04）
+
+- 契约见 `docs/api/native-companion-contract.md`。设备在 `POST /api/v1/devices` 注册时带上 `pushKey`（32 字节 AES-256-GCM 密钥的标准 base64）与命名空间（用户固定在自己命名空间；管理员可指定，缺省 `default`）；`devices.push_key` / `devices.namespace` 由迁移 0043 添加，注册响应从不回显 `pushKey`。
+- 通知规划器的 `native_push` 通道（排在 `webpush` 之前）向会话命名空间里带密钥的设备发送：明文是数据载荷的规范 JSON（递归键排序、无空白、缺省字段省略，值全为字符串），用设备密钥 AES-256-GCM 加密，`AAD = "berry-push-v1"`，信封 `base64(nonce[12] || ciphertext || tag[16])`，上限 3200 字节（超限先退到最小载荷，仍超限则本次失败、不截断密文）。`native_push` 已送达时同通知的 `webpush` 行记为无接收方（一条通知只弹一次）；页面在屏时非关键通知不推（与 Web Push 同规则）。
+- 传输：Android `fcm`（服务账号 RS256 OAuth2 → FCM v1，data-only `berry_v`/`berry_e`、priority HIGH、`restricted_package_name`）或 `relay`（`POST {relay}/v1/push`）；iOS `apns`（HTTP/2 + ES256 提供者令牌、`hapi:{v,e}`）或 `relay`。FCM `404`/`UNREGISTERED`、APNs `410`/`BadDeviceToken`、中继 `410` 删除设备行；其余失败保留设备行并由通知 outbox 重试。
+
 ### 3.7 工具结果里的图片（12-28 补）
 
 - agent 读过的图（`Read` 一张截图）、工具产出的图，runner 以 base64 放在 tool 结果块里上报。中枢把它留成会话的文件（`tool_images.rs`）：按内容哈希定 id（`file_img` + SHA-256 前 40 位，同一张图读多少次都是一个文件），存 blob 与 `files` 行，转发给页面、做投影用的那份事件里该块改为引用文件（`source.type = "file"`，带 `file_id` / `file_name`），不再带字节；事件日志仍保留 runner 的原话。旧 Web 的图片消息按 `imageId` 到 `GET /api/v1/files/{id}/content?inline=1` 取图，桥接在 tool 结果行之后给每个图片块一行 `generated-image`（实时与分页同一套行 id）。切换前已入库的事件由 transcript 读取时补做（幂等）。单张上限 25 MiB，类型取 source 的声明或从字节判断（jpeg/png/gif/webp/bmp）。
@@ -300,6 +306,15 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_NOTIFY_TURN_END` | `failed` | `turn.ended` 通知策略：`failed` \| `all` \| `off`。 |
 | `BERRY_VAPID_PRIVATE_KEY` | 未设禁用 | Web Push 的签名私钥（32 字节，base64url 无填充；公钥由它导出）。未设：中枢不发 Web Push，`GET /api/v1/push/key` 答 404 `push_not_configured`。 |
 | `BERRY_VAPID_SUBJECT` | `mailto:admin@berry.ucyy.cn` | Web Push 签名里的联系地址。 |
+| `BERRY_ANDROID_PUSH` | `auto` | 原生推送（Android）传输：`auto`（配了 FCM 服务账号走 FCM，否则配了中继地址走中继，否则关）/ `fcm` / `relay` / `off`。载荷始终 `berry-push-v1` 端到端加密（见 §3.6b）。 |
+| `BERRY_IOS_PUSH` | `off` | 原生推送（iOS）传输：`relay` / `apns` / `off`。 |
+| `BERRY_PUSH_RELAY_URL` | 未设禁用 | 推送中继基址（如 `https://push.hapi.run`）；未设时 `relay` 传输不可用。 |
+| `FCM_SERVICE_ACCOUNT_PATH` | 未设 | Firebase 服务账号 JSON 路径（直连 FCM v1，RS256 OAuth2）。 |
+| `FCM_ANDROID_PACKAGE` | `com.berry.bot` | FCM 消息的 `restricted_package_name`。 |
+| `APNS_KEY_P8_PATH` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_BUNDLE_ID` | 未设 | 直连 APNs 的 ES256 提供者密钥与主题（四项齐备才启用 `apns`）。 |
+| `APNS_ENV` | `production` | APNs 环境：`production` / `sandbox`。 |
+| `BERRY_FCM_API_BASE` | `https://fcm.googleapis.com` | FCM API 基址覆盖（自建网关 / 测试）。 |
+| `BERRY_APNS_BASE_URL` | 按 `APNS_ENV` | APNs 基址覆盖（自建网关 / 测试）。 |
 | `BERRY_SESSION_TASKS_TICK_MS` | `5000` | 会话任务调度器的间隔；`0` 关掉调度器（任务和记录仍在，只是不再发出，见 §3.3）。 |
 | `BERRY_HUB_TURN_STALL_MS` | `360000` | 中枢单一沉默权威（D7）：仅统计可见进展（非 thinking-only / usage），超时发提示并走 `NoServerChan` 告警；`0` 关掉（`protocol-v1.md` §25）。 |
 | `BERRY_RUNNER_SILENCE_LIMIT_SECS` | `45` | 中枢判定 runner WS 静默断开的超时秒数（范围 `15..=300`；默认 45s = 3 次心跳）。 |

@@ -193,6 +193,11 @@ fn session_name(session: &SessionRow) -> String {
     session.id.chars().take(8).collect()
 }
 
+/// The session as a person names it (the same text Web Push titles use).
+pub(crate) fn session_name_for_push(session: &SessionRow) -> String {
+    session_name(session)
+}
+
 /// The agent as it is named in a sentence: `claude` → `Claude`, `dsh` → `DSH`.
 fn agent_label(agent: Option<&str>) -> String {
     let Some(agent) = agent.map(str::trim).filter(|s| !s.is_empty()) else {

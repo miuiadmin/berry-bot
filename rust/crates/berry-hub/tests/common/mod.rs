@@ -250,6 +250,7 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         model_catalog_file,
         notify: NotifyConfig::default(),
         push: Default::default(),
+        native_push: Default::default(),
         notice_planner: true,
         blob_dir: fresh_blob_dir("hub"),
         max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,

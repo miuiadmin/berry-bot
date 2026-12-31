@@ -73,6 +73,16 @@ pub struct RegisterDeviceRequest {
     pub push_token: String,
     #[serde(default)]
     pub device_id: Option<String>,
+    /// Base64 of the device's 32-byte E2E push key (`berry-push-v1`). Native
+    /// platforms (android / ios) register with one; the hub encrypts every
+    /// native notification payload with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_key: Option<String>,
+    /// Namespace the device belongs to. Users are pinned to their own
+    /// namespace (a different value is 403 `namespace_forbidden`); admins may
+    /// set it (default `default`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
 }
 
 /// One registered push device. `userId` is `null` for admin-registered rows

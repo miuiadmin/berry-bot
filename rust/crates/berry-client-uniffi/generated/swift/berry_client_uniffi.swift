@@ -866,6 +866,14 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func registerDevice(platform: String, pushToken: String, deviceId: String?) async throws  -> String
     
     /**
+     * `POST /api/v1/devices` with the native push key (`push_key` = base64
+     * of the device's 32-byte `berry-push-v1` E2E key) and an optional
+     * namespace → `DeviceDto` JSON. The hub encrypts every native
+     * notification for this device with that key.
+     */
+    func registerNativeDevice(platform: String, pushToken: String, deviceId: String?, pushKey: String, namespace: String?) async throws  -> String
+    
+    /**
      * Drop one outbox entry without sending it. Returns `true` when an entry
      * with that `clientMessageId` existed.
      */
@@ -1854,6 +1862,28 @@ open func registerDevice(platform: String, pushToken: String, deviceId: String?)
             rustFutureFunc: {
                 uniffi_berry_client_uniffi_fn_method_berryclientffi_register_device(
                         self.uniffiCloneHandle(),FfiConverterString.lower(platform),FfiConverterString.lower(pushToken),FfiConverterOptionString.lower(deviceId)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `POST /api/v1/devices` with the native push key (`push_key` = base64
+     * of the device's 32-byte `berry-push-v1` E2E key) and an optional
+     * namespace → `DeviceDto` JSON. The hub encrypts every native
+     * notification for this device with that key.
+     */
+open func registerNativeDevice(platform: String, pushToken: String, deviceId: String?, pushKey: String, namespace: String?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_register_native_device(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(platform),FfiConverterString.lower(pushToken),FfiConverterOptionString.lower(deviceId),FfiConverterString.lower(pushKey),FfiConverterOptionString.lower(namespace)
                 )
             },
             pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
@@ -3989,6 +4019,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_device() != 48660) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_native_device() != 19957) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_remove_outbox_entry() != 24903) {

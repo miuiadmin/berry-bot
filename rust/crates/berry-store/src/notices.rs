@@ -232,6 +232,21 @@ impl Store {
         Ok(())
     }
 
+    /// Whether a delivery for `notice_id` on `sink` has been recorded as
+    /// `sent` (used to let a delivered native push suppress the Web Push
+    /// fallback for the same notice).
+    pub async fn notice_sink_delivered(&self, notice_id: &str, sink: &str) -> Result<bool> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT CAST(COUNT(*) AS SIGNED) FROM notification_deliveries \
+             WHERE notice_id = ? AND sink = ? AND status = 'sent'",
+        )
+        .bind(notice_id)
+        .bind(sink)
+        .fetch_one(self.pool())
+        .await?;
+        Ok(count > 0)
+    }
+
     /// Record one user's acknowledgement of a notice. Per-caller only: never
     /// touches the shared outbox rows, so one user cannot silence another
     /// user's or namespace's notifications.

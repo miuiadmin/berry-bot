@@ -315,8 +315,13 @@ impl UserRowWithHash {
 pub struct DeviceRow {
     pub id: String,
     pub user_id: Option<String>,
+    /// Namespace the device registered from (native push is scoped to it).
+    pub namespace: Option<String>,
     pub platform: String,
     pub push_token: String,
+    /// Base64 of the device's 32-byte E2E push key (`berry-push-v1`), when it
+    /// registered one. Never returned in API responses.
+    pub push_key: Option<String>,
     pub device_id: Option<String>,
     pub created_at: i64,
     pub updated_at: Option<i64>,

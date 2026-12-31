@@ -479,3 +479,263 @@ async fn device_cannot_be_rebound_to_another_user() {
     hub.abort();
     db.cleanup().await;
 }
+
+// ---------------------------------------------------------------------------
+// Native push (`2.2-W2-04`): pushKey registration, namespace pinning and the
+// relay transport end to end through the notice outbox.
+// ---------------------------------------------------------------------------
+
+fn notice_payload_json() -> String {
+    json!({
+        "noticeId": "ntc-np-1",
+        "code": "permission.requested",
+        "category": "alert",
+        "topic": "permission",
+        "severity": "warning",
+        "lifecycle": "instant",
+        "actor": "hub",
+        "message": "Allow Bash?",
+        "title": "Permission needed",
+        "inTranscript": true,
+        "countsAsUnread": true,
+        "createdAt": 1,
+        "updatedAt": 1,
+        "links": {"requestId": "req-1"}
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn native_push_registers_push_key_pins_namespace_and_delivers_encrypted_envelope_via_relay() {
+    use base64::Engine as _;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    fn now_ms() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping native push test: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let alice_id = seed_user(&db, "ns-a", "alice", "alice-token").await;
+    let bob_id = seed_user(&db, "ns-b", "bob", "bob-token").await;
+    let _ = bob_id;
+
+    // Mock relay: 200 for any token except `dead-tok` (410 unregistered).
+    #[derive(Clone)]
+    struct Relay(Arc<Mutex<Vec<Value>>>);
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let relay_state = Relay(seen.clone());
+    let router = axum::Router::new()
+        .route(
+            "/v1/push",
+            axum::routing::post(
+                |axum::extract::State(relay): axum::extract::State<Relay>,
+                 axum::Json(body): axum::Json<Value>| async move {
+                    let token = body["token"].as_str().unwrap_or_default().to_string();
+                    relay.0.lock().unwrap().push(body);
+                    if token == "dead-tok" {
+                        (
+                            axum::http::StatusCode::GONE,
+                            axum::Json(json!({"ok": false, "code": "unregistered"})),
+                        )
+                    } else {
+                        (axum::http::StatusCode::OK, axum::Json(json!({"ok": true})))
+                    }
+                },
+            ),
+        )
+        .with_state(relay_state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let mut config = test_config(None);
+    config.native_push.android_mode = "relay".to_string();
+    config.native_push.relay_url = Some(format!("http://{relay_addr}"));
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = Client::new();
+
+    // pushKey validation: not base64 / wrong length -> 400 invalid_device.
+    for bad in ["not base64!!", "AAAA"] {
+        let (status, value) = post_json(
+            &client,
+            &hub,
+            "/api/v1/devices",
+            json!({"platform": "android", "pushToken": "tok-bad", "pushKey": bad}),
+            Some("alice-token"),
+        )
+        .await;
+        assert_eq!(status, 400, "bad pushKey {bad}: {value}");
+        assert_eq!(value["error"]["code"], "invalid_device");
+    }
+    // A user cannot register into another namespace.
+    let push_key = base64::engine::general_purpose::STANDARD.encode([5u8; 32]);
+    let (status, value) = post_json(
+        &client,
+        &hub,
+        "/api/v1/devices",
+        json!({"platform": "android", "pushToken": "tok-foreign", "pushKey": push_key, "namespace": "ns-b"}),
+        Some("alice-token"),
+    )
+    .await;
+    assert_eq!(status, 403, "{value}");
+    assert_eq!(value["error"]["code"], "namespace_forbidden");
+
+    // Valid registration: user pinned to ns-a; push key stored, not echoed.
+    let (status, value) = post_json(
+        &client,
+        &hub,
+        "/api/v1/devices",
+        json!({"platform": "android", "pushToken": "tok-live", "deviceId": "phone-1", "pushKey": push_key}),
+        Some("alice-token"),
+    )
+    .await;
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value["device"]["userId"], alice_id);
+    assert!(
+        value["device"].get("pushKey").is_none(),
+        "push key never echoed: {value}"
+    );
+    let stored = db
+        .store
+        .list_native_devices_for_namespace("ns-a")
+        .await
+        .expect("list native devices");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].push_token, "tok-live");
+    assert_eq!(stored[0].push_key.as_deref(), Some(push_key.as_str()));
+    assert!(
+        db.store
+            .list_native_devices_for_namespace("ns-b")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // A session in ns-a + a native_push outbox row: the planner worker
+    // delivers the encrypted envelope through the relay.
+    db.store
+        .create_session(berry_store::NewSession {
+            id: Some("sess-np".into()),
+            namespace: Some("ns-a".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    let now = now_ms();
+    db.store
+        .enqueue_notice_outbox(
+            "ntc-np-1",
+            "ntc-np-1:native_push:",
+            Some("sess-np"),
+            "permission.requested",
+            "native_push",
+            "",
+            Some(&notice_payload_json()),
+            now,
+        )
+        .await
+        .expect("enqueue native_push outbox");
+    hub.state.notice_wake.notify_one();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if !seen.lock().unwrap().is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "relay did not receive the push in time"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let body = seen.lock().unwrap()[0].clone();
+    assert_eq!(body["platform"], "android");
+    assert_eq!(body["token"], "tok-live");
+    assert_eq!(body["priority"], 10);
+    assert_eq!(body["collapseId"], "permission-request-sess-np");
+    let envelope = body["envelope"].as_str().expect("envelope string");
+    let plaintext = berry_hub::native_push::decrypt_envelope(&[5u8; 32], envelope)
+        .expect("envelope decrypts with the device key");
+    let payload: Value = serde_json::from_slice(&plaintext).expect("payload JSON");
+    assert_eq!(payload["type"], "permission-request");
+    assert_eq!(payload["sessionId"], "sess-np");
+    assert_eq!(payload["requestId"], "req-1");
+    assert_eq!(payload["contractVersion"], "1");
+    assert!(payload.as_object().unwrap().values().all(Value::is_string));
+
+    // The outbox row is marked sent and the delivery ledger recorded.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if db
+            .store
+            .notice_sink_delivered("ntc-np-1", "native_push")
+            .await
+            .expect("delivery query")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "delivery not recorded");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Dead token (relay 410): the device row is pruned, no failure retry.
+    let (status, value) = post_json(
+        &client,
+        &hub,
+        "/api/v1/devices",
+        json!({"platform": "android", "pushToken": "dead-tok", "pushKey": push_key}),
+        Some("alice-token"),
+    )
+    .await;
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(
+        db.store
+            .list_native_devices_for_namespace("ns-a")
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    db.store
+        .enqueue_notice_outbox(
+            "ntc-np-2",
+            "ntc-np-2:native_push:",
+            Some("sess-np"),
+            "permission.requested",
+            "native_push",
+            "",
+            Some(&notice_payload_json().replace("ntc-np-1", "ntc-np-2")),
+            now_ms(),
+        )
+        .await
+        .expect("enqueue second outbox row");
+    hub.state.notice_wake.notify_one();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let devices = db
+            .store
+            .list_native_devices_for_namespace("ns-a")
+            .await
+            .unwrap();
+        if devices.len() == 1 {
+            assert_eq!(devices[0].push_token, "tok-live");
+            break;
+        }
+        assert!(Instant::now() < deadline, "dead token was not pruned");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    hub.abort();
+    db.cleanup().await;
+}

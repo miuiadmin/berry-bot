@@ -965,6 +965,23 @@ impl BerryClient {
             .await
     }
 
+    /// `POST /api/v1/devices` with the native push key (`berry-push-v1` E2E)
+    /// and an optional namespace: the hub encrypts every native notification
+    /// for this device with `push_key`.
+    pub async fn register_device_with(
+        &self,
+        platform: &str,
+        push_token: &str,
+        device_id: Option<&str>,
+        push_key: Option<&str>,
+        namespace: Option<&str>,
+    ) -> Result<DeviceDto, ClientError> {
+        self.inner
+            .rest
+            .register_device_with(platform, push_token, device_id, push_key, namespace)
+            .await
+    }
+
     /// `DELETE /api/v1/devices/:id`
     pub async fn delete_device(&self, id: &str) -> Result<(), ClientError> {
         self.inner.rest.delete_device(id).await
