@@ -818,8 +818,7 @@ export function HappyComposer(props: {
         else textareaRef.current?.focus()
     }, [richMentionsEnabled])
 
-    const handleSuggestionSelect = useCallback((index: number) => {
-        const suggestion = suggestions[index]
+    const applySuggestionChoice = useCallback((suggestion: Suggestion) => {
         if (!suggestion) return
         if (suggestion.action) {
             suggestion.action.onSelect()
@@ -882,7 +881,13 @@ export function HappyComposer(props: {
         }, 0)
 
         haptic('light')
-    }, [api, suggestions, inputState, autocompletePrefixes, haptic, richMentionsEnabled, handleUserEdit])
+    }, [api, inputState, autocompletePrefixes, haptic, richMentionsEnabled, handleUserEdit])
+
+    const handleSuggestionSelect = useCallback((index: number) => {
+        const suggestion = suggestions[index]
+        if (!suggestion) return
+        applySuggestionChoice(suggestion)
+    }, [applySuggestionChoice, suggestions])
 
     const abortDisabled = controlsDisabled || isAborting || !threadIsRunning
     const switchDisabled = controlsDisabled || isSwitching || !controlledByUser
@@ -1449,6 +1454,7 @@ export function HappyComposer(props: {
     // instead of closing, so model->effort moves between sections directly.
     return useHappyComposerView({
         abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments, availableSlashCommands, activeWord, hasMessages, contextInputTokens, contextCacheCreation,
+        autocompleteSuggestions, handleUserEdit, inputState, setInputState, handleApplySuggestion: applySuggestionChoice,
         attachmentsReady, availableEffortOptions, availableModelOptions,
         availableModelReasoningEffortOptions, blocksScheduling, bottomPaddingClass, canSend,
         claudeEffortOptions, clearCursorDrillDown, codexReasoningEffortOptions, collaborationMode,

@@ -50,6 +50,8 @@ export type RichComposerInputHandle = {
         suggestionText: string,
         prefixes?: string[]
     ) => { text: string; selection: ComposerSelection }
+    /** Restore a remembered selection (used by the + menu snapshot before inserting). */
+    setSelection: (selection: ComposerSelection) => void
 }
 
 export type SessionMentionResolveResult = {
@@ -858,6 +860,10 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
     useImperativeHandle(ref, () => ({
         focus: () => {
             rootRef.current?.focus()
+        },
+        setSelection: (selection) => {
+            const root = rootRef.current
+            if (root) setMirrorSelection(root, selection)
         },
         flushSerializedText: () => {
             const root = rootRef.current

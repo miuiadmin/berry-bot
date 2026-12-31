@@ -1,8 +1,9 @@
-import { useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { ConversationStatus } from '@/realtime/types'
 import { PlusIcon, ScheduleIcon } from '@/components/icons'
 import { TerminalIcon } from '@/components/ToolCard/icons'
 import { useTranslation } from '@/lib/use-translation'
+import type { Suggestion } from '@/hooks/useActiveSuggestions'
 import { ComposerPopover } from './ComposerPopover'
 import {
     ExpandIcon,
@@ -32,6 +33,7 @@ export function ComposerAddMenu(props: {
     controlsDisabled: boolean
     isTouch: boolean
     hasSchedule: boolean
+    hasAttachments?: boolean
     attachmentsEnabled: boolean
     onAttachFiles: AddMenuAttachmentFiles
     canInsertCommand: (name: string) => boolean
@@ -53,6 +55,10 @@ export function ComposerAddMenu(props: {
     expanded: boolean
     onExpandedToggle: () => void
     onRequestPrefix: (prefix: '@' | '/' | '$') => void
+    skills?: readonly Suggestion[]
+    files?: readonly Suggestion[]
+    sessions?: readonly Suggestion[]
+    onSelectSuggestion?: (suggestion: Suggestion) => void
 }) {
     const { t } = useTranslation()
     const photosInputRef = useRef<HTMLInputElement>(null)
@@ -61,7 +67,9 @@ export function ComposerAddMenu(props: {
     const [showAttachmentSources, setShowAttachmentSources] = useState(false)
 
     const anchorRef = useRef<HTMLButtonElement | null>(null)
+    const listRef = useRef<HTMLDivElement>(null)
     const attachDisabled = props.controlsDisabled || props.hasSchedule || !props.attachmentsEnabled
+    const scheduleDisabled = props.controlsDisabled || (props.hasAttachments === true && !props.hasSchedule)
     const voiceConnected = props.voiceStatus === 'connected' || props.voiceStatus === 'connecting'
     const close = () => {
         setShowAttachmentSources(false)
@@ -69,6 +77,36 @@ export function ComposerAddMenu(props: {
     }
     const rowClass = 'flex h-8 w-full items-center gap-3 rounded-xl px-3 text-left text-ui-base text-[var(--z-fg)] transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50'
     const sectionClass = 'flex h-8 items-center px-3 text-ui-base font-semibold text-[var(--z-fg-subtle)]'
+
+    const enabledMenuItems = () => Array.from(
+        listRef.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? []
+    )
+
+    useEffect(() => {
+        if (!props.open) return
+        const items = enabledMenuItems()
+        items[0]?.focus()
+    }, [props.open])
+
+    const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (event.key === 'Escape') {
+            event.preventDefault()
+            close()
+            anchorRef.current?.focus()
+            return
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+        const items = enabledMenuItems()
+        if (items.length === 0) return
+        event.preventDefault()
+        const current = items.indexOf(document.activeElement as HTMLButtonElement)
+        let next: number
+        if (event.key === 'Home') next = 0
+        else if (event.key === 'End') next = items.length - 1
+        else if (event.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % items.length
+        else next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length
+        items[next]?.focus()
+    }
 
     const openAttachment = () => {
         if (attachDisabled) return
@@ -105,9 +143,9 @@ export function ComposerAddMenu(props: {
                 ariaLabel={t('composer.addMenu.title')}
                 role="menu"
                 anchorRefs={[anchorRef]}
-                className="left-0 right-0 w-full overflow-hidden rounded-2xl border border-[var(--z-border)] bg-[var(--z-menu)] shadow-lg"
+                className="left-0 right-0 w-full overflow-hidden rounded-2xl border border-[var(--z-border)] bg-[var(--z-menu)] shadow-xs"
             >
-                <div className="berry-hide-scrollbar max-h-[min(24rem,max(8rem,calc(var(--radix-popover-content-available-height,32rem)-6rem)))] overflow-y-auto px-1 py-1">
+                <div ref={listRef} onKeyDown={handleMenuKeyDown} className="berry-hide-scrollbar max-h-[min(24rem,max(8rem,calc(var(--radix-popover-content-available-height,32rem)-6rem)))] overflow-y-auto px-1 py-1">
                     <div className={sectionClass}>{t('composer.addMenu.sectionAdd')}</div>
                     <button type="button" role="menuitem" data-testid="composer-add-attachment" disabled={attachDisabled} onClick={openAttachment} className={rowClass}>
                         <PaperclipIcon className="h-4 w-4 shrink-0" />
@@ -165,7 +203,7 @@ export function ComposerAddMenu(props: {
                             type="button"
                             role="menuitem"
                             data-testid="composer-add-schedule"
-                            disabled={props.controlsDisabled}
+                            disabled={scheduleDisabled}
                             onClick={() => {
                                 if (props.hasSchedule && props.onClearSchedule) {
                                     props.onClearSchedule()
@@ -259,6 +297,72 @@ export function ComposerAddMenu(props: {
                             {t(props.expanded ? 'composer.collapse' : 'composer.expand')}
                         </span>
                     </button>
+                    {props.skills && props.skills.length > 0 && props.onSelectSuggestion ? (
+                        <>
+                            <div className={sectionClass} data-testid="composer-add-section-skills">{t('composer.addMenu.sectionSkills')}</div>
+                            {props.skills.map((skill) => (
+                                <button
+                                    key={skill.key}
+                                    type="button"
+                                    role="menuitem"
+                                    data-testid={`composer-add-skill-${skill.key}`}
+                                    className={rowClass}
+                                    onClick={() => {
+                                        props.onSelectSuggestion?.(skill)
+                                        close()
+                                    }}
+                                >
+                                    <span className="w-4 shrink-0 text-center text-[var(--z-fg-subtle)]">$</span>
+                                    <span className="min-w-0 flex-1 truncate font-medium">{skill.label}</span>
+                                    {skill.description ? <span className="max-w-[45%] shrink-0 truncate text-ui-sm text-[var(--z-fg-subtle)]">{skill.description}</span> : null}
+                                </button>
+                            ))}
+                        </>
+                    ) : null}
+                    {props.files && props.files.length > 0 && props.onSelectSuggestion ? (
+                        <>
+                            <div className={sectionClass} data-testid="composer-add-section-files">{t('composer.addMenu.sectionFiles')}</div>
+                            {props.files.map((file) => (
+                                <button
+                                    key={file.key}
+                                    type="button"
+                                    role="menuitem"
+                                    data-testid={`composer-add-file-${file.key}`}
+                                    className={rowClass}
+                                    onClick={() => {
+                                        props.onSelectSuggestion?.(file)
+                                        close()
+                                    }}
+                                >
+                                    <span className="w-4 shrink-0 text-center text-[var(--z-fg-subtle)]">@</span>
+                                    <span className="min-w-0 flex-1 truncate font-medium">{file.label}</span>
+                                    {file.description ? <span className="max-w-[55%] shrink-0 truncate text-ui-sm text-[var(--z-fg-subtle)]">{file.description}</span> : null}
+                                </button>
+                            ))}
+                        </>
+                    ) : null}
+                    {props.sessions && props.sessions.length > 0 && props.onSelectSuggestion ? (
+                        <>
+                            <div className={sectionClass} data-testid="composer-add-section-sessions">{t('composer.addMenu.sectionSessions')}</div>
+                            {props.sessions.map((session) => (
+                                <button
+                                    key={session.key}
+                                    type="button"
+                                    role="menuitem"
+                                    data-testid={`composer-add-session-${session.key}`}
+                                    className={rowClass}
+                                    onClick={() => {
+                                        props.onSelectSuggestion?.(session)
+                                        close()
+                                    }}
+                                >
+                                    <span className="w-4 shrink-0 text-center text-[var(--z-fg-subtle)]">@</span>
+                                    <span className="min-w-0 flex-1 truncate font-medium">{session.label}</span>
+                                    {session.description ? <span className="max-w-[55%] shrink-0 truncate text-ui-sm text-[var(--z-fg-subtle)]">{session.description}</span> : null}
+                                </button>
+                            ))}
+                        </>
+                    ) : null}
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-[var(--z-border)] px-4 py-3 text-ui-sm text-[var(--z-fg-subtle)]">
                     {([['@', 'composer.addMenu.contextShortcut'], ['/', 'composer.addMenu.capabilityShortcut'], ['$', 'composer.addMenu.skillShortcut']] as const).map(([prefix, key]) => (

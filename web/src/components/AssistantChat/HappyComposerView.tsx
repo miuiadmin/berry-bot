@@ -44,7 +44,6 @@ import { usePlatform } from '@/hooks/usePlatform'
 import { usePWAInstall } from '@/hooks/usePWAInstall'
 import { supportsEffort, supportsModelChange, usesModelReasoningEffort, PI_THINKING_LEVEL_LABELS } from '@berry/protocol'
 import type { PiThinkingLevel } from '@berry/protocol'
-import { markSkillUsed } from '@/lib/recent-skills'
 import { useComposerDraft } from '@/hooks/useComposerDraft'
 import type { AttachmentDraftInput } from '@/lib/composer-attachment-drafts'
 import { persistInactiveComposerAttachments, setComposerDraftSnapshot, updateComposerDraftTextSnapshot, attachmentDraftRevision, resetInactiveComposerAttachmentVisibility } from '@/lib/composer-draft-transfer'
@@ -52,6 +51,12 @@ import { useComposerEnterBehavior } from '@/hooks/useComposerEnterBehavior'
 import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import type { StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
+import {
+    getPendingRequestDetail,
+    getPendingRequestEntries,
+    getPendingRequestStatusText,
+} from '@/lib/pendingRequests'
+import { markSkillUsed } from '@/lib/recent-skills'
 import { addSelectedAttachments } from '@/components/AssistantChat/ComposerButtons'
 import { EMPTY_SESSION_TASK_DRAFTS, ScheduleTimePicker, type PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import { ComposerAddMenu } from './composer/ComposerAddMenu'
@@ -97,6 +102,7 @@ export function useHappyComposerView(ctx: any) {
         dismissSettings, dismissSettingsWithFocus, displayedServiceTier, effectiveVoiceStatus,
         effectiveVoiceToggle, effort, effortExplicit, effortValueButtonRef, engageRichComposerFue,
         filteringModels, foldGatewaysByDefault, gatewaysClosed, gatewaysOpened, handleAbort,
+        autocompleteSuggestions, handleUserEdit, handleApplySuggestion, inputState, setInputState,
         handleAttachmentReorder, handleAttachmentRetry, handleChange, handleExpandedToggle,
         handleKeyDown, handlePaste, handleRichEdit, handleRichMirrorChange, handleRichValueChange,
         handleSelect, handleSend, handleSuggestionSelect, handleSwitch, handleUserSchedule, haptic,
@@ -488,6 +494,101 @@ export function useHappyComposerView(ctx: any) {
         await addSelectedAttachments((file) => composer.addAttachment(file), files)
     }, [api])
 
+    type AddMenuSources = { skills: Suggestion[]; files: Suggestion[]; sessions: Suggestion[] }
+    const [addMenuSources, setAddMenuSources] = useState<AddMenuSources>({ skills: [], files: [], sessions: [] })
+    const addMenuSourcesAbortRef = useRef<AbortController | null>(null)
+    const addMenuSelectionRef = useRef<{ text: string; selection: { start: number; end: number } }>({
+        text: inputState.text,
+        selection: inputState.selection,
+    })
+    useEffect(() => () => addMenuSourcesAbortRef.current?.abort(), [])
+
+    const loadAddMenuSources = useCallback(async () => {
+        addMenuSourcesAbortRef.current?.abort()
+        const controller = new AbortController()
+        addMenuSourcesAbortRef.current = controller
+        const handler = autocompleteSuggestions as ((query: string, context: { publish: (s: Suggestion[]) => void; signal: AbortSignal }) => Promise<Suggestion[]>) | undefined
+        if (!handler) return
+        const emptyPublish = () => {}
+        try {
+            const [skillHits, mentionHits] = await Promise.all([
+                handler('$', { publish: emptyPublish, signal: controller.signal }),
+                handler('@', { publish: emptyPublish, signal: controller.signal }),
+            ])
+            if (controller.signal.aborted) return
+            const skills = (skillHits ?? []).filter((s) => !s.action).slice(0, 8)
+            const mentions = (mentionHits ?? []).filter((s) => !s.action)
+            const sessions = mentions.filter((s) => s.sessionMention).slice(0, 8)
+            let files = mentions.filter((s) => !s.sessionMention && s.text.startsWith('@')).slice(0, 8)
+            if (files.length === 0 && api && sessionId) {
+                try {
+                    const response = await api.searchSessionFiles(sessionId, '', 8, controller.signal)
+                    if (controller.signal.aborted) return
+                    if (response.success && response.files) {
+                        files = response.files.map((file: { fullPath: string; fileName: string; filePath?: string }) => {
+                            const mentionText = agentFlavor === 'copilot'
+                                ? `@${file.fullPath}`
+                                : agentFlavor === 'codex'
+                                    ? `@"${file.fullPath.replace(/(["\\])/g, '\\$1')}"`
+                                    : `@${file.fullPath}`
+                            return {
+                                key: mentionText,
+                                text: mentionText,
+                                label: `@${file.fileName}`,
+                                description: file.filePath || file.fullPath,
+                            }
+                        })
+                    }
+                } catch {
+                    // File listing is an optional + menu section.
+                }
+            }
+            if (controller.signal.aborted) return
+            setAddMenuSources({ skills, files, sessions })
+        } catch {
+            // Suggestion sources are optional; keep whatever sections loaded.
+        }
+    }, [agentFlavor, api, autocompleteSuggestions, sessionId])
+
+    const handleAddMenuSelectSuggestion = useCallback((suggestion: Suggestion) => {
+        const snapshot = addMenuSelectionRef.current
+        const prefixes = ['@', '/', '$']
+        handleUserEdit()
+        if (suggestion.text.startsWith('$')) {
+            markSkillUsed(suggestion.text.slice(1))
+        }
+        if (richMentionsEnabled && richInputRef.current) {
+            richInputRef.current.setSelection(snapshot.selection)
+            if (suggestion.sessionMention) {
+                richInputRef.current.insertSessionMention(suggestion.sessionMention, prefixes)
+            } else {
+                richInputRef.current.applyPlainSuggestion(suggestion.text, prefixes)
+            }
+            setTimeout(() => {
+                richInputRef.current?.focus()
+            }, 0)
+            haptic('light')
+            return
+        }
+        const result = applySuggestion(snapshot.text, snapshot.selection, suggestion.text, prefixes, true)
+        api.composer().setText(result.text)
+        setInputState({
+            text: result.text,
+            selection: { start: result.cursorPosition, end: result.cursorPosition },
+        })
+        setTimeout(() => {
+            const el = textareaRef.current
+            if (!el) return
+            el.setSelectionRange(result.cursorPosition, result.cursorPosition)
+            try {
+                el.focus({ preventScroll: true })
+            } catch {
+                el.focus()
+            }
+        }, 0)
+        haptic('light')
+    }, [api, haptic, handleUserEdit, richMentionsEnabled, setInputState])
+
     const [addMenuOpen, setAddMenuOpen] = useState(false)
     const [modeMenuOpen, setModeMenuOpen] = useState(false)
     const [contextOpen, setContextOpen] = useState(false)
@@ -499,12 +600,16 @@ export function useHappyComposerView(ctx: any) {
 
     const handleAddMenuOpenChange = useCallback((next: boolean) => {
         if (next) {
+            addMenuSelectionRef.current = { text: inputState.text, selection: inputState.selection }
             setModeMenuOpen(false)
             setContextOpen(false)
             if (showSettings) dismissSettings()
+            void loadAddMenuSources()
+        } else {
+            addMenuSourcesAbortRef.current?.abort()
         }
         setAddMenuOpen(next)
-    }, [dismissSettings, showSettings])
+    }, [dismissSettings, inputState, loadAddMenuSources, showSettings])
 
     const handleModeMenuOpenChange = useCallback((next: boolean) => {
         if (next) {
@@ -564,15 +669,30 @@ export function useHappyComposerView(ctx: any) {
     }, [api, haptic, richMentionsEnabled])
 
     const insertTriggerPrefix = useCallback((prefix: '@' | '/' | '$') => {
-        const next = composerText.length > 0 && !/\s$/.test(composerText)
-            ? `${composerText} ${prefix}`
-            : `${composerText}${prefix}`
-        api.composer().setText(next)
+        const snapshot = addMenuSelectionRef.current
+        if (richMentionsEnabled && richInputRef.current) {
+            richInputRef.current.setSelection(snapshot.selection)
+            richInputRef.current.applyPlainSuggestion(prefix, [])
+            setTimeout(() => richInputRef.current?.focus(), 0)
+            return
+        }
+        const result = applySuggestion(snapshot.text, snapshot.selection, prefix, [], false)
+        api.composer().setText(result.text)
+        setInputState({
+            text: result.text,
+            selection: { start: result.cursorPosition, end: result.cursorPosition },
+        })
         setTimeout(() => {
-            if (richMentionsEnabled) richInputRef.current?.focus()
-            else textareaRef.current?.focus()
+            const el = textareaRef.current
+            if (!el) return
+            el.setSelectionRange(result.cursorPosition, result.cursorPosition)
+            try {
+                el.focus({ preventScroll: true })
+            } catch {
+                el.focus()
+            }
         }, 0)
-    }, [api, composerText, richMentionsEnabled])
+    }, [api, richMentionsEnabled, setInputState])
 
     // A model / effort choice inside the open popup keeps the popup open so
     // the slider and list stay reachable; the old sheet closed on every pick.
@@ -739,6 +859,26 @@ export function useHappyComposerView(ctx: any) {
         commands: t('composer.suggest.groupCommands'),
         skills: t('composer.suggest.groupSkills'),
     }
+    const pendingRequests = useMemo(
+        () => getPendingRequestEntries(agentState?.requests),
+        [agentState?.requests]
+    )
+    const pendingStatusText = useMemo(
+        () => getPendingRequestStatusText(pendingRequests, t as any),
+        [pendingRequests, t]
+    )
+    const pendingFirstId = pendingRequests[0]?.id
+    const pendingFirstDetail = useMemo(
+        () => (pendingRequests[0] ? getPendingRequestDetail(pendingRequests[0]) : null),
+        [pendingRequests]
+    )
+    const pendingPromptLabel = pendingRequests.length > 0
+        ? [
+            pendingStatusText,
+            pendingFirstDetail?.text,
+            pendingRequests.length > 1 ? t('misc.moreQuestions', { count: pendingRequests.length - 1 }) : null,
+        ].filter(Boolean).join(' · ')
+        : ''
 
     return (
         <ComposerParkingContext.Provider value={isParkingScratchlist}>
@@ -805,14 +945,46 @@ export function useHappyComposerView(ctx: any) {
                         </div>
                     ) : null}
 
+                    {pendingRequests.length > 0 && onPendingRequestClick && pendingStatusText ? (
+                        <button
+                            type="button"
+                            data-testid="composer-pending-prompt"
+                            aria-label={pendingPromptLabel}
+                            title={pendingPromptLabel}
+                            onClick={() => {
+                                if (pendingFirstId) onPendingRequestClick(pendingFirstId)
+                            }}
+                            className="mb-2 flex min-h-9 w-full min-w-0 items-center gap-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-menu)] px-3 py-2 text-left text-ui-sm text-[var(--z-fg)] shadow-xs transition-colors hover:bg-[var(--z-hover)]"
+                        >
+                            <span
+                                aria-hidden="true"
+                                className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--app-badge-warning-text)]"
+                            />
+                            <span className="min-w-0 flex-1 truncate">{pendingPromptLabel}</span>
+                            <span aria-hidden="true" className="shrink-0 text-base text-[var(--z-fg-subtle)]">›</span>
+                        </button>
+                    ) : null}
+
                     <div
-                        className={`flex min-w-0 w-full max-w-full flex-col overflow-hidden rounded-2xl border-[0.5px] border-[var(--z-input-border)] bg-[var(--z-input)] shadow-[var(--z-shadow-composer)] transition-colors hover:border-[var(--z-input-border-hover)] focus-within:border-[var(--z-input-border-hover)] ${
+                        className={`relative flex min-w-0 w-full max-w-full flex-col overflow-hidden rounded-2xl border-[0.5px] border-[var(--z-input-border)] bg-[var(--z-input)] shadow-[var(--z-shadow-composer)] transition-colors hover:border-[var(--z-input-border-hover)] focus-within:border-[var(--z-input-border-hover)] ${
                             isExpanded ? 'min-h-0 flex-1' : ''
                         } ${
                             sendError ? 'ring-1 ring-red-500' : ''
                         }`}
                         data-testid="composer-card"
                     >
+                        {isExpanded ? (
+                            <button
+                                type="button"
+                                data-testid="composer-collapse-button"
+                                aria-label={t('composer.collapse')}
+                                title={t('composer.collapse')}
+                                onClick={handleExpandedToggle}
+                                className="absolute right-2 top-2 z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--z-fg-subtle)] transition-colors hover:bg-[var(--z-hover)] hover:text-[var(--z-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)]"
+                            >
+                                <ChevronDownIcon className="h-4 w-4" />
+                            </button>
+                        ) : null}
                         <div className={`flex min-w-0 flex-1 flex-col ${
                             isExpanded ? 'min-h-0' : ''
                         }`}>
@@ -939,6 +1111,7 @@ export function useHappyComposerView(ctx: any) {
                                     controlsDisabled={controlsDisabled}
                                     isTouch={isTouch}
                                     hasSchedule={pendingSchedule != null}
+                                    hasAttachments={hasAttachments}
                                     attachmentsEnabled={props.attachmentsEnabled !== false}
                                     onAttachFiles={handleAddMenuAttachFiles}
                                     canInsertCommand={canInsertCommand}
@@ -960,6 +1133,10 @@ export function useHappyComposerView(ctx: any) {
                                     expanded={isExpanded}
                                     onExpandedToggle={handleExpandedToggle}
                                     onRequestPrefix={insertTriggerPrefix}
+                                    skills={addMenuSources.skills}
+                                    files={addMenuSources.files}
+                                    sessions={addMenuSources.sessions}
+                                    onSelectSuggestion={handleAddMenuSelectSuggestion}
                                 />
                                 <ModeMenu
                                     open={modeMenuOpen}
@@ -980,18 +1157,6 @@ export function useHappyComposerView(ctx: any) {
                                     onCopilotAgentModeChange={handleCopilotAgentModeChange}
                                 />
                                 <div className="ml-auto flex min-w-0 items-center gap-1.5">
-                                    {isExpanded ? (
-                                        <button
-                                            type="button"
-                                            data-testid="composer-collapse-button"
-                                            aria-label={t('composer.collapse')}
-                                            title={t('composer.collapse')}
-                                            onClick={handleExpandedToggle}
-                                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--z-fg-subtle)] transition-colors hover:bg-[var(--z-hover)] hover:text-[var(--z-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)]"
-                                        >
-                                            <ChevronDownIcon className="h-4 w-4" />
-                                        </button>
-                                    ) : null}
                                     <ContextUsageButton
                                         open={contextOpen}
                                         onOpenChange={handleContextOpenChange}
