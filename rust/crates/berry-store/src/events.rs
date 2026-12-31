@@ -568,7 +568,7 @@ impl Store {
         let limit = limit.clamp(1, 500);
         let session = sqlx::query("SELECT epoch FROM sessions WHERE id = ?")
             .bind(session_id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await?;
         let Some(session) = session else {
             return Err(StoreError::SessionNotFound(session_id.to_string()));
@@ -585,7 +585,7 @@ impl Store {
             )
             .bind(session_id)
             .bind(epoch)
-            .fetch_one(&self.pool)
+            .fetch_one(&self.read_pool)
             .await?;
             let max_seq: i64 = max_row.try_get("max_seq")?;
             if cursor.seq < 0 || cursor.seq > max_seq {
@@ -602,7 +602,7 @@ impl Store {
             .bind(epoch)
             .bind(start_seq)
             .bind(limit + 1)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
 
         let mut events = Vec::with_capacity(rows.len());
@@ -786,7 +786,7 @@ impl Store {
         }
         let rows = query
             .bind(max_rows.clamp(1, 50_000))
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -846,7 +846,7 @@ impl Store {
         }
         let rows = query
             .bind(limit.clamp(1, 50_000))
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -1037,7 +1037,7 @@ impl Store {
         .bind(session_id)
         .bind(epoch)
         .bind(settled_seq)
-        .fetch_one(&self.pool)
+        .fetch_one(&self.read_pool)
         .await?;
         let turn_start_seq: i64 = turn_row.try_get("n")?;
         // By the log's own order: a stretch of a turn is a range of `seq`.
@@ -1056,7 +1056,7 @@ impl Store {
         .bind(turn_start_seq)
         .bind(settled_seq)
         .bind(stream_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         Ok(row.map(|row| row.try_get("timestamp")).transpose()?)
     }
@@ -1086,7 +1086,7 @@ impl Store {
     /// the last turn boundary is a `turn.ended`, or when the log holds no
     /// turn boundary at all (imported history).
     pub async fn active_streams(&self, session_id: &str, epoch: i64) -> Result<Vec<ActiveStream>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.read_pool.begin().await?;
         let active = active_streams_in_tx(&mut tx, session_id, epoch).await?;
         tx.commit().await?;
         Ok(active)

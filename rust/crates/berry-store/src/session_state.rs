@@ -561,7 +561,7 @@ impl Store {
         light: bool,
         limit: i64,
     ) -> Result<Option<ConsistentSessionSnapshot>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.read_pool.begin().await?;
         let Some(session) = crate::sessions::get_session_in_tx(&mut tx, session_id).await? else {
             tx.commit().await?;
             return Ok(None);
@@ -656,7 +656,7 @@ impl Store {
         let sql = format!(
             "SELECT `session_id`, {STATE_COLUMNS}, `updated_at` FROM session_state WHERE session_id = ?"
         );
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.read_pool.begin().await?;
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(session_id)
             .fetch_optional(&mut *tx)

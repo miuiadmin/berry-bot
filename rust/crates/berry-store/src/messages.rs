@@ -379,7 +379,7 @@ impl Store {
         }
         let rows = query
             .bind(limit.clamp(1, 50_000))
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -402,7 +402,7 @@ impl Store {
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(session_id)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -434,7 +434,7 @@ impl Store {
         )
         .bind(session_id)
         .bind(epoch)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -454,7 +454,7 @@ impl Store {
              ORDER BY event_seq DESC LIMIT 1",
         )
         .bind(session_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         Ok(match row {
             Some(row) => {

@@ -3,14 +3,12 @@
 //! `session_epoch_cuts` inheritance pointers, and `session_state_blobs` vertical split.
 
 use berry_domain::{SessionCheckpoint, TurnLifecycle};
-use berry_protocol::EventCursor;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
 use crate::projection::SessionStateProjection;
 use crate::{Result, Store};
 
-const REBUILD_BATCH_LIMIT: i64 = 500;
 pub const PROJECTION_CHECKPOINT_VERSION: i32 = 1;
 
 /// Zero-copy epoch inheritance pointer recorded for `rewind` / `fork` / `delete`
@@ -217,39 +215,18 @@ impl Store {
 
     /// Rebuild a session's [`SessionCheckpoint`] incrementally from the latest
     /// persisted checkpoint baseline (replaying only events with `seq > through_seq`
-    /// in the session's current epoch), persist the advanced checkpoint, and
-    /// return it.
+    /// in the session's current epoch), persist the advanced checkpoint with its
+    /// blob-aware projection baseline (`projection_json`), and return it.
+    ///
+    /// Production's turn-end call used to write only the turn baseline, leaving
+    /// `projection_json` NULL so the next rebuild fell back to a full replay.
+    /// It now goes through the shared atomic rebuild, which starts from the
+    /// version-checked projection baseline once one exists.
     pub async fn rebuild_session_checkpoint(&self, session_id: &str) -> Result<SessionCheckpoint> {
-        let session = self
-            .get_session(session_id)
+        self.rebuild_session_state(session_id).await?;
+        self.get_session_checkpoint(session_id)
             .await?
-            .ok_or_else(|| crate::StoreError::SessionNotFound(session_id.to_string()))?;
-        let mut cp = match self.get_session_checkpoint(session_id).await? {
-            Some(existing) if existing.epoch == session.epoch => existing,
-            _ => SessionCheckpoint {
-                session_id: session_id.to_string(),
-                epoch: session.epoch,
-                ..Default::default()
-            },
-        };
-        let mut cursor = EventCursor::new(session.epoch, cp.through_seq);
-        loop {
-            let page = self
-                .list_events(session_id, Some(cursor), REBUILD_BATCH_LIMIT)
-                .await?;
-            if page.events.is_empty() {
-                break;
-            }
-            for event in &page.events {
-                cp.apply(event);
-            }
-            cursor = EventCursor::new(session.epoch, cp.through_seq);
-            if !page.has_more {
-                break;
-            }
-        }
-        self.upsert_session_checkpoint(&cp).await?;
-        Ok(cp)
+            .ok_or_else(|| crate::StoreError::SessionNotFound(session_id.to_string()))
     }
 
     /// Record an epoch cut pointer (`session_epoch_cuts`).

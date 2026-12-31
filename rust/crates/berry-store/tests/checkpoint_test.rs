@@ -11,6 +11,7 @@ use berry_testkit::{
     GOLDEN_SESSION_ID, golden_content_revision, golden_summary, golden_trace, summarize_via_domain,
 };
 use common::TempDb;
+use sqlx::Row;
 
 /// The trace fixture carries hub-assigned positions; the store assigns them
 /// itself, so strip them and let the log allocate epoch/seq.
@@ -85,6 +86,22 @@ async fn checkpoint_rebuild_is_incremental_and_converges_to_the_golden_summary()
     assert_eq!(cp.content_revision, golden_content_revision());
     assert!(cp.turn.is_terminal());
     assert_eq!(cp.turn.turn_id(), Some("turn_2"));
+
+    // The turn-end checkpoint path must persist the versioned projection
+    // baseline too; NULL here forced every rebuild back to a full replay.
+    let projection_json: Option<String> = sqlx::query(
+        "SELECT CAST(projection_json AS CHAR) AS projection_json FROM session_checkpoints WHERE session_id = ?",
+    )
+    .bind(&session.id)
+    .fetch_one(store.pool())
+    .await
+    .expect("query checkpoint projection")
+    .try_get("projection_json")
+    .expect("projection_json column");
+    assert!(
+        projection_json.is_some(),
+        "turn-end checkpoint must persist projection_json"
+    );
 
     // The stored log folded through the pure domain kernel agrees with the
     // checkpoint and with the shared golden summary.
