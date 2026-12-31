@@ -97,6 +97,11 @@ describe('ReasoningGroup', () => {
         expect(isCollapsed(second.container)).toBe(false)
     })
 
+    it('uses the shared work-row geometry for its collapsed trigger', () => {
+        const { container } = renderGroup()
+        expect(container.querySelector('[data-testid="reasoning-trigger"]')).toHaveClass('zcode-work-row')
+    })
+
     it('expands on click into its own scroll region with priority over the page', () => {
         const { container } = renderGroup()
         fireEvent.click(container.querySelector('button')!)

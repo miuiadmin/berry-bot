@@ -112,6 +112,7 @@ describe('ToolGroupCard', () => {
         renderCard(makeGroup())
 
         const toggle = screen.getByTestId('tool-group-card-header')
+        expect(toggle).toHaveClass('zcode-work-row')
         expect(toggle).toHaveAttribute('aria-expanded', 'false')
         expect(toggle).toHaveAttribute('aria-label', 'Explored 1 item, Ran 1 command')
         expect(screen.getByText('Explored 1 item, Ran 1 command')).toBeInTheDocument()
@@ -197,6 +198,8 @@ describe('ToolGroupCard', () => {
         expect(screen.getByText('src/a.ts')).toBeInTheDocument()
         expect(screen.getByText('bun test')).toBeInTheDocument()
         expect(view.container.querySelector('[data-testid="tool-group-collapse"]')).toHaveClass('zcode-collapse-panel')
+        expect(view.container.querySelector('[data-testid="tool-group-collapse"] .zcode-work-list')).not.toBeNull()
+        expect(screen.getByTestId('tool-row-read-1')).toHaveClass('zcode-work-row')
 
         // The opened group flows with the page: only an expanded tool row may own
         // a bounded scroll area.

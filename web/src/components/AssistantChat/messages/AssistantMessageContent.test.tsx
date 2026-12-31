@@ -119,6 +119,8 @@ describe('AssistantMessageContent part window', () => {
         const first = render(<Harness blocks={blocks as never} />)
         fireEvent.click(screen.getByTestId('turn-work-header'))
         expect(screen.getByTestId('turn-work-header')).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByTestId('work-summary-toggle')).toHaveClass('zcode-work-row')
+        expect(screen.getByTestId('work-summary-collapse').querySelector('.zcode-work-rows')).toHaveClass('zcode-work-list')
         fireEvent.click(screen.getByTestId('work-summary-toggle'))
         expect(screen.getByTestId('work-summary-toggle')).toHaveAttribute('aria-expanded', 'false')
         first.unmount()
@@ -135,6 +137,7 @@ describe('AssistantMessageContent part window', () => {
             { kind: 'agent-text', id: 'a1', localId: null, createdAt: 4_000, invokedAt: 1_000, text: 'final answer' },
         ] as never} />)
         const header = screen.getByTestId('turn-work-header')
+        expect(header).toHaveClass('zcode-work-row')
         expect(header).toHaveAttribute('aria-expanded', 'false')
         expect(header).toHaveTextContent('Worked for 3s')
         expect(screen.getByText('final answer')).toBeTruthy()

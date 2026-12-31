@@ -268,7 +268,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                 data-testid="reasoning-trigger"
                 aria-expanded={isOpen}
                 onClick={handleToggle}
-                className="summary-hover-text group/reasoning inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2 self-start text-left text-ui-base text-[var(--app-fg-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                className="zcode-work-row summary-hover-text group/reasoning inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2 self-start text-left text-ui-base text-[var(--app-fg-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
                 <BrainIcon className="text-[var(--app-fg-subtle)] group-hover/reasoning:text-[var(--app-fg)]" />
                 {showStreamingThinking ? (
@@ -324,7 +324,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                 className="zcode-collapse-panel"
             >
                 <div className="zcode-collapse-inner">
-                    <div className="pt-3">
+                    <div className="pt-2">
                         <div
                             data-berry-nested-scroll="true"
                             tabIndex={isOpen ? 0 : -1}

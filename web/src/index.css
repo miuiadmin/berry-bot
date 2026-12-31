@@ -1243,7 +1243,28 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
   }
 }
 
+/* One geometry for every row in the collapsible work region: same fixed row
+ * height and same gap whether the row is a thought, a tool, a tool group or
+ * the work summary. A newly streamed row therefore adds a constant step and
+ * never shifts the rows already on screen. */
+.zcode-work-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--zcode-work-row-gap, 0.5rem);
+}
+
+.zcode-work-row {
+  display: flex;
+  min-height: var(--zcode-work-row-height, 1.5rem);
+  align-items: center;
+  gap: var(--zcode-work-row-gap, 0.5rem);
+  line-height: 1.25rem;
+}
+
 .zcode-work-rows > * {
+  margin-top: 0;
+  margin-bottom: 0;
   padding-top: 0;
   padding-bottom: 0;
 }

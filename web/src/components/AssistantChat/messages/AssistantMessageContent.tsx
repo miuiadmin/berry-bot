@@ -95,7 +95,7 @@ function WorkSummaryGroup({
                 aria-label={summaryText}
                 title={summaryText}
                 onClick={() => setOpen(!open)}
-                className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                className="zcode-work-row summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
                 <span
                     data-summary-group-icon="true"
@@ -125,7 +125,7 @@ function WorkSummaryGroup({
                     className="zcode-collapse-panel"
                 >
                     <div className="zcode-collapse-inner">
-                        <div className="zcode-work-rows relative ml-2 mt-2 flex min-w-0 flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
+                        <div className="zcode-work-rows zcode-work-list relative ml-2 mt-2 flex min-w-0 flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                             {children}
                         </div>
                     </div>
@@ -286,7 +286,7 @@ export function AssistantMessageContent(props: {
                     data-testid="turn-work-header"
                     aria-expanded={workOpen}
                     onClick={toggleWorkOpen}
-                    className="summary-hover-text inline-flex max-w-full min-w-0 items-center gap-2 text-left text-ui-base font-normal text-[var(--app-fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                    className="zcode-work-row summary-hover-text inline-flex max-w-full min-w-0 items-center gap-2 text-left text-ui-base font-normal text-[var(--app-fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                 >
                     <ScheduleIcon className="h-4 w-4 shrink-0 text-[var(--app-fg-subtle)]" />
                     <span className={cn('truncate', running && 'animated-gradient-text animated-gradient-text-foreground')}>
@@ -306,7 +306,7 @@ export function AssistantMessageContent(props: {
                     className="zcode-collapse-panel"
                 >
                     <div className="zcode-collapse-inner">
-                        <div className="flex min-w-0 flex-col gap-2 pt-2">
+                        <div className="zcode-work-rows zcode-work-list flex min-w-0 flex-col gap-2 pt-2">
                             {showWorkSummary ? (
                                 <WorkSummaryGroup
                                     tools={workTools}

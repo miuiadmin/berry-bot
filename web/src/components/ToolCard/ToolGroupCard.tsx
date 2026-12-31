@@ -129,7 +129,7 @@ function ToolRow({
                 aria-expanded={expanded}
                 data-testid={`tool-row-${tool.id}`}
                 onClick={onToggle}
-                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                className="zcode-work-row summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-row:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current">
                     {presentation.icon}
@@ -218,7 +218,7 @@ function CodexExplorationRows(props: {
                 <button
                     key={`${tool.id}:${index}`}
                     type="button"
-                    className="summary-hover-text flex min-w-0 items-start gap-2 text-left text-ui-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                    className="zcode-work-row summary-hover-text flex min-w-0 items-start gap-2 text-left text-ui-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                     onClick={() => props.onSelect(tool.id)}
                 >
                     <span className="shrink-0 text-[var(--app-fg-subtle)]">
@@ -391,7 +391,7 @@ export function ToolGroupCard(props: {
                     aria-expanded={open}
                     aria-label={headerLabel}
                     title={isCodexExploration ? primaryTitle : summaryText}
-                    className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                    className="zcode-work-row summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                 >
                     <GroupSummaryIcon block={props.block} metadata={props.metadata} />
                     <span
@@ -419,7 +419,7 @@ export function ToolGroupCard(props: {
                 >
                     <div className="zcode-collapse-inner">
                         <div className="mt-2 text-ui-base">
-                            <div className="relative ml-2 flex flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
+                            <div className="zcode-work-rows zcode-work-list relative ml-2 flex flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                                 {isCodexExploration ? (
                                     <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />
                                 ) : props.block.tools.map((tool) => (
