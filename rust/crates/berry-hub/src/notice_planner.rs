@@ -509,20 +509,22 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
         let window_ms = berry_protocol::notice_codes::spec(&record.code)
             .dedupe
             .window_ms;
+        // Check the cooldown without consuming it: only a delivery that
+        // actually succeeds may advance the window. Recording it before
+        // `deliver_one` marked every failed retry as suppressed/sent on its
+        // second attempt and lost the notice.
+        let mut cooldown_key: Option<String> = None;
         if window_ms > 0 {
-            let mut cooldown_key = format!(
+            let mut key = format!(
                 "{}:{}:{}",
                 row.session_id.as_deref().unwrap_or("global"),
                 record.code,
                 row.channel
             );
-            cooldown_key.truncate(191);
+            key.truncate(191);
             if matches!(
-                state
-                    .store
-                    .check_and_record_notice_cooldown(&cooldown_key, now, window_ms)
-                    .await,
-                Ok(false)
+                state.store.notice_cooldown_active(&key, now).await,
+                Ok(true)
             ) {
                 let _ = state.store.mark_notice_outbox_sent(row.id, now).await;
                 let _ = state
@@ -540,11 +542,26 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
                     .await;
                 continue;
             }
+            cooldown_key = Some(key);
         }
         let attempts = row.attempts + 1;
         let outcome = deliver_one(state, &row, &record).await;
         match outcome {
-            Ok(DeliveryResult::Sent) => mark_sent_outbox(state, &row, attempts, now).await,
+            Ok(DeliveryResult::Sent) => {
+                mark_sent_outbox(state, &row, attempts, now).await;
+                if let Some(key) = cooldown_key.as_deref()
+                    && let Err(err) = state
+                        .store
+                        .record_notice_cooldown(key, now, window_ms)
+                        .await
+                {
+                    tracing::warn!(
+                        error = %err,
+                        notice_id = %row.notice_id,
+                        "failed to record notice cooldown after delivery"
+                    );
+                }
+            }
             Ok(DeliveryResult::NoReceiver) => {
                 mark_suppressed_outbox(state, &row, attempts, "no receiver configured", now).await;
             }

@@ -387,4 +387,46 @@ impl Store {
         tx.commit().await?;
         Ok(true)
     }
+
+    /// Read-only cooldown check for `dedupe_key` at `now`: never consumes or
+    /// advances the window. The planner checks this before delivery and only
+    /// calls [`Store::record_notice_cooldown`] after a delivery succeeds, so a
+    /// failed attempt cannot suppress its own retry.
+    pub async fn notice_cooldown_active(&self, dedupe_key: &str, now: i64) -> Result<bool> {
+        let row: Option<Option<i64>> = sqlx::query_scalar(
+            "SELECT cooldown_until FROM notification_state WHERE dedupe_key = ?",
+        )
+        .bind(dedupe_key)
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(matches!(row, Some(Some(until)) if until > now))
+    }
+
+    /// Advance the cooldown window for `dedupe_key` after a notification was
+    /// actually delivered. No-op for a non-positive window.
+    pub async fn record_notice_cooldown(
+        &self,
+        dedupe_key: &str,
+        now: i64,
+        window_ms: i64,
+    ) -> Result<()> {
+        if window_ms <= 0 {
+            return Ok(());
+        }
+        let next_until = now.saturating_add(window_ms);
+        sqlx::query(
+            "INSERT INTO notification_state (dedupe_key, last_sent_at, count, cooldown_until) \
+             VALUES (?, ?, 1, ?) \
+             ON DUPLICATE KEY UPDATE \
+               last_sent_at = VALUES(last_sent_at), \
+               count = count + 1, \
+               cooldown_until = VALUES(cooldown_until)",
+        )
+        .bind(dedupe_key)
+        .bind(now)
+        .bind(next_until)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
 }

@@ -215,3 +215,43 @@ async fn outbox_dedupe_claim_reclaim_ack_and_retention() {
             .expect("claim after window")
     );
 }
+
+#[tokio::test]
+async fn cooldown_check_is_read_only_and_recording_happens_after_success() {
+    let Some(db) = TempDb::new().await else {
+        return;
+    };
+    let store = &db.store;
+    let key = "sess-1:model.rate_limited:sinks";
+    // A failed attempt can check repeatedly without consuming the window.
+    assert!(
+        !store
+            .notice_cooldown_active(key, 10_000)
+            .await
+            .expect("check")
+    );
+    assert!(
+        !store
+            .notice_cooldown_active(key, 10_001)
+            .await
+            .expect("check again")
+    );
+    // Recording only happens once a delivery succeeded; it then suppresses
+    // within the window and opens again after expiry.
+    store
+        .record_notice_cooldown(key, 10_000, 60_000)
+        .await
+        .expect("record after sent");
+    assert!(
+        store
+            .notice_cooldown_active(key, 40_000)
+            .await
+            .expect("active")
+    );
+    assert!(
+        !store
+            .notice_cooldown_active(key, 70_001)
+            .await
+            .expect("expired")
+    );
+}
