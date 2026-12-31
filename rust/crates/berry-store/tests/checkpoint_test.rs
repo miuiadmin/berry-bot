@@ -300,3 +300,103 @@ async fn oversized_diffs_spill_to_session_state_blobs_and_rehydrate_on_read() {
     assert_eq!(loaded.diffs.len(), 1);
     assert_eq!(loaded.diffs[0].diff, Some(big_diff));
 }
+
+#[tokio::test]
+async fn appending_after_a_spilled_facet_keeps_the_blob_and_facet() {
+    use berry_protocol::BerryEventPayload;
+    use sqlx::Row;
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping checkpoint_test: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let store = &db.store;
+    let session = store
+        .create_session(NewSession {
+            id: Some("sess-blob-append".into()),
+            tag: Some("blob-append".into()),
+            agent: Some("claude".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+
+    let big_diff = format!("+{}", "x".repeat(24 * 1024));
+    let diff_event = BerryEvent::new(
+        "ev-big-diff-1",
+        &session.id,
+        berry_protocol::Channel::Transcript,
+        BerryEventPayload::ArtifactDiff {
+            call_id: Some("call_1".into()),
+            path: Some("src/huge.rs".into()),
+            diff: Some(big_diff.clone()),
+        },
+    );
+    store
+        .append_event(&session.id, diff_event)
+        .await
+        .expect("append diff");
+
+    // A later projection-affecting event must not wipe the spilled facet when
+    // the write path loads (and saves) the projection.
+    let mode_event = BerryEvent::new(
+        "ev-mode-1",
+        &session.id,
+        berry_protocol::Channel::Control,
+        BerryEventPayload::SessionModeChanged {
+            mode: None,
+            permission_mode: Some("plan".into()),
+            interaction_mode: None,
+        },
+    );
+    store
+        .append_event(&session.id, mode_event)
+        .await
+        .expect("append mode");
+
+    let blob_count: i64 = sqlx::query(
+        "SELECT COUNT(*) AS cnt FROM session_state_blobs WHERE session_id = ? AND facet = 'diffs'",
+    )
+    .bind(&session.id)
+    .fetch_one(store.pool())
+    .await
+    .expect("query blob table")
+    .try_get("cnt")
+    .expect("cnt");
+    assert_eq!(
+        blob_count, 1,
+        "spilled diff blob must survive the next append"
+    );
+
+    let state = store
+        .get_session_state(&session.id)
+        .await
+        .expect("get_session_state")
+        .expect("state exists");
+    assert_eq!(
+        state.diffs.len(),
+        1,
+        "diff facet must not be lost on append"
+    );
+    assert_eq!(state.diffs[0].diff, Some(big_diff.clone()));
+    assert_eq!(
+        state.mode.and_then(|mode| mode.permission_mode),
+        Some("plan".to_string())
+    );
+
+    // The mode update path (`set_session_modes`) takes the same write route.
+    store
+        .set_session_modes(&session.id, Some("yolo"), None)
+        .await
+        .expect("set_session_modes");
+    let after_modes = store
+        .get_session_state(&session.id)
+        .await
+        .expect("get_session_state")
+        .expect("state exists");
+    assert_eq!(
+        after_modes.diffs.len(),
+        1,
+        "set_session_modes must keep spilled facets"
+    );
+    assert_eq!(after_modes.diffs[0].diff, Some(big_diff));
+}

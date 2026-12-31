@@ -218,7 +218,15 @@ pub(crate) async fn load_projection_in_tx(
         .fetch_optional(&mut **tx)
         .await?;
     match row {
-        Some(row) => Ok(Some(row_to_projection(&row)?)),
+        Some(row) => {
+            let mut projection = row_to_projection(&row)?;
+            // Write paths (append_events_in_tx, set_session_modes) load through
+            // this function and then save the whole projection back. Without
+            // rehydrating, spilled facets are empty in memory and save would
+            // delete their session_state_blobs rows, losing them permanently.
+            rehydrate_spilled_facets(tx, session_id, &mut projection).await?;
+            Ok(Some(projection))
+        }
         None => Ok(None),
     }
 }

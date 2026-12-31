@@ -33,13 +33,13 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         .broadcast_dropped_total
         .load(std::sync::atomic::Ordering::Relaxed);
     let notice_outbox_pending: i64 = sqlx::query(
-        "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM notice_outbox WHERE status = 'pending'",
+        "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM notice_outbox WHERE state = 'pending'",
     )
     .fetch_one(state.store.read_pool())
     .await
-    .ok()
-    .and_then(|row| row.try_get::<i64, _>("cnt").ok())
-    .unwrap_or(0);
+    .map_err(ApiError::from_db)?
+    .try_get::<i64, _>("cnt")
+    .map_err(ApiError::from_db)?;
     let terminals_open = state
         .terminals
         .lock()
