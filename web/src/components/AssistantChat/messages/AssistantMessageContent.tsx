@@ -5,6 +5,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
 import { formatRunningWorkDuration, formatWorkDuration } from '@/lib/workDuration'
 import type { TurnWorkHeader } from '@/lib/assistant-runtime'
+import { ChevronRightIcon } from '@/components/ToolCard/icons'
 
 /**
  * Assistant-ui joins consecutive assistant blocks into one rendered card, so a
@@ -22,20 +23,6 @@ const TURN_WORK_TICK_MS = 1000
 const TURN_WORK_COLLAPSE_MS = 300
 
 type PartComponents = NonNullable<ComponentProps<typeof MessagePrimitive.Content>['components']>
-
-function TurnChevron({ open, className }: { open: boolean; className?: string }) {
-    return (
-        <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            fill="none"
-            data-state={open ? 'open' : 'closed'}
-            className={cn('h-4 w-4 shrink-0 transition-transform transition-opacity duration-200', open ? 'rotate-90' : 'rotate-0', className)}
-        >
-            <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-    )
-}
 
 export function AssistantMessageContent(props: {
     components: PartComponents
@@ -198,7 +185,7 @@ export function AssistantMessageContent(props: {
             {earlierButton}
             <div
                 data-testid="turn-work-header-row"
-                className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-[var(--app-border)]/60 pb-2"
+                className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-[var(--app-border)]/50 pb-2"
             >
                 <button
                     type="button"
@@ -208,17 +195,14 @@ export function AssistantMessageContent(props: {
                         userToggledRef.current = true
                         setWorkOpen((value) => !value)
                     }}
-                    className="summary-hover-text group/history-message inline-flex max-w-full items-center gap-2 text-left text-sm text-[var(--app-hint)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                    className="inline-flex max-w-full items-center gap-2 text-left text-ui-base text-[var(--app-fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                 >
                     <span className={cn('truncate', running && 'animated-gradient-text animated-gradient-text-foreground')}>
                         {workLabel}
                     </span>
-                    <TurnChevron
+                    <ChevronRightIcon
                         open={workOpen}
-                        className={cn(
-                            'text-[var(--app-hint)]',
-                            !workOpen && 'opacity-70 group-hover/history-message:opacity-100',
-                        )}
+                        className="text-[var(--app-fg-subtlest)] opacity-70"
                     />
                 </button>
             </div>
@@ -230,13 +214,17 @@ export function AssistantMessageContent(props: {
                     className="zcode-collapse-panel"
                 >
                     <div className="zcode-collapse-inner">
-                        <div className="flex min-w-0 flex-col gap-2 pt-1">
+                        <div className="flex min-w-0 flex-col gap-2 pt-4">
                             {renderRange(workOpen ? 0 : start, workEnd)}
                         </div>
                     </div>
                 </div>
             ) : null}
-            {renderRange(Math.max(start, workEnd), total)}
+            {workEnd < total ? (
+                <div className="flex min-w-0 flex-col pt-5">
+                    {renderRange(Math.max(start, workEnd), total)}
+                </div>
+            ) : null}
         </>
     )
 }

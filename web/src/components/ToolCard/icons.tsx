@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { cn } from '@/lib/utils'
 
 type IconProps = {
     className?: string
@@ -201,5 +202,23 @@ export function PackageIcon(props: IconProps) {
             <path d="M12 13v8" />
         </>,
         props
+    )
+}
+
+export function ChevronRightIcon({ open = false, className }: { open?: boolean; className?: string }) {
+    return (
+        <svg
+            aria-hidden="true"
+            data-state={open ? 'open' : 'closed'}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={cn('h-4 w-4 shrink-0 transition-transform transition-opacity duration-200', open ? 'rotate-90' : 'rotate-0', className)}
+        >
+            <path d="M9 18l6-6-6-6" />
+        </svg>
     )
 }

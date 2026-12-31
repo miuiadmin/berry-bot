@@ -124,6 +124,21 @@
             "link-muted": {
                 "$value": "#1118272e"
             },
+            "fg-subtle": {
+                "$value": "#6b7280"
+            },
+            "focus-ring": {
+                "$value": "#38bdf8"
+            },
+            "diff-added-stat": {
+                "$value": "#15803d"
+            },
+            "diff-removed-stat": {
+                "$value": "#b91c1c"
+            },
+            "orb": {
+                "$value": "#f25562"
+            },
             "scrollbar-thumb": {
                 "$value": "#6b728057"
             },
@@ -330,6 +345,21 @@
             "link-muted": {
                 "$value": "#ffffff33"
             },
+            "fg-subtle": {
+                "$value": "#8e8e93"
+            },
+            "focus-ring": {
+                "$value": "#0ea5e9"
+            },
+            "diff-added-stat": {
+                "$value": "#4ade80"
+            },
+            "diff-removed-stat": {
+                "$value": "#fca5a5"
+            },
+            "orb": {
+                "$value": "#f25562"
+            },
             "scrollbar-thumb": {
                 "$value": "#c4cbd647"
             },
@@ -535,6 +565,21 @@
             },
             "link-muted": {
                 "$value": "#ffffff38"
+            },
+            "fg-subtle": {
+                "$value": "#8e8e93"
+            },
+            "focus-ring": {
+                "$value": "#0ea5e9"
+            },
+            "diff-added-stat": {
+                "$value": "#4ade80"
+            },
+            "diff-removed-stat": {
+                "$value": "#fca5a5"
+            },
+            "orb": {
+                "$value": "#f25562"
             },
             "scrollbar-thumb": {
                 "$value": "#c4cbd63d"

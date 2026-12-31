@@ -21,7 +21,7 @@ import {
     summarizeCodexAgentResult
 } from '@/components/ToolCard/codexAgents'
 
-const DEFAULT_ICON_CLASS = 'h-3.5 w-3.5'
+const DEFAULT_ICON_CLASS = 'h-4 w-4'
 // Tool presentation registry for `berry-bot/web` (aligned with `berry-app`).
 
 const COMMANDS_WITH_SUBCOMMAND = new Set(['git', 'bun', 'npm', 'pnpm', 'yarn', 'docker', 'systemctl', 'cargo', 'go'])

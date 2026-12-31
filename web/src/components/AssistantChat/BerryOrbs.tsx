@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-// 20px icon slot orb: 105 points on a Fibonacci sphere that rotate, then
+// 16px icon slot, 20px SVG orb: 105 points on a Fibonacci sphere that rotate, then
 // gather into a dot-matrix letter "B" (Berry / 树莓) for part of an 8.24s
 // cycle. Cycle timing adapted from ZCode's ChatLoading Orbs (Apache-2.0); the
 // target glyph is a simple 5×7 dotted B.
@@ -148,9 +148,9 @@ export function BerryOrbs({ className }: { className?: string }) {
             data-testid="working-orbs"
             aria-hidden="true"
             viewBox="0 0 20 20"
-            className={`size-5 shrink-0 overflow-visible text-[#F25562] ${className ?? ''}`}
+            className={`size-5 shrink-0 overflow-visible text-[var(--app-orb)] ${className ?? ''}`}
         >
-            <g ref={groupRef} fill="currentColor" style={{ filter: 'drop-shadow(0 0 0.2px currentColor)' }}>
+            <g ref={groupRef} fill="currentColor" style={{ filter: 'drop-shadow(0 0 0.2px color-mix(in srgb, currentColor 25%, transparent))' }}>
                 {ORB_SPHERE.map((_, index) => {
                     const target = B_TARGETS.get(index)
                     return (

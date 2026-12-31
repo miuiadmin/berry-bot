@@ -32,12 +32,12 @@ function countChangedLines(parts: ReturnType<typeof diffLines>, kind: 'added' | 
 }
 
 function DiffStatBadge(props: { tone: 'added' | 'removed'; value: number }) {
-    const className = props.tone === 'added'
-        ? 'bg-[var(--app-diff-added-bg)] text-[var(--app-diff-added-text)]'
-        : 'bg-[var(--app-diff-removed-bg)] text-[var(--app-diff-removed-text)]'
+    const tone = props.tone === 'added'
+        ? 'text-[var(--app-diff-added-stat)]'
+        : 'text-[var(--app-diff-removed-stat)]'
 
     return (
-        <span className={cn('inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium', className)}>
+        <span className={`inline-flex items-center gap-1 whitespace-nowrap font-mono text-ui-sm leading-none tabular-nums ${tone}`}>
             {props.tone === 'added' ? '+' : '-'}{props.value}
         </span>
     )

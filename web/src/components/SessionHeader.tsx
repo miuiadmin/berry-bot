@@ -2,6 +2,8 @@ import { isLiveLifecycleState } from '@berry/protocol/sessionLifecycle'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@/types/api'
+import type { FileChangeSummary } from '@/components/ToolCard/zcodeToolPresentation'
+import { SessionHeaderWorkStatus } from '@/components/SessionHeaderWorkStatus'
 import type { ApiClient } from '@/api/client'
 import { isTelegramApp } from '@/hooks/useTelegram'
 import { isSessionReopening, sessionArchiveMutationKey, sessionModelMutationKey, sessionReopenMutationKey, useSessionActions } from '@/hooks/mutations/useSessionActions'
@@ -164,6 +166,8 @@ function ModelChangingStatus() {
 
 export function SessionHeader(props: {
     session: Session
+    /** Latest-turn changed files + line stats, shown in the session top bar. */
+    fileChanges?: FileChangeSummary | null
     serviceTier?: string | null
     onBack: () => void
     onToggleFiles?: () => void
@@ -626,6 +630,7 @@ export function SessionHeader(props: {
                             </div>
                             </div>
                         </div>
+                        <SessionHeaderWorkStatus todos={session.todos} fileChanges={props.fileChanges} />
                     </div>
 
                     {props.onToggleFiles ? (

@@ -31,15 +31,45 @@ export function TaskChildLabel({ child, metadata, t }: {
     return presentation.title
 }
 
+function TaskStateGlyph(props: { className: string; children: React.ReactNode }): React.JSX.Element {
+    return (
+        <span className={`inline-flex items-center justify-center ${props.className}`}>
+            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                {props.children}
+            </svg>
+        </span>
+    )
+}
+
 export function TaskStateIcon(props: { state: ToolCallBlock['tool']['state'] }): React.JSX.Element {
     if (props.state === 'completed') {
-        return <span className="text-emerald-600">✓</span>
+        return (
+            <TaskStateGlyph className="text-[var(--app-badge-success-text)]">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M5.2 8.3l1.8 1.8 3.8-4" />
+            </TaskStateGlyph>
+        )
     }
     if (props.state === 'error') {
-        return <span className="text-red-600">✕</span>
+        return (
+            <TaskStateGlyph className="text-[var(--app-badge-error-text)]">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" />
+            </TaskStateGlyph>
+        )
     }
     if (props.state === 'pending') {
-        return <span className="text-amber-600">🔐</span>
+        return (
+            <TaskStateGlyph className="text-[var(--app-badge-warning-text)]">
+                <rect x="4.5" y="7" width="7" height="6" rx="1.5" />
+                <path d="M6 7V5.8a2 2 0 0 1 4 0V7" />
+            </TaskStateGlyph>
+        )
     }
-    return <span className="text-amber-600 animate-pulse">●</span>
+    return (
+        <TaskStateGlyph className="text-[var(--app-fg-subtlest)]">
+            <circle cx="8" cy="8" r="6" />
+            <path d="M8 2v2M8 12v2M2 8h2M12 8h2" opacity="0.6" />
+        </TaskStateGlyph>
+    )
 }

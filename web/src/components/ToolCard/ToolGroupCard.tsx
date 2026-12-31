@@ -8,7 +8,7 @@ import { getToolTimingDetails, ToolDetailDialogContent, ToolStatusIcon, toolStat
 import { useToolSemantic } from './ToolSemanticsProvider'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { formatGroupedHeaderTitle, safeGroupedLabelValue } from '@/components/ToolCard/groupedPresentation'
-import { WrenchIcon } from '@/components/ToolCard/icons'
+import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 import { formatDuration } from '@/chat/presentation'
@@ -46,20 +46,6 @@ export function getToolGroupTiming(tools: ToolCallBlock[], now: number): {
     return { startedAt, completedAt, durationMs, running }
 }
 
-function ChevronIcon({ open, className }: { open: boolean; className?: string }) {
-    return (
-        <svg
-            aria-hidden="true"
-            className={cn('h-4 w-4 shrink-0 transition-transform transition-opacity duration-200', open ? 'rotate-90' : 'rotate-0', className)}
-            viewBox="0 0 16 16"
-            fill="none"
-            data-state={open ? 'open' : 'closed'}
-        >
-            <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-    )
-}
-
 function useCollapsePresence(open: boolean): boolean {
     const [mounted, setMounted] = useState(open)
     useEffect(() => {
@@ -93,9 +79,9 @@ function GroupSummaryIcon({ block, metadata }: { block: ToolGroupBlock; metadata
     return (
         <span
             data-summary-group-icon="true"
-            className="flex size-4 shrink-0 items-center justify-center text-[var(--app-hint)] group-hover/tool-summary:text-[var(--app-fg)]"
+            className="flex size-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-summary:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current"
         >
-            {presentation?.icon ?? <WrenchIcon className="h-3.5 w-3.5" />}
+            {presentation?.icon ?? <WrenchIcon />}
         </span>
     )
 }
@@ -132,12 +118,13 @@ function ToolRow({
     const timing = getToolTimingDetails(tool.tool, now)
     const running = tool.tool.state === 'running'
     const stateTone = tool.tool.state === 'error'
-        ? 'text-red-600'
+        ? 'text-[var(--app-badge-error-text)]'
         : tool.tool.state === 'pending'
-            ? 'text-amber-600'
+            ? 'text-[var(--app-badge-warning-text)]'
             : running
                 ? 'text-[var(--app-fg)]'
-                : 'text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)]'
+                : 'text-[var(--app-fg-subtle)]'
+    const preserveVerb = tool.tool.state === 'error' || tool.tool.state === 'pending'
     return (
         <div className="min-w-0" data-testid={`zcode-tool-row-${tool.id}`}>
             <button
@@ -145,50 +132,46 @@ function ToolRow({
                 aria-expanded={expanded}
                 data-testid={`tool-row-${tool.id}`}
                 onClick={onToggle}
-                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)] leading-none">
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-row:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current">
                     {presentation.icon}
                 </span>
                 <span
-                    className={cn(
-                        'shrink-0 whitespace-nowrap text-sm',
-                        stateTone,
-                        running && 'animated-gradient-text animated-gradient-text-foreground',
-                    )}
+                    className={`shrink-0 whitespace-nowrap text-ui-base ${stateTone}${running ? ' animated-gradient-text animated-gradient-text-foreground' : ''}`}
+                    data-summary-preserve-color={preserveVerb ? 'true' : undefined}
                 >
                     {actionLabel}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm text-[var(--app-fg)]" title={headline}>
+                <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--app-fg)]" title={headline}>
                     {headline}
                 </span>
                 {stats.added > 0 || stats.removed > 0 ? (
-                    <span className="shrink-0 text-xs tabular-nums">
-                        {stats.added > 0 ? <span className="text-[var(--app-diff-added-text)]">+{stats.added}</span> : null}
-                        {stats.added > 0 && stats.removed > 0 ? ' ' : null}
-                        {stats.removed > 0 ? <span className="text-[var(--app-diff-removed-text)]">-{stats.removed}</span> : null}
+                    <span className="shrink-0 inline-flex items-center gap-1 whitespace-nowrap font-mono text-ui-sm leading-none tabular-nums">
+                        {stats.added > 0 ? <span className="text-[var(--app-diff-added-stat)]" data-summary-preserve-color="true">+{stats.added}</span> : null}
+                        {stats.removed > 0 ? <span className="text-[var(--app-diff-removed-stat)]" data-summary-preserve-color="true">-{stats.removed}</span> : null}
                     </span>
                 ) : null}
                 {timing.durationMs != null ? (
-                    <span className="shrink-0 font-mono text-[11px] text-[var(--app-hint)]">
+                    <span className="shrink-0 font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]" data-summary-preserve-color="true">
                         {formatDuration(timing.durationMs)}
                     </span>
                 ) : null}
                 {tool.tool.state === 'error' || tool.tool.state === 'pending' ? (
-                    <span className={cn('shrink-0', toolStatusColorClass(tool.tool.state))}>
+                    <span className={cn('inline-flex shrink-0 items-center', toolStatusColorClass(tool.tool.state))}>
                         <ToolStatusIcon state={tool.tool.state} />
                     </span>
                 ) : null}
-                <ChevronIcon
+                <ChevronRightIcon
                     open={expanded}
-                    className="text-[var(--app-hint)] opacity-0 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100"
+                    className={cn('text-[var(--app-fg-subtlest)] opacity-0 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', expanded && 'opacity-100')}
                 />
             </button>
             {expanded ? (
                 <div
                     data-testid="tool-inline-detail"
                     data-zcode-stream-animate="true"
-                    className="mt-1 ml-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
+                    className="mt-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3"
                 >
                     <ToolDetailDialogContent
                         block={tool}
@@ -242,10 +225,10 @@ function CodexExplorationRows(props: {
                 <button
                     key={`${tool.id}:${index}`}
                     type="button"
-                    className="summary-hover-text flex min-w-0 items-start gap-2 rounded-md px-1 py-0.5 text-left text-sm hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                    className="summary-hover-text flex min-w-0 items-start gap-2 text-left text-ui-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                     onClick={() => props.onSelect(tool.id)}
                 >
-                    <span className="shrink-0 text-[var(--app-hint)]">
+                    <span className="shrink-0 text-[var(--app-fg-subtle)]">
                         {label.title}
                     </span>
                     {label.detail ? (
@@ -388,21 +371,21 @@ export function ToolGroupCard(props: {
                     aria-expanded={open}
                     aria-label={headerLabel}
                     title={isCodexExploration ? primaryTitle : summaryText}
-                    className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                    className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                 >
                     <GroupSummaryIcon block={props.block} metadata={props.metadata} />
                     <span
                         data-summary-group-statistics="true"
                         className={cn(
-                            'min-w-0 truncate text-[var(--app-hint)] group-hover/tool-summary:text-[var(--app-fg)]',
+                            'min-w-0 truncate text-[var(--app-fg-subtle)]',
                             groupRunning && 'animated-gradient-text animated-gradient-text-foreground',
                         )}
                     >
                         {headerLabel}
                     </span>
-                    <ChevronIcon
+                    <ChevronRightIcon
                         open={open}
-                        className="text-[var(--app-hint)] opacity-0 group-hover/tool-summary:opacity-100 group-focus-visible/tool-summary:opacity-100"
+                        className="text-[var(--app-fg-subtlest)] opacity-0 group-hover/tool-summary:opacity-100 group-focus-visible/tool-summary:opacity-100"
                     />
                 </button>
             </div>
@@ -415,44 +398,48 @@ export function ToolGroupCard(props: {
                     aria-hidden={!open}
                 >
                     <div className="zcode-collapse-inner">
-                        <div className="mt-2 ml-2 flex max-h-[calc(16lh+30px)] flex-col gap-2 overflow-y-auto border-l border-[var(--app-border)] pl-4">
-                            {isCodexExploration ? (
-                                <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />
-                            ) : props.block.tools.map((tool) => (
-                                <ToolRow
-                                    key={tool.id}
-                                    tool={tool}
-                                    metadata={props.metadata}
-                                    now={now}
-                                    expanded={expandedToolId === tool.id}
-                                    onToggle={() => setExpandedToolId((current) => current === tool.id ? null : tool.id)}
-                                    loadingFullContent={expandedToolId === tool.id && isLoadingDetail}
-                                />
-                            ))}
+                        <div className="mt-2 max-h-[calc(16lh+30*var(--spacing))] overflow-y-auto text-ui-base">
+                            <div className="relative ml-2 flex flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
+                                {isCodexExploration ? (
+                                    <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />
+                                ) : props.block.tools.map((tool) => (
+                                    <ToolRow
+                                        key={tool.id}
+                                        tool={tool}
+                                        metadata={props.metadata}
+                                        now={now}
+                                        expanded={expandedToolId === tool.id}
+                                        onToggle={() => setExpandedToolId((current) => current === tool.id ? null : tool.id)}
+                                        loadingFullContent={expandedToolId === tool.id && isLoadingDetail}
+                                    />
+                                ))}
 
-                            {isHydratingHistory ? (
-                                <div className="mt-1 text-xs text-[var(--app-hint)]">
-                                    {t('toolGroup.loadingOlderHistory')}
-                                </div>
-                            ) : null}
-                            {!isHydratingHistory && historyExhausted && props.block.needsOlderHistory ? (
-                                <div className="mt-1 text-xs text-[var(--app-hint)]">
-                                    {t('toolGroup.historyUnavailable')}
-                                </div>
-                            ) : null}
+                                {isHydratingHistory ? (
+                                    <div className="mt-1 text-ui-sm text-[var(--app-fg-subtle)]">
+                                        {t('toolGroup.loadingOlderHistory')}
+                                    </div>
+                                ) : null}
+                                {!isHydratingHistory && historyExhausted && props.block.needsOlderHistory ? (
+                                    <div className="mt-1 text-ui-sm text-[var(--app-fg-subtle)]">
+                                        {t('toolGroup.historyUnavailable')}
+                                    </div>
+                                ) : null}
+                            </div>
                         </div>
                         {isCodexExploration && selectedTool ? (
-                            <div
-                                data-testid="tool-inline-detail"
-                                data-zcode-stream-animate="true"
-                                className="mt-1 ml-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
-                            >
-                                <ToolDetailDialogContent
-                                    block={selectedTool}
-                                    metadata={props.metadata}
-                                    loadingFullContent={isLoadingDetail}
-                                    inline
-                                />
+                            <div className="relative mt-2 ml-2 flex min-w-0 flex-col pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
+                                <div
+                                    data-testid="tool-inline-detail"
+                                    data-zcode-stream-animate="true"
+                                    className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3"
+                                >
+                                    <ToolDetailDialogContent
+                                        block={selectedTool}
+                                        metadata={props.metadata}
+                                        loadingFullContent={isLoadingDetail}
+                                        inline
+                                    />
+                                </div>
                             </div>
                         ) : null}
                     </div>

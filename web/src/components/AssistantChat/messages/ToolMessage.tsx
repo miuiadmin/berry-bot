@@ -12,7 +12,7 @@ import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
 import { MessageStatusIndicator } from '@/components/AssistantChat/messages/MessageStatusIndicator'
 import { ToolCard, ToolStatusIcon, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
-import { WrenchIcon } from '@/components/ToolCard/icons'
+import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import { CliOutputBlock } from '@/components/CliOutputBlock'
 import { UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
@@ -347,7 +347,7 @@ function HappyNestedBlockList(props: {
     const ctx = useHappyChatContext()
 
     return (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
             {props.blocks.map((block) => {
                 if (block.kind === 'user-text') {
                     const status = block.status
@@ -373,7 +373,7 @@ function HappyNestedBlockList(props: {
 
                 if (block.kind === 'agent-text') {
                     return (
-                        <div key={`agent:${block.id}`} className="px-1">
+                        <div key={`agent:${block.id}`} className="min-w-0">
                             <MarkdownRenderer content={block.text} />
                         </div>
                     )
@@ -402,7 +402,7 @@ function HappyNestedBlockList(props: {
                     const presentation = getEventPresentation(block.event)
                     return (
                         <div key={`event:${block.id}`} className="py-1">
-                            <div className="mx-auto w-fit max-w-[92%] px-2 text-center text-xs text-[var(--app-hint)] opacity-80">
+                            <div className="mx-auto w-fit max-w-[92%] px-2 text-center text-ui-sm text-[var(--app-fg-subtle)]">
                                 <span className="inline-flex items-center gap-1">
                                     {presentation.icon ? <span aria-hidden="true">{presentation.icon}</span> : null}
                                     <span>{presentation.text}</span>
@@ -432,23 +432,23 @@ function HappyNestedBlockList(props: {
                                 isTask ? (
                                     <>
                                         {taskChildren && taskChildren.pending.length > 0 ? (
-                                            <div className="mt-2 pl-3">
+                                            <div className="relative mt-2 ml-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                                                 <HappyNestedBlockList blocks={taskChildren.pending} />
                                             </div>
                                         ) : null}
                                         {taskChildren && taskChildren.rest.length > 0 ? (
                                             <details className="mt-2">
-                                                <summary className="cursor-pointer text-xs text-[var(--app-hint)]">
+                                                <summary className="cursor-pointer text-ui-sm text-[var(--app-fg-subtle)]">
                                                     Task details ({taskChildren.rest.length})
                                                 </summary>
-                                                <div className="mt-2 pl-3">
+                                                <div className="relative mt-2 ml-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                                                     <HappyNestedBlockList blocks={taskChildren.rest} />
                                                 </div>
                                             </details>
                                         ) : null}
                                     </>
                                 ) : (
-                                    <div className="mt-2 pl-3">
+                                    <div className="relative mt-2 ml-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                                         <HappyNestedBlockList blocks={block.children} />
                                     </div>
                                 )
@@ -478,10 +478,10 @@ function FlatFallbackTool(props: {
 }) {
     const [open, setOpen] = useState(false)
     const tone = props.isError
-        ? 'text-red-600'
+        ? 'text-[var(--app-badge-error-text)]'
         : props.isRunning
             ? 'text-[var(--app-fg)]'
-            : 'text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)]'
+            : 'text-[var(--app-fg-subtle)]'
     return (
         <div data-testid="zcode-fallback-tool" className="min-w-0 w-full max-w-full">
             <button
@@ -489,53 +489,53 @@ function FlatFallbackTool(props: {
                 aria-expanded={open}
                 disabled={!props.hasDetails}
                 onClick={() => setOpen((value) => !value)}
-                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] disabled:cursor-default"
+                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)] disabled:cursor-default"
             >
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)] leading-none">
-                    <WrenchIcon className="h-3.5 w-3.5" />
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-row:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current">
+                    <WrenchIcon />
                 </span>
-                <span className={cn('min-w-0 flex-1 truncate font-mono text-sm', tone, props.isRunning && 'animated-gradient-text animated-gradient-text-foreground')}>
+                <span
+                    className={`min-w-0 flex-1 truncate text-ui-base ${tone}${props.isRunning ? ' animated-gradient-text animated-gradient-text-foreground' : ''}`}
+                    data-summary-preserve-color={props.isError ? 'true' : undefined}
+                >
                     {props.label}
                 </span>
                 {props.errorLabel ? (
-                    <span className="shrink-0 text-xs text-red-600">{props.errorLabel}</span>
+                    <span className="shrink-0 text-ui-sm text-[var(--app-badge-error-text)]" data-summary-preserve-color="true">{props.errorLabel}</span>
                 ) : null}
                 {props.runningLabel ? (
-                    <span className="shrink-0 text-xs text-[var(--app-hint)]">{props.runningLabel}</span>
+                    <span className="shrink-0 text-ui-sm text-[var(--app-fg-subtlest)]" data-summary-preserve-color="true">{props.runningLabel}</span>
                 ) : null}
                 {props.isError || props.isRunning ? (
-                    <span className={cn('shrink-0', toolStatusColorClass(props.isError ? 'error' : 'running'))}>
+                    <span className={cn('inline-flex shrink-0 items-center', toolStatusColorClass(props.isError ? 'error' : 'running'))}>
                         <ToolStatusIcon state={props.isError ? 'error' : 'running'} />
                     </span>
                 ) : null}
                 {props.hasDetails ? (
-                    <svg
-                        aria-hidden="true"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        data-state={open ? 'open' : 'closed'}
-                        className={cn('h-4 w-4 shrink-0 text-[var(--app-hint)] opacity-0 transition-transform transition-opacity duration-200 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', open ? 'rotate-90' : 'rotate-0')}
-                    >
-                        <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <ChevronRightIcon
+                        open={open}
+                        className={cn('text-[var(--app-fg-subtlest)] opacity-0 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', open && 'opacity-100')}
+                    />
                 ) : null}
             </button>
             {open && props.hasDetails ? (
                 <div
                     data-testid="tool-inline-detail"
                     data-zcode-stream-animate="true"
-                    className="mt-1 ml-2 flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
+                    className="relative mt-2 ml-2 flex min-w-0 flex-col pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]"
                 >
-                    {props.argsText ? (
-                        <CodeBlock code={props.argsText} language="json" title={props.inputTitle} />
-                    ) : null}
-                    {props.result !== undefined ? (
-                        <CodeBlock
-                            code={props.resultText}
-                            language={typeof props.result === 'string' ? 'text' : 'json'}
-                            title={props.outputTitle}
-                        />
-                    ) : null}
+                    <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3">
+                        {props.argsText ? (
+                            <CodeBlock code={props.argsText} language="json" title={props.inputTitle} />
+                        ) : null}
+                        {props.result !== undefined ? (
+                            <CodeBlock
+                                code={props.resultText}
+                                language={typeof props.result === 'string' ? 'text' : 'json'}
+                                title={props.outputTitle}
+                            />
+                        ) : null}
+                    </div>
                 </div>
             ) : null}
         </div>
@@ -613,23 +613,23 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
                 isTask ? (
                     <>
                         {taskChildren && taskChildren.pending.length > 0 ? (
-                            <div className="mt-2 pl-3">
+                            <div className="relative mt-2 ml-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                                 <HappyNestedBlockList blocks={taskChildren.pending} />
                             </div>
                         ) : null}
                         {taskChildren && taskChildren.rest.length > 0 ? (
                             <details className="mt-2">
-                                <summary className="cursor-pointer text-xs text-[var(--app-hint)]">
+                                <summary className="cursor-pointer text-ui-sm text-[var(--app-fg-subtle)]">
                                     Task details ({taskChildren.rest.length})
                                 </summary>
-                                <div className="mt-2 pl-3">
+                                <div className="relative mt-2 ml-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                                     <HappyNestedBlockList blocks={taskChildren.rest} />
                                 </div>
                             </details>
                         ) : null}
                     </>
                 ) : (
-                    <div className="mt-2 pl-3">
+                    <div className="relative mt-2 ml-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                         <HappyNestedBlockList blocks={block.children} />
                     </div>
                 )

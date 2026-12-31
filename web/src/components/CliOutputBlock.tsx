@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { stripAnsiAndControls } from '@/components/assistant-ui/markdown-utils'
 import { CodeBlock } from '@/components/CodeBlock'
+import { ChevronRightIcon } from '@/components/ToolCard/icons'
 import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
 
@@ -114,39 +115,36 @@ export function CliOutputBlock(props: { text: string }) {
                 type="button"
                 aria-expanded={open}
                 onClick={() => setOpen((value) => !value)}
-                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)] leading-none">
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-row:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current">
                     <CliIcon />
                 </span>
-                <span className="shrink-0 whitespace-nowrap text-sm text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)]">
+                <span className="shrink-0 whitespace-nowrap text-ui-base text-[var(--app-fg-subtle)]">
                     {t('chat.toolCall.execute.ran')}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm text-[var(--app-fg)]" title={title}>
+                <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--app-fg)]" title={title}>
                     {title}
                 </span>
-                <svg
-                    aria-hidden="true"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    data-state={open ? 'open' : 'closed'}
-                    className={cn('h-4 w-4 shrink-0 text-[var(--app-hint)] opacity-0 transition-transform transition-opacity duration-200 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', open ? 'rotate-90' : 'rotate-0')}
-                >
-                    <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <ChevronRightIcon
+                    open={open}
+                    className={cn('text-[var(--app-fg-subtlest)] opacity-0 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', open && 'opacity-100')}
+                />
             </button>
             {open ? (
                 <div
                     data-testid="cli-output-detail"
                     data-zcode-stream-animate="true"
-                    className="mt-1 ml-2 flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
+                    className="relative mt-2 ml-2 flex min-w-0 flex-col pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]"
                 >
-                    <CodeBlock
-                        code={content}
-                        language="shellscript"
-                        title={t('terminal.output')}
-                        collapseLongContent={isCollapsedPreview}
-                    />
+                    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3">
+                        <CodeBlock
+                            code={content}
+                            language="shellscript"
+                            title={t('terminal.output')}
+                            collapseLongContent={isCollapsedPreview}
+                        />
+                    </div>
                 </div>
             ) : null}
         </div>

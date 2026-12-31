@@ -620,7 +620,7 @@ export function useSessionChatView(ctx: any) {
     }, [props.api, props.session.id, props.session.active, props.resolveSessionIdForUpload, scratchlistMode, inactiveCanResume])
 
 
-    const composerFileChanges = useMemo(() => {
+    const latestFileChanges = useMemo(() => {
         const lastUserIndex = visibleBlocks.reduce((latest: number, block: VisibleChatBlock, index: number) => block.kind === 'user-text' ? index : latest, -1)
         const latestBlocks = visibleBlocks.slice(lastUserIndex + 1)
         const summary = summarizeFileChanges(latestBlocks)
@@ -657,6 +657,7 @@ export function useSessionChatView(ctx: any) {
         <div className={`flex h-full min-h-0 min-w-0 w-full max-w-full flex-col overflow-x-hidden${homeBot && ledgerOpen ? ' sm:pr-[452px]' : ''}`}>
             <SessionHeader
                 session={props.session}
+                fileChanges={latestFileChanges}
                 serviceTier={effectiveCodexServiceTier}
                 onBack={props.onBack}
                 onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
@@ -1013,8 +1014,6 @@ export function useSessionChatView(ctx: any) {
                         onSchedule={updatePendingSchedule}
                         onClearSchedule={() => updatePendingSchedule(null)}
                         createSessionTask={createSessionTaskFromComposer}
-                        composerTodos={props.session.todos}
-                        composerFileChanges={composerFileChanges}
                         api={props.api}
                         permissionMode={props.session.permissionMode}
                         collaborationMode={codexCollaborationModeSupported ? props.session.collaborationMode : undefined}

@@ -12,7 +12,7 @@ import { buildTokenModel, normalizeColor, oklchToSrgb, PALETTE_ENTRIES, readDefa
 
 // `--app-*` properties of index.css that are not colors. A new one fails the
 // "built-in themes" case below until it is classified here on purpose.
-const NON_COLOR_TOKENS = ['chat-font-size', 'chat-line-height', 'font-scale', 'message-action-size']
+const NON_COLOR_TOKENS = ['chat-font-size', 'chat-line-height', 'fg-subtlest', 'font-scale', 'message-action-size']
 
 describe('design tokens generated from the web theme', () => {
     it('shared/tokens/berry-tokens.json matches a fresh generation', async () => {

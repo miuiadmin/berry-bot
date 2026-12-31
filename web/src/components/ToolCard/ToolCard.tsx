@@ -11,6 +11,7 @@ import { AskUserQuestionFooter } from '@/components/ToolCard/AskUserQuestionFoot
 import { RequestUserInputFooter } from '@/components/ToolCard/RequestUserInputFooter'
 import { isAskUserQuestionToolName } from '@/components/ToolCard/askUserQuestion'
 import { isRequestUserInputToolName } from '@/components/ToolCard/requestUserInput'
+import { ChevronRightIcon } from '@/components/ToolCard/icons'
 import { useToolSemantic } from './ToolSemanticsProvider'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { ZCodeCommandPreview } from '@/components/ToolCard/ZCodeCommandPreview'
@@ -127,7 +128,7 @@ export function ToolTimingSummary(props: {
     ].filter((item): item is string => item !== null).join(' · ')
 
     return (
-        <span className="shrink-0 text-xs text-[var(--app-hint)]" title={tooltip}>
+        <span className="shrink-0 font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]" title={tooltip} data-summary-preserve-color="true">
             {formatDuration(props.durationMs)}
         </span>
     )
@@ -191,11 +192,11 @@ function ToolTimingDetails(props: { block: ToolCallBlock }) {
     if (rows.length === 0) return null
 
     return (
-        <div className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs">
+        <div className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-ui-sm">
             {rows.map(([label, value]) => (
                 <div key={label} className="contents">
-                    <span className="font-medium text-[var(--app-hint)]">{label}</span>
-                    <span className="font-mono text-[var(--app-hint)]">{value}</span>
+                    <span className="font-medium text-[var(--app-fg-subtle)]">{label}</span>
+                    <span className="font-mono tabular-nums text-[var(--app-fg-subtle)]">{value}</span>
                 </div>
             ))}
         </div>
@@ -286,26 +287,22 @@ function renderTaskSummary(
     const remaining = summary.remaining
 
     return (
-        <div className="flex flex-col gap-1 px-1">
-            <div className="flex flex-col gap-1">
-                {visible.map((child) => (
-                    <div key={child.id} className="flex items-center gap-2">
-                        <div className="min-w-0 flex-1 font-mono text-xs text-[var(--app-hint)]">
-                            <span className="mr-2 inline-block w-4 text-center align-middle">
-                                <TaskStateIcon state={child.tool.state} />
-                            </span>
-                            <span className="align-middle break-all">
-                                <TaskChildLabel child={child} metadata={metadata} t={t} />
-                            </span>
-                        </div>
-                    </div>
-                ))}
-                {remaining > 0 ? (
-                    <div className="text-xs text-[var(--app-hint)] italic">
-                        (+{remaining} more)
-                    </div>
-                ) : null}
-            </div>
+        <div className="flex flex-col gap-1">
+            {visible.map((child) => (
+                <div key={child.id} className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                        <TaskStateIcon state={child.tool.state} />
+                    </span>
+                    <span className="min-w-0 flex-1 break-all text-ui-sm text-[var(--app-fg-subtle)]">
+                        <TaskChildLabel child={child} metadata={metadata} t={t} />
+                    </span>
+                </div>
+            ))}
+            {remaining > 0 ? (
+                <div className="text-ui-sm text-[var(--app-fg-subtle)]">
+                    (+{remaining} more)
+                </div>
+            ) : null}
         </div>
     )
 }
@@ -325,7 +322,7 @@ function renderToolInput(block: ToolCallBlock, surface: 'inline' | 'dialog' = 'i
     // No invocation input (e.g. agy's async background-task results): show a
     // muted placeholder instead of dumping the literal "undefined"/"null".
     if (input === undefined || input === null) {
-        return <div className="text-xs text-[var(--app-hint)]">—</div>
+        return <div className="text-ui-sm text-[var(--app-fg-subtle)]">—</div>
     }
 
     if (isSubagentToolName(toolName) && isObject(input) && typeof input.prompt === 'string') {
@@ -348,7 +345,7 @@ function renderToolInput(block: ToolCallBlock, surface: 'inline' | 'dialog' = 'i
 export function ToolStatusIcon(props: { state: ToolCallBlock['tool']['state'] }) {
     if (props.state === 'completed') {
         return (
-            <svg className="h-3 w-3" viewBox="0 0 16 16" fill="none">
+            <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none">
                 <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
                 <path d="M5.2 8.3l1.8 1.8 3.8-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
@@ -356,7 +353,7 @@ export function ToolStatusIcon(props: { state: ToolCallBlock['tool']['state'] })
     }
     if (props.state === 'error') {
         return (
-            <svg className="h-3 w-3" viewBox="0 0 16 16" fill="none">
+            <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none">
                 <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
                 <path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
@@ -364,14 +361,14 @@ export function ToolStatusIcon(props: { state: ToolCallBlock['tool']['state'] })
     }
     if (props.state === 'pending') {
         return (
-            <svg className="h-3 w-3" viewBox="0 0 16 16" fill="none">
+            <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none">
                 <rect x="4.5" y="7" width="7" height="6" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
                 <path d="M6 7V5.8a2 2 0 0 1 4 0V7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
         )
     }
     return (
-        <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
+        <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none">
             <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" opacity="0.25" />
             <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" opacity="0.75" />
         </svg>
@@ -379,10 +376,10 @@ export function ToolStatusIcon(props: { state: ToolCallBlock['tool']['state'] })
 }
 
 export function toolStatusColorClass(state: ToolCallBlock['tool']['state']): string {
-    if (state === 'completed') return 'text-emerald-600'
-    if (state === 'error') return 'text-red-600'
-    if (state === 'pending') return 'text-amber-600'
-    return 'text-[var(--app-hint)]'
+    if (state === 'completed') return 'text-[var(--app-badge-success-text)]'
+    if (state === 'error') return 'text-[var(--app-badge-error-text)]'
+    if (state === 'pending') return 'text-[var(--app-badge-warning-text)]'
+    return 'text-[var(--app-fg-subtle)]'
 }
 
 function DetailsIcon() {
@@ -438,13 +435,13 @@ export function ToolDetailDialogContent(props: {
         && permission?.answers
         && Object.keys(permission.answers).length > 0
     return (
-        <div className={props.inline ? 'mt-2 flex max-h-[50vh] flex-col gap-3 overflow-auto' : 'mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto'}>
+        <div className={props.inline ? 'flex max-h-[50vh] flex-col gap-3 overflow-auto' : 'mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto'}>
             {props.loadingFullContent ? (
                 <div
                     role="status"
                     aria-live="polite"
                     data-berry-loading-full-content="true"
-                    className="flex items-center gap-2 rounded-lg bg-[var(--app-subtle-bg)] px-2.5 py-1.5 text-xs text-[var(--app-hint)]"
+                    className="flex items-center gap-2 rounded-lg bg-[var(--app-subtle-bg)] px-2.5 py-1.5 text-ui-sm text-[var(--app-fg-subtle)]"
                 >
                     <Spinner size="sm" label={null} className="text-current" />
                     <span>{t('misc.loading')}</span>
@@ -452,7 +449,7 @@ export function ToolDetailDialogContent(props: {
             ) : null}
             <ToolTimingDetails block={props.block} />
             <div>
-                <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">
+                <div className="mb-1 text-ui-sm font-medium text-[var(--app-fg-subtle)]">
                     {isQuestionToolWithAnswers ? t('tool.questionsAnswers') : t('tool.input')}
                 </div>
                 {commandText ? (
@@ -466,25 +463,11 @@ export function ToolDetailDialogContent(props: {
             <TraceSection block={props.block} metadata={props.metadata} />
             {!isQuestionToolWithAnswers ? (
                 <div>
-                    <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.result')}</div>
+                    <div className="mb-1 text-ui-sm font-medium text-[var(--app-fg-subtle)]">{t('tool.result')}</div>
                     <ResultToolView block={props.block} metadata={props.metadata} surface="dialog" />
                 </div>
             ) : null}
         </div>
-    )
-}
-
-function ToolRowChevron({ open, className }: { open: boolean; className?: string }) {
-    return (
-        <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            fill="none"
-            data-state={open ? 'open' : 'closed'}
-            className={cn('h-4 w-4 shrink-0 transition-transform transition-opacity duration-200', open ? 'rotate-90' : 'rotate-0', className)}
-        >
-            <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
     )
 }
 
@@ -550,12 +533,13 @@ function ToolCardInner(props: ToolCardProps) {
     const stats = toolChangeStats(props.block)
     const running = props.block.tool.state === 'running'
     const stateTone = props.block.tool.state === 'error'
-        ? 'text-red-600'
+        ? 'text-[var(--app-badge-error-text)]'
         : props.block.tool.state === 'pending'
-            ? 'text-amber-600'
+            ? 'text-[var(--app-badge-warning-text)]'
             : running
                 ? 'text-[var(--app-fg)]'
-                : 'text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)]'
+                : 'text-[var(--app-fg-subtle)]'
+    const preserveVerb = props.block.tool.state === 'error' || props.block.tool.state === 'pending'
     const headline = genericTool
         ? (presentation.subtitle && presentation.subtitle !== toolTitle ? presentation.subtitle : null)
         : (presentation.subtitle ?? presentation.title ?? toolTitle)
@@ -583,30 +567,33 @@ function ToolCardInner(props: ToolCardProps) {
                 aria-expanded={detailsOpen}
                 onClick={() => setDetailsOpen((value) => !value)}
                 title={toolTitle}
-                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)] leading-none">
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-row:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current">
                     {presentation.icon}
                 </span>
-                <span className={cn('shrink-0 whitespace-nowrap text-sm', stateTone, running && 'animated-gradient-text animated-gradient-text-foreground')}>
+                <span
+                    className={`shrink-0 whitespace-nowrap text-ui-base ${stateTone}${running ? ' animated-gradient-text animated-gradient-text-foreground' : ''}`}
+                    data-summary-preserve-color={preserveVerb ? 'true' : undefined}
+                >
                     {actionLabel}
                 </span>
                 {headline ? (
-                    <span className="min-w-0 flex-1 truncate text-sm text-[var(--app-fg)]">
+                    <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--app-fg)]">
                         {headline}
                     </span>
                 ) : <span className="min-w-0 flex-1" />}
                 {stats.added > 0 || stats.removed > 0 ? (
-                    <span className="shrink-0 text-xs tabular-nums">
-                        {stats.added > 0 ? <span className="text-[var(--app-diff-added-text)]">+{stats.added}</span> : null}
-                        {stats.added > 0 && stats.removed > 0 ? ' ' : null}
-                        {stats.removed > 0 ? <span className="text-[var(--app-diff-removed-text)]">-{stats.removed}</span> : null}
+                    <span className="shrink-0 inline-flex items-center gap-1 whitespace-nowrap font-mono text-ui-sm leading-none tabular-nums">
+                        {stats.added > 0 ? <span className="text-[var(--app-diff-added-stat)]" data-summary-preserve-color="true">+{stats.added}</span> : null}
+                        {stats.removed > 0 ? <span className="text-[var(--app-diff-removed-stat)]" data-summary-preserve-color="true">-{stats.removed}</span> : null}
                     </span>
                 ) : null}
                 {subagentModel ? (
                     <span
-                        className="inline-block max-w-28 truncate rounded-full bg-[var(--app-subtle-bg)] px-1.5 py-px font-mono text-[10px] leading-tight text-[var(--app-hint)] sm:max-w-40"
+                        className="inline-block max-w-28 truncate rounded bg-[var(--app-subtle-bg)] px-1.5 py-0.5 font-mono text-ui-xs leading-none text-[var(--app-fg-subtle)] max-[360px]:hidden sm:max-w-40"
                         title={subagentModel}
+                        data-summary-preserve-color="true"
                     >
                         {subagentModel}
                     </span>
@@ -614,19 +601,19 @@ function ToolCardInner(props: ToolCardProps) {
                 <span className="ml-auto inline-flex shrink-0 items-center gap-2">
                     <ToolCardTimingSummary tool={props.block.tool} />
                     {props.block.tool.state !== 'completed' ? (
-                        <span className={cn('shrink-0', stateColor)}>
+                        <span className={cn('inline-flex shrink-0 items-center', stateColor)}>
                             <ToolStatusIcon state={props.block.tool.state} />
                         </span>
                     ) : null}
-                    <ToolRowChevron
+                    <ChevronRightIcon
                         open={detailsOpen}
-                        className="text-[var(--app-hint)] opacity-0 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100"
+                        className={cn('text-[var(--app-fg-subtlest)] opacity-0 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', detailsOpen && 'opacity-100')}
                     />
                 </span>
             </button>
 
             {bodyVisible ? (
-                <div className="mt-1 ml-2 flex min-w-0 flex-col gap-2 border-l border-[var(--app-border)] pl-4">
+                <div className="relative mt-2 ml-2 flex min-w-0 flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                     {taskSummary ? taskSummary : null}
                     {showInline ? (
                         CompactToolView ? (
@@ -636,7 +623,7 @@ function ToolCardInner(props: ToolCardProps) {
                                 </div>
                             ) : (
                                 <div
-                                    className={cn(inlineBodySpacing, 'cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]')}
+                                    className={cn(inlineBodySpacing, 'cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]')}
                                     role="button"
                                     tabIndex={0}
                                     onClick={openDetailsFromInlinePreview}
@@ -648,23 +635,23 @@ function ToolCardInner(props: ToolCardProps) {
                         ) : (
                             <div className={cn(inlineBodySpacing, 'flex flex-col gap-4')}>
                                 <div
-                                    className="cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                                    className="cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                                     role="button"
                                     tabIndex={0}
                                     onClick={openDetailsFromInlinePreview}
                                     onKeyDown={openDetailsFromInlinePreviewKeyDown}
                                 >
-                                    <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.input')}</div>
+                                    <div className="mb-1 text-ui-sm font-medium text-[var(--app-fg-subtle)]">{t('tool.input')}</div>
                                     {renderToolInput(props.block, 'inline')}
                                 </div>
                                 <div
-                                    className="cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+                                    className="cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                                     role="button"
                                     tabIndex={0}
                                     onClick={openDetailsFromInlinePreview}
                                     onKeyDown={openDetailsFromInlinePreviewKeyDown}
                                 >
-                                    <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('tool.result')}</div>
+                                    <div className="mb-1 text-ui-sm font-medium text-[var(--app-fg-subtle)]">{t('tool.result')}</div>
                                     <ResultToolView block={props.block} metadata={props.metadata} surface="inline" />
                                 </div>
                             </div>
@@ -675,7 +662,7 @@ function ToolCardInner(props: ToolCardProps) {
                         <div
                             data-testid="tool-inline-detail"
                             data-zcode-stream-animate="true"
-                            className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
+                            className="rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3"
                         >
                             <ToolDetailDialogContent
                                 block={props.block}

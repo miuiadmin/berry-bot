@@ -31,7 +31,7 @@ function fallbackTranslate(key: string, params?: Record<string, string | number>
 
 /**
  * ZCode-style working indicator: an orb dot-matrix (rotating sphere that
- * gathers into the Berry robot mark), a gradient-sweep "Working" label and an
+ * gathers into a dotted letter B), a gradient-sweep "Working" label and an
  * up-to-the-second elapsed clock. Shown at the bottom-left of the reply being
  * written (and pending row before the turn starts).
  */
@@ -77,18 +77,19 @@ export function ThinkingIndicator({
             data-testid="thinking-indicator"
             data-berry-working-indicator="true"
             data-berry-share-action="true"
-            className={`inline-flex shrink-0 items-center gap-1.5 ${className ?? ''}`}
+            data-zcode-stream-animate="true"
+            className={`inline-flex w-fit shrink-0 items-center gap-2 ${className ?? ''}`}
         >
             <span data-working-orbs-slot="true" className="flex size-4 shrink-0 items-center justify-center">
                 <BerryOrbs />
             </span>
-            <span className="animated-gradient-text animated-gradient-text-foreground font-sans text-xs font-normal leading-none text-[var(--app-hint)]">
+            <span className="animated-gradient-text animated-gradient-text-foreground font-sans text-ui-base font-normal text-[var(--app-fg-subtle)]">
                 {t('chat.loading.working')}
             </span>
             <span
                 aria-hidden="true"
                 data-testid="working-elapsed"
-                className="font-mono text-[11px] leading-none tabular-nums text-[var(--app-hint)]"
+                className="font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]"
             >
                 {formatRunningWorkDuration(elapsedMs, t, locale)}
             </span>

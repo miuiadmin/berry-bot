@@ -64,7 +64,7 @@ function BrainIcon({ className }: { className?: string }) {
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.6"
+            strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
             className={cn('h-4 w-4 shrink-0', className)}
@@ -117,7 +117,7 @@ export const Reasoning: ReasoningMessagePartComponent = ({ text, status }) => {
                 components={defaultComponents}
                 componentsByLanguage={MARKDOWN_COMPONENTS_BY_LANGUAGE}
                 urlTransform={denyOnlyTransform}
-                className={cn(MARKDOWN_CLASSNAME, 'aui-reasoning-content text-[13.5px] text-[var(--app-hint)]')}
+                className={cn(MARKDOWN_CLASSNAME, 'aui-reasoning-content')}
             />
         </UriConfirmProvider>
     )
@@ -143,6 +143,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     const userInteractedRef = useRef(false)
     const scrollRef = useRef<HTMLDivElement | null>(null)
     const summaryViewportRef = useRef<HTMLSpanElement | null>(null)
+    const [summaryOverflowing, setSummaryOverflowing] = useState(false)
     const followLatestRef = useRef(true)
     const pointerActiveRef = useRef(false)
     const pointerCleanupRef = useRef<(() => void) | null>(null)
@@ -226,9 +227,25 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
 
     useEffect(() => {
         const viewport = summaryViewportRef.current
-        if (!viewport || !streamingSummary) return
-        viewport.scrollLeft = viewport.scrollWidth
+        if (!viewport || !streamingSummary) {
+            setSummaryOverflowing(false)
+            return
+        }
+        const measure = () => setSummaryOverflowing(viewport.scrollWidth > viewport.clientWidth + 1)
+        measure()
+        if (typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(measure)
+        observer.observe(viewport)
+        const content = viewport.firstElementChild
+        if (content) observer.observe(content)
+        return () => observer.disconnect()
     }, [streamingSummary?.key, streamingSummary?.text])
+
+    useEffect(() => {
+        const viewport = summaryViewportRef.current
+        if (!viewport || !streamingSummary || !summaryOverflowing) return
+        viewport.scrollLeft = viewport.scrollWidth
+    }, [streamingSummary?.key, streamingSummary?.text, summaryOverflowing])
 
     useEffect(() => {
         if (isOpen || followLatestRef.current) return
@@ -325,19 +342,15 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     const showStreamingThinking = isStreaming && !isOpen
 
     return (
-        <div data-berry-share-exclude="true" className="aui-reasoning-group my-2 min-w-0 flex flex-col">
+        <div data-berry-share-exclude="true" className="aui-reasoning-group my-1 min-w-0 flex flex-col">
             <button
                 type="button"
                 data-testid="reasoning-trigger"
                 aria-expanded={isOpen}
                 onClick={handleToggle}
-                className={cn(
-                    'summary-hover-text group/reasoning inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2 self-start text-left text-sm',
-                    'text-[var(--app-hint)] transition-colors',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]'
-                )}
+                className="summary-hover-text group/reasoning inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2 self-start text-left text-ui-base text-[var(--app-fg-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
-                <BrainIcon className="text-[var(--app-hint)] group-hover/reasoning:text-[var(--app-fg)]" />
+                <BrainIcon className="text-[var(--app-fg-subtle)] group-hover/reasoning:text-[var(--app-fg)]" />
                 {showStreamingThinking ? (
                     <span className="shrink-0 whitespace-nowrap font-normal animated-gradient-text animated-gradient-text-foreground">
                         {t('chat.reasoning.thinking')}
@@ -348,11 +361,11 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                             'font-normal',
                             isStreaming
                                 ? 'animated-gradient-text animated-gradient-text-foreground'
-                                : 'text-[var(--app-hint)] group-hover/reasoning:text-[var(--app-fg)]'
+                                : 'text-[var(--app-fg-subtle)]'
                         )}>
                             {t('chat.reasoning.thought')}
                         </span>
-                        <span className="font-normal text-[var(--app-hint)] opacity-80">
+                        <span className="font-normal text-[var(--app-fg-subtlest)]" data-summary-preserve-color="true">
                             {durationText}
                         </span>
                     </span>
@@ -361,7 +374,16 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                     <span
                         ref={summaryViewportRef}
                         data-testid="reasoning-streaming-summary"
-                        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-sm text-[var(--app-hint)] opacity-80 [mask-image:linear-gradient(to_right,transparent_0,black_16px,black_calc(100%-16px),transparent_100%)]"
+                        data-summary-preserve-color="true"
+                        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ui-base text-[var(--app-fg-subtlest)]"
+                        style={summaryOverflowing ? {
+                            WebkitMaskImage: 'linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%)',
+                            maskImage: 'linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%)',
+                            WebkitMaskRepeat: 'no-repeat',
+                            maskRepeat: 'no-repeat',
+                            WebkitMaskSize: '100% 100%',
+                            maskSize: '100% 100%',
+                        } : undefined}
                     >
                         <span className="inline-block min-w-max">{streamingSummary.text}</span>
                     </span>
@@ -369,7 +391,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                 <ChevronIcon
                     open={isOpen}
                     className={cn(
-                        'ml-auto shrink-0 text-[var(--app-hint)] opacity-0 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100',
+                        'shrink-0 text-[var(--app-fg-subtlest)] opacity-0 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100',
                         isOpen && 'opacity-100'
                     )}
                 />
@@ -383,7 +405,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                     isOpen ? 'max-h-[60vh] opacity-100' : 'max-h-0 opacity-0'
                 )}
             >
-                <div className="pt-2">
+                <div className="pt-3">
                     <div
                         ref={scrollRef}
                         data-berry-nested-scroll="true"
@@ -397,14 +419,14 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                         // bottom (see #1264). Keep the follow-tail coordination above
                         // (onNestedScrollFollowChange pauses outer auto-follow while the
                         // reader scrolls inside this panel).
-                        className="aui-reasoning-scroll ml-2 max-h-60 overflow-y-auto border-l border-[var(--app-border)] pl-3.5 text-[13px] text-[var(--app-hint)]"
+                        className="aui-reasoning-scroll ml-2 max-h-60 space-y-2 overflow-y-auto border-l border-[var(--app-border)] pl-3.5 text-ui-base text-[var(--app-fg-subtlest)]"
                     >
                         {isLoadingFullContent ? (
                             <div
                                 role="status"
                                 aria-live="polite"
                                 data-berry-loading-full-content="true"
-                                className="mb-2 flex items-center gap-1.5 text-xs text-[var(--app-hint)]"
+                                className="mb-2 flex items-center gap-1.5 text-ui-sm text-[var(--app-fg-subtlest)]"
                             >
                                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-current animate-pulse" />
                                 <span>Loading…</span>
