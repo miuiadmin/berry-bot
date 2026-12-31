@@ -226,25 +226,51 @@ describe('isRichComposerMentionsEnabled', () => {
 })
 
 describe('resolveComposerPlaceholderKey', () => {
-    it('prefers continue hint over mention copy', () => {
+    it('uses the ZCode-style follow-up placeholder once the session has messages', () => {
+        expect(resolveComposerPlaceholderKey({
+            richMentionsEnabled: true,
+            showContinueHint: false,
+            hasMessages: true,
+        })).toBe('composer.placeholder.followUp')
+    })
+
+    it('uses the queue placeholder while a turn is running', () => {
+        expect(resolveComposerPlaceholderKey({
+            richMentionsEnabled: true,
+            showContinueHint: false,
+            hasMessages: true,
+            running: true,
+        })).toBe('composer.placeholder.queue')
+    })
+
+    it('uses the full new-task placeholder on desktop and the short one on compact viewports', () => {
+        expect(resolveComposerPlaceholderKey({
+            richMentionsEnabled: true,
+            showContinueHint: false,
+            hasMessages: false,
+        })).toBe('composer.placeholder.newTask')
+        expect(resolveComposerPlaceholderKey({
+            richMentionsEnabled: true,
+            showContinueHint: false,
+            hasMessages: false,
+            compact: true,
+        })).toBe('composer.placeholder.newTaskMobile')
+    })
+
+    it('shows the initializing placeholder while the session is busy preparing', () => {
+        expect(resolveComposerPlaceholderKey({
+            richMentionsEnabled: true,
+            showContinueHint: false,
+            busy: true,
+        })).toBe('composer.placeholder.loading')
+    })
+
+    it('keeps the continue hint when present', () => {
         expect(resolveComposerPlaceholderKey({
             richMentionsEnabled: true,
             showContinueHint: true,
+            hasMessages: true,
         })).toBe('misc.typeMessage')
-    })
-
-    it('uses mention-aware placeholder when rich composer is on', () => {
-        expect(resolveComposerPlaceholderKey({
-            richMentionsEnabled: true,
-            showContinueHint: false,
-        })).toBe('misc.typeAMessageWithMentions')
-    })
-
-    it('keeps generic placeholder when rich composer is killed', () => {
-        expect(resolveComposerPlaceholderKey({
-            richMentionsEnabled: false,
-            showContinueHint: false,
-        })).toBe('misc.typeAMessage')
     })
 })
 

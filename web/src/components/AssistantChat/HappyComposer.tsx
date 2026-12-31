@@ -105,12 +105,16 @@ export function HappyComposer(props: {
     resuming?: boolean
     allowSendWhenInactive?: boolean
     thinking?: boolean
+    /** The session already has conversation history (follow-up placeholder). */
+    hasMessages?: boolean
     agentState?: AgentState | null
     onPendingRequestClick?: (requestId: string) => void
     /** Quick toggle for hub input translation; omitted when the hub has no provider. */
     inputTranslation?: StatusBarInputTranslation
     contextSize?: number
     contextCacheRead?: number
+    contextInputTokens?: number
+    contextCacheCreation?: number
     contextWindow?: number | null
     /** Model for the context-window heuristic; see StatusBar.contextModel. */
     contextModel?: string | null
@@ -268,11 +272,14 @@ export function HappyComposer(props: {
         resuming = false,
         allowSendWhenInactive = false,
         thinking = false,
+        hasMessages = false,
         agentState,
         onPendingRequestClick,
         inputTranslation,
         contextSize,
         contextCacheRead,
+        contextInputTokens,
+        contextCacheCreation,
         contextWindow,
         contextModel,
         controlledByUser = false,
@@ -1441,7 +1448,7 @@ export function HappyComposer(props: {
     // Re-clicking with a different anchor while open switches the anchor
     // instead of closing, so model->effort moves between sections directly.
     return useHappyComposerView({
-        abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments, availableSlashCommands, activeWord,
+        abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments, availableSlashCommands, activeWord, hasMessages, contextInputTokens, contextCacheCreation,
         attachmentsReady, availableEffortOptions, availableModelOptions,
         availableModelReasoningEffortOptions, blocksScheduling, bottomPaddingClass, canSend,
         claudeEffortOptions, clearCursorDrillDown, codexReasoningEffortOptions, collaborationMode,

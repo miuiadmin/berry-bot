@@ -174,6 +174,10 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(screen.getByTestId('model-picker-filter')).toBeInTheDocument()
         expect(screen.getByRole('slider', { name: 'Thinking strength' })).toBeInTheDocument()
 
+        // Real browsers deliver pointerdown before click; the popup must not close
+        // itself when an interaction lands inside it.
+        fireEvent.pointerDown(screen.getByRole('option', { name: 'Opus 5.5' }))
+        expect(screen.getByTestId('composer-model-popup')).toBeInTheDocument()
         // Selecting a model keeps the popup open so the slider stays reachable.
         fireEvent.click(screen.getByRole('option', { name: 'Opus 5.5' }))
         expect(onModelChange).toHaveBeenCalledWith('claude-opus-5-5')

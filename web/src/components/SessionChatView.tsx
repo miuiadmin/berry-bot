@@ -1174,10 +1174,13 @@ export function useSessionChatView(ctx: any) {
                         onVoiceSessionResolved={props.onVoiceSessionResolved}
                         onResumeStoredDraft={() => handleSend('', undefined, null)}
                         thinking={props.session.thinking}
+                        hasMessages={visibleMessages.length > 0 || normalizedMessages.length > 0}
                         agentState={props.session.agentState}
                         onPendingRequestClick={locatePendingRequest}
                         contextSize={reduced.latestUsage?.contextSize}
                         contextCacheRead={reduced.latestUsage?.cacheRead}
+                        contextInputTokens={reduced.latestUsage?.inputTokens}
+                        contextCacheCreation={reduced.latestUsage?.cacheCreation}
                         contextWindow={reduced.latestUsage?.contextWindow ?? piContextWindow}
                         contextModel={reduced.latestUsage?.model ?? props.session.model}
                         controlledByUser={controlledByUser}

@@ -59,6 +59,7 @@ import { ComposerSendButton } from './composer/ComposerSendButton'
 import { ContextUsageButton } from './composer/ContextUsagePopover'
 import { ModeMenu } from './composer/ModeMenu'
 import { ModelPickerPopover } from './composer/ModelPickerPopover'
+import { ChevronDownIcon } from '@/components/z/icons'
 import { SortableComposerAttachments } from '@/components/AssistantChat/SortableComposerAttachments'
 import { ComposerParkingContext } from '@/components/AssistantChat/composerParkingContext'
 import type { ScratchlistParkResult } from '@/lib/scratchlistAttachmentFlow'
@@ -84,7 +85,7 @@ import { ModelEffortSettingsSection, getNextEffortOption, resolveVisibleModelEff
 
 export function useHappyComposerView(ctx: any) {
     const {
-        abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments, availableSlashCommands, activeWord,
+        abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments, availableSlashCommands, activeWord, hasMessages, contextInputTokens, contextCacheCreation,
         attachmentsReady, availableEffortOptions, availableModelOptions,
         availableModelReasoningEffortOptions, blocksScheduling, bottomPaddingClass, canSend,
         claudeEffortOptions, clearCursorDrillDown, codexReasoningEffortOptions, collaborationMode,
@@ -189,35 +190,6 @@ export function useHappyComposerView(ctx: any) {
         dismissSettings()
         haptic('light')
     }, [onModelEffortChange, onModelChange, controlsDisabled, haptic, dismissSettings])
-
-    useEffect(() => {
-        if (!showSettings) return
-
-        const handlePointerDown = (event: PointerEvent) => {
-            const target = event.target
-            if (!(target instanceof Node)) return
-            if (settingsOverlayRef.current?.contains(target)) return
-            if (settingsButtonRef.current?.contains(target)) return
-            if (modelValueButtonRef.current?.contains(target)) return
-            if (effortValueButtonRef.current?.contains(target)) return
-            dismissSettings()
-        }
-
-        const handleEscape = (event: KeyboardEvent) => {
-            // Child inputs and dialogs handle Escape first. The first-use
-            // callout also keeps priority over settings and running turns.
-            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || richComposerFueStatus === 'engaging') return
-            if (document.querySelector('[role="dialog"]')) return
-            event.preventDefault()
-            dismissSettingsWithFocus()
-        }
-        document.addEventListener('pointerdown', handlePointerDown, true)
-        window.addEventListener('keydown', handleEscape)
-        return () => {
-            document.removeEventListener('pointerdown', handlePointerDown, true)
-            window.removeEventListener('keydown', handleEscape)
-        }
-    }, [dismissSettings, dismissSettingsWithFocus, showSettings, richComposerFueStatus])
 
     const handleSubmit = useCallback((event?: ReactFormEvent<HTMLFormElement>) => {
         event?.preventDefault()
@@ -866,6 +838,10 @@ export function useHappyComposerView(ctx: any) {
                                             placeholder={t(resolveComposerPlaceholderKey({
                                                 richMentionsEnabled: true,
                                                 showContinueHint,
+                                                hasMessages,
+                                                running: thinking,
+                                                busy: resuming || !attachmentsReady,
+                                                compact: isNarrowViewport,
                                             }))}
                                             disabled={controlsDisabled}
                                             onValueChange={handleRichValueChange}
@@ -900,6 +876,10 @@ export function useHappyComposerView(ctx: any) {
                                             placeholder={t(resolveComposerPlaceholderKey({
                                                 richMentionsEnabled: false,
                                                 showContinueHint,
+                                                hasMessages,
+                                                running: thinking,
+                                                busy: resuming || !attachmentsReady,
+                                                compact: isNarrowViewport,
                                             }))}
                                             disabled={controlsDisabled}
                                             className="h-full min-h-0 min-w-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
@@ -912,6 +892,10 @@ export function useHappyComposerView(ctx: any) {
                                         placeholder={t(resolveComposerPlaceholderKey({
                                             richMentionsEnabled: false,
                                             showContinueHint,
+                                            hasMessages,
+                                            running: thinking,
+                                            busy: resuming || !attachmentsReady,
+                                            compact: isNarrowViewport,
                                         }))}
                                         disabled={controlsDisabled}
                                         maxRows={5}
@@ -986,6 +970,18 @@ export function useHappyComposerView(ctx: any) {
                                     onCopilotAgentModeChange={handleCopilotAgentModeChange}
                                 />
                                 <div className="ml-auto flex min-w-0 items-center gap-1.5">
+                                    {isExpanded ? (
+                                        <button
+                                            type="button"
+                                            data-testid="composer-collapse-button"
+                                            aria-label={t('composer.collapse')}
+                                            title={t('composer.collapse')}
+                                            onClick={handleExpandedToggle}
+                                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--z-fg-subtle)] transition-colors hover:bg-[var(--z-hover)] hover:text-[var(--z-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)]"
+                                        >
+                                            <ChevronDownIcon className="h-4 w-4" />
+                                        </button>
+                                    ) : null}
                                     <ContextUsageButton
                                         open={contextOpen}
                                         onOpenChange={handleContextOpenChange}
@@ -995,6 +991,9 @@ export function useHappyComposerView(ctx: any) {
                                         agentFlavor={agentFlavor}
                                         contextSize={contextSize}
                                         contextWindow={contextWindow}
+                                        contextCacheRead={contextCacheRead}
+                                        contextInputTokens={contextInputTokens}
+                                        contextCacheCreation={contextCacheCreation}
                                         contextModel={contextModel}
                                         model={model}
                                     />

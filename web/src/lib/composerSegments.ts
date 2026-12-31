@@ -311,8 +311,20 @@ export function isRichComposerMentionsEnabled(): boolean {
 export function resolveComposerPlaceholderKey(opts: {
     richMentionsEnabled: boolean
     showContinueHint: boolean
-}): 'misc.typeMessage' | 'misc.typeAMessageWithMentions' | 'misc.typeAMessage' {
+    hasMessages?: boolean
+    running?: boolean
+    busy?: boolean
+    compact?: boolean
+}):
+    | 'misc.typeMessage'
+    | 'composer.placeholder.newTask'
+    | 'composer.placeholder.newTaskMobile'
+    | 'composer.placeholder.followUp'
+    | 'composer.placeholder.queue'
+    | 'composer.placeholder.loading' {
+    if (opts.busy) return 'composer.placeholder.loading'
+    if (opts.running) return 'composer.placeholder.queue'
     if (opts.showContinueHint) return 'misc.typeMessage'
-    if (opts.richMentionsEnabled) return 'misc.typeAMessageWithMentions'
-    return 'misc.typeAMessage'
+    if (opts.hasMessages) return 'composer.placeholder.followUp'
+    return opts.compact ? 'composer.placeholder.newTaskMobile' : 'composer.placeholder.newTask'
 }

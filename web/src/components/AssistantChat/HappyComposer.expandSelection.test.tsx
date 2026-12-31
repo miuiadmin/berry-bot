@@ -82,6 +82,7 @@ describe('HappyComposer plain-text expansion', () => {
 
         await waitFor(() => {
             expect(screen.getByTestId('composer-shell')).toHaveAttribute('data-expanded', 'true')
+            expect(screen.getByTestId('composer-collapse-button')).toBeInTheDocument()
             const expandedInput = screen.getByRole('textbox') as HTMLTextAreaElement
             expect(expandedInput).not.toBe(collapsedInput)
             expect(expandedInput.value).toBe(draft)
@@ -93,8 +94,7 @@ describe('HappyComposer plain-text expansion', () => {
 
         const expandedInput = screen.getByRole('textbox') as HTMLTextAreaElement
         expandedInput.setSelectionRange(42, 67, 'backward')
-        fireEvent.click(screen.getByTestId('composer-add-button'))
-        fireEvent.click(screen.getByTestId('composer-add-expand'))
+        fireEvent.click(screen.getByTestId('composer-collapse-button'))
 
         await waitFor(() => {
             expect(screen.getByTestId('composer-shell')).not.toHaveAttribute('data-expanded')
