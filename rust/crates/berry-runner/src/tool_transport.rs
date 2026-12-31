@@ -119,10 +119,35 @@ pub fn maybe_spawn_for_turn_with_events(
     }
 }
 
-/// Inject `BERRY_TOOL_SOCK` into a child command when a transport handle is active.
+/// Runner/Hub host credentials that must never leak into spawned agent
+/// subprocesses (`2.1-W0-01` / `W2-1` / `RC-P5`).
+const AGENT_STRIPPED_SECRET_ENVS: &[&str] = &[
+    "BERRY_RUNNER_TOKEN",
+    "BERRY_CLIENT_TOKEN",
+    "BERRY_HUB_TOKEN",
+    "BERRY_HUB_MYSQL_URL",
+    "BERRY_TOKEN",
+    "BERRY_ADMIN_TOKEN",
+    "BERRY_AUTH_TOKEN",
+    "DATABASE_URL",
+];
+
+/// Strip sensitive Runner/Hub host credentials from a child agent command and
+/// inject `BERRY_TOOL_SOCK` (plus sibling `BERRY_CLI_BIN` when present).
 pub fn attach_env(cmd: &mut tokio::process::Command, handle: &Option<ToolTransportHandle>) {
+    for secret in AGENT_STRIPPED_SECRET_ENVS {
+        cmd.env_remove(secret);
+    }
     if let Some(h) = handle {
         cmd.env("BERRY_TOOL_SOCK", h.socket_path());
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(if cfg!(windows) { "berry.exe" } else { "berry" });
+        if sibling.is_file() {
+            cmd.env("BERRY_CLI_BIN", sibling);
+        }
     }
 }
 
@@ -711,6 +736,38 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "missing {expected} in {names:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn attach_env_strips_runner_host_secrets_and_exposes_tool_sock() {
+        let handle = spawn_unix_tool_transport(ToolTransportConfig {
+            session_id: "sess_env_strip".into(),
+            hub_origin: "http://127.0.0.1:9".into(),
+            session_token: "tok".into(),
+            cwd: None,
+            turn_id: None,
+            questions: None,
+            events: None,
+        })
+        .expect("spawn transport");
+        let expected_sock = handle.socket_path().to_string_lossy().to_string();
+        let mut cmd = tokio::process::Command::new("/usr/bin/env");
+        cmd.env("BERRY_RUNNER_TOKEN", "runner-secret-must-strip")
+            .env("BERRY_HUB_TOKEN", "hub-secret-must-strip")
+            .env("BERRY_ADMIN_TOKEN", "admin-secret-must-strip");
+        attach_env(&mut cmd, &Some(handle));
+        let output = cmd.output().await.expect("run /usr/bin/env");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.contains("BERRY_RUNNER_TOKEN="),
+            "runner token leaked"
+        );
+        assert!(!stdout.contains("BERRY_HUB_TOKEN="), "hub token leaked");
+        assert!(!stdout.contains("BERRY_ADMIN_TOKEN="), "admin token leaked");
+        assert!(
+            stdout.contains(&format!("BERRY_TOOL_SOCK={expected_sock}")),
+            "expected BERRY_TOOL_SOCK in child env"
+        );
     }
 
     #[test]

@@ -272,6 +272,9 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_TITLE_LLM_URL` | 未设置 | 可选：低成本自动标题 OpenAI 兼容网关基址（如 `https://llm.supertoken.lol/v1`），驱动 `POST /api/v1/sessions/{id}/title-suggestion` 与异步标题精修（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_KEY` | 未设置 | 可选：搭配 `BERRY_TITLE_LLM_URL` 使用的 Bearer API Key（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_MODEL` | `glm-5.3-flash` | 可选：自动标题与标题建议使用的模型名（`HB-P5`）。 |
+| `BERRY_CLI_BIN` | 自动探测 | 由 `berry-runner` 在子 Agent 进程中自动注入的同目录 `berry` CLI 绝对路径，搭配 `BERRY_TOOL_SOCK` 实现零明文令牌 CLI-First 调用（`W2-1`）。 |
+| `BERRY_ADMIN_TOKEN` | 仅宿主私有 | Hub 管理员令牌；由 `tool_transport::attach_env` 从全部子 Agent 环境变量强制剥离（`RC-P5`）。 |
+| `BERRY_AUTH_TOKEN` | 仅宿主私有 | Hub 认证令牌；由 `tool_transport::attach_env` 从全部子 Agent 环境变量强制剥离（`RC-P5`）。 |
 | `BERRY_TOKEN` | （空） | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
 | `BERRY_TOOL_SOCK` | （空） | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
 | `BERRY_USER_TERMINAL` | `1`（由 Runner 注入） | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |
