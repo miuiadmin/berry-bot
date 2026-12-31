@@ -557,7 +557,19 @@ async fn delete_session_message(
         .delete_message(&id, &message_id)
         .await
         .map_err(ApiError::from_store)?;
-    if session
+    // Berry 2.1 (`RC-M2` P1): whenever projected messages are deleted, clear
+    // any stale native_session_id and refresh `seedHistory` so the next turn's
+    // resume never resurrects deleted messages from native CLI transcripts.
+    if outcome.deleted_count > 0 {
+        if session.native_session_id.is_some() {
+            state
+                .store
+                .clear_native_session(&id)
+                .await
+                .map_err(ApiError::from_store)?;
+        }
+        crate::session_ops::seed_history(&state, &id).await?;
+    } else if session
         .metadata
         .as_ref()
         .and_then(|metadata| metadata.get(crate::session_ops::SEED_HISTORY_KEY))
@@ -595,7 +607,16 @@ async fn truncate_session_messages(
         .truncate_messages(&id, req.from_seq)
         .await
         .map_err(ApiError::from_store)?;
-    if session
+    if outcome.deleted_count > 0 {
+        if session.native_session_id.is_some() {
+            state
+                .store
+                .clear_native_session(&id)
+                .await
+                .map_err(ApiError::from_store)?;
+        }
+        crate::session_ops::seed_history(&state, &id).await?;
+    } else if session
         .metadata
         .as_ref()
         .and_then(|metadata| metadata.get(crate::session_ops::SEED_HISTORY_KEY))

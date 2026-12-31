@@ -515,6 +515,22 @@ impl Store {
             .and_then(|session| session.metadata))
     }
 
+    /// Clear any persisted native session id so the next turn starts fresh
+    /// (with `seedHistory`) instead of resuming a native CLI transcript that
+    /// still contains deleted/truncated messages (Berry 2.1 `RC-M2` P1).
+    pub async fn clear_native_session(&self, id: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE sessions SET native_session_id = NULL, native_session_agent = NULL, \
+             metadata = JSON_MERGE_PATCH(CAST(COALESCE(NULLIF(metadata, ''), '{}') AS JSON), \
+             CAST('{\"claudeSessionId\":null,\"codexSessionId\":null,\"dshSessionId\":null,\"piSessionId\":null,\"cursorSessionId\":null,\"opencodeSessionId\":null,\"geminiSessionId\":null,\"grokSessionId\":null,\"hermesSessionId\":null,\"kimiSessionId\":null,\"copilotSessionId\":null,\"zcodeSessionId\":null,\"berrySessionId\":null}' AS JSON)) \
+             WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Keep the agent's own session id (the column and its metadata key for
     /// `agent`); `None` clears both. Returns the metadata as it is now.
     pub async fn set_session_native_id(

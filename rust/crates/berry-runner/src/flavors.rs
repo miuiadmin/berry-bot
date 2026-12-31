@@ -52,6 +52,14 @@ pub static FLAVORS: &[AcpFlavor] = &[
         notes: "legacy cli/src/agy/utils/agyAcpBackend.ts: `agy acp`; forces file-storage OAuth (GEMINI_FORCE_FILE_STORAGE=true) and strips SSH session markers. ACP flavor.",
     },
     AcpFlavor {
+        key: "berry",
+        label: "Berry Agent",
+        default_command: &["berry-agent", "acp"],
+        env: &[],
+        env_remove: &[],
+        notes: "Berry 2.1 (`RC-M1` P1): `berry-agent acp` launcher (disambiguated from the `berry` CLI control-plane binary); honors BERRY_AGENT_DATA_DIR and BERRY_AGENT_SPEC_BERRY.",
+    },
+    AcpFlavor {
         key: "copilot",
         label: "Copilot",
         default_command: &["copilot", "--acp", "--stdio"],

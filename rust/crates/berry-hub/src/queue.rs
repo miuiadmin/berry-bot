@@ -440,14 +440,11 @@ pub async fn steer_queued_prompt(
     // required; when unavailable the queue is left untouched.
     let (_, runner) = runner_for_session(state, session).await?;
 
-    // DSH can take a prompt into the running turn's next step instead of
-    // cancelling the turn (its sidecar bridge exposes agent.steer). Try that
-    // first when the session is on DSH and a turn is active; a runner that
-    // cannot steer answers an error and the old cancel-and-prompt path below
-    // still runs. The hub's active turn and its identity stay unchanged.
-    let steer_runner = if session.agent.as_deref() == Some("dsh")
-        && active_turn(state, session_id).await.is_some()
-    {
+    // Berry 2.1 (`RC-P1` P1): attempt live `hub.steer` for ANY active turn on
+    // a steer-capable runner (not limited to `dsh`); adapters that do not
+    // support in-turn steering return an error and fall back honestly to the
+    // cancel-and-dispatch path below.
+    let steer_runner = if active_turn(state, session_id).await.is_some() {
         Some(runner_for_session(state, session).await?)
     } else {
         None

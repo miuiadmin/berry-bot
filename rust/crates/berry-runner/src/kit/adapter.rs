@@ -625,6 +625,7 @@ mod spec_agent_tests {
         assert_eq!(agent_of_spec("pi:/bin/mock-pi"), Some("pi"));
         assert_eq!(agent_of_spec("dsh"), Some("dsh"));
         assert_eq!(agent_of_spec("dsh --profile acp"), Some("dsh"));
+        assert_eq!(agent_of_spec("berry"), Some("berry"));
         assert_eq!(agent_of_spec("cursor:/bin/cursor acp"), Some("cursor"));
     }
 
@@ -634,7 +635,7 @@ mod spec_agent_tests {
         assert_eq!(agent_of_spec("claudeish"), None);
         assert_eq!(agent_of_spec("mock:"), None);
         assert_eq!(agent_of_spec("dsh:"), None);
-        assert_eq!(agent_of_spec("berry"), None);
+        assert_eq!(agent_of_spec("unknown-agent"), None);
         assert_eq!(agent_of_spec("/usr/local/bin/agent"), None);
     }
 }
