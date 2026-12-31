@@ -36,6 +36,7 @@ function isConciseVisibleEvent(event: AgentEvent): boolean {
     switch (event.type) {
         case 'error':
         case 'message':
+        case 'workflow':
         case 'limit-reached':
         case 'recap':
         case 'thread-goal-updated':

@@ -312,26 +312,5 @@ export function subagentEventData(type: string, sub: Record<string, unknown>, ts
             return data
 }
 
-export function workflowSummaryText(wf: Record<string, unknown>, type: string): string {
-    const name = nonEmptyString(wf.name) ?? nonEmptyString(wf.description)
-        ?? nonEmptyString(wf.workflowId) ?? nonEmptyString(wf.workflow_id) ?? 'workflow'
-    const status = nonEmptyString(wf.status)
-        ?? (type === 'workflow.completed' ? 'completed'
-            : type === 'workflow.failed' ? 'failed'
-                : type === 'workflow.cancelled' ? 'cancelled'
-                    : type === 'workflow.backgrounded' ? 'backgrounded'
-                        : 'running')
-    const phases = Array.isArray(wf.phases) ? wf.phases.filter(isRecord) : []
-    const completed = phases.filter((phase) => {
-        const phaseStatus = typeof phase.status === 'string' ? phase.status : ''
-        return phaseStatus === 'completed' || phaseStatus === 'done'
-    }).length
-    const progress = phases.length > 0 ? ` (${completed}/${phases.length} phases)` : ''
-    const error = nonEmptyString(wf.error)
-    const detail = error ? ` — ${error}` : ''
-    const nameText = type === 'workflow.removed' ? name : `Workflow "${name}"`
-    return `${nameText} ${status}${progress}${detail}`
-}
-
 // ---------------------------------------------------------------------------
 // Live subscription adapter used by useSSE's core branch

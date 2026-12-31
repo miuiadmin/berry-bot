@@ -1618,14 +1618,41 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(workflowUpdatedPayloadFixture as unknown as Record<string, unknown>, { seq: 1, timestamp: 1_000 }))
         expect(received(h)[0]!.message!.content).toEqual({
             role: 'agent',
-            content: { type: 'event', data: { type: 'message', message: 'Workflow "release-check" running (1/2 phases)' } }
+            content: {
+                type: 'event',
+                data: {
+                    type: 'workflow',
+                    workflowId: 'wf-1',
+                    name: 'release-check',
+                    status: 'running',
+                    phases: [
+                        { index: 0, title: 'lint', status: 'completed' },
+                        { index: 1, title: 'test', status: 'running' },
+                    ],
+                },
+            }
         })
+        expect(received(h)[0]!.message!.text).toBe('Workflow "release-check" running (1/2 phases)')
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(workflowCompletedPayloadFixture as unknown as Record<string, unknown>, { seq: 2, timestamp: 1_200 }))
         expect(received(h)[1]!.message).toMatchObject({ id: 'workflow:wf-1' })
         expect(received(h)[1]!.message!.content).toEqual({
             role: 'agent',
-            content: { type: 'event', data: { type: 'message', message: 'Workflow "release-check" completed (2/2 phases)' } }
+            content: {
+                type: 'event',
+                data: {
+                    type: 'workflow',
+                    workflowId: 'wf-1',
+                    name: 'release-check',
+                    status: 'completed',
+                    phases: [
+                        { index: 0, title: 'lint', status: 'completed' },
+                        { index: 1, title: 'test', status: 'completed' },
+                    ],
+                    returnValue: 'ok',
+                },
+            }
         })
+        expect(received(h)[1]!.message!.text).toBe('Workflow "release-check" completed (2/2 phases)')
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(workflowRemovedPayloadFixture as unknown as Record<string, unknown>, { seq: 3, timestamp: 1_300 }))
         expect(emitted(h).at(-1)).toEqual({ type: 'message-cancelled', sessionId: 's1', messageId: 'workflow:wf-1' })
     })

@@ -7,6 +7,8 @@ import type { TurnWorkHeader } from '@/lib/assistant-runtime'
 import type { ToolCallBlock } from '@/chat/types'
 import type { SessionMetadataSummary } from '@/types/api'
 import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
+import { CompactCard } from '@/components/NoticeCard'
+import { ScheduleIcon } from '@/components/icons'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { useToolSemantic } from '@/components/ToolCard/ToolSemanticsProvider'
 import { formatZCodeToolsSummary } from '@/components/ToolCard/zcodeToolPresentation'
@@ -279,26 +281,29 @@ export function AssistantMessageContent(props: {
 
     return (
         <>
-            <div
-                data-testid="turn-work-header-row"
-                className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-[var(--app-border)]/50 pb-2"
-            >
-                <button
-                    type="button"
-                    data-testid="turn-work-header"
-                    aria-expanded={workOpen}
-                    onClick={toggleWorkOpen}
-                    className="inline-flex max-w-full items-center gap-2 text-left text-ui-base text-[var(--app-fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
-                >
-                    <span className={cn('truncate', running && 'animated-gradient-text animated-gradient-text-foreground')}>
-                        {workLabel}
-                    </span>
-                    <ChevronRightIcon
-                        open={workOpen}
-                        className="text-[var(--app-fg-subtlest)] opacity-70"
-                    />
-                </button>
-            </div>
+            <CompactCard
+                testId="turn-work-header-row"
+                tone="info"
+                icon={<ScheduleIcon className="h-4 w-4" />}
+                titleClassName="font-normal text-[var(--app-fg-subtle)]"
+                title={(
+                    <button
+                        type="button"
+                        data-testid="turn-work-header"
+                        aria-expanded={workOpen}
+                        onClick={toggleWorkOpen}
+                        className="inline-flex max-w-full items-center gap-2 text-left text-ui-base font-normal text-[var(--app-fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                    >
+                        <span className={cn('truncate', running && 'animated-gradient-text animated-gradient-text-foreground')}>
+                            {workLabel}
+                        </span>
+                        <ChevronRightIcon
+                            open={workOpen}
+                            className="text-[var(--app-fg-subtlest)] opacity-70"
+                        />
+                    </button>
+                )}
+            />
             {workMounted ? (
                 <div
                     data-testid="turn-work-collapse"

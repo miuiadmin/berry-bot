@@ -76,7 +76,6 @@ import {
     backgroundTasksFromView, epochSeconds, finiteNumber, formatErrorRecord, nonEmptyString,
     projectRateLimitEvent, streamDeltaTaken, streamKindOf, subagentEventData,
     subagentToolAgentId, subagentToolTraceRows, todoFromEntry, usageTokenCountEnvelope,
-    workflowSummaryText,
     type CoreEventHubDiagnostics, type CoreEventHubOptions, type EventListener, type GapListener, type StreamTrackerEntry,
 } from './eventsFormatters'
 import { handleArtifactEvent, handleNoticeEvent, handleWorkflowEvent, syncHistoricalSynthetic } from './eventsSynthetic'

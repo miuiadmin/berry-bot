@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import type { AgentEvent } from '@/chat/types'
+import type { AgentEvent, WorkflowNoticeEvent } from '@/chat/types'
 import { getEventPresentation } from '@/chat/presentation'
 import { NoticeCard, type NoticeTone } from '@/components/NoticeCard'
+import { WorkflowNoticeCard } from '@/components/WorkflowNoticeCard'
 import { CheckIcon, InfoIcon, RefreshIcon, ScheduleIcon } from '@/components/icons'
 import { AlertTriangleIcon, MessageSquareIcon, PackageIcon } from '@/components/ToolCard/icons'
 
@@ -68,6 +69,16 @@ export function SystemEventNotice({
     testId?: string
     className?: string
 }) {
+    if (event.type === 'workflow') {
+        return (
+            <WorkflowNoticeCard
+                event={event as WorkflowNoticeEvent}
+                subtitle={subtitle}
+                testId={testId}
+                className={className}
+            />
+        )
+    }
     const presentation = getEventPresentation(event)
     const tone = toneForEvent(event)
     return (

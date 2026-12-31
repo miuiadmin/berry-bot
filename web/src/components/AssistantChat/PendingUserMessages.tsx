@@ -107,7 +107,7 @@ function PendingUserMessage(props: {
                 </div>
             </UserBubbleRow>
             <div className={`mt-1 flex h-5 items-center gap-1 justify-end${props.awaitingReply ? ' w-full' : ''}`} data-berry-pending-footer="true">
-                {props.awaitingReply ? <ThinkingIndicator className="mr-auto px-1" /> : null}
+                {props.awaitingReply ? <ThinkingIndicator className="mr-auto" /> : null}
                 <PendingRowMenu actions={actions} />
             </div>
         </div>

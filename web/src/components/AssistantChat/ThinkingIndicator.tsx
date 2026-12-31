@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { I18nContext } from '@/lib/i18n-context'
 import { formatRunningWorkDuration } from '@/lib/workDuration'
 import { BerryOrbs } from './BerryOrbs'
+import { CompactCard } from '@/components/NoticeCard'
 import { useOptionalHappyChatContext } from './context'
 
 // The outgoing row owns the light until its prompt enters the runtime. A busy
@@ -72,27 +73,38 @@ export function ThinkingIndicator({
     }, [startMs])
 
     return (
-        <span
+        <CompactCard
+            density="pill"
+            testId="thinking-indicator"
             role="status"
-            data-testid="thinking-indicator"
-            data-berry-working-indicator="true"
-            data-berry-share-action="true"
-            data-zcode-stream-animate="true"
-            className={`inline-flex w-fit shrink-0 items-center gap-2 ${className ?? ''}`}
-        >
-            <span data-working-orbs-slot="true" className="flex size-4 shrink-0 items-center justify-center">
-                <BerryOrbs />
-            </span>
-            <span className="animated-gradient-text animated-gradient-text-foreground font-sans text-ui-base font-normal text-[var(--app-fg-subtle)]">
-                {t('chat.loading.working')}
-            </span>
-            <span
-                aria-hidden="true"
-                data-testid="working-elapsed"
-                className="font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]"
-            >
-                {formatRunningWorkDuration(elapsedMs, t, locale)}
-            </span>
-        </span>
+            tone="info"
+            icon={(
+                <span data-working-orbs-slot="true" className="flex size-4 shrink-0 items-center justify-center">
+                    <BerryOrbs />
+                </span>
+            )}
+            titleClassName="font-normal"
+            title={(
+                <span className="animated-gradient-text animated-gradient-text-foreground font-sans text-ui-base font-normal text-[var(--app-fg-subtle)]">
+                    {t('chat.loading.working')}
+                </span>
+            )}
+            subtitle={(
+                <span
+                    aria-hidden="true"
+                    data-testid="working-elapsed"
+                    className="font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]"
+                >
+                    {formatRunningWorkDuration(elapsedMs, t, locale)}
+                </span>
+            )}
+            subtitleClassName="text-ui-caption text-[var(--app-fg-subtlest)]"
+            className={className}
+            dataAttrs={{
+                'data-berry-working-indicator': 'true',
+                'data-berry-share-action': 'true',
+                'data-zcode-stream-animate': 'true',
+            }}
+        />
     )
 }

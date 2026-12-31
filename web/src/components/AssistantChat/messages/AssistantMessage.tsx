@@ -31,7 +31,7 @@ const MESSAGE_PART_COMPONENTS = {
 function WaitingForReply() {
     const running = useAuiState(s => s.thread.isRunning && s.thread.messages.at(-1)?.id === s.message.id)
     const suppressed = useContext(SuppressReplyLightContext)
-    return running && !suppressed ? <ThinkingIndicator className="h-5 self-start px-1" /> : null
+    return running && !suppressed ? <ThinkingIndicator className="self-start" /> : null
 }
 
 // Message rows are rendered with no props (assistant-ui resolves data via

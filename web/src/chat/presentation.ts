@@ -1,4 +1,6 @@
 import type { AgentEvent } from '@/chat/types'
+import { workflowNoticeSummary } from '@/chat/workflowNotice'
+import type { WorkflowNoticeEvent } from '@/chat/types'
 
 function normalizeTimestamp(value: number): Date {
     const ms = value < 1_000_000_000_000 ? value * 1000 : value
@@ -322,6 +324,9 @@ export function getEventPresentation(event: AgentEvent): EventPresentation {
         const typeLabel = formatLimitType(ev.limitType)
         const suffix = typeLabel ? ` (${typeLabel})` : ''
         return { icon: '⏳', text: endsAt ? `Usage limit reached${suffix} until ${formatUnixTimestamp(endsAt)}` : `Usage limit reached${suffix}` }
+    }
+    if (event.type === 'workflow') {
+        return { icon: '🧩', text: workflowNoticeSummary(event as WorkflowNoticeEvent) }
     }
     if (event.type === 'error') {
         return { icon: '⚠️', text: typeof event.message === 'string' ? event.message : 'Error' }

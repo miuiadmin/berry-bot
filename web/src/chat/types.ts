@@ -38,8 +38,35 @@ export type RoundSummary = {
     generationOutputTokens?: number
 }
 
+export type WorkflowNoticePhase = {
+    index: number
+    title: string
+    status?: string
+    detail?: string
+}
+
+/**
+ * Structured workflow row. Replaces the old flattened synthetic
+ * `{ type: 'message', message: 'Workflow "..." backgrounded (0/2 phases)' }`
+ * so the renderer owns wording, tone, phase progress and expandable details
+ * instead of parsing a pre-formatted English sentence.
+ */
+export type WorkflowNoticeEvent = {
+    type: 'workflow'
+    workflowId: string
+    name?: string
+    description?: string
+    /** running | waiting | paused | completed | failed | cancelled | backgrounded | unknown */
+    status: string
+    phases: WorkflowNoticePhase[]
+    background?: boolean
+    error?: string
+    returnValue?: string
+}
+
 export type AgentEvent =
     | { type: 'switch'; mode: 'local' | 'remote' }
+    | WorkflowNoticeEvent
     | { type: 'message'; message: string }
     | { type: 'error'; message: string }
     | { type: 'title-changed'; title: string }

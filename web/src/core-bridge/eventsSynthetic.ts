@@ -20,8 +20,8 @@ import {
     subagentToolAgentId,
     subagentToolTraceRows,
     usageTokenCountEnvelope,
-    workflowSummaryText,
 } from './eventsFormatters'
+import { workflowNoticeEvent, workflowNoticeSummary } from '@/chat/workflowNotice'
 
 export function syncHistoricalSynthetic(hub: any, sessionId: string, vm: CoreSessionViewModel | null): void {
         if (!vm) return
@@ -201,13 +201,14 @@ export function syncHistoricalSynthetic(hub: any, sessionId: string, vm: CoreSes
             if (!isRecord(rawWorkflow)) return
             const workflowId = nonEmptyString(rawWorkflow.workflowId) ?? nonEmptyString(rawWorkflow.workflow_id)
             if (!workflowId) return
-            const message = workflowSummaryText(rawWorkflow, 'workflow.updated')
+            const notice = workflowNoticeEvent(rawWorkflow, 'workflow.updated')
+            if (!notice) return
             const at = finiteNumber(rawWorkflow.startedAt) ?? finiteNumber(rawWorkflow.updatedAt) ?? base + index
             entries.push({
                 at,
                 id: `workflow:${workflowId}`,
-                content: hub.legacyEventEnvelope({ type: 'message', message }),
-                text: message
+                content: hub.legacyEventEnvelope({ ...notice }),
+                text: workflowNoticeSummary(notice)
             })
         })
 
@@ -257,13 +258,17 @@ export function handleWorkflowEvent(hub: any, sessionId: string, payload: Record
             hub.countNoop(type)
             return
         }
-        const message = workflowSummaryText(wf, type)
+        const notice = workflowNoticeEvent(wf, type)
+        if (!notice) {
+            hub.countNoop(type)
+            return
+        }
         hub.emitSyntheticMessage(
             sessionId,
             `workflow:${workflowId}`,
             ts,
-            hub.legacyEventEnvelope({ type: 'message', message }),
-            { text: message }
+            hub.legacyEventEnvelope({ ...notice }),
+            { text: workflowNoticeSummary(notice) }
         )
     }
 
