@@ -89,6 +89,7 @@ curl -sS -X POST "$HUB/api/v1/model-catalog/sources" \
 - 手工建的源 `machineId` 为空：目录的 `reach` 对任何会话机器都算 `Relay`（因为 hub 持有封存 key），Claude / dsh / Codex 的计划都会把调用指向 hub 中继。
 - hub 先试自己直连 `http://127.0.0.1:18790`（hub 主机通常没有 runner，连接被拒）→ 记为该源不可直连，改交**发调用的会话所在机器**的 runner 代调（`hub.relay_open`，runner 必须声明 `relaysModelCalls`，现代 runner 默认 `Some(true)`）。该机器的 runner 把同一 URL 原样调到**这台机器自己的**回环引擎，所以每个部署了 Agent Runtime 的主机都自然拥有这个引擎，上游 key 与路由也只在本机。
 - 源 key 与各机路由文件的 `token`（或 `BERRY_RUNNER_MODEL_GATEWAY_TOKEN`）必须一致，否则引擎回 401 `gateway-unauthorized`。
+- **把某台机器的引擎共享给所有机器**（例如家里 Claude Code 用公司机引擎后面的公司 DSH Gemini 模型）：建源时带 `"relayMachineId": "<那台机器的 machineId>"`，`baseUrl` 写那台机器引擎的 loopback 地址；hub 中继对这个源**固定**经那台机器的 runner 代发（`hub.relay_open`），即使调用来自别的机器也如此；那台机器离线/未声明 `relaysModelCalls` 时调用失败，不会偷偷改用调用方自己的引擎。同 `baseUrl` 但不同 `relayMachineId` 的源可以并存（无 `relayMachineId` = 调用方本机引擎）。引擎路由是各机本地的：要让公司机引擎服务 Gemini 模型，公司机的 `model-gateway.json` 里要有对应路由（例如 `gemini-*` → `https://llm-gateway.oppoer.me/v1beta` `google-generative-ai`，key 取公司机 `~/.dsh/.credentials.yaml` 的 `CC_SWITCH_DSH_GATEWAY` 写成 0600 文件）；路由文件在启动时读一次，改后要重启那台机器的 runner（或将独立引擎进程带新路由重启）。
 - 路径拼接约定（hub 中继 → 引擎）：`claude` 尾段是 `v1/messages?beta=true` → 引擎 `/v1/messages`；`codex` 尾段是 `responses` → 引擎 `/responses`；`dsh` 的 Anthropic 尾段去掉 `baseUrl` 尾部 `/v1` 后拼 `v1/messages`，其余协议尾段自带 `v1/...`/`v1beta/models/...`；因此 `baseUrl` 写 `http://127.0.0.1:18790` 对三种 agent 都成立。
 
 ### 3.1 上线顺序（每台要参与的主机）
@@ -101,7 +102,7 @@ curl -sS -X POST "$HUB/api/v1/model-catalog/sources" \
 
 ## 4. 已知边界（v1，写下来防止误以为全能）
 
-- **模型与路由是每台机器各自的**：hub 里的源/模型列表是全局的，但路由文件与上游 key 是各机本地的。想让所有机器都能用某个模型，所有目标机器都必须有同一模型的路由且能连到上游；某台缺路由时会从 hub 中继拿到引擎的 404 `model-route-not-found`。没有按机器分别展示可用模型的机制（值得下一轮做：engine `/v1/models` 上报或每机 facet）。
+- **模型与路由是每台机器各自的**：hub 里的源/模型列表是全局的，但路由文件与上游 key 是各机本地的。想让所有机器都能用某个模型，所有目标机器都必须有同一模型的路由且能连到上游；某台缺路由时会从 hub 中继拿到引擎的 404 `model-route-not-found`。跨机共享单台机器后面的模型（例如公司 DSH Gemini）用 `relayMachineId` 把源固定到那台机器（见 §3）；仍没有按机器分别展示可用模型的机制（值得下一轮做：engine `/v1/models` 上报或每机 facet）。
 - **跨协议不是逐 token 实时**：协议需要转换时，引擎先以 `stream=false` 调上游，拿到完整答案后按调用方协议发 SSE（Anthropic 先发一条 `ping` 保活）；同协议是字节透传的真流式。长生成在跨协议路径上要等完整响应才出字。
   - Anthropic 入站的转换路径先回 200 SSE + `ping`，上游错误是 SSE `error` 事件（保活与长回答优先）；**Responses / Gemini / Chat 入站的转换路径等上游结果后再回**，上游 4xx/5xx 保留真实 HTTP 状态与调用方原生 JSON 错误信封（不是 200 SSE 错误事件）。
   - 入站 Gemini 工具 schema 的 `OBJECT`/`STRING` 等大写类型会在转给 Anthropic/OpenAI 上游前递归归一成小写 JSON Schema（Gemini 出站仍按 Gemini 要求转大写并裁剪 OpenAPI 子集）。

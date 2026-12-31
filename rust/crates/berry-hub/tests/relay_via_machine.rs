@@ -35,11 +35,17 @@ async fn connect_runner(hub: &Hub, relays: bool) -> Ws {
 
 /// As [`connect_runner`], with more said in the runner's capabilities.
 async fn connect_runner_with(hub: &Hub, relays: bool, more: Value) -> Ws {
+    connect_runner_as(hub, HOME, relays, more).await
+}
+
+/// Connect a runner of another machine id (for a pinned source the caller is
+/// not the pinned machine).
+async fn connect_runner_as(hub: &Hub, machine_id: &str, relays: bool, more: Value) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
         .expect("connect runner ws");
     let mut hello = json!({
-        "machineId": HOME,
+        "machineId": machine_id,
         "runnerVersion": "test-runner-0.1.0",
         "capabilities": {"agents": ["claude"], "modelSetup": true}
     });
@@ -170,10 +176,25 @@ async fn wait_for_gateway(client: &reqwest::Client, hub: &Hub) -> String {
 
 /// A session on the machine, and its relay token as stated with its prompt.
 async fn session_token(client: &reqwest::Client, hub: &Hub, runner: &mut Ws) -> String {
+    session_token_for(client, hub, HOME, "glm-5.4", runner).await
+}
+
+async fn session_token_for(
+    client: &reqwest::Client,
+    hub: &Hub,
+    machine_id: &str,
+    model: &str,
+    runner: &mut Ws,
+) -> String {
     let resp = client
         .post(hub.url("/api/v1/sessions"))
         .bearer_auth(CLIENT_TOKEN)
-        .json(&json!({"machineId": HOME, "agent": "claude", "model": "glm-5.4", "cwd": "/tmp"}))
+        .json(&json!({
+            "machineId": machine_id,
+            "agent": "claude",
+            "model": model,
+            "cwd": "/tmp"
+        }))
         .send()
         .await
         .expect("POST /sessions");
@@ -684,5 +705,119 @@ async fn a_machine_answers_private_headers_are_filtered_like_the_hubs() {
         "a hop-by-hop header must not reach the caller"
     );
     assert_eq!(text, "event: ok\n\n");
+    db.cleanup().await;
+}
+
+/// A source pinned to one machine (`relayMachineId`) is relayed through that
+/// machine even when the session (and its relay token) belongs to another
+/// machine: this is how a shared engine on one machine's loopback serves
+/// Claude Code sessions elsewhere.
+#[tokio::test]
+async fn a_pinned_source_goes_through_its_machine_from_another_callers_session() {
+    const OTHER: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut pinned = connect_runner_as(&hub, HOME, true, json!({})).await;
+    let mut caller_runner = connect_runner_as(&hub, OTHER, true, json!({})).await;
+
+    // Both machines appear in the catalog snapshot the create validates on.
+    let mut ready = false;
+    for _ in 0..50 {
+        let resp = client
+            .get(hub.url("/api/v1/model-catalog"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET catalog");
+        let catalog: Value = resp.json().await.expect("catalog json");
+        let ids: Vec<&str> = catalog["machines"]
+            .as_array()
+            .map(|ms| ms.iter().filter_map(|m| m["machineId"].as_str()).collect())
+            .unwrap_or_default();
+        if ids.contains(&HOME) && ids.contains(&OTHER) {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert!(ready, "both machines should be in the catalog");
+
+    // An API-created source with a shared key, pinned to HOME. Its address is
+    // the unreachable office address; only HOME can call it.
+    let created = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "shared engine",
+            "baseUrl": OFFICE,
+            "relayMachineId": HOME,
+            "claude": {"authEnvName": "ANTHROPIC_AUTH_TOKEN"},
+            "models": ["gemini-4-neon"],
+            "key": KEY
+        }))
+        .send()
+        .await
+        .expect("POST source");
+    let status = created.status();
+    let body: Value = created.json().await.unwrap_or(Value::Null);
+    assert_eq!(status, 200, "create source failed: {body}");
+    let source = body["catalog"]["sources"]
+        .as_array()
+        .and_then(|sources| {
+            sources
+                .iter()
+                .find(|source| source["name"] == "shared engine")
+                .and_then(|source| source["id"].as_str())
+        })
+        .expect("source id")
+        .to_string();
+    let model = format!("{source}:gemini-4-neon");
+
+    // A session on OTHER gets a relay token; the relay call must reach HOME.
+    let token = session_token_for(&client, &hub, OTHER, &model, &mut caller_runner).await;
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token,
+        r#"{"model":"gemini-4-neon","max_tokens":8,"messages":[]}"#.to_string(),
+    ));
+    let open = recv_until_method(&mut pinned, "hub.relay_open", WAIT)
+        .await
+        .expect("the pinned machine, not the caller, receives the call");
+    assert_eq!(open["params"]["method"], "POST");
+    assert!(open["params"]["url"].as_str().unwrap().starts_with(OFFICE));
+    let call_id = open["params"]["callId"].as_str().unwrap().to_string();
+    send_json(
+        &mut pinned,
+        &json!({"id": open["id"], "result": {"status": 200, "headers": {"content-type": "application/json"}}}),
+    )
+    .await;
+    send_json(
+        &mut pinned,
+        &json!({"method": "runner.relay_chunk", "params": {"callId": call_id, "data": b64("{\"ok\":true}")}}),
+    )
+    .await;
+    send_json(
+        &mut pinned,
+        &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+    )
+    .await;
+    let (status, _, text) = call.await.expect("relay call");
+    assert_eq!(status, 200);
+    assert_eq!(text, "{\"ok\":true}");
+    let rows = recorded(&client, &hub, 1).await;
+    assert_eq!(
+        rows[0]["provider"], HOME,
+        "the pinned machine made the call: {rows:?}"
+    );
     db.cleanup().await;
 }

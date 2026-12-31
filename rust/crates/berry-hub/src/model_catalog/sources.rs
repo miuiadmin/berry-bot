@@ -31,6 +31,12 @@ impl ModelCatalog {
         }
         let base_url = canonical_gateway_url(&req.base_url)?;
         let normalized = normalize_gateway_url(&base_url);
+        let relay_machine_id = req
+            .relay_machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         let mut claude = req.claude;
         if let Some(facet) = claude.as_mut() {
             normalize_claude_facet(facet)?;
@@ -81,17 +87,26 @@ impl ModelCatalog {
         let disabled = req.disabled;
         let (_, source) = self
             .mutate(|snap| {
+                if let Some(machine_id) = relay_machine_id.as_deref()
+                    && !snap
+                        .machines
+                        .iter()
+                        .any(|machine| machine.machine_id == machine_id)
+                {
+                    return Err(CatalogError::BadRequest(format!(
+                        "relayMachineId {machine_id} names no machine in the catalog"
+                    )));
+                }
                 if snap.sources.iter().any(|other| other.source.name == name) {
                     return Err(CatalogError::conflict(
                         "name-taken",
                         format!("Another gateway is named \"{name}\" already"),
                     ));
                 }
-                if let Some(other) = snap
-                    .sources
-                    .iter()
-                    .find(|other| normalize_gateway_url(&other.source.base_url) == normalized)
-                {
+                if let Some(other) = snap.sources.iter().find(|other| {
+                    normalize_gateway_url(&other.source.base_url) == normalized
+                        && other.source.relay_machine_id == relay_machine_id
+                }) {
                     return Err(CatalogError::conflict(
                         "gateway-exists",
                         format!("Another gateway already has the address {normalized}"),
@@ -123,6 +138,7 @@ impl ModelCatalog {
                     name: name.to_string(),
                     base_url: base_url.clone(),
                     machine_id: None,
+                    relay_machine_id,
                     former_ids: Vec::new(),
                     claude_former_ids: Vec::new(),
                     dsh_former_ids: Vec::new(),
@@ -193,6 +209,29 @@ impl ModelCatalog {
                     }
                     renamed = Some(name.to_string());
                 }
+                let next_relay_machine = match &req.relay_machine_id {
+                    Some(Some(value)) => {
+                        let machine_id = value.trim();
+                        if machine_id.is_empty()
+                            || !snap
+                                .machines
+                                .iter()
+                                .any(|machine| machine.machine_id == machine_id)
+                        {
+                            return Err(CatalogError::BadRequest(format!(
+                                "relayMachineId {machine_id} names no machine in the catalog"
+                            )));
+                        }
+                        Some(Some(machine_id.to_string()))
+                    }
+                    Some(None) => Some(None),
+                    None => None,
+                };
+                let effective_relay_machine = match &next_relay_machine {
+                    Some(Some(machine_id)) => Some(machine_id.as_str()),
+                    Some(None) => None,
+                    None => snap.sources[index].source.relay_machine_id.as_deref(),
+                };
                 let readdressed = match &req.base_url {
                     Some(base_url) => {
                         let base_url = canonical_gateway_url(base_url)?;
@@ -200,6 +239,8 @@ impl ModelCatalog {
                         if let Some(other) = snap.sources.iter().find(|other| {
                             other.source.id != id
                                 && normalize_gateway_url(&other.source.base_url) == normalized
+                                && other.source.relay_machine_id.as_deref()
+                                    == effective_relay_machine
                         }) {
                             return Err(CatalogError::conflict(
                                 "gateway-exists",
@@ -211,6 +252,15 @@ impl ModelCatalog {
                     }
                     None => None,
                 };
+                if let Some(next) = next_relay_machine.clone() {
+                    // Changing the relay target can redirect a sealed key to
+                    // another machine: forget it, like readdressing does.
+                    let current = snap.sources[index].source.relay_machine_id.as_deref();
+                    if current != next.as_deref() {
+                        snap.sources[index].sealed_key = None;
+                        snap.sources[index].source.has_key = false;
+                    }
+                }
                 let entry = &mut snap.sources[index];
                 if let Some(name) = renamed {
                     entry.source.name = name;
@@ -226,6 +276,9 @@ impl ModelCatalog {
                         entry.source.has_key = false;
                     }
                     entry.source.base_url = base_url;
+                }
+                if let Some(next) = next_relay_machine {
+                    entry.source.relay_machine_id = next;
                 }
                 if let Some(disabled) = req.disabled {
                     entry.source.disabled = disabled;

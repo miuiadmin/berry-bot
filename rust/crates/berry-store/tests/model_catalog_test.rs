@@ -20,6 +20,7 @@ fn source(id: &str, base_url: &str) -> ModelCatalogSource {
         name: format!("gateway {id}"),
         base_url: base_url.into(),
         machine_id: None,
+        relay_machine_id: None,
         former_ids: vec![],
         claude_former_ids: vec![],
         dsh_former_ids: vec![],
