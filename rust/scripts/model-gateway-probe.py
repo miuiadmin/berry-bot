@@ -110,7 +110,7 @@ def probe_anthropic(base: str, key: str, model: str, timeout: int) -> Result:
         headers,
         {
             "model": model,
-            "max_tokens": 64,
+            "max_tokens": 1024,
             "stream": True,
             "messages": [{"role": "user", "content": "Reply with exactly: PONG"}],
         },
@@ -175,7 +175,7 @@ def probe_anthropic(base: str, key: str, model: str, timeout: int) -> Result:
         headers,
         {
             "model": model,
-            "max_tokens": 256,
+            "max_tokens": 1024,
             "stream": True,
             "tools": [{
                 "name": "get_weather",

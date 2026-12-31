@@ -500,16 +500,16 @@ fn json_arguments(input: &Value) -> String {
     serde_json::to_string(input).unwrap_or_else(|_| "{}".to_string())
 }
 
-pub fn encode_request(protocol: Protocol, request: &GatewayRequest) -> Value {
+pub fn encode_request(protocol: Protocol, request: &GatewayRequest, stream: bool) -> Value {
     match protocol {
-        Protocol::Anthropic => encode_anthropic_request(request),
-        Protocol::Responses => encode_responses_request(request),
+        Protocol::Anthropic => encode_anthropic_request(request, stream),
+        Protocol::Responses => encode_responses_request(request, stream),
         Protocol::Gemini => encode_gemini_request(request),
-        Protocol::Chat => encode_chat_request(request),
+        Protocol::Chat => encode_chat_request(request, stream),
     }
 }
 
-fn encode_anthropic_request(request: &GatewayRequest) -> Value {
+fn encode_anthropic_request(request: &GatewayRequest, stream: bool) -> Value {
     let mut messages = Vec::new();
     for message in &request.messages {
         let mut blocks = Vec::new();
@@ -544,7 +544,7 @@ fn encode_anthropic_request(request: &GatewayRequest) -> Value {
         "model": request.model,
         "max_tokens": request.max_tokens.unwrap_or(4096),
         "messages": messages,
-        "stream": false
+        "stream": stream
     });
     if !request.system.is_empty() {
         body["system"] = Value::String(request.system.join("\n\n"));
@@ -570,7 +570,7 @@ fn encode_anthropic_request(request: &GatewayRequest) -> Value {
     body
 }
 
-fn encode_responses_request(request: &GatewayRequest) -> Value {
+fn encode_responses_request(request: &GatewayRequest, stream: bool) -> Value {
     let mut input = Vec::new();
     for message in &request.messages {
         for part in &message.parts {
@@ -612,7 +612,7 @@ fn encode_responses_request(request: &GatewayRequest) -> Value {
     let mut body = json!({
         "model": request.model,
         "input": input,
-        "stream": false,
+        "stream": stream,
         "store": false
     });
     if !request.system.is_empty() {
@@ -645,6 +645,18 @@ fn encode_responses_request(request: &GatewayRequest) -> Value {
 
 fn encode_gemini_request(request: &GatewayRequest) -> Value {
     let mut contents = Vec::new();
+    // Gemini has no tool-call ids; a functionResponse is matched to its
+    // functionCall by name. Remember every id→name from the preceding tool
+    // calls (including synthesized `gemini_call_N` ids from a Gemini reply)
+    // so a tool result carries the function's real name, not the id.
+    let mut tool_names: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    for message in &request.messages {
+        for part in &message.parts {
+            if let Part::ToolUse { id, name, .. } = part {
+                tool_names.insert(id.as_str(), name.as_str());
+            }
+        }
+    }
     for message in &request.messages {
         let mut parts = Vec::new();
         for part in &message.parts {
@@ -659,9 +671,10 @@ fn encode_gemini_request(request: &GatewayRequest) -> Value {
                     content,
                     ..
                 } => {
-                    let name = tool_use_id
-                        .split_once(':')
-                        .map(|(_, name)| name)
+                    let name = tool_names
+                        .get(tool_use_id.as_str())
+                        .copied()
+                        .or_else(|| tool_use_id.split_once(':').map(|(_, name)| name))
                         .unwrap_or(tool_use_id);
                     let response = serde_json::from_str::<Value>(content)
                         .map(|value| match value {
@@ -766,7 +779,7 @@ fn clean_gemini_schema(schema: &Value) -> Value {
     }
 }
 
-fn encode_chat_request(request: &GatewayRequest) -> Value {
+fn encode_chat_request(request: &GatewayRequest, stream: bool) -> Value {
     let mut messages = Vec::new();
     if !request.system.is_empty() {
         messages.push(json!({"role": "system", "content": request.system.join("\n\n")}));
@@ -814,7 +827,7 @@ fn encode_chat_request(request: &GatewayRequest) -> Value {
             }
         }
     }
-    let mut body = json!({"model": request.model, "messages": messages, "stream": false});
+    let mut body = json!({"model": request.model, "messages": messages, "stream": stream});
     if let Some(max) = request.max_tokens {
         body["max_tokens"] = json!(max);
     }
@@ -1009,10 +1022,10 @@ mod tests {
             temperature: None,
             stream: true,
         };
-        let anthropic = encode_request(Protocol::Anthropic, &request);
+        let anthropic = encode_request(Protocol::Anthropic, &request, false);
         assert_eq!(anthropic["stream"], false);
         assert_eq!(anthropic["messages"][1]["content"][1]["type"], "tool_use");
-        let responses = encode_request(Protocol::Responses, &request);
+        let responses = encode_request(Protocol::Responses, &request, false);
         assert!(
             responses["input"]
                 .as_array()
@@ -1021,18 +1034,78 @@ mod tests {
                 .any(|item| item["type"] == "function_call"),
             "{responses}"
         );
-        let gemini = encode_request(Protocol::Gemini, &request);
+        let gemini = encode_request(Protocol::Gemini, &request, false);
         assert_eq!(gemini["contents"][1]["role"], "model");
         assert!(
             gemini["tools"][0]["functionDeclarations"][0]
                 .get("name")
                 .is_some()
         );
-        let chat = encode_request(Protocol::Chat, &request);
+        let chat = encode_request(Protocol::Chat, &request, false);
         assert_eq!(chat["messages"][0]["role"], "system");
         assert_eq!(
             chat["messages"][2]["tool_calls"][0]["function"]["name"],
             "f"
+        );
+        // Stream flag follows the caller's streaming conversion.
+        let streamed = encode_request(Protocol::Anthropic, &request, true);
+        assert_eq!(streamed["stream"], true);
+        let streamed = encode_request(Protocol::Responses, &request, true);
+        assert_eq!(streamed["stream"], true);
+        let streamed = encode_request(Protocol::Chat, &request, true);
+        assert_eq!(streamed["stream"], true);
+        // Gemini functionResponse uses the function name, not the tool id.
+        let with_result = GatewayRequest {
+            messages: vec![
+                super::super::ir::Message {
+                    role: Role::Assistant,
+                    parts: vec![Part::ToolUse {
+                        id: "gemini_call_0".into(),
+                        name: "get_weather".into(),
+                        input: json!({"city": "Paris"}),
+                    }],
+                },
+                super::super::ir::Message {
+                    role: Role::User,
+                    parts: vec![Part::ToolResult {
+                        tool_use_id: "gemini_call_0".into(),
+                        content: "sunny".into(),
+                        is_error: false,
+                    }],
+                },
+            ],
+            ..request.clone()
+        };
+        let gemini = encode_request(Protocol::Gemini, &with_result, false);
+        assert_eq!(
+            gemini["contents"][1]["parts"][0]["functionResponse"]["name"],
+            "get_weather"
+        );
+        let with_result_2 = GatewayRequest {
+            messages: vec![
+                super::super::ir::Message {
+                    role: Role::Assistant,
+                    parts: vec![Part::ToolUse {
+                        id: "toolu_abc".into(),
+                        name: "read_file".into(),
+                        input: json!({"path": "a"}),
+                    }],
+                },
+                super::super::ir::Message {
+                    role: Role::User,
+                    parts: vec![Part::ToolResult {
+                        tool_use_id: "toolu_abc".into(),
+                        content: "ok".into(),
+                        is_error: false,
+                    }],
+                },
+            ],
+            ..request.clone()
+        };
+        let gemini = encode_request(Protocol::Gemini, &with_result_2, false);
+        assert_eq!(
+            gemini["contents"][1]["parts"][0]["functionResponse"]["name"],
+            "read_file"
         );
 
         assert_eq!(

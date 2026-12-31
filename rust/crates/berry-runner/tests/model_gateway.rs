@@ -163,7 +163,10 @@ async fn anthropic_stream_converts_to_responses_upstream_with_tool_call_and_usag
     );
     assert_eq!(seen.body["model"], "gpt-6.3-astra");
     assert_eq!(seen.body["instructions"], "be brief");
-    assert_eq!(seen.body["stream"], false);
+    assert_eq!(
+        seen.body["stream"], true,
+        "streaming conversion asks the upstream to stream"
+    );
     assert_eq!(
         seen.body["input"][0]["content"][0]["text"],
         "Weather in Paris?"
@@ -227,7 +230,7 @@ async fn responses_stream_converts_to_gemini_upstream() {
     let seen = &requests[0];
     assert_eq!(
         seen.path,
-        "/v1beta/models/gemini-4-hydrogen:generateContent"
+        "/v1beta/models/gemini-4-hydrogen:streamGenerateContent"
     );
     assert_eq!(header(seen, "x-goog-api-key"), Some("upstream-secret-b"));
     assert_eq!(seen.body["contents"][0]["role"], "user");
@@ -483,7 +486,7 @@ async fn codex_relay_shape_and_chat_inbound_convert_through_anthropic_upstream()
         );
         assert_eq!(seen.body["messages"][0]["content"][0]["text"], "from codex");
         assert_eq!(seen.body["tools"][0]["name"], "get_weather");
-        assert_eq!(seen.body["stream"], false);
+        assert_eq!(seen.body["stream"], true);
     }
 
     // OpenAI Chat Completions inbound, non-stream, same upstream.
@@ -679,4 +682,106 @@ async fn streaming_conversion_errors_keep_status_and_gemini_schemas_are_lowercas
     assert_eq!(response.status(), 404);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["message"], "no such model");
+}
+
+#[tokio::test]
+async fn anthropic_to_gemini_tool_result_carries_the_function_name_and_reads_sse() {
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    // A streaming Gemini upstream URL returns SSE frames; prove the engine
+    // handles real Gemini SSE as well as a JSON fallback.
+    let sse_upstream = spawn_sse_upstream(log.clone(), vec![
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"It is "}]}}]}"#.to_string(),
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"sunny."}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":4}}"#.to_string(),
+    ])
+    .await;
+    let env_name = "BERRY_TEST_GW_KEY_H";
+    unsafe { std::env::set_var(env_name, "upstream-secret-h") };
+    let gateway = spawn_gateway(
+        json!({
+            "token": "gateway-token",
+            "routes": [{
+                "model": "gemini-4-neon",
+                "upstream_protocol": "google-generative-ai",
+                "base_url": format!("{sse_upstream}/v1beta"),
+                "api_key_env": env_name
+            }]
+        }),
+        "gateway-token",
+    )
+    .await;
+    let response = reqwest::Client::new()
+        .post(format!("{gateway}/v1/messages?beta=true"))
+        .header("x-api-key", "gateway-token")
+        .header("anthropic-beta", "interleaved-thinking-2025-05-14")
+        .json(&json!({
+            "model": "gemini-4-neon",
+            "max_tokens": 256,
+            "stream": true,
+            "messages": [
+                {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": "gemini_call_0", "name": "get_weather", "input": {"city": "Paris"}}
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "gemini_call_0", "content": "sunny"}
+                ]}
+            ],
+            "tools": [{"name": "get_weather", "description": "w", "input_schema": {"type": "object"}}]
+        }))
+        .send()
+        .await
+        .expect("gemini streamed call");
+    assert_eq!(response.status(), 200);
+    let text = response.text().await.unwrap();
+    assert!(text.contains("It is sunny."), "{text}");
+    assert!(text.contains("event: message_stop"), "{text}");
+    // The reused `log` sees the Gemini upstream body: the functionResponse
+    // must name `get_weather`, not the synthesized tool id.
+    let requests = log.lock().unwrap();
+    let sent = requests.last().expect("upstream request");
+    let contents = sent.body["contents"].as_array().unwrap();
+    let last_parts = contents.last().unwrap()["parts"].as_array().unwrap();
+    assert_eq!(
+        last_parts[0]["functionResponse"]["name"], "get_weather",
+        "a tool result from Anthropic is paired by name: {sent:?}"
+    );
+}
+
+async fn spawn_sse_upstream(log: Log, frames: Vec<String>) -> String {
+    let raw = frames.join("\n\n") + "\n\n";
+    let app = Router::new()
+        .fallback(
+            move |axum::extract::State(log): axum::extract::State<Log>,
+                  uri: Uri,
+                  headers: HeaderMap,
+                  body: Bytes| async move {
+                let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                log.lock().unwrap().push(Seen {
+                    path: uri.path().to_string(),
+                    headers: headers
+                        .iter()
+                        .filter_map(|(name, value)| {
+                            value
+                                .to_str()
+                                .ok()
+                                .map(|v| (name.as_str().to_string(), v.to_string()))
+                        })
+                        .collect(),
+                    body: value,
+                });
+                axum::response::Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .body(axum::body::Body::from(raw.clone()))
+                    .unwrap()
+            },
+        )
+        .with_state(log);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind sse upstream");
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://127.0.0.1:{port}")
 }

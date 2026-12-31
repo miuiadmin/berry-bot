@@ -19,11 +19,11 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
-use super::ir::{Protocol, error_envelope, estimate_tokens};
+use super::ir::{GatewayResponse, Protocol, error_envelope, estimate_tokens};
 use super::requests::{encode_request, parse_inbound, upstream_url};
 use super::responses::{
     content_type_for, error_sse_events, keepalive_event, parse_upstream_response,
-    response_sse_events,
+    parse_upstream_stream, response_sse_events, stream_keepalive,
 };
 use super::{RouteConfig, RoutesConfig};
 
@@ -406,8 +406,13 @@ async fn handle(
         .await;
     }
 
-    let upstream_body = encode_request(upstream_protocol, &request);
-    let url = match upstream_url(upstream_protocol, &route.base_url, &upstream_model, false) {
+    let upstream_body = encode_request(upstream_protocol, &request, wants_stream);
+    let url = match upstream_url(
+        upstream_protocol,
+        &route.base_url,
+        &upstream_model,
+        wants_stream,
+    ) {
         Ok(url) => url,
         Err(err) => {
             return error_response(
@@ -448,43 +453,19 @@ async fn handle(
             let message = upstream_error_message(status, &bytes);
             return error_response(protocol, status, &message, "upstream-error");
         }
-        if protocol == Protocol::Anthropic {
-            let future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>> =
-                Box::pin(async move { Ok(response) });
-            let stream = gateway_stream(future, protocol, upstream_protocol, upstream_model);
-            return sse_response(Body::from_stream(stream));
-        }
-        let bytes = response.bytes().await.unwrap_or_default();
-        let value: Value = match serde_json::from_slice(&bytes) {
-            Ok(value) => value,
-            Err(_) => {
-                return error_response(
-                    protocol,
-                    StatusCode::BAD_GATEWAY,
-                    "the upstream gateway answered something that is not JSON",
-                    "gateway-bad-response",
-                );
-            }
-        };
-        let mut converted = match parse_upstream_response(upstream_protocol, &value) {
-            Ok(response) => response,
-            Err(message) => {
-                return error_response(
-                    protocol,
-                    StatusCode::BAD_GATEWAY,
-                    &message,
-                    "gateway-bad-response",
-                );
-            }
-        };
-        if converted.model.is_empty() {
-            converted.model = model_name.clone();
-        }
-        let mut out = Vec::new();
-        for chunk in response_sse_events(protocol, &converted, &model_name) {
-            out.extend_from_slice(&chunk);
-        }
-        return sse_response(Body::from(out));
+        // The upstream was asked to stream, so its headers arrive at once;
+        // answer the caller with SSE headers now and read/convert the stream
+        // in the body, sending periodic keepalives while it is still silent.
+        let future: Pin<Box<dyn Future<Output = Result<GatewayResponse, String>> + Send>> =
+            Box::pin(async move {
+                let bytes = response
+                    .bytes()
+                    .await
+                    .map_err(|err| format!("the upstream stream broke: {err}"))?;
+                parse_upstream_stream(upstream_protocol, &bytes)
+            });
+        let stream = gateway_stream(future, protocol, upstream_model);
+        return sse_response(Body::from_stream(stream));
     }
     let response = match builder.send().await {
         Ok(response) => response,
@@ -707,27 +688,24 @@ fn sse_response(body: Body) -> Response {
 
 enum StreamPhase {
     Start {
-        future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>>,
-        ping: Option<Bytes>,
+        future: Pin<Box<dyn Future<Output = Result<GatewayResponse, String>> + Send>>,
+        initial_ping: Option<Bytes>,
         inbound: Protocol,
-        upstream: Protocol,
         model: String,
     },
     Emit(VecDeque<Bytes>),
 }
 
 fn gateway_stream(
-    future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>>,
+    future: Pin<Box<dyn Future<Output = Result<GatewayResponse, String>> + Send>>,
     inbound: Protocol,
-    upstream: Protocol,
     model: String,
 ) -> impl futures_util::Stream<Item = Result<Bytes, Infallible>> + Send {
-    let ping = keepalive_event(inbound).into_iter().next();
+    let initial_ping = keepalive_event(inbound).into_iter().next();
     let state = StreamPhase::Start {
         future,
-        ping,
+        initial_ping,
         inbound,
-        upstream,
         model,
     };
     futures_util::stream::unfold(Some(state), |state| async move {
@@ -735,50 +713,44 @@ fn gateway_stream(
         loop {
             match phase {
                 StreamPhase::Start {
-                    future,
-                    ping,
+                    mut future,
+                    initial_ping,
                     inbound,
-                    upstream,
                     model,
                 } => {
-                    if let Some(ping) = ping {
+                    if let Some(ping) = initial_ping {
                         return Some((
                             Ok(ping),
                             Some(StreamPhase::Start {
                                 future,
-                                ping: None,
+                                initial_ping: None,
                                 inbound,
-                                upstream,
                                 model,
                             }),
                         ));
                     }
-                    let events: VecDeque<Bytes> = match future.await {
-                        Err(message) => error_sse_events(inbound, &message).into_iter().collect(),
-                        Ok(response) => {
-                            let status = StatusCode::from_u16(response.status().as_u16())
-                                .unwrap_or(StatusCode::BAD_GATEWAY);
-                            let bytes = response.bytes().await.unwrap_or_default();
-                            if !status.is_success() {
-                                let message = upstream_error_message(status, &bytes);
-                                error_sse_events(inbound, &message).into_iter().collect()
-                            } else {
-                                match serde_json::from_slice::<Value>(&bytes) {
-                                    Ok(value) => match parse_upstream_response(upstream, &value) {
-                                        Ok(parsed) => response_sse_events(inbound, &parsed, &model)
-                                            .into_iter()
-                                            .collect(),
-                                        Err(message) => error_sse_events(inbound, &message)
-                                            .into_iter()
-                                            .collect(),
-                                    },
-                                    Err(_) => error_sse_events(
-                                        inbound,
-                                        "the upstream gateway answered something that is not JSON",
-                                    )
+                    let events: VecDeque<Bytes> = {
+                        let timer = tokio::time::sleep(std::time::Duration::from_secs(10));
+                        tokio::pin!(timer);
+                        tokio::select! {
+                            result = future.as_mut() => match result {
+                                Ok(parsed) => response_sse_events(inbound, &parsed, &model)
                                     .into_iter()
                                     .collect(),
-                                }
+                                Err(message) => error_sse_events(inbound, &message)
+                                    .into_iter()
+                                    .collect(),
+                            },
+                            () = &mut timer => {
+                                return Some((
+                                    Ok(stream_keepalive(inbound)),
+                                    Some(StreamPhase::Start {
+                                        future,
+                                        initial_ping: None,
+                                        inbound,
+                                        model,
+                                    }),
+                                ));
                             }
                         }
                     };
