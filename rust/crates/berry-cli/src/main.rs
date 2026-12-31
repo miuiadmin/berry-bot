@@ -105,6 +105,25 @@ enum Commands {
         #[command(subcommand)]
         action: PluginCommands,
     },
+    /// Ask the human user a structured question via Hub (`ask_user_question`, `RC-L1`).
+    Ask {
+        /// Question text shown to the user.
+        prompt: String,
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional choices (pass multiple times: `--option A --option B`).
+        #[arg(long = "option")]
+        options: Vec<String>,
+        #[arg(long)]
+        multi_select: bool,
+    },
+    /// Display a local image file to the human user (`display_image`, `RC-L1`).
+    DisplayImage {
+        /// Path to the local image file.
+        path: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -572,6 +591,31 @@ async fn main() -> ExitCode {
             PluginCommands::Explain { files } => run_plugin_explain(files, cli.pretty),
             PluginCommands::Validate { files } => run_plugin_validate(files, cli.pretty),
         },
+        Commands::Ask {
+            prompt,
+            title,
+            options,
+            multi_select,
+        } => {
+            let mut args = json!({
+                "prompt": prompt,
+                "multiSelect": multi_select,
+            });
+            if let Some(t) = title {
+                args["title"] = json!(t);
+            }
+            if !options.is_empty() {
+                args["options"] = json!(options);
+            }
+            invoke_tool(&cli, "ask_user_question", args, None).await
+        }
+        Commands::DisplayImage { path, title } => {
+            let mut args = json!({ "path": path });
+            if let Some(t) = title {
+                args["title"] = json!(t);
+            }
+            invoke_tool(&cli, "display_image", args, None).await
+        }
     };
     ExitCode::from(code)
 }
@@ -657,6 +701,26 @@ mod tests {
             Commands::Plugin {
                 action: PluginCommands::Validate { .. }
             }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "berry", "ask", "Proceed?", "--option", "Yes", "--option", "No"
+            ])
+            .unwrap()
+            .command,
+            Commands::Ask { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "berry",
+                "display-image",
+                "/tmp/chart.png",
+                "--title",
+                "Perf"
+            ])
+            .unwrap()
+            .command,
+            Commands::DisplayImage { .. }
         ));
     }
 }

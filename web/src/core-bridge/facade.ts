@@ -436,11 +436,19 @@ export class CoreFacade implements LegacyTransport {
             const result = await matched.def.handler(ctx)
             const status = result.status ?? 200
             const body = result.body === undefined ? { ok: true } : result.body
+            const serverTime = this.restClient.getLastServerTime()
+            const headers: Record<string, string> | undefined =
+                result.headers || serverTime !== null
+                    ? {
+                        ...(result.headers ?? {}),
+                        ...(serverTime !== null ? { 'X-Berry-Server-Time': String(serverTime) } : {})
+                    }
+                    : undefined
             return {
                 status,
                 statusText: statusTextFor(status),
                 body: JSON.stringify(body),
-                ...(result.headers ? { headers: result.headers } : {})
+                ...(headers ? { headers } : {})
             }
         } catch (error) {
             if (isCoreBridgeError(error)) return this.errorResponse(error)

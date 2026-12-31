@@ -357,6 +357,7 @@ export class CoreRest {
     private readonly fetchImpl: FetchLike | undefined
     private readonly readTimeoutMs: number
     private readonly writeTimeoutMs: number
+    private lastServerTimeMs: number | null = null
 
     constructor(options: CoreRestOptions) {
         this.hubBaseUrl = normalizeHubBaseUrl(options.hubBaseUrl)
@@ -376,6 +377,10 @@ export class CoreRest {
         return this.token !== null
     }
 
+    /** Most recent authentic Hub wall-clock timestamp observed via `X-Berry-Server-Time` (`WB-P14`). */
+    getLastServerTime(): number | null {
+        return this.lastServerTimeMs
+    }
     async request<T>(method: string, path: string, options: CoreRestRequestOptions = {}): Promise<T> {
         const response = await this.requestWithStatus<T>(method, path, options)
         return response.data as T
@@ -446,6 +451,13 @@ export class CoreRest {
             responseStatus = response.status
             const headerOf = (name: string): string | null =>
                 typeof response.headers?.get === 'function' ? response.headers.get(name) : null
+            const serverTimeHeader = headerOf('x-berry-server-time')
+            if (serverTimeHeader && /^\d+$/.test(serverTimeHeader.trim())) {
+                const parsed = Number(serverTimeHeader.trim())
+                if (Number.isSafeInteger(parsed) && parsed > 0) {
+                    this.lastServerTimeMs = parsed
+                }
+            }
             serverMs = parseServerTimingMs(headerOf('server-timing'))
             const etag = headerOf('etag')
             if (response.status === 304) {

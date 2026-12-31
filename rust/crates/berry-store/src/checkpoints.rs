@@ -3,8 +3,10 @@
 //! `session_epoch_cuts` inheritance pointers, and `session_state_blobs` vertical split.
 
 use berry_domain::{SessionCheckpoint, TurnLifecycle};
+use berry_protocol::BerryEvent;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use std::collections::HashSet;
 
 use crate::projection::SessionStateProjection;
 use crate::{Result, Store};
@@ -257,6 +259,95 @@ impl Store {
                 operation: row.try_get("operation")?,
                 created_at: row.try_get("created_at")?,
             });
+        }
+        Ok(out)
+    }
+
+    /// Zero-copy lineage event read (`HS-04` / `2.1-W1-03`): walks
+    /// `session_epoch_cuts` up to 32 ancestor hops (cycle-protected) and
+    /// stitches ancestor prefix events `(parent_session_id, parent_epoch,
+    /// seq <= cutoff_seq)` ahead of `session_id`'s current-epoch events in
+    /// chronological order without duplicating rows on fork/rewind.
+    pub async fn list_events_with_lineage(
+        &self,
+        session_id: &str,
+        max_events: i64,
+    ) -> Result<Vec<BerryEvent>> {
+        let cap = max_events.clamp(1, 50_000) as usize;
+        let Some(session) = self.get_session(session_id).await? else {
+            return Ok(Vec::new());
+        };
+        let mut chain: Vec<(String, i64, Option<i64>)> =
+            vec![(session_id.to_string(), session.epoch, None)];
+        let mut visited: HashSet<(String, i64)> = HashSet::new();
+        visited.insert((session_id.to_string(), session.epoch));
+        let mut cur_sid = session_id.to_string();
+        let mut cur_epoch = session.epoch;
+        for _ in 0..32 {
+            let cut_row = sqlx::query(
+                "SELECT parent_session_id, parent_epoch, cutoff_seq \
+                 FROM session_epoch_cuts \
+                 WHERE session_id = ? AND epoch = ? \
+                 LIMIT 1",
+            )
+            .bind(&cur_sid)
+            .bind(cur_epoch)
+            .fetch_optional(&self.read_pool)
+            .await?;
+            let Some(row) = cut_row else {
+                break;
+            };
+            let parent_sid: String = row.try_get("parent_session_id")?;
+            let parent_epoch: i64 = row.try_get("parent_epoch")?;
+            let cutoff_seq: i64 = row.try_get("cutoff_seq")?;
+            if !visited.insert((parent_sid.clone(), parent_epoch)) {
+                break;
+            }
+            chain.push((parent_sid.clone(), parent_epoch, Some(cutoff_seq)));
+            cur_sid = parent_sid;
+            cur_epoch = parent_epoch;
+        }
+        chain.reverse();
+
+        let mut out = Vec::new();
+        for (sid, epoch, max_seq) in chain {
+            if out.len() >= cap {
+                break;
+            }
+            let remaining = (cap - out.len()) as i64;
+            let rows = if let Some(cutoff) = max_seq {
+                sqlx::query(
+                    "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
+                            source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
+                            correlation_id, payload \
+                     FROM session_events \
+                     WHERE session_id = ? AND epoch = ? AND seq <= ? \
+                     ORDER BY seq ASC LIMIT ?",
+                )
+                .bind(&sid)
+                .bind(epoch)
+                .bind(cutoff)
+                .bind(remaining)
+                .fetch_all(&self.read_pool)
+                .await?
+            } else {
+                sqlx::query(
+                    "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
+                            source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
+                            correlation_id, payload \
+                     FROM session_events \
+                     WHERE session_id = ? AND epoch = ? \
+                     ORDER BY seq ASC LIMIT ?",
+                )
+                .bind(&sid)
+                .bind(epoch)
+                .bind(remaining)
+                .fetch_all(&self.read_pool)
+                .await?
+            };
+            for row in &rows {
+                out.push(crate::events::row_to_event(row)?);
+            }
         }
         Ok(out)
     }
