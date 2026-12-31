@@ -304,23 +304,32 @@ struct SessionPatchingTests {
 
     // MARK: - Replicated TS surprises
 
-    @Test func activeTurnStartedAtIsNeverApplied() throws {
-        // web/src/lib/sessionPatch.ts carries the field on the patch type but
-        // never assigns it; the port replicates that exactly.
+    @Test func activeTurnStartedAtAppliesAndClears() throws {
+        // Flat last-write-wins, like the web reference: a patch carrying only
+        // the start applies; an explicit null clears it.
         let session = makeSession()
         #expect(session.activeTurnStartedAt == nil)
 
-        let alone = applySessionDetailPatch(session: session, patch: SessionPatch(
+        let alone = try #require(applySessionDetailPatch(session: session, patch: SessionPatch(
             activeTurnStartedAt: .value(5_000)
-        ))
-        #expect(alone == nil)
+        )))
+        #expect(alone.activeTurnStartedAt == 5_000)
 
         let combined = try #require(applySessionDetailPatch(session: session, patch: SessionPatch(
             thinking: true,
             activeTurnStartedAt: .value(5_000)
         )))
         #expect(combined.thinking)
-        #expect(combined.activeTurnStartedAt == nil)
+        #expect(combined.activeTurnStartedAt == 5_000)
+
+        #expect(applySessionDetailPatch(session: alone, patch: SessionPatch(
+            activeTurnStartedAt: .value(5_000)
+        )) == nil)
+
+        let cleared = try #require(applySessionDetailPatch(session: alone, patch: SessionPatch(
+            activeTurnStartedAt: .null
+        )))
+        #expect(cleared.activeTurnStartedAt == nil)
     }
 
     @Test func scratchlistUpdatedAtIsARefetchTriggerOnly() {

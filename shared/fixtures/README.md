@@ -214,8 +214,8 @@ Behavior deliberately pinned (see the individual descriptions):
 - `updatedAt` is max-monotonic; an older `updatedAt` alone is `unchanged`
 - flat fields are last-write-wins; a `serviceTier` key explicitly present as
   `null` clears it
-- `activeTurnStartedAt` is **not applied** by the patch path (web behavior:
-  no assignment branch) — a patch carrying only it is `unchanged`
+- `activeTurnStartedAt` is a flat last-write-wins field: a patch carrying only
+  it applies, and an explicit `null` clears it (work-panel running bounds)
 - a patch whose only effective change is an `activeAt` delta < 60s is
   `unchanged` and the cached `activeAt` does **not** move
 - `scratchlistUpdatedAt` is a refetch trigger only: `unchanged`, no session

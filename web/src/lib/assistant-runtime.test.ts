@@ -6,11 +6,12 @@ import {
     assignThreadMessageIdsWithStableWrappers,
     buildSourceMessageIdsByBlock,
     computeTurnFileChanges,
+    computeTurnWorkHeaders,
     findLatestCompletedBoundaryId,
     getBlockPresentationTimestamp,
     getResponseGroupTimestamps
 } from './assistant-runtime'
-import type { AgentEventBlock, AgentTextBlock, CliOutputBlock, ToolCallBlock, UserTextBlock } from '@/chat/types'
+import type { AgentEventBlock, AgentReasoningBlock, AgentTextBlock, CliOutputBlock, ToolCallBlock, UserTextBlock } from '@/chat/types'
 import { buildVisibleChatBlocks, type ToolGroupBlock, type VisibleChatBlock } from '@/chat/toolGroups'
 
 // Minimal builders for VisibleChatBlock fixtures. Tests focus on metadata
@@ -31,6 +32,18 @@ function userText(id: string, overrides: Partial<UserTextBlock> = {}): UserTextB
 function agentText(id: string, overrides: Partial<AgentTextBlock> = {}): AgentTextBlock {
     return {
         kind: 'agent-text',
+        id,
+        localId: null,
+        createdAt: 0,
+        text: '',
+        ...overrides
+    }
+}
+
+
+function reasoning(id: string, overrides: Partial<AgentReasoningBlock> = {}): AgentReasoningBlock {
+    return {
+        kind: 'agent-reasoning',
         id,
         localId: null,
         createdAt: 0,
@@ -914,5 +927,32 @@ describe('computeTurnFileChanges', () => {
             paths: ['docs/b.md'],
         })
         expect(summaries.has('answer-1')).toBe(false)
+    })
+})
+
+describe('computeTurnWorkHeaders', () => {
+    it('marks only assistant groups from the active turn as running', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
+            reasoning('r1', { createdAt: 1_100, invokedAt: 1_000, text: 'old thinking' }),
+            agentText('a1', { createdAt: 1_900, invokedAt: 1_000, text: 'old answer' }),
+            userText('u2', { createdAt: 2_000, invokedAt: 2_000 }),
+            reasoning('r2', { createdAt: 2_100, invokedAt: 2_000, text: 'new thinking' })
+        ]
+        const headers = computeTurnWorkHeaders(blocks, true, 2_000)
+        expect(headers.get('r1')?.running).toBe(false)
+        expect(headers.get('r2')?.running).toBe(true)
+    })
+
+    it('does not mark the previous completed reply as running when the turn has produced no new assistant output yet', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
+            reasoning('r1', { createdAt: 1_100, invokedAt: 1_000, text: 'old thinking' }),
+            agentText('a1', { createdAt: 1_900, invokedAt: 1_000, text: 'old answer' })
+        ]
+        // A new turn starts at 2_000; the old reply ended at 1_900. Nothing in
+        // this group belongs to the active turn.
+        const headers = computeTurnWorkHeaders(blocks, true, 2_000)
+        expect(headers.get('r1')?.running).toBe(false)
     })
 })

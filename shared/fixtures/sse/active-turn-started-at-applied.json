@@ -1,6 +1,8 @@
 {
-    "description": "Pins actual web behavior: applySessionDetailPatch has no branch for activeTurnStartedAt, so a patch carrying only it is a no-op, and in a mixed patch the other fields apply while activeTurnStartedAt keeps its cached value. (Clients relying on this field must take it from full-session payloads.)",
+    "description": "Flat last-write-wins field: a patch carrying only activeTurnStartedAt applies, a mixed patch updates it beside thinking, an equal value is unchanged, and an explicit null clears it.",
     "expectedPatchResults": [
+        "applied",
+        "applied",
         "unchanged",
         "applied"
     ],
@@ -57,7 +59,7 @@
         "thinkingAt": 0,
         "updatedAt": 1755000000000
     },
-    "name": "active-turn-started-at-not-applied",
+    "name": "active-turn-started-at-applied",
     "patches": [
         {
             "activeTurnStartedAt": 1755000005000
@@ -65,6 +67,12 @@
         {
             "activeTurnStartedAt": 1755000005000,
             "thinking": true
+        },
+        {
+            "activeTurnStartedAt": 1755000005000
+        },
+        {
+            "activeTurnStartedAt": null
         }
     ]
 }

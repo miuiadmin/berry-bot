@@ -648,6 +648,30 @@ describe('useSSE scratchlist status invalidation', () => {
         unmount()
     })
 
+    it('writes the active turn start from a session patch into the detail cache', () => {
+        const { queryClient, unmount } = renderUseSSE()
+        const record = {
+            ...makeSummary({ id: 'session-1', thinking: false }),
+            id: 'session-1', namespace: 'default', seq: 1, createdAt: 1,
+            agentState: null, thinkingAt: 0, activeTurnStartedAt: 1_000
+        }
+        queryClient.setQueryData(queryKeys.session('session-1'), { session: record })
+        const detail = () => queryClient.getQueryData<{ session: Session }>(queryKeys.session('session-1'))
+
+        act(() => FakeEventSource.instances[0]?.simulateMessage({
+            type: 'session-updated', sessionId: 'session-1',
+            data: { thinking: true, activeTurnStartedAt: 2_000 }
+        }))
+        expect(detail()?.session).toMatchObject({ thinking: true, activeTurnStartedAt: 2_000 })
+
+        act(() => FakeEventSource.instances[0]?.simulateMessage({
+            type: 'session-updated', sessionId: 'session-1',
+            data: { thinking: false, activeTurnStartedAt: null }
+        }))
+        expect(detail()?.session).toMatchObject({ thinking: false, activeTurnStartedAt: null })
+        unmount()
+    })
+
     it('invalidates both the session scratchlist and batch status queries', () => {
         const { unmount, queryClient } = renderUseSSE()
         const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined)

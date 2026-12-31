@@ -67,6 +67,12 @@ export function applySessionDetailPatch(session: Session, patch: SessionPatch): 
     if (patch.readState) assign('readState', mergeReadState(session.readState, patch.readState))
     if (patch.active !== undefined) assign('active', patch.active)
     if (patch.thinking !== undefined) assign('thinking', patch.thinking)
+    // The active turn's start is a flat, last-write-wins field like thinking:
+    // turn.started carries a new value and turn.ended clears it to null. The
+    // work panel uses it to decide which assistant group is still running; a
+    // dropped value leaves the previous turn's start in the cache, and the
+    // next turn then marks the completed reply as running and auto-opens it.
+    if (patch.activeTurnStartedAt !== undefined) assign('activeTurnStartedAt', patch.activeTurnStartedAt)
     if (patch.activeAt !== undefined) assign('activeAt', patch.activeAt)
     // Monotonic with hub applySessionPatch: a rejected stale
     // metadata/agentState replay must not rewind updatedAt.

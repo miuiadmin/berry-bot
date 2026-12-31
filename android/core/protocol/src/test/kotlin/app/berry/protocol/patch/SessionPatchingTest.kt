@@ -236,6 +236,35 @@ class SessionPatchingTest {
     }
 
     @Test
+    fun `activeTurnStartedAt is a flat last-write-wins field with explicit null clearing`() {
+        val session = makeSession()
+        assertNull(session.activeTurnStartedAt)
+
+        val alone = assertNotNull(
+            applySessionDetailPatch(session, SessionPatch(activeTurnStartedAt = OptionalField.Present(5_000L)))
+        )
+        assertEquals(5_000L, alone.activeTurnStartedAt)
+
+        val combined = assertNotNull(
+            applySessionDetailPatch(
+                session,
+                SessionPatch(thinking = true, activeTurnStartedAt = OptionalField.Present(5_000L))
+            )
+        )
+        assertTrue(combined.thinking)
+        assertEquals(5_000L, combined.activeTurnStartedAt)
+
+        assertNull(
+            applySessionDetailPatch(alone, SessionPatch(activeTurnStartedAt = OptionalField.Present(5_000L)))
+        )
+
+        val cleared = assertNotNull(
+            applySessionDetailPatch(alone, SessionPatch(activeTurnStartedAt = OptionalField.Present(null)))
+        )
+        assertNull(cleared.activeTurnStartedAt)
+    }
+
+    @Test
     fun `absent model leaves the field untouched`() {
         val session = makeSession(model = "gpt-5")
         val next = assertNotNull(applySessionDetailPatch(session, SessionPatch(thinking = true)))

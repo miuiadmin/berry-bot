@@ -320,12 +320,14 @@ export const sseFixtureCases: SseFixtureCase[] = [
         ]
     },
     {
-        name: 'active-turn-started-at-not-applied',
-        description: 'Pins actual web behavior: applySessionDetailPatch has no branch for activeTurnStartedAt, so a patch carrying only it is a no-op, and in a mixed patch the other fields apply while activeTurnStartedAt keeps its cached value. (Clients relying on this field must take it from full-session payloads.)',
+        name: 'active-turn-started-at-applied',
+        description: 'Flat last-write-wins field: a patch carrying only activeTurnStartedAt applies, a mixed patch updates it beside thinking, an equal value is unchanged, and an explicit null clears it.',
         initialSession: baseSession(),
         patches: [
             { activeTurnStartedAt: T0 + 5_000 },
-            { activeTurnStartedAt: T0 + 5_000, thinking: true }
+            { activeTurnStartedAt: T0 + 5_000, thinking: true },
+            { activeTurnStartedAt: T0 + 5_000 },
+            { activeTurnStartedAt: null }
         ]
     },
     {

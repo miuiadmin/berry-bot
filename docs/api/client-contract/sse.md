@@ -185,7 +185,7 @@ The most bug-prone part of the protocol. `session-updated.data` is either a **fu
 
 Patch application, field by field:
 
-- **Flat fields** — `active`, `thinking`, `activeAt`, `model`, `modelReasoningEffort`, `effort`, `serviceTier`, `permissionMode`, `collaborationMode`, `copilotAgentMode`, `backgroundTaskCount`, `backgroundTasks` (Claude's full `{id, type, description}` list): last-write-wins assignment when present. `activeTurnStartedAt` appears in patches but the reference implementation deliberately never applies it from a patch (`web/src/lib/sessionPatch.ts`) — take it from full-session payloads only; the `sse/` fixtures pin this.
+- **Flat fields** — `active`, `thinking`, `activeTurnStartedAt`, `activeAt`, `model`, `modelReasoningEffort`, `effort`, `serviceTier`, `permissionMode`, `collaborationMode`, `copilotAgentMode`, `backgroundTaskCount`, `backgroundTasks` (Claude's full `{id, type, description}` list): last-write-wins assignment when present. A present-null `activeTurnStartedAt` clears the active turn start (`turn.ended`); the `sse/` fixtures pin this.
 - **`lastUserMessageAt`** — max-monotonic when present, in both detail and summary caches. Include it in render-relevance checks: a patch containing only this field can reorder the list. Full-session summary upserts and delayed REST list responses must also retain a newer cached value.
 - **`updatedAt`** — max-monotonic: `updatedAt = max(cached.updatedAt, patch.updatedAt)`. A stale replay must never move the clock backward.
 - **Versioned sub-patches** — `metadata`, `agentState`, `todos`, `teamState` each arrive as a wrapper `{version: number, value: …}`. Apply `value` and store `version` **only when `version` is strictly greater than the cached watermark**:

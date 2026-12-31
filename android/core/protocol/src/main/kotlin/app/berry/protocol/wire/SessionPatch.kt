@@ -34,9 +34,9 @@ data class VersionedValue<T>(
  *   an explicit wire `null` clears the target field while absence leaves it
  *   untouched.
  *
- * Note `activeTurnStartedAt` and `scratchlistUpdatedAt` are carried but never
- * assigned by `applySessionDetailPatch` — replicating the reference client
- * (see `app.berry.protocol.patch.SessionPatching`).
+ * Note `activeTurnStartedAt` is a flat last-write-wins field (`turn.started`
+ * sets it, `turn.ended` clears it with null); `scratchlistUpdatedAt` is
+ * carried but never assigned by `applySessionDetailPatch` (refetch trigger).
  */
 data class SessionPatch(
     val active: Boolean? = null,

@@ -135,6 +135,35 @@ describe('AssistantMessageContent part window', () => {
         expect(screen.getAllByText('live thinking').length).toBeGreaterThan(0)
     })
 
+    it('keeps a completed reply collapsed when the next turn starts without new output', async () => {
+        const blocks = [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            { kind: 'agent-reasoning', id: 'r1', localId: null, createdAt: 1_100, invokedAt: 1_000, text: 'old thinking' },
+            { kind: 'agent-text', id: 'a1', localId: null, createdAt: 1_900, invokedAt: 1_000, text: 'final answer' },
+        ]
+        const view = render(<Harness thinking={false} activeTurnStartedAt={null} blocks={blocks as never} />)
+        expect(screen.getByTestId('turn-work-header')).toHaveAttribute('aria-expanded', 'false')
+
+        // A new turn starts; the cached reply must not be treated as running.
+        view.rerender(<Harness thinking activeTurnStartedAt={2_000} blocks={blocks as never} />)
+        expect(screen.getByTestId('turn-work-header')).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByText('old thinking')).toBeNull()
+
+        // The active turn's own output arrives after it started: only its
+        // message opens; the old reply stays collapsed.
+        view.rerender(<Harness thinking activeTurnStartedAt={2_000} blocks={[
+            ...blocks,
+            { kind: 'user-text', id: 'u2', localId: null, createdAt: 2_000, invokedAt: 2_000, text: 'again' },
+            { kind: 'agent-reasoning', id: 'r2', localId: null, createdAt: 2_100, invokedAt: 2_000, text: 'new thinking' },
+        ] as never} />)
+        const headers = screen.getAllByTestId('turn-work-header')
+        expect(headers).toHaveLength(2)
+        expect(headers[0]).toHaveAttribute('aria-expanded', 'false')
+        await waitFor(() => expect(headers[1]).toHaveAttribute('aria-expanded', 'true'))
+        expect(screen.queryByText('old thinking')).toBeNull()
+        expect(screen.getAllByText('new thinking').length).toBeGreaterThan(0)
+    })
+
 })
 
 describe('turn file change summary', () => {
