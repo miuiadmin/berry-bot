@@ -151,21 +151,30 @@ export function AssistantMessageContent(props: {
         return rendered
     }
 
-    const earlierButton = start > 0 ? (
+    const renderEarlierButton = (count: number, key: string) => count > 0 ? (
         <button
-            key="earlier-parts"
+            key={key}
             type="button"
             data-berry-show-earlier-parts="true"
-            onClick={() => setWindowStart(Math.max(0, start - ASSISTANT_MESSAGE_VISIBLE_PARTS))}
-            className="my-1 self-start rounded-md px-2 py-1 text-xs text-[var(--app-link)] transition-colors hover:bg-[var(--app-subtle-bg)]"
+            onClick={() => {
+                setExpandAll(true)
+                setWindowStart(0)
+            }}
+            className="self-start text-ui-sm text-[var(--app-fg-subtle)] transition-colors hover:text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
         >
-            {t('message.showEarlierParts', { count: start })}
+            {t('message.showEarlierParts', { count })}
         </button>
     ) : null
 
     if (!hasWorkHeader) {
-        return <>{earlierButton}{renderRange(start, total)}</>
+        return <>{renderEarlierButton(start, 'earlier-parts')}{renderRange(start, total)}</>
     }
+
+    // Keep the part window when the work panel is open: only the tail of the
+    // work range mounts until the reader asks for all earlier items.
+    const workStart = start < workEnd ? start : 0
+    const hiddenWorkCount = workStart
+    const hiddenTailCount = start > workEnd ? start - workEnd : 0
 
     const workStartedAt = props.workHeader?.startedAt ?? null
     const runningDuration = formatRunningWorkDuration(
@@ -182,7 +191,6 @@ export function AssistantMessageContent(props: {
 
     return (
         <>
-            {earlierButton}
             <div
                 data-testid="turn-work-header-row"
                 className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-[var(--app-border)]/50 pb-2"
@@ -214,14 +222,16 @@ export function AssistantMessageContent(props: {
                     className="zcode-collapse-panel"
                 >
                     <div className="zcode-collapse-inner">
-                        <div className="flex min-w-0 flex-col gap-2 pt-4">
-                            {renderRange(workOpen ? 0 : start, workEnd)}
+                        <div className="flex min-w-0 flex-col gap-1 pt-2">
+                            {renderEarlierButton(hiddenWorkCount, 'earlier-work-parts')}
+                            {renderRange(workStart, workEnd)}
                         </div>
                     </div>
                 </div>
             ) : null}
             {workEnd < total ? (
-                <div className="flex min-w-0 flex-col pt-5">
+                <div className="flex min-w-0 flex-col gap-1 pt-5">
+                    {renderEarlierButton(hiddenTailCount, 'earlier-tail-parts')}
                     {renderRange(Math.max(start, workEnd), total)}
                 </div>
             ) : null}

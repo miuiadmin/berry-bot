@@ -342,7 +342,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     const showStreamingThinking = isStreaming && !isOpen
 
     return (
-        <div data-berry-share-exclude="true" className="aui-reasoning-group my-1 min-w-0 flex flex-col">
+        <div data-berry-share-exclude="true" className="aui-reasoning-group my-0.5 min-w-0 flex flex-col">
             <button
                 type="button"
                 data-testid="reasoning-trigger"

@@ -69,13 +69,13 @@ function textBlocks(count: number) {
 }
 
 describe('AssistantMessageContent part window', () => {
-    it('mounts only the tail parts of a long joined assistant card and expands on click', () => {
-        const total = ASSISTANT_MESSAGE_VISIBLE_PARTS + 12
+    it('mounts only the tail parts of a long joined assistant card and expands all earlier items on click', () => {
+        const total = ASSISTANT_MESSAGE_VISIBLE_PARTS + 40
         render(<Harness blocks={textBlocks(total)} />)
 
         expect(screen.getByText(`part-${total - 1}`)).toBeTruthy()
         expect(screen.queryByText('part-0')).toBeNull()
-        const earlier = screen.getByRole('button', { name: /12 earlier items/ })
+        const earlier = screen.getByRole('button', { name: /40 earlier items/ })
         fireEvent.click(earlier)
         expect(screen.getByText('part-0')).toBeTruthy()
         expect(screen.queryByRole('button', { name: /earlier items/ })).toBeNull()
