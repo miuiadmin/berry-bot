@@ -157,11 +157,11 @@ onClick={() => { void onFork() }}
                 {align === 'end' ? historyButtons : null}
                 {align === 'end' ? copyButton : null}
                 {align === 'start' && showsThinking ? <ThinkingIndicator className="mr-1" /> : null}
-                {align === 'start' ? <DesktopTimestamp reply /> : null}
-                {align === 'start' ? historyButtons : null}
-                {align === 'start' && hasMetadata && metadata ? <MessageInfoPopover metadata={metadata} /> : null}
                 {align === 'start' ? copyButton : null}
                 {align === 'start' ? shareButton : null}
+                {align === 'start' ? historyButtons : null}
+                {align === 'start' && hasMetadata && metadata ? <MessageInfoPopover metadata={metadata} /> : null}
+                {align === 'start' ? <DesktopTimestamp reply /> : null}
             </div>
         </>
     )
@@ -169,7 +169,7 @@ onClick={() => { void onFork() }}
 
 function DesktopTimestamp({ reply = false }: { reply?: boolean }) {
     return (
-        <span className={cn('inline-flex items-center', reply ? 'mr-auto shrink-0' : 'ml-1')}>
+        <span className={cn('inline-flex items-center', reply ? 'ml-1 shrink-0' : 'ml-1')}>
             <MessageTimestamp className={cn(reply ? replyCaption : 'text-[10px] leading-none', 'text-[var(--app-hint)]')} />
         </span>
     )

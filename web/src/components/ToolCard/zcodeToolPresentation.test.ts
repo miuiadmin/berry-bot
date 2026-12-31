@@ -69,10 +69,10 @@ describe('zcodeToolPresentation', () => {
 
     it('counts per-file diff lines across edit/write/patch tools', () => {
         const edit = tool('e', 'Edit', { file_path: 'a.ts', old_string: 'one\ntwo', new_string: 'one\nthree\nfour' })
-        expect(toolChangeStats(edit)).toEqual({ files: ['a.ts'], added: 2, removed: 1 })
+        expect(toolChangeStats(edit)).toEqual({ files: ['a.ts'], added: 2, removed: 1, entries: [{ path: 'a.ts', added: 2, removed: 1 }] })
         const write = tool('w', 'Write', { file_path: 'b.ts', content: 'x\ny' })
-        expect(toolChangeStats(write)).toEqual({ files: ['b.ts'], added: 2, removed: 0 })
+        expect(toolChangeStats(write)).toEqual({ files: ['b.ts'], added: 2, removed: 0, entries: [{ path: 'b.ts', added: 2, removed: 0 }] })
         const summary = summarizeFileChanges([edit, write, tool('r', 'Read', { file_path: 'c.ts' })])
-        expect(summary).toEqual({ files: 2, added: 4, removed: 1, paths: ['a.ts', 'b.ts'] })
+        expect(summary).toEqual({ files: 2, added: 4, removed: 1, paths: ['a.ts', 'b.ts'], entries: [{ path: 'a.ts', added: 2, removed: 1 }, { path: 'b.ts', added: 2, removed: 0 }] })
     })
 })

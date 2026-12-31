@@ -8,10 +8,17 @@ import { getInputStringAny } from '@/lib/toolInputUtils'
 
 type Translator = (key: string, params?: Record<string, string | number>) => string
 
+export type FileChangeEntry = {
+    path: string
+    added: number
+    removed: number
+}
+
 export type ToolChangeStats = {
     files: string[]
     added: number
     removed: number
+    entries: FileChangeEntry[]
 }
 
 function splitLines(text: string): string[] {
@@ -45,15 +52,21 @@ function uniquePaths(paths: readonly string[]): string[] {
     return out
 }
 
-function patchPaths(patch: string): string[] {
-    const out: string[] = []
-    for (const line of patch.split(/\r?\n/)) {
-        const fileMatch = /^\*\*\* (?:Add|Update|Delete) File:\s*(.+)$/.exec(line)
-        if (fileMatch?.[1]) out.push(fileMatch[1].trim())
-        const plusMatch = /^\+\+\+\s+(?:b\/)?(.+)$/.exec(line)
-        if (plusMatch?.[1] && plusMatch[1] !== '/dev/null') out.push(plusMatch[1].trim())
+function addFileStats(
+    entries: Map<string, FileChangeEntry>,
+    rawPath: string | null | undefined,
+    added: number,
+    removed: number
+): void {
+    const path = rawPath?.trim()
+    if (!path) return
+    const existing = entries.get(path)
+    if (existing) {
+        existing.added += added
+        existing.removed += removed
+    } else {
+        entries.set(path, { path, added, removed })
     }
-    return uniquePaths(out)
 }
 
 function patchLineCounts(patch: string): { added: number; removed: number } {
@@ -67,33 +80,84 @@ function patchLineCounts(patch: string): { added: number; removed: number } {
     return { added, removed }
 }
 
+function parsePatchEntries(patch: string, fallbackPath: string | null): Map<string, FileChangeEntry> {
+    const entries = new Map<string, FileChangeEntry>()
+    let current: string | null = null
+    let unassignedAdded = 0
+    let unassignedRemoved = 0
+    const lines = patch.split(/\r?\n/)
+    for (const line of lines) {
+        const codexFile = /^\*\*\* (?:Add|Update|Delete) File:\s*(.+)$/.exec(line)
+        if (codexFile?.[1]) {
+            current = codexFile[1].trim()
+            addFileStats(entries, current, 0, 0)
+            continue
+        }
+        const oldHeader = /^---\s+(?:a\/)?(.+)$/.exec(line)
+        if (oldHeader?.[1] && oldHeader[1] !== '/dev/null') {
+            current = oldHeader[1].trim()
+            addFileStats(entries, current, 0, 0)
+            continue
+        }
+        const newHeader = /^\+\+\+\s+(?:b\/)?(.+)$/.exec(line)
+        if (newHeader) {
+            if (newHeader[1] && newHeader[1] !== '/dev/null') {
+                current = newHeader[1].trim()
+                addFileStats(entries, current, 0, 0)
+            }
+            continue
+        }
+        if (line.startsWith('+++') || line.startsWith('---')) continue
+        if (line.startsWith('+')) {
+            if (current) addFileStats(entries, current, 1, 0)
+            else unassignedAdded += 1
+        } else if (line.startsWith('-')) {
+            if (current) addFileStats(entries, current, 0, 1)
+            else unassignedRemoved += 1
+        }
+    }
+    if (unassignedAdded > 0 || unassignedRemoved > 0) {
+        addFileStats(entries, fallbackPath, unassignedAdded, unassignedRemoved)
+    }
+    return entries
+}
+
 function primaryPath(block: ToolCallBlock): string | null {
     return getInputStringAny(block.tool.input, ['file_path', 'path', 'file', 'filePath', 'notebook_path'])
 }
 
 /** Changed files and line additions/deletions for one tool call (mutation tools only). */
 export function toolChangeStats(block: ToolCallBlock): ToolChangeStats {
-    if (getToolGroupActionKind(block) !== 'mutation') return { files: [], added: 0, removed: 0 }
+    if (getToolGroupActionKind(block) !== 'mutation') {
+        return { files: [], added: 0, removed: 0, entries: [] }
+    }
     const input = block.tool.input
-    const files: string[] = []
-    let added = 0
-    let removed = 0
+    const entries = new Map<string, FileChangeEntry>()
     const path = primaryPath(block)
-    if (path) files.push(path)
+    if (path) addFileStats(entries, path, 0, 0)
+    let unassignedAdded = 0
+    let unassignedRemoved = 0
+
+    const record = (target: string | null | undefined, added: number, removed: number) => {
+        if (target) addFileStats(entries, target, added, removed)
+        else {
+            unassignedAdded += added
+            unassignedRemoved += removed
+        }
+    }
 
     if (isObject(input)) {
         if (typeof input.old_string === 'string' && typeof input.new_string === 'string') {
             const counts = diffCounts(input.old_string, input.new_string)
-            added += counts.added
-            removed += counts.removed
+            record(path, counts.added, counts.removed)
         }
         if (Array.isArray(input.edits)) {
             for (const edit of input.edits) {
                 if (!isObject(edit)) continue
                 if (typeof edit.old_string === 'string' && typeof edit.new_string === 'string') {
                     const counts = diffCounts(edit.old_string, edit.new_string)
-                    added += counts.added
-                    removed += counts.removed
+                    const editPath = getInputStringAny(edit, ['file_path', 'path', 'file', 'filePath', 'notebook_path']) ?? path
+                    record(editPath, counts.added, counts.removed)
                 }
             }
         }
@@ -101,29 +165,45 @@ export function toolChangeStats(block: ToolCallBlock): ToolChangeStats {
             ? input.content
             : typeof input.text === 'string' ? input.text : null
         if (writeContent !== null && !('old_string' in input)) {
-            added += splitLines(writeContent).length
+            record(path, splitLines(writeContent).length, 0)
         }
         const patch = typeof input.patch === 'string'
             ? input.patch
             : typeof input.input === 'string' ? input.input : null
         if (patch) {
-            files.push(...patchPaths(patch))
-            const counts = patchLineCounts(patch)
-            added += counts.added
-            removed += counts.removed
+            const patchEntries = parsePatchEntries(patch, path)
+            if (patchEntries.size > 0) {
+                for (const entry of patchEntries.values()) {
+                    addFileStats(entries, entry.path, entry.added, entry.removed)
+                }
+            } else {
+                const counts = patchLineCounts(patch)
+                record(path, counts.added, counts.removed)
+            }
         }
     }
 
     for (const file of codexPatchFiles(input)) {
-        files.push(file.path)
+        addFileStats(entries, file.path, 0, 0)
         if (file.diff) {
             const counts = patchLineCounts(file.diff)
-            added += counts.added
-            removed += counts.removed
+            addFileStats(entries, file.path, counts.added, counts.removed)
         }
     }
 
-    return { files: uniquePaths(files), added, removed }
+    if (unassignedAdded > 0 || unassignedRemoved > 0) {
+        addFileStats(entries, path, unassignedAdded, unassignedRemoved)
+    }
+
+    const entryList = Array.from(entries.values())
+    const files = entryList.map((entry) => entry.path)
+    let added = 0
+    let removed = 0
+    for (const entry of entryList) {
+        added += entry.added
+        removed += entry.removed
+    }
+    return { files, added, removed, entries: entryList }
 }
 
 export type FileChangeSummary = {
@@ -131,17 +211,16 @@ export type FileChangeSummary = {
     added: number
     removed: number
     paths: string[]
+    entries: FileChangeEntry[]
 }
 
 export function summarizeFileChanges(blocks: readonly { kind: string; tools?: readonly ToolCallBlock[] }[]): FileChangeSummary {
-    const paths: string[] = []
-    let added = 0
-    let removed = 0
+    const merged = new Map<string, FileChangeEntry>()
     const visit = (tool: ToolCallBlock) => {
         const stats = toolChangeStats(tool)
-        paths.push(...stats.files)
-        added += stats.added
-        removed += stats.removed
+        for (const entry of stats.entries) {
+            addFileStats(merged, entry.path, entry.added, entry.removed)
+        }
     }
     for (const block of blocks) {
         if (block.kind === 'tool-call') {
@@ -150,8 +229,15 @@ export function summarizeFileChanges(blocks: readonly { kind: string; tools?: re
             for (const tool of block.tools ?? []) visit(tool)
         }
     }
-    const unique = uniquePaths(paths)
-    return { files: unique.length, added, removed, paths: unique }
+    const entries = Array.from(merged.values())
+    const paths = entries.map((entry) => entry.path)
+    let added = 0
+    let removed = 0
+    for (const entry of entries) {
+        added += entry.added
+        removed += entry.removed
+    }
+    return { files: paths.length, added, removed, paths, entries }
 }
 
 function summaryKey(category: 'explore' | 'run' | 'change' | 'unresolved', count: number, completed: boolean): string {

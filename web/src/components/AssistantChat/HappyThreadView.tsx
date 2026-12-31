@@ -721,6 +721,7 @@ export function useHappyThreadView(ctx: any) {
             isLatestCompletedBoundary: props.isLatestCompletedBoundary,
             assistantForkPoints: props.assistantForkPoints,
             onShareTurn: handleShareTurn,
+            openSessionFile: props.openSessionFile,
             hasMoreMessages: props.hasMoreMessages,
             isSyncingTail: props.isSyncingTail,
             isLoadingMoreMessages: props.isLoadingMoreMessages,

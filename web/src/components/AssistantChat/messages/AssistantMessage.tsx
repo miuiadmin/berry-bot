@@ -13,6 +13,7 @@ import { useHappyChatContext } from '@/components/AssistantChat/context'
 import { NotifySummaryText } from '@/components/AssistantChat/messages/NotifySummaryText'
 import { useSessionSummaryInChat } from '@/hooks/useSessionSummaryInChat'
 import { AssistantMessageContent } from '@/components/AssistantChat/messages/AssistantMessageContent'
+import { MessageChangeSummaryPanel } from '@/components/AssistantChat/messages/MessageChangeSummaryPanel'
 
 const TOOL_COMPONENTS = {
     Fallback: HappyToolMessage
@@ -81,6 +82,7 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
     const turnCount = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.turnCount)
     const roundSummary = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.roundSummary)
     const workHeader = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.workHeader)
+    const fileChanges = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.fileChanges)
 
     // The first token has no timestamp or actions yet. Render just the live
     // status in the runtime's temporary slot, never a synthetic message.
@@ -128,12 +130,23 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
                 ? <CliOutputBlock text={cliText} />
                 : codexReview
                     ? <CodexReviewCard review={codexReview} />
-                    : <AssistantMessageContent
-                        components={MESSAGE_PART_COMPONENTS}
-                        rootRef={rootRef}
-                        expandForTarget={expandPartsForTarget}
-                        workHeader={workHeader}
-                    />}
+                    : (
+                        <>
+                            <AssistantMessageContent
+                                components={MESSAGE_PART_COMPONENTS}
+                                rootRef={rootRef}
+                                expandForTarget={expandPartsForTarget}
+                                workHeader={workHeader}
+                            />
+                            {fileChanges && fileChanges.files > 0 && workHeader?.running !== true ? (
+                                <MessageChangeSummaryPanel
+                                    summary={fileChanges}
+                                    sessionId={ctx.sessionId}
+                                    onOpenFile={ctx.openSessionFile}
+                                />
+                            ) : null}
+                        </>
+                    )}
             <MessageActions
                 align="start"
                 copyText={copyText || undefined}

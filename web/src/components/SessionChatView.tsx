@@ -128,6 +128,7 @@ import { useSessionTaskMutations, useSessionTasks } from '@/hooks/queries/useSes
 import type { CreateSessionTaskRequest } from '@berry/protocol'
 import { handoffComposerDraft, transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
 import { SessionHeader } from '@/components/SessionHeader'
+import { encodeBase64 } from '@/lib/utils'
 import { CursorMigrationBanner } from '@/components/CursorMigrationBanner'
 import { ModelErrorBanner, hasActiveModelError, isBridgeSettling, shouldKeepPendingBridge, visibleBridgeFailureReason } from '@/components/ModelErrorBanner'
 import { TeamPanel } from '@/components/TeamPanel'
@@ -437,6 +438,18 @@ export function useSessionChatView(ctx: any) {
             ...PRESERVE_SESSION_SIDEBAR_SCROLL,
         })
     }, [closeFilesPanel, filesPanelOpen, navigate, props.session.id])
+
+    const handleOpenSessionFile = useCallback((path: string, mode: 'diff' | 'file') => {
+        const search = mode === 'file'
+            ? { path: encodeBase64(path), origin: 'chat' as const }
+            : { path: encodeBase64(path) }
+        navigate({
+            to: '/sessions/$sessionId/file',
+            params: { sessionId: props.session.id },
+            search,
+            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
+        })
+    }, [navigate, props.session.id])
 
     const handleToggleOutline = useCallback(() => {
         setPendingOpen(false)
@@ -892,6 +905,7 @@ export function useSessionChatView(ctx: any) {
                         onBranchConversation={canBranchConversation ? handleBranchConversation : undefined}
                         onForkConversation={controlledByUser && !sessionInactive ? undefined : onForkConversation}
                         onRewindConversation={controlledByUser ? undefined : onRewindConversation}
+                        openSessionFile={handleOpenSessionFile}
                         isLatestCompletedBoundary={isLatestCompletedBoundary}
                         assistantForkPoints={assistantForkPoints}
                         onViewModeChange={props.onViewModeChange}

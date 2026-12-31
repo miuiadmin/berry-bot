@@ -393,8 +393,9 @@ describe('ThreadMessagesById', () => {
         expect(list.lastElementChild).toHaveAttribute('data-berry-message-role', 'assistant')
         const bar = screen.getByTestId('thinking-indicator').closest('.happy-message-actions')!
         expect(bar).toHaveAttribute('data-thinking', 'true')
-        expect(bar.children[1]?.querySelector('time')).toHaveClass('text-xs', 'font-sans')
-        expect(bar.children[1]).toHaveClass('mr-auto')
+        const time = bar.querySelector('time')
+        expect(time).toHaveClass('text-xs', 'font-sans')
+        expect(time?.closest('span')).not.toHaveClass('mr-auto')
         view.rerender(<Harness messages={[previous, taken, reply]} running={false} />)
         await waitFor(() => expect(screen.queryByTestId('thinking-indicator')).toBeNull())
     })

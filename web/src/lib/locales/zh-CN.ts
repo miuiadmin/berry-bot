@@ -2792,4 +2792,6 @@ export default {
   'chat.changeSummary.expand': '展开已更改文件',
   'chat.changeSummary.collapse': '收起已更改文件',
   'chat.changeSummary.rewind': '撤销',
+  'chat.changeSummary.review': '审查',
+  'chat.changeSummary.open': '打开',
 } as const

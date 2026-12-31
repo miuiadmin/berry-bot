@@ -17,6 +17,7 @@ import type { ToolGroupBlock, VisibleChatBlock } from '@/chat/toolGroups'
 import { visibleBlockRole } from '@/chat/toolGroups'
 import type { AttachmentMetadata, MessageStatus as HappyMessageStatus, Session } from '@/types/api'
 import { orderItemsById } from '@/lib/attachmentOrder'
+import { summarizeFileChanges, type FileChangeSummary } from '@/components/ToolCard/zcodeToolPresentation'
 
 /**
  * Aggregated metadata for a multi-turn response group, surfaced on the
@@ -70,6 +71,8 @@ export type HappyChatMessageMetadata = {
     turnCount?: number
     /** ZCode-style 'Working for / Worked for' header for a joined assistant group. */
     workHeader?: TurnWorkHeader
+    /** Turn-end changed files summary for this joined assistant group. */
+    fileChanges?: FileChangeSummary
     /** Raw Berry Bot message ids represented by this rendered assistant-ui card. */
     sourceMessageIds?: string[]
 }
@@ -456,6 +459,36 @@ export function computeTurnWorkHeaders(
         })
     }
     return headers
+}
+
+/**
+ * Per-assistant-response-group changed-file summary, keyed by the group's first
+ * visible block id (the metadata carrier after assistant-ui joins the group).
+ * Only groups whose tool work changed at least one file get an entry.
+ */
+export function computeTurnFileChanges(
+    blocks: readonly VisibleChatBlock[],
+): Map<string, FileChangeSummary> {
+    const summaries = new Map<string, FileChangeSummary>()
+    let firstId: string | null = null
+    let group: VisibleChatBlock[] = []
+    const flush = () => {
+        if (firstId === null) return
+        const summary = summarizeFileChanges(group)
+        if (summary.files > 0) summaries.set(firstId, summary)
+        firstId = null
+        group = []
+    }
+    for (const block of blocks) {
+        if (visibleBlockRole(block) !== 'assistant') {
+            flush()
+            continue
+        }
+        if (firstId === null) firstId = block.id
+        group.push(block)
+    }
+    flush()
+    return summaries
 }
 
 export type BlockWithThreadMessageId = {
@@ -1129,6 +1162,10 @@ export function useHappyRuntime(props: {
         () => computeTurnWorkHeaders(props.blocks, isRunningForMessages, props.session.activeTurnStartedAt ?? null),
         [props.blocks, isRunningForMessages, props.session.activeTurnStartedAt]
     )
+    const turnFileChanges = useMemo(
+        () => computeTurnFileChanges(props.blocks),
+        [props.blocks]
+    )
 
     // Compute response-group aggregates once per block list so we can
     // inject the summed metadata onto each group's first visible block.
@@ -1169,7 +1206,8 @@ export function useHappyRuntime(props: {
             const aggregate = aggregates.get(block.id)
             const sourceMessageIds = sourceMessageIdsByBlock.get(block)
             const workHeader = workHeaders.get(block.id)
-            if (!aggregate && !workHeader && (!sourceMessageIds || sourceMessageIds.length === 0)) return message
+            const fileChanges = turnFileChanges.get(block.id)
+            if (!aggregate && !workHeader && !fileChanges && (!sourceMessageIds || sourceMessageIds.length === 0)) return message
             const existing = message.metadata?.custom as HappyChatMessageMetadata | undefined
             return {
                 ...message,
@@ -1178,6 +1216,7 @@ export function useHappyRuntime(props: {
                     custom: {
                         ...(existing ?? { kind: 'assistant' }),
                         ...(workHeader ? { workHeader } : {}),
+                        ...(fileChanges ? { fileChanges } : {}),
                         ...(aggregate ? {
                             usage: aggregate.usage,
                             model: aggregate.model,
@@ -1191,7 +1230,7 @@ export function useHappyRuntime(props: {
                 }
             }
         },
-        [aggregates, responseGroupTimestamps, sourceMessageIdsByBlock, workHeaders]
+        [aggregates, responseGroupTimestamps, sourceMessageIdsByBlock, workHeaders, turnFileChanges]
     )
 
     // Use cached message converter for performance optimization

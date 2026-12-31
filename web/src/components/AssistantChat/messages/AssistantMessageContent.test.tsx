@@ -136,3 +136,37 @@ describe('AssistantMessageContent part window', () => {
     })
 
 })
+
+describe('turn file change summary', () => {
+    function editBlocks() {
+        return [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1, invokedAt: 1, text: 'go' },
+            {
+                kind: 'tool-call', id: 'edit-1', localId: 'L1', createdAt: 1_100, invokedAt: 1_000,
+                tool: {
+                    id: 'edit-1', name: 'Edit', state: 'completed',
+                    input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' },
+                    createdAt: 1_100, startedAt: 1_100, completedAt: 1_200,
+                    execStartedAt: null, execCompletedAt: null, description: null, result: 'ok',
+                },
+                children: [],
+            },
+            { kind: 'agent-text', id: 'a1', localId: 'L1', createdAt: 1_300, invokedAt: 1_000, text: 'done' },
+        ]
+    }
+
+    it('shows the changed-files card at the end of a completed turn and hides it while running', () => {
+        const view = render(<Harness blocks={editBlocks()} />)
+        const card = screen.getByTestId('message-change-summary')
+        expect(card).toHaveTextContent('1 file changed')
+        expect(card).toHaveTextContent('+1')
+        fireEvent.click(screen.getByTestId('message-change-summary-toggle'))
+        expect(screen.getByTestId('message-change-file')).toHaveTextContent('a.ts')
+
+        view.rerender(<Harness thinking activeTurnStartedAt={1_000} blocks={[
+            ...editBlocks(),
+            { kind: 'agent-text', id: 'a2', localId: 'L2', createdAt: 2_000, invokedAt: 1_000, text: 'still working' },
+        ] as never} />)
+        expect(screen.queryByTestId('message-change-summary')).toBeNull()
+    })
+})

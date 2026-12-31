@@ -59,6 +59,8 @@ type HappyChatStableValue = {
         clientY?: number,
         fallbackSnapshot?: { html: string; text: string; role?: 'user' | 'assistant' }
     ) => void
+    /** Open a changed file from a turn-end card: diff review or file preview. */
+    openSessionFile?: (path: string, mode: 'diff' | 'file') => void
     onNestedScrollFollowChange?: (followLatest: boolean) => void
     loadOlderMessagesPreservingScroll: () => Promise<OlderHistoryLoadResult>
 }
@@ -86,7 +88,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
         api, sessionId, metadata, terminalToolDisplayMode, showSessionSummaryInChat, disabled, allowInactiveFork,
         dshHistoricalFork, onRefresh, activeTargetMessageId, codexPlanProposalId, onContinuePlan, onRetryMessage, historyActionPending,
         onBranchConversation, onForkConversation, onRewindConversation, isLatestCompletedBoundary,
-        assistantForkPoints, onShareTurn, onNestedScrollFollowChange, loadOlderMessagesPreservingScroll,
+        assistantForkPoints, onShareTurn, openSessionFile, onNestedScrollFollowChange, loadOlderMessagesPreservingScroll,
         hasMoreMessages, isSyncingTail, isLoadingMoreMessages,
     } = props.value
     // One value object for as long as none of these fields change. Before this
@@ -118,6 +120,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
         isLatestCompletedBoundary,
         assistantForkPoints,
         onShareTurn,
+        openSessionFile,
         onNestedScrollFollowChange,
         loadOlderMessagesPreservingScroll,
     }), [

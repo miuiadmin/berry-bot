@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from '@/lib/use-translation'
+import { NoticeCard } from '@/components/NoticeCard'
 
 // Minimal shape that both Metadata and SessionSummaryMetadata satisfy
 export type ModelErrorHolder = {
@@ -136,81 +137,48 @@ export function ModelErrorBanner({
                 : t('session.modelError.banner.midExecution')
 
     const showBridge = canShowModelErrorBridge(metadata) && onBridge
-
-    const shellClass = isRecovered
-        ? 'border-emerald-500/40 bg-emerald-500/10'
-        : 'border-amber-500/40 bg-amber-500/10'
-
-    const titleClass = isRecovered
-        ? 'text-emerald-700 dark:text-emerald-400'
-        : 'text-amber-600 dark:text-amber-400'
-
-    const icon = isRecovered ? '\u2713' : '\u26A0'
+    const actionClass = 'inline-flex h-7 items-center rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-ui-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]'
 
     return (
-        <div className="px-3 pt-3" data-testid="model-error-banner" data-state={uiState}>
-            <div
-                role="alert"
-                aria-live="assertive"
-                className={`mx-auto flex w-full max-w-content flex-col gap-2 rounded-md border p-3 text-sm text-[var(--app-text)] ${shellClass}`}
-            >
-                <div className="flex items-start gap-2">
-                    <span aria-hidden="true" className={`mt-0.5 shrink-0 ${titleClass}`}>
-                        {icon}
+        <NoticeCard
+            testId="model-error-banner"
+            role="alert"
+            tone={isRecovered ? 'success' : 'warning'}
+            dataState={uiState}
+            icon={<span aria-hidden="true">{isRecovered ? '✓' : '⚠'}</span>}
+            title={title}
+            subtitle={!isRecovered ? `(${transientLabel})` : undefined}
+        >
+            <div>{bodyText}</div>
+            {showRaw ? (
+                <pre className="mt-2 whitespace-pre-wrap break-all rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-2 font-mono text-ui-sm text-[var(--app-fg-subtle)]">
+                    {err.rawSnippet}
+                </pre>
+            ) : null}
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {showBridge ? (
+                    <button type="button" onClick={onBridge} disabled={isBridging} className={actionClass}>
+                        {isBridging
+                            ? t('session.modelError.banner.bridging')
+                            : t('session.modelError.banner.bridgeRetry')}
+                    </button>
+                ) : null}
+                {bridgeErrorReason ? (
+                    <span className="text-ui-sm text-[var(--app-badge-warning-text)]">
+                        {t('session.modelError.banner.bridgeFailed')}
                     </span>
-                    <div className="min-w-0 flex-1">
-                        <div className={`font-semibold ${titleClass}`}>
-                            {title}{' '}
-                            {!isRecovered ? (
-                                <span className="text-xs font-normal opacity-70">
-                                    ({transientLabel})
-                                </span>
-                            ) : null}
-                        </div>
-                        <div className="mt-0.5 text-xs text-[var(--app-hint)]">
-                            {bodyText}
-                        </div>
-                        {showRaw && (
-                            <pre className="mt-2 max-h-24 overflow-auto rounded bg-black/10 p-2 text-xs font-mono whitespace-pre-wrap break-all dark:bg-white/5">
-                                {err.rawSnippet}
-                            </pre>
-                        )}
-                    </div>
-                </div>
-                <div className="flex items-center gap-2 pl-6">
-                    {showBridge ? (
-                        <button
-                            type="button"
-                            onClick={onBridge}
-                            disabled={isBridging}
-                            className="rounded px-2 py-0.5 text-xs font-medium border border-amber-500/50 text-amber-700 hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-300 transition-colors"
-                        >
-                            {isBridging
-                                ? t('session.modelError.banner.bridging')
-                                : t('session.modelError.banner.bridgeRetry')}
-                        </button>
-                    ) : null}
-                    {bridgeErrorReason ? (
-                        <span className="text-xs text-amber-700 dark:text-amber-300">
-                            {t('session.modelError.banner.bridgeFailed')}
-                        </span>
-                    ) : null}
-                    <button
-                        type="button"
-                        onClick={onDismiss}
-                        className="rounded px-2 py-0.5 text-xs font-medium border border-[var(--app-border)] hover:bg-[var(--app-subtle-bg)] transition-colors"
-                    >
-                        {t('session.modelError.banner.dismiss')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setShowRaw((v) => !v)}
-                        className="rounded px-2 py-0.5 text-xs font-medium text-[var(--app-hint)] hover:text-[var(--app-fg)] transition-colors"
-                    >
-                        {t('session.modelError.banner.viewRaw')}
-                    </button>
-                </div>
+                ) : null}
+                <button type="button" onClick={onDismiss} className={actionClass}>
+                    {t('session.modelError.banner.dismiss')}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setShowRaw((v) => !v)}
+                    className="inline-flex h-7 items-center px-2 text-ui-sm text-[var(--app-fg-subtle)] transition-colors hover:text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                >
+                    {t('session.modelError.banner.viewRaw')}
+                </button>
             </div>
-        </div>
+        </NoticeCard>
     )
 }

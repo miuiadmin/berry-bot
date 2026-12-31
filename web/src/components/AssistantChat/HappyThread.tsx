@@ -100,6 +100,7 @@ export const HappyThread = memo(function HappyThread(props: {
     onRewindConversation?: (messageLocalId: string) => Promise<void>
     isLatestCompletedBoundary?: (messageId: string) => boolean
     assistantForkPoints?: ReadonlyMap<string, string>
+    openSessionFile?: (path: string, mode: 'diff' | 'file') => void
     onViewModeChange: (mode: 'tail' | 'history') => void
     onJumpToTail?: () => void
     readThroughRevision?: number

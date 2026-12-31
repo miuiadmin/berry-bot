@@ -2797,4 +2797,6 @@ export default {
   'chat.changeSummary.expand': '変更されたファイルを展開',
   'chat.changeSummary.collapse': '変更されたファイルを折りたたむ',
   'chat.changeSummary.rewind': '元に戻す',
+  'chat.changeSummary.review': 'レビュー',
+  'chat.changeSummary.open': '開く',
 } as const

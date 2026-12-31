@@ -2788,4 +2788,6 @@ export default {
   'chat.changeSummary.expand': 'Expand changed files',
   'chat.changeSummary.collapse': 'Collapse changed files',
   'chat.changeSummary.rewind': 'Undo',
+  'chat.changeSummary.review': 'Review',
+  'chat.changeSummary.open': 'Open',
 } as const

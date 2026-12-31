@@ -2804,4 +2804,6 @@ export default {
   'chat.changeSummary.expand': 'Развернуть изменённые файлы',
   'chat.changeSummary.collapse': 'Свернуть изменённые файлы',
   'chat.changeSummary.rewind': 'Отменить',
+  'chat.changeSummary.review': 'Просмотр',
+  'chat.changeSummary.open': 'Открыть',
 } as const

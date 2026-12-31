@@ -5,6 +5,7 @@ import {
     assignThreadMessageIds,
     assignThreadMessageIdsWithStableWrappers,
     buildSourceMessageIdsByBlock,
+    computeTurnFileChanges,
     findLatestCompletedBoundaryId,
     getBlockPresentationTimestamp,
     getResponseGroupTimestamps
@@ -881,5 +882,37 @@ describe('aggregateResponseGroups', () => {
 
         expect(group.roundSummary).toEqual(summary)
         expect(aggregateResponseGroups(visible).get(group.id)?.roundSummary).toEqual(summary)
+    })
+})
+
+describe('computeTurnFileChanges', () => {
+    it('summarizes changed files per contiguous assistant response group', () => {
+        const edit = toolCall('edit')
+        edit.tool = { ...edit.tool, name: 'Edit', input: { file_path: 'src/a.ts', old_string: 'one', new_string: 'two\nthree' } }
+        const write = toolCall('write')
+        write.tool = { ...write.tool, name: 'Write', input: { file_path: 'docs/b.md', content: '# b' } }
+        const blocks: VisibleChatBlock[] = [
+            userText('u1'),
+            edit,
+            agentText('answer-1'),
+            userText('u2'),
+            write,
+        ]
+
+        const summaries = computeTurnFileChanges(blocks)
+        expect(summaries.get('edit')).toMatchObject({
+            files: 1,
+            added: 2,
+            removed: 1,
+            paths: ['src/a.ts'],
+            entries: [{ path: 'src/a.ts', added: 2, removed: 1 }],
+        })
+        expect(summaries.get('write')).toMatchObject({
+            files: 1,
+            added: 1,
+            removed: 0,
+            paths: ['docs/b.md'],
+        })
+        expect(summaries.has('answer-1')).toBe(false)
     })
 })

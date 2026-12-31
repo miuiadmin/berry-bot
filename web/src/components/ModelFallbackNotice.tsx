@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { formatModelUnavailableReason } from '@/lib/modelCatalogLabels'
 import { sessionModelName } from '@/lib/sessionModelLabel'
 import { useTranslation } from '@/lib/use-translation'
+import { NoticeCard } from '@/components/NoticeCard'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -60,31 +61,16 @@ function planStaleReason(t: Translate, code: string): string {
 function Notice(props: { testId: string; title: string; body: string; onDismiss: () => void }) {
     const { t } = useTranslation()
     return (
-        <div className="px-3 pt-3" data-testid={props.testId}>
-            <div
-                role="status"
-                className="mx-auto flex w-full max-w-content items-start gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-[var(--app-text)]"
+        <NoticeCard testId={props.testId} role="status" tone="warning" icon={<span aria-hidden="true">⚠</span>} title={props.title}>
+            <div className="break-all">{props.body}</div>
+            <button
+                type="button"
+                onClick={props.onDismiss}
+                className="mt-2 inline-flex h-7 items-center rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-ui-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
-                <span aria-hidden="true" className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400">
-                    {'⚠'}
-                </span>
-                <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-amber-600 dark:text-amber-400">
-                        {props.title}
-                    </div>
-                    <div className="mt-0.5 break-all text-xs text-[var(--app-hint)]">
-                        {props.body}
-                    </div>
-                    <button
-                        type="button"
-                        onClick={props.onDismiss}
-                        className="mt-2 rounded border border-[var(--app-border)] px-2 py-0.5 text-xs font-medium transition-colors hover:bg-[var(--app-subtle-bg)]"
-                    >
-                        {t('session.modelError.banner.dismiss')}
-                    </button>
-                </div>
-            </div>
-        </div>
+                {t('session.modelError.banner.dismiss')}
+            </button>
+        </NoticeCard>
     )
 }
 

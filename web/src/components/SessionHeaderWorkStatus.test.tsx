@@ -17,7 +17,7 @@ describe('SessionHeaderWorkStatus', () => {
             <I18nProvider>
                 <SessionHeaderWorkStatus
                     todos={todos}
-                    fileChanges={{ files: 2, added: 11, removed: 2, paths: ['a.ts', 'b.ts'] }}
+                    fileChanges={{ files: 2, added: 11, removed: 2, paths: ['a.ts', 'b.ts'], entries: [{ path: 'a.ts', added: 9, removed: 0 }, { path: 'b.ts', added: 2, removed: 2 }] }}
                 />
             </I18nProvider>
         )
@@ -34,7 +34,7 @@ describe('SessionHeaderWorkStatus', () => {
     it('renders nothing when there is no todo list and no file change', () => {
         const { container } = render(
             <I18nProvider>
-                <SessionHeaderWorkStatus todos={[]} fileChanges={{ files: 0, added: 0, removed: 0, paths: [] }} />
+                <SessionHeaderWorkStatus todos={[]} fileChanges={{ files: 0, added: 0, removed: 0, paths: [], entries: [] }} />
             </I18nProvider>
         )
         expect(container.querySelector('[data-testid="session-header-work-status"]')).toBeNull()
