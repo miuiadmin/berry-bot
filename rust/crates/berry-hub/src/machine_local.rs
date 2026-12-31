@@ -255,6 +255,52 @@ pub(crate) async fn create_worktree_on_machine(
     worktree_info_from_answer(&answer, directory, name_hint)
 }
 
+/// Best-effort removal of a deleted session's git worktree (`RC-M7`): asks
+/// its machine's runner (`hub.local gitWorktreeRemove`) when the session
+/// metadata names a worktree and the runner is online and local-capable.
+/// Never fails the deletion.
+pub(crate) async fn remove_session_worktree(state: &AppState, session: &SessionRow) {
+    let Some(worktree) = session
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get("worktree"))
+        .and_then(|value| serde_json::from_value::<WorktreeInfo>(value.clone()).ok())
+    else {
+        return;
+    };
+    let Some(machine_id) = session
+        .machine_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return;
+    };
+    let handle = state.runners.read().await.get(machine_id).cloned();
+    let Some(handle) = handle.filter(|handle| handle.local) else {
+        return;
+    };
+    if let Err(err) = runner_request(
+        state,
+        &handle,
+        methods::HUB_LOCAL,
+        json!({
+            "op": "gitWorktreeRemove",
+            "cwd": worktree.base_path,
+            "path": worktree.worktree_path,
+        }),
+        LOCAL_TIMEOUT,
+    )
+    .await
+    {
+        tracing::warn!(
+            session_id = %session.id,
+            error = %err.code,
+            "the session's git worktree could not be removed"
+        );
+    }
+}
+
 /// The worktree a runner's `gitWorktreeCreate` answer names.
 fn worktree_info_from_answer(
     answer: &Value,

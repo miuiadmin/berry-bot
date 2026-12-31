@@ -241,3 +241,92 @@ async fn worktree_route_reads_old_runner_shape_and_errors_stay_honest() {
     assert_eq!(status, 501, "{body}");
     assert_eq!(body["error"]["code"], "method_not_found", "{body}");
 }
+
+#[tokio::test]
+async fn deleting_a_worktree_session_asks_the_runner_to_remove_it() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let mut runner = connect_local_runner(&hub, "m-wt").await;
+    let client = Client::new();
+    let base = hub.http_base.clone();
+    let making = tokio::spawn({
+        let base = base.clone();
+        async move {
+            let resp = Client::new()
+                .post(format!("{base}/api/v1/sessions"))
+                .bearer_auth(CLIENT_TOKEN)
+                .json(&json!({
+                    "sessionId": "s-wt-rm",
+                    "machineId": "m-wt",
+                    "agent": "claude",
+                    "cwd": "/repo",
+                    "workspace": {"type": "worktree", "nameHint": "wt-rm"}
+                }))
+                .send()
+                .await
+                .expect("create session request");
+            json_response(resp).await
+        }
+    });
+    let frame = recv_json(&mut runner, WAIT).await.expect("hub.local");
+    assert_eq!(frame["params"]["op"], "gitWorktreeCreate", "{frame}");
+    send_json(
+        &mut runner,
+        &json!({"id": frame["id"], "result": {"worktree": {
+            "worktreePath": "/repo-worktrees/wt-rm",
+            "branch": "wt-rm",
+            "basePath": "/repo",
+            "name": "wt-rm",
+            "createdAt": 1_700_000_000_000i64
+        }}}),
+    )
+    .await;
+    let (status, body) = making.await.expect("join create");
+    assert_eq!(status, 200, "{body}");
+
+    let (status, body) = json_response(
+        client
+            .patch(hub.url("/api/v1/sessions/s-wt-rm"))
+            .bearer_auth(CLIENT_TOKEN)
+            .json(&json!({"status": "archived"}))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let deleting = tokio::spawn(async move {
+        let resp = Client::new()
+            .delete(format!("{base}/api/v1/sessions/s-wt-rm"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("delete request");
+        resp.status().as_u16()
+    });
+    // `session.drop` (the runner-side session cache) comes first, then the
+    // worktree removal.
+    let frame = loop {
+        let frame = recv_json(&mut runner, WAIT).await.expect("hub.local");
+        match frame["params"]["op"].as_str() {
+            Some("session.drop") => {
+                send_json(&mut runner, &json!({"id": frame["id"], "result": null})).await;
+            }
+            Some("gitWorktreeRemove") => break frame,
+            other => panic!("unexpected hub.local op {other:?}: {frame}"),
+        }
+    };
+    assert_eq!(frame["params"]["cwd"], "/repo", "{frame}");
+    assert_eq!(frame["params"]["path"], "/repo-worktrees/wt-rm", "{frame}");
+    send_json(
+        &mut runner,
+        &json!({"id": frame["id"], "result": {"path": "/repo-worktrees/wt-rm"}}),
+    )
+    .await;
+    assert_eq!(deleting.await.expect("join delete"), 204);
+    db.cleanup().await;
+}

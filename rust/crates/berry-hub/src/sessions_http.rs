@@ -1074,6 +1074,9 @@ async fn delete_session(
     // a later session made under the same id. Best effort: the runner keeps
     // nothing once it is gone.
     crate::session_ops::drop_runner_session(&state, &session).await;
+    // Also remove the git worktree the hub created for this session (RC-M7),
+    // best effort: a runner that is offline leaves it for the operator.
+    crate::machine_local::remove_session_worktree(&state, &session).await;
     crate::bots::home_chat_gone(&state, &id).await;
     state.receipts.forget_session(&state, &id).await;
     crate::list_changes::note(&state, &session.namespace, &id, "session").await;

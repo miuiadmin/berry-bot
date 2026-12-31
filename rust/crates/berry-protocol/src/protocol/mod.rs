@@ -976,8 +976,8 @@ pub struct LocalRequest {
     /// One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,
     /// `pathExists`, `readFile`, `searchFiles`, `gitStatus`,
     /// `gitDiffNumstat`, `gitDiffFile`, `gitWorktreeCreate`,
-    /// `cursorChatStore`, `agentSessions`, `agentSessionTranscript`,
-    /// `prepareBotHome`, `runner.restart`.
+    /// `gitWorktreeRemove`, `cursorChatStore`, `agentSessions`,
+    /// `agentSessionTranscript`, `prepareBotHome`, `runner.restart`.
     pub op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,

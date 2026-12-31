@@ -25,36 +25,76 @@ fn rpc_err(code: &str, message: impl Into<String>) -> RpcError {
     RpcError::new(code, message.into())
 }
 
-/// Sanitize a user-provided worktree / branch label (or synthesize one).
-/// Rejects path traversal (`..`), leading dashes/slashes, and control chars.
-pub fn sanitize_worktree_name(raw: Option<&str>) -> Result<String, RpcError> {
-    let trimmed = raw.map(str::trim).unwrap_or("");
-    if trimmed.is_empty() {
-        let secs = SystemTime::now()
+fn random_4hex() -> String {
+    let rng = ring::rand::SystemRandom::new();
+    let mut bytes = [0u8; 2];
+    if ring::rand::SecureRandom::fill(&rng, &mut bytes).is_err() {
+        let fallback = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        return Ok(format!("wt-{:x}", secs & 0xffff_ffff));
+            .map(|d| d.subsec_nanos() as u16)
+            .unwrap_or(1);
+        bytes = fallback.to_le_bytes();
     }
-    if trimmed.contains("..")
-        || trimmed.starts_with('-')
-        || trimmed.starts_with('/')
-        || trimmed.ends_with('/')
-        || trimmed.contains('\\')
-        || trimmed.len() > 80
-    {
-        return Err(rpc_err("invalid_params", "invalid worktree name"));
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Legacy `<MMDD>-<4 hex>` default worktree name (`legacy-worktree.json`).
+fn default_worktree_name() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as libc::time_t)
+        .unwrap_or(0);
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let local = unsafe { libc::localtime_r(&secs, &mut tm) };
+    let (month, day) = if local.is_null() {
+        (1, 1)
+    } else {
+        (tm.tm_mon + 1, tm.tm_mday)
+    };
+    format!("{month:02}{day:02}-{}", random_4hex())
+}
+
+/// Normalize a user-provided worktree label into a directory name, exactly as
+/// the legacy runner did: lowercase, every run of non `[a-z0-9]` becomes `-`,
+/// trim leading/trailing `-`, and fall back to `<MMDD>-<4 hex>` when empty.
+pub fn sanitize_worktree_name(raw: Option<&str>) -> String {
+    let raw = raw.map(str::trim).unwrap_or("");
+    let mut out = String::new();
+    let mut pending_dash = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if pending_dash && !out.is_empty() {
+                out.push('-');
+            }
+            pending_dash = false;
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            pending_dash = true;
+        }
+        if out.len() >= 80 {
+            break;
+        }
     }
-    let valid = trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
-    if !valid {
-        return Err(rpc_err(
-            "invalid_params",
-            "worktree name may only contain letters, digits, '-', '_', '.', or '/'",
-        ));
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        default_worktree_name()
+    } else {
+        out
     }
-    Ok(trimmed.to_string())
+}
+
+fn branch_exists(repo_dir: &Path, branch: &str) -> bool {
+    Command::new("git")
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ])
+        .current_dir(repo_dir)
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
@@ -77,7 +117,11 @@ fn run_git(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Create a sibling Git worktree for `repo_dir` from `HEAD`.
+/// Create a sibling Git worktree for `repo_dir` from `HEAD`, matching the
+/// legacy contract (`legacy-worktree.json`): directory
+/// `<repo_parent>/<repo_name>-worktrees/<name>` on branch `berry-bot-<name>`,
+/// up to 5 attempts (the first uses the normalized base name, retries append
+/// `-<4 hex>`), skipping an existing path or branch.
 pub fn create_worktree(
     repo_dir: &Path,
     requested_name: Option<&str>,
@@ -98,8 +142,7 @@ pub fn create_worktree(
         .parent()
         .ok_or_else(|| rpc_err("git_error", "repository has no parent directory"))?;
 
-    let branch_base = sanitize_worktree_name(requested_name)?;
-    let dir_leaf = branch_base.replace('/', "-");
+    let base_name = sanitize_worktree_name(requested_name);
     let worktrees_root = parent.join(format!("{repo_name}-worktrees"));
     std::fs::create_dir_all(&worktrees_root).map_err(|err| {
         rpc_err(
@@ -108,48 +151,83 @@ pub fn create_worktree(
         )
     })?;
 
-    // Avoid colliding with an existing worktree path or branch.
-    let mut candidate_branch = branch_base.clone();
-    let mut candidate_path = worktrees_root.join(&dir_leaf);
-    if candidate_path.exists() {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.subsec_micros())
-            .unwrap_or(1);
-        candidate_branch = format!("{branch_base}-{suffix:x}");
-        candidate_path = worktrees_root.join(format!("{dir_leaf}-{suffix:x}"));
+    let mut last_error: Option<RpcError> = None;
+    for attempt in 0..5 {
+        let name = if attempt == 0 {
+            base_name.clone()
+        } else {
+            format!("{base_name}-{}", random_4hex())
+        };
+        let branch = format!("berry-bot-{name}");
+        let candidate_path = worktrees_root.join(&name);
+        if candidate_path.exists() || branch_exists(&toplevel, &branch) {
+            last_error = Some(rpc_err(
+                "already_exists",
+                "worktree name or branch already exists",
+            ));
+            continue;
+        }
+        let target_str = candidate_path.to_string_lossy().to_string();
+        if let Err(err) = run_git(
+            &toplevel,
+            &["worktree", "add", "-b", &branch, &target_str, "HEAD"],
+        ) {
+            let _ = std::fs::remove_dir_all(&candidate_path);
+            last_error = Some(err);
+            continue;
+        }
+        return Ok(WorktreeCreated {
+            worktree_path: target_str,
+            branch,
+            base_path: toplevel.to_string_lossy().to_string(),
+            name,
+            created_at: Some(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0),
+            ),
+        });
     }
+    Err(last_error.unwrap_or_else(|| rpc_err("git_error", "could not create a worktree")))
+}
 
-    let target_str = candidate_path.to_string_lossy().to_string();
-    let result = run_git(
+/// Remove a worktree the hub created for a session (`hub.local
+/// gitWorktreeRemove`), only when it sits under the expected sibling
+/// `<repo>-worktrees/` root of `repo_dir` (canonical paths). `Ok` when it is
+/// already gone — removal is idempotent.
+pub fn remove_worktree(repo_dir: &Path, worktree_path: &Path) -> Result<(), RpcError> {
+    let toplevel = PathBuf::from(run_git(repo_dir, &["rev-parse", "--show-toplevel"])?);
+    let repo_name = toplevel
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| rpc_err("git_error", "cannot determine repository directory name"))?;
+    let parent = toplevel
+        .parent()
+        .ok_or_else(|| rpc_err("git_error", "repository has no parent directory"))?;
+    let worktrees_root = parent.join(format!("{repo_name}-worktrees"));
+    let root = std::fs::canonicalize(&worktrees_root)
+        .map_err(|_| rpc_err("invalid_params", "not a worktree made for this repository"))?;
+    let target = match std::fs::canonicalize(worktree_path) {
+        Ok(target) => target,
+        Err(_) => {
+            // Already gone: prune the stale metadata entry, if any.
+            let _ = run_git(&toplevel, &["worktree", "prune"]);
+            return Ok(());
+        }
+    };
+    if !target.starts_with(&root) {
+        return Err(rpc_err(
+            "invalid_params",
+            "worktree is outside this repository's worktrees directory",
+        ));
+    }
+    run_git(
         &toplevel,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            &candidate_branch,
-            &target_str,
-            "HEAD",
-        ],
-    );
-    if let Err(err) = result {
-        // Best-effort cleanup of any partial directory on failure.
-        let _ = std::fs::remove_dir_all(&candidate_path);
-        return Err(err);
-    }
-
-    Ok(WorktreeCreated {
-        worktree_path: target_str,
-        branch: candidate_branch,
-        base_path: toplevel.to_string_lossy().to_string(),
-        name: branch_base,
-        created_at: Some(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0),
-        ),
-    })
+        &["worktree", "remove", "--force", &target.to_string_lossy()],
+    )?;
+    Ok(())
 }
 
 /// Export the legacy `BERRY_WORKTREE_*` contract into an agent's child
@@ -178,16 +256,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sanitize_rejects_traversal_and_accepts_branch_names() {
+    fn sanitize_normalizes_like_the_legacy_runner() {
         assert_eq!(
-            sanitize_worktree_name(Some("feat/my-fix_1")).unwrap(),
-            "feat/my-fix_1"
+            sanitize_worktree_name(Some("feat/my-fix_1")),
+            "feat-my-fix-1"
         );
-        assert!(sanitize_worktree_name(Some("../escape")).is_err());
-        assert!(sanitize_worktree_name(Some("-leading-dash")).is_err());
-        assert!(sanitize_worktree_name(Some("/abs/path")).is_err());
-        assert!(sanitize_worktree_name(Some("bad space")).is_err());
-        assert!(sanitize_worktree_name(None).unwrap().starts_with("wt-"));
+        assert_eq!(
+            sanitize_worktree_name(Some("Hello   World!!")),
+            "hello-world"
+        );
+        assert_eq!(sanitize_worktree_name(Some("../escape")), "escape");
+        assert_eq!(
+            sanitize_worktree_name(Some("-leading-dash")),
+            "leading-dash"
+        );
+        assert_eq!(sanitize_worktree_name(Some("/abs/path")), "abs-path");
+        let default = sanitize_worktree_name(None);
+        assert_eq!(default.len(), 9, "{default}"); // MMDD-4hex
+        assert_eq!(default.as_bytes()[4], b'-', "{default}");
+        assert!(
+            default[..4].chars().all(|c| c.is_ascii_digit()),
+            "{default}"
+        );
+        assert!(
+            default[5..].chars().all(|c| c.is_ascii_hexdigit()),
+            "{default}"
+        );
     }
 
     #[test]
@@ -212,11 +306,25 @@ mod tests {
         let wt_path = PathBuf::from(&created.worktree_path);
         assert!(wt_path.is_dir());
         assert!(wt_path.join(".git").is_file());
-        assert_eq!(created.branch, "feat/worktree-check");
+        assert_eq!(created.name, "feat-worktree-check");
+        assert_eq!(created.branch, "berry-bot-feat-worktree-check");
+        assert_eq!(
+            wt_path.file_name().and_then(|s| s.to_str()),
+            Some("feat-worktree-check")
+        );
         assert_eq!(
             run_git(&wt_path, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap(),
-            "feat/worktree-check"
+            "berry-bot-feat-worktree-check"
         );
+        // Same hint again collides on path/branch and retries with a suffix.
+        let second = create_worktree(&repo, Some("feat/worktree-check")).unwrap();
+        assert_ne!(second.name, created.name);
+        assert!(second.branch.starts_with("berry-bot-feat-worktree-check-"));
+        remove_worktree(&repo, Path::new(&second.worktree_path)).unwrap();
+
+        remove_worktree(&repo, &wt_path).unwrap();
+        assert!(!wt_path.exists(), "worktree directory removed");
+        remove_worktree(&repo, &wt_path).expect("removal is idempotent");
 
         let _ = std::fs::remove_dir_all(&root);
     }

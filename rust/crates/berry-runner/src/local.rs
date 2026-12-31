@@ -1,9 +1,11 @@
 //! `hub.local`: what the hub may ask this machine to do for a session, and
 //! answer at once — the skills and slash commands its working directory
 //! offers, a directory listed, a file read, the working tree's Git state, and
-//! dropping what the runner cached for a session. Everything here reads what
-//! the runner's own user can read; nothing is written, and no program runs
-//! but `git`.
+//! dropping what the runner cached for a session. Almost everything here
+//! reads what the runner's own user can read; the exceptions are the two
+//! explicit Git worktree writes (`gitWorktreeCreate` / `gitWorktreeRemove`,
+//! `RC-M7`) and `prepareBotHome`, and no program runs but `git` (and
+//! `CLAUDE_CONFIG_DIR`-isolated shell setup for the bot home).
 //!
 //! Where the skills and the commands of an agent are kept follows the agent's
 //! own conventions, as the old runner read them: the user's directories of
@@ -223,6 +225,12 @@ pub fn handle(
                 output: Some(created.base_path),
                 diff: None,
             });
+        }
+        "gitWorktreeRemove" => {
+            let base = working_dir(&request)?;
+            let path = required_field(&request.path, "path")?;
+            crate::worktree::remove_worktree(&base, Path::new(path))?;
+            response.path = Some(path.to_string());
         }
         // Cursor's own chat store under the runner user's home: read-only,
         // mirroring the legacy `cursorChatStoreStatus.ts` probe order.
