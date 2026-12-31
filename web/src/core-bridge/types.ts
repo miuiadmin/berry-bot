@@ -176,6 +176,8 @@ export interface CoreSnapshotLoadOptions {
     signal?: AbortSignal
     limit?: number
     resetReason?: string
+    /** Prefer the bounded `?light=1` snapshot for the open path; full snapshots stay for resync. */
+    light?: boolean
 }
 
 // ---------------------------------------------------------------------------

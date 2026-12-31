@@ -37,6 +37,8 @@ export interface ClientHandle {
 
     listSessionsFiltered(queryJson: string): Promise<string>
     syncFromSnapshotOutcome(sessionId: string, limit?: number | null): Promise<string>
+    /** Fetch `GET /snapshot?light=1` (bounded state header); absent on older/fake clients. */
+    syncFromSnapshotLightOutcome?(sessionId: string): Promise<string>
     sendPromptWith(
         sessionId: string,
         prompt: string,

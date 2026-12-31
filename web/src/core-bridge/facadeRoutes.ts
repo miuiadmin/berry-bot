@@ -156,7 +156,7 @@ export const routes: RouteDef[] = [
             let vm = viewFor(bridge, sessionId)
             if (!vm) {
                 try {
-                    await bridge.loadSnapshot(sessionId, { signal: ctx.signal })
+                    await bridge.loadSnapshot(sessionId, { signal: ctx.signal, light: true })
                 } catch (error) {
                     if (isCoreBridgeError(error) && error.status === 404) throw error
                     // Fall through to the DTO-only projection.

@@ -376,7 +376,7 @@ export async function ensureView(ctx: RouteContext, bridge: BerryCoreBridge, ses
     if (vm) return vm
     const dto = await fetchSessionDto(ctx, bridge, sessionId)
     try {
-        await bridge.loadSnapshot(sessionId, { signal: ctx.signal })
+        await bridge.loadSnapshot(sessionId, { signal: ctx.signal, light: true })
     } catch (error) {
         if (isCoreBridgeError(error) && error.status === 404) throw error
         // Keep a readable fallback below (e.g. snapshot unavailable); the old

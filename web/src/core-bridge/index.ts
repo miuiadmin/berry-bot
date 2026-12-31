@@ -953,8 +953,11 @@ export class BerryCoreBridge {
         this.inSnapshotCall += 1
         let outcome: Record<string, unknown>
         let outcomeBytes = 0
+        const useLight = options.light === true && typeof client.syncFromSnapshotLightOutcome === 'function'
         try {
-            const raw = await client.syncFromSnapshotOutcome(sessionId, limit)
+            const raw = useLight && client.syncFromSnapshotLightOutcome
+                ? await client.syncFromSnapshotLightOutcome(sessionId)
+                : await client.syncFromSnapshotOutcome(sessionId, limit)
             outcomeBytes = raw.length
             outcome = parseJsonRecord(raw, 'snapshot outcome')
         } catch (error) {
@@ -1044,6 +1047,7 @@ export class BerryCoreBridge {
             bytes: outcomeBytes,
             events: recentEvents.length,
             changes: settledChanges.length,
+            light: useLight ? 1 : 0,
         })
         return {
             session: normalizedDto,
@@ -1068,7 +1072,7 @@ export class BerryCoreBridge {
             }
             subscribeOverride = { epoch, seq }
         }
-        await this.loadSnapshotInternal(sessionId, { signal: options.signal })
+        await this.loadSnapshotInternal(sessionId, { signal: options.signal, light: true })
         this.openSessions.add(sessionId)
         this.activeSessionId = sessionId
         const client = await this.ensureClient()
