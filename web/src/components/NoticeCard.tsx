@@ -35,8 +35,10 @@ export function NoticeCard(props: {
         ? (props.className ?? 'min-w-0')
         : `px-3 pt-3${props.className ? ` ${props.className}` : ''}`
     return (
-        <div data-testid={props.testId} data-state={props.dataState} className={outerClass}>
+        <div className={outerClass}>
             <div
+                data-testid={props.testId}
+                data-state={props.dataState}
                 data-notice-card="true"
                 data-notice-tone={tone}
                 role={role}

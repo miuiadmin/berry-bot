@@ -21,6 +21,8 @@ import { HappyAssistantMessage } from '@/components/AssistantChat/messages/Assis
 import { HappyUserMessage } from '@/components/AssistantChat/messages/UserMessage'
 import { HappySystemMessage } from '@/components/AssistantChat/messages/SystemMessage'
 import { FloatingStatusPill } from '@/components/FloatingStatusPill'
+import { NoticeCard } from '@/components/NoticeCard'
+import { AlertTriangleIcon } from '@/components/ToolCard/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/Spinner'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
@@ -628,23 +630,27 @@ export function MessageSkeleton() {
 export function MessageLoadFailure(props: { retrying: boolean; onRetry?: () => void }) {
     const { t } = useTranslation()
     return (
-        <div
-            data-testid="messages-load-failed"
-            role="alert"
-            className="flex flex-col items-center justify-center gap-3 px-4 py-16 text-center"
-        >
-            <div className="text-sm font-medium text-[var(--app-fg)]">{t('message.loadFailed')}</div>
-            <div className="max-w-md text-xs text-[var(--app-hint)]">{t('message.loadFailedHint')}</div>
-            {props.onRetry ? (
-                <button
-                    type="button"
-                    onClick={props.onRetry}
-                    disabled={props.retrying}
-                    className="rounded-md bg-[var(--app-button)] px-3 py-1.5 text-sm text-[var(--app-button-text)] disabled:cursor-default disabled:opacity-60"
-                >
-                    {props.retrying ? t('message.retrying') : t('button.retry')}
-                </button>
-            ) : null}
+        <div className="px-4 py-12">
+            <NoticeCard
+                inline
+                testId="messages-load-failed"
+                role="alert"
+                tone="warning"
+                icon={<AlertTriangleIcon className="h-4 w-4" />}
+                title={t('message.loadFailed')}
+            >
+                <div>{t('message.loadFailedHint')}</div>
+                {props.onRetry ? (
+                    <button
+                        type="button"
+                        onClick={props.onRetry}
+                        disabled={props.retrying}
+                        className="mt-2 inline-flex h-7 items-center rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-ui-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:cursor-default disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                    >
+                        {props.retrying ? t('message.retrying') : t('button.retry')}
+                    </button>
+                ) : null}
+            </NoticeCard>
         </div>
     )
 }
