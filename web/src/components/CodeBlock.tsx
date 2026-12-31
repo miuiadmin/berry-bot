@@ -118,11 +118,10 @@ export function CodeBlock(props: {
     const codeCellStyle = codeWrap
         ? { whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const }
         : { whiteSpace: 'pre' as const }
+    // Tool details flow with the page scroll: no nested vertical scroll region.
     const bodyStyle = isCollapsed
         ? { maxHeight: collapsedHeight, overflowY: 'hidden' as const }
-        : props.scrollY
-            ? { maxHeight: scrollHeight, overflowY: 'auto' as const }
-            : { overflowY: 'hidden' as const }
+        : { overflowY: 'hidden' as const }
 
     return (
         <div ref={hostRef} data-berry-code-block="true" className="aui-code-surface relative min-w-0 max-w-full overflow-hidden rounded-xl bg-[var(--app-code-bg)] shadow-none">

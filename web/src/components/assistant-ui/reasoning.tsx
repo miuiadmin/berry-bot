@@ -1,4 +1,4 @@
-import { useState, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type FC, type KeyboardEvent, type PropsWithChildren, type UIEvent } from 'react'
+import { useState, useContext, useEffect, useMemo, useRef, type FC, type PropsWithChildren } from 'react'
 import {
     useAuiState,
     type ReasoningGroupProps,
@@ -141,13 +141,8 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     const startTimeRef = useRef<number | null>(null)
     const wasStreamingRef = useRef(false)
     const userInteractedRef = useRef(false)
-    const scrollRef = useRef<HTMLDivElement | null>(null)
     const summaryViewportRef = useRef<HTMLSpanElement | null>(null)
     const [summaryOverflowing, setSummaryOverflowing] = useState(false)
-    const followLatestRef = useRef(true)
-    const pointerActiveRef = useRef(false)
-    const pointerCleanupRef = useRef<(() => void) | null>(null)
-    const followSyncFrameRef = useRef<number | null>(null)
 
     const isStreaming = useAuiState((state) => {
         const end = endIndex === undefined ? state.message.parts.length - 1 : endIndex
@@ -247,94 +242,10 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         viewport.scrollLeft = viewport.scrollWidth
     }, [streamingSummary?.key, streamingSummary?.text, summaryOverflowing])
 
-    useEffect(() => {
-        if (isOpen || followLatestRef.current) return
-        followLatestRef.current = true
-        chatContext?.onNestedScrollFollowChange?.(true)
-        // Only opening the panel should release the nested-scroll handoff.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen])
-
-    useLayoutEffect(() => {
-        const scroll = scrollRef.current
-        if (!scroll || !isOpen || !isStreaming || !followLatestRef.current) return
-        scroll.scrollTop = scroll.scrollHeight
-    })
-
     const handleToggle = () => {
         userInteractedRef.current = true
-        const nextOpen = !isOpen
-        if (nextOpen && isStreaming) {
-            followLatestRef.current = true
-        }
-        setIsOpen(nextOpen)
+        setIsOpen((value) => !value)
     }
-
-    const syncNestedFollow = useCallback(() => {
-        const scroll = scrollRef.current
-        if (!scroll) return
-        const atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 8
-        const followLatest = atBottom && !pointerActiveRef.current
-        followLatestRef.current = followLatest
-        chatContext?.onNestedScrollFollowChange?.(followLatest)
-    }, [chatContext])
-
-    const handleScroll = (_event: UIEvent<HTMLDivElement>) => {
-        syncNestedFollow()
-    }
-
-    const claimNestedScroll = () => {
-        chatContext?.onNestedScrollFollowChange?.(false)
-    }
-
-    const scheduleNestedFollowSync = () => {
-        if (followSyncFrameRef.current !== null) {
-            window.cancelAnimationFrame(followSyncFrameRef.current)
-        }
-        followSyncFrameRef.current = window.requestAnimationFrame(() => {
-            followSyncFrameRef.current = null
-            syncNestedFollow()
-        })
-    }
-
-    const claimNestedPointerScroll = () => {
-        pointerActiveRef.current = true
-        followLatestRef.current = false
-        claimNestedScroll()
-        pointerCleanupRef.current?.()
-
-        const finish = () => {
-            pointerCleanupRef.current?.()
-            pointerActiveRef.current = false
-            syncNestedFollow()
-        }
-        const cleanup = () => {
-            window.removeEventListener('pointerup', finish)
-            window.removeEventListener('pointercancel', finish)
-            pointerCleanupRef.current = null
-        }
-        pointerCleanupRef.current = cleanup
-        window.addEventListener('pointerup', finish, { once: true })
-        window.addEventListener('pointercancel', finish, { once: true })
-    }
-
-    const claimNestedWheelScroll = () => {
-        claimNestedScroll()
-        scheduleNestedFollowSync()
-    }
-
-    const claimNestedKeyboardScroll = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return
-        claimNestedScroll()
-        scheduleNestedFollowSync()
-    }
-
-    useEffect(() => () => {
-        pointerCleanupRef.current?.()
-        if (followSyncFrameRef.current !== null) {
-            window.cancelAnimationFrame(followSyncFrameRef.current)
-        }
-    }, [])
 
     const durationText = durationSec === null
         ? t('chat.reasoning.durationFewSeconds')
@@ -400,39 +311,25 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
             <div
                 data-testid="reasoning-collapse"
                 data-open={isOpen ? 'true' : undefined}
-                className={cn(
-                    'overflow-hidden transition-all duration-300 ease-in-out',
-                    isOpen ? 'max-h-[60vh] opacity-100' : 'max-h-0 opacity-0'
-                )}
+                aria-hidden={!isOpen}
+                className="zcode-collapse-panel"
             >
-                <div className="pt-3">
-                    <div
-                        ref={scrollRef}
-                        data-berry-nested-scroll="true"
-                        tabIndex={isOpen ? 0 : -1}
-                        onScroll={handleScroll}
-                        onPointerDown={claimNestedPointerScroll}
-                        onWheel={claimNestedWheelScroll}
-                        onKeyDown={claimNestedKeyboardScroll}
-                        // No overscroll containment: native scroll chaining must pass
-                        // to the outer chat viewport once the panel reaches its
-                        // bottom (see #1264). Keep the follow-tail coordination above
-                        // (onNestedScrollFollowChange pauses outer auto-follow while the
-                        // reader scrolls inside this panel).
-                        className="aui-reasoning-scroll ml-2 max-h-60 space-y-2 overflow-y-auto border-l border-[var(--app-border)] pl-3.5 text-ui-base text-[var(--app-fg-subtlest)]"
-                    >
-                        {isLoadingFullContent ? (
-                            <div
-                                role="status"
-                                aria-live="polite"
-                                data-berry-loading-full-content="true"
-                                className="mb-2 flex items-center gap-1.5 text-ui-sm text-[var(--app-fg-subtlest)]"
-                            >
-                                <span className="inline-block h-1.5 w-1.5 rounded-full bg-current animate-pulse" />
-                                <span>Loading…</span>
-                            </div>
-                        ) : null}
-                        {children}
+                <div className="zcode-collapse-inner">
+                    <div className="pt-3">
+                        <div className="aui-reasoning-scroll ml-2 space-y-2 border-l border-[var(--app-border)] pl-3.5 text-ui-base text-[var(--app-fg-subtlest)]">
+                            {isLoadingFullContent ? (
+                                <div
+                                    role="status"
+                                    aria-live="polite"
+                                    data-berry-loading-full-content="true"
+                                    className="mb-2 flex items-center gap-1.5 text-ui-sm text-[var(--app-fg-subtlest)]"
+                                >
+                                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-current animate-pulse" />
+                                    <span>Loading…</span>
+                                </div>
+                            ) : null}
+                            {children}
+                        </div>
                     </div>
                 </div>
             </div>

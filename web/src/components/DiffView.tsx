@@ -211,9 +211,8 @@ function DiffInlineView(props: {
         <div
             className={cn(
                 codeWrap ? '' : 'overflow-x-auto',
-                props.scrollY ? 'overflow-y-auto' : 'overflow-y-hidden'
+                'overflow-y-hidden'
             )}
-            style={props.scrollY ? { maxHeight: props.maxHeight ?? 420 } : undefined}
         >
             <div className={cn(
                 'font-mono',

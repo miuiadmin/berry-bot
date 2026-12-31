@@ -4,13 +4,12 @@ import React from 'react'
 
 // ReasoningGroup consumes assistant-ui message state. Mock it so the message
 // status and per-part status can be controlled per test.
-const { mockMessage, onNestedScrollFollowChange } = vi.hoisted(() => ({
+const { mockMessage } = vi.hoisted(() => ({
     mockMessage: {
         status: null as { type: string } | null,
         content: [] as { type: string }[],
         parts: [] as { type: string; status: { type: string }; text?: string }[],
     },
-    onNestedScrollFollowChange: vi.fn(),
 }))
 
 vi.mock('@assistant-ui/react', () => ({
@@ -38,7 +37,7 @@ vi.mock('@/components/assistant-ui/markdown-text', () => ({
 }))
 
 vi.mock('@/components/AssistantChat/context', () => ({
-    useOptionalHappyChatContext: () => ({ onNestedScrollFollowChange }),
+    useOptionalHappyChatContext: () => ({}),
 }))
 
 import { Reasoning, ReasoningGroup } from './reasoning'
@@ -53,11 +52,9 @@ function renderGroup() {
     )
 }
 
-// The collapsible region is the direct div child of .aui-reasoning-group
-// (the header is a button). Collapsed state is signalled by the max-h-0 class.
 function isCollapsed(container: HTMLElement): boolean {
-    const region = container.querySelector('.aui-reasoning-group > div') as HTMLElement
-    return region.className.includes('max-h-0')
+    const region = container.querySelector('[data-testid="reasoning-collapse"]') as HTMLElement
+    return region.getAttribute('data-open') !== 'true'
 }
 
 function setStreaming() {
@@ -83,12 +80,6 @@ describe('ReasoningGroup', () => {
         mockMessage.status = null
         mockMessage.content = []
         mockMessage.parts = []
-        onNestedScrollFollowChange.mockReset()
-        vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-            callback(0)
-            return 1
-        })
-        vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
     })
 
     it('is collapsed by default', () => {
@@ -96,13 +87,14 @@ describe('ReasoningGroup', () => {
         expect(isCollapsed(container)).toBe(true)
     })
 
-    it('expands on click', () => {
+    it('expands on click and lets its content flow with the page', () => {
         const { container } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        expect(scroll.tabIndex).toBe(-1)
         fireEvent.click(container.querySelector('button')!)
         expect(isCollapsed(container)).toBe(false)
-        expect(scroll.tabIndex).toBe(0)
+        const content = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
+        expect(content.className).not.toContain('overflow-y-auto')
+        expect(content.className).not.toContain('max-h-60')
+        expect(content.closest('[data-berry-nested-scroll="true"]')).toBeNull()
     })
 
     it('stays collapsed while streaming by default, like ZCode', () => {
@@ -140,153 +132,21 @@ describe('ReasoningGroup', () => {
         )
         expect(isCollapsed(container)).toBe(false)
 
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        Object.defineProperties(scroll, {
-            scrollHeight: { configurable: true, value: 500 },
-            clientHeight: { configurable: true, value: 100 },
-        })
-        scroll.scrollTop = 100
-        fireEvent.scroll(scroll)
-        expect(onNestedScrollFollowChange).toHaveBeenLastCalledWith(false)
-
         act(() => {
             window.localStorage.setItem(STORAGE_KEY, 'true')
             window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
         })
 
         expect(isCollapsed(container)).toBe(true)
-        expect(onNestedScrollFollowChange).toHaveBeenLastCalledWith(true)
     })
 
-    it('opens a streaming reasoning panel at the latest content and follows new output at the bottom', () => {
-        setStreaming()
-        const { container, rerender } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        let scrollHeight = 500
-        Object.defineProperties(scroll, {
-            scrollHeight: { configurable: true, get: () => scrollHeight },
-            clientHeight: { configurable: true, get: () => 100 },
-        })
-
-        fireEvent.click(container.querySelector('button')!)
-        expect(scroll.scrollTop).toBe(500)
-
-        scrollHeight = 700
-        rerender(
-            <ReasoningGroup>
-                <div data-testid="reasoning-content">more thinking text</div>
-            </ReasoningGroup>
-        )
-        expect(scroll.scrollTop).toBe(700)
-    })
-
-    it('stops following new output after the user scrolls away from the bottom', () => {
-        window.localStorage.setItem(STORAGE_KEY, 'false')
-        setStreaming()
-        const { container, rerender } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        let scrollHeight = 500
-        Object.defineProperties(scroll, {
-            scrollHeight: { configurable: true, get: () => scrollHeight },
-            clientHeight: { configurable: true, get: () => 100 },
-        })
-        scroll.scrollTop = 100
-        fireEvent.scroll(scroll)
-
-        scrollHeight = 700
-        rerender(
-            <ReasoningGroup>
-                <div data-testid="reasoning-content">more thinking text</div>
-            </ReasoningGroup>
-        )
-        expect(scroll.scrollTop).toBe(100)
-    })
-
-    it('releases nested scroll ownership when a scrolled-away panel is collapsed', () => {
-        window.localStorage.setItem(STORAGE_KEY, 'false')
-        setStreaming()
+    it('does not create a nested scroll region for long reasoning content', () => {
         const { container } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        Object.defineProperties(scroll, {
-            scrollHeight: { configurable: true, value: 500 },
-            clientHeight: { configurable: true, value: 100 },
-        })
-        scroll.scrollTop = 100
-        fireEvent.scroll(scroll)
-        expect(onNestedScrollFollowChange).toHaveBeenLastCalledWith(false)
-
-        fireEvent.click(container.querySelector('button')!)
-
-        expect(isCollapsed(container)).toBe(true)
-        expect(scroll.tabIndex).toBe(-1)
-        expect(onNestedScrollFollowChange).toHaveBeenLastCalledWith(true)
-    })
-
-    it('restores follow-tail after a pointer gesture ends without scrolling', () => {
-        const { container } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        Object.defineProperties(scroll, {
-            scrollHeight: { configurable: true, value: 500 },
-            clientHeight: { configurable: true, value: 100 },
-        })
-        scroll.scrollTop = 400
-
-        fireEvent.pointerDown(scroll)
-        fireEvent.pointerUp(window)
-
-        expect(onNestedScrollFollowChange.mock.calls).toEqual([[false], [true]])
-    })
-
-    it('keeps nested ownership until pointer-up while reasoning continues streaming', () => {
-        window.localStorage.setItem(STORAGE_KEY, 'false')
-        setStreaming()
-        const { container, rerender } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        let scrollHeight = 500
-        Object.defineProperties(scroll, {
-            scrollHeight: { configurable: true, get: () => scrollHeight },
-            clientHeight: { configurable: true, get: () => 100 },
-        })
-        scroll.scrollTop = 400
-
-        fireEvent.pointerDown(scroll)
-        scrollHeight = 700
-        rerender(
-            <ReasoningGroup>
-                <div data-testid="reasoning-content">more thinking text</div>
-            </ReasoningGroup>
-        )
-        fireEvent.scroll(scroll)
-
-        expect(scroll.scrollTop).toBe(400)
-        expect(onNestedScrollFollowChange.mock.calls).toEqual([[false], [false]])
-
-        fireEvent.pointerUp(window)
-        expect(onNestedScrollFollowChange).toHaveBeenLastCalledWith(false)
-    })
-
-    it('restores follow-tail after a boundary wheel gesture cannot scroll', () => {
-        const { container } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        Object.defineProperties(scroll, {
-            scrollHeight: { configurable: true, value: 100 },
-            clientHeight: { configurable: true, value: 100 },
-        })
-
-        fireEvent.wheel(scroll)
-
-        expect(onNestedScrollFollowChange.mock.calls).toEqual([[false], [true]])
-    })
-
-    it('does not contain overscroll so the outer chat keeps scrolling past the panel boundary', () => {
-        // Scroll chaining is native browser behavior: once the panel reaches
-        // its bottom, the next wheel gesture must keep scrolling the outer
-        // chat viewport. overscroll-behavior-y: contain (Tailwind
-        // `overscroll-y-contain`) blocks exactly that — it was removed in
-        // #1264 and must not come back (regression from #1398).
-        const { container } = renderGroup()
-        const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        expect(scroll.className).not.toContain('overscroll-y-contain')
+        const content = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
+        expect(content.className).not.toContain('overflow-y-auto')
+        expect(content.className).not.toContain('max-h-60')
+        expect(content.className).not.toContain('overscroll-y-contain')
+        expect(content.closest('[data-berry-nested-scroll="true"]')).toBeNull()
     })
 
     it('does not show a running indicator when only the message status is running', () => {

@@ -31,7 +31,7 @@ export function ZCodeCommandPreview({ command }: { command: string }) {
                 ref={contentRef}
                 data-testid="zcode-command-preview"
                 tabIndex={expanded ? 0 : undefined}
-                className={`col-span-2 -mr-3 min-w-0 max-w-full pr-3 leading-5 ${expanded ? 'max-h-[10lh] overflow-y-auto' : 'max-h-[3lh] overflow-hidden'}`}
+                className={`col-span-2 -mr-3 min-w-0 max-w-full pr-3 leading-5 ${expanded ? '' : 'max-h-[3lh] overflow-hidden'}`}
             >
                 <div className="flex items-start gap-2">
                     <span aria-hidden="true" className="shrink-0 text-[var(--app-fg-subtle)]">$</span>

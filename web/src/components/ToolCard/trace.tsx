@@ -167,7 +167,7 @@ function TraceSectionInner({
             </button>
 
             {open ? (
-                <div className={fixedHeight ? 'min-h-[260px] max-h-[45vh] overflow-y-auto pr-1' : undefined}>
+                <div className={fixedHeight ? 'pr-1' : undefined}>
                     <TraceChildList items={items} metadata={metadata} mode={mode} />
                 </div>
             ) : null}

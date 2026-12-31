@@ -435,7 +435,7 @@ export function ToolDetailDialogContent(props: {
         && permission?.answers
         && Object.keys(permission.answers).length > 0
     return (
-        <div className={props.inline ? 'flex max-h-[50vh] flex-col gap-3 overflow-auto' : 'mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto'}>
+        <div className={props.inline ? 'flex flex-col gap-3' : 'mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto'}>
             {props.loadingFullContent ? (
                 <div
                     role="status"
