@@ -6,6 +6,7 @@ pub mod bots;
 pub mod event;
 pub mod event_class;
 pub mod event_id;
+pub mod flavors;
 pub mod model_launch;
 pub mod model_records;
 pub mod modes;
@@ -25,6 +26,7 @@ pub mod turn_notices;
 
 pub use event::*;
 pub use event_id::*;
+pub use flavors::*;
 pub use model_launch::*;
 pub use modes::*;
 pub use notice::*;

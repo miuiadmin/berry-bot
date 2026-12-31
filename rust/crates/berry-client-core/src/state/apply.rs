@@ -912,11 +912,19 @@ impl SessionState {
                 session_id,
                 waiting,
                 reason,
+                since,
+                turn_started_at,
+                last_progress_at,
+                attempts,
             } => {
                 let waiting = waiting.unwrap_or(false);
                 self.waiting = Some(PromptWaitState {
                     waiting,
-                    reason: reason.clone(),
+                    reason: *reason,
+                    since: since.or_else(|| waiting.then_some(event.timestamp)),
+                    turn_started_at: *turn_started_at,
+                    last_progress_at: *last_progress_at,
+                    attempts: *attempts,
                     session_id: session_id.clone().or_else(|| Some(self.session_id.clone())),
                     timestamp: ts_opt(event.timestamp),
                     seq: event.seq,
@@ -924,7 +932,7 @@ impl SessionState {
                 changes.push(StateChange::WaitChanged {
                     session_id: self.session_id.clone(),
                     waiting,
-                    reason: reason.clone(),
+                    reason: *reason,
                 });
             }
 

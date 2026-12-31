@@ -102,6 +102,67 @@
       "title": "ActivityResponse",
       "type": "object"
     },
+    "AgentCapabilities": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Capability hints for presenting existing controls, never grants or\nclient-supplied policy (legacy `AgentCapabilities`).",
+      "properties": {
+        "active": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "activeSteer": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "combinedEffort": {
+          "default": false,
+          "type": "boolean"
+        },
+        "effort": {
+          "default": false,
+          "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelChange": {
+          "default": false,
+          "type": "boolean"
+        },
+        "permissionModes": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reasoningEffort": {
+          "default": false,
+          "type": "boolean"
+        },
+        "remote": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "steer": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "title": "AgentCapabilities",
+      "type": "object"
+    },
     "AgentDirectoryResponse": {
       "$defs": {
         "DirectoryEntryDto": {
@@ -176,6 +237,252 @@
         "maxEntries"
       ],
       "title": "AgentDirectoryResponse",
+      "type": "object"
+    },
+    "AgentFlavorDirectory": {
+      "$defs": {
+        "AgentCapabilities": {
+          "description": "Capability hints for presenting existing controls, never grants or\nclient-supplied policy (legacy `AgentCapabilities`).",
+          "properties": {
+            "active": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "activeSteer": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "combinedEffort": {
+              "default": false,
+              "type": "boolean"
+            },
+            "effort": {
+              "default": false,
+              "type": "boolean"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelChange": {
+              "default": false,
+              "type": "boolean"
+            },
+            "permissionModes": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "reasoningEffort": {
+              "default": false,
+              "type": "boolean"
+            },
+            "remote": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "steer": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "AgentDirectoryScope": {
+          "description": "Where a flavor's model / effort / variant picker asks (legacy\n`AgentDirectoryScope`).",
+          "enum": [
+            "session",
+            "machine"
+          ],
+          "type": "string"
+        },
+        "AgentDirectorySection": {
+          "description": "Which picker a flavor directory fills (legacy `AgentDirectorySection`).",
+          "enum": [
+            "models",
+            "efforts",
+            "variants"
+          ],
+          "type": "string"
+        },
+        "AgentFlavorDirectoryItem": {
+          "description": "One row of a flavor directory (legacy `AgentDirectory.items[]`).",
+          "properties": {
+            "extra": {
+              "additionalProperties": true,
+              "default": {},
+              "type": "object"
+            },
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A flavor's runtime model/effort/variant directory (legacy `AgentDirectory`\nshape; distinct from [`crate::AgentDirectoryResponse`], which lists a\nfilesystem directory).",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/AgentCapabilities"
+        },
+        "contract": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flavor": {
+          "type": "string"
+        },
+        "hasItems": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AgentFlavorDirectoryItem"
+          },
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "scope": {
+          "$ref": "#/$defs/AgentDirectoryScope"
+        },
+        "section": {
+          "$ref": "#/$defs/AgentDirectorySection"
+        },
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract",
+        "scope",
+        "id",
+        "flavor",
+        "section",
+        "capabilities",
+        "success",
+        "hasItems"
+      ],
+      "title": "AgentFlavorDirectory",
+      "type": "object"
+    },
+    "AgentProfile": {
+      "$defs": {
+        "AgentCapabilities": {
+          "description": "Capability hints for presenting existing controls, never grants or\nclient-supplied policy (legacy `AgentCapabilities`).",
+          "properties": {
+            "active": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "activeSteer": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "combinedEffort": {
+              "default": false,
+              "type": "boolean"
+            },
+            "effort": {
+              "default": false,
+              "type": "boolean"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelChange": {
+              "default": false,
+              "type": "boolean"
+            },
+            "permissionModes": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "reasoningEffort": {
+              "default": false,
+              "type": "boolean"
+            },
+            "remote": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "steer": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One session's runtime capability profile (`GET /api/v1/sessions/{id}/agent-profile`).",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/AgentCapabilities"
+        },
+        "contract": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flavor": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "flavor",
+        "capabilities",
+        "sessionId"
+      ],
+      "title": "AgentProfile",
       "type": "object"
     },
     "AgentStatusRecord": {
@@ -2997,18 +3304,56 @@
               "type": "object"
             },
             {
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
               "properties": {
+                "attempts": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lastProgressAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "reason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PromptWaitReason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "sessionId": {
                   "default": null,
                   "type": [
                     "string",
                     "null"
                   ]
                 },
-                "sessionId": {
+                "since": {
                   "default": null,
+                  "format": "int64",
                   "type": [
-                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "turnStartedAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
                     "null"
                   ]
                 },
@@ -4148,6 +4493,41 @@
             "planId"
           ],
           "type": "object"
+        },
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
         },
         "QuestionRecord": {
           "properties": {
@@ -7236,6 +7616,41 @@
             "planId"
           ],
           "type": "object"
+        },
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
         },
         "QuestionRecord": {
           "properties": {
@@ -11065,18 +11480,56 @@
           "type": "object"
         },
         {
+          "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
           "properties": {
+            "attempts": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lastProgressAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PromptWaitReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "sessionId": {
               "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
-            "sessionId": {
+            "since": {
               "default": null,
+              "format": "int64",
               "type": [
-                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "turnStartedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -11152,6 +11605,62 @@
     },
     "BootstrapResponse": {
       "$defs": {
+        "ClientCapabilities": {
+          "description": "Optional client-facing contracts the hub serves (`2.1-W1-06` / `PR-P2`).\nEach field is the legacy capability number (`1` = supported); omitted\nmeans \"not negotiated\" — a client must never guess what a missing or\nunknown number means. Only the subset the Rust hub actually serves is set.",
+          "properties": {
+            "agentDirectory": {
+              "description": "`/agent-profile` + the flavor directory endpoints.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changeCheck": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "previewBatch": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sessionCommands": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timelineRange": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timelineRead": {
+              "description": "Single-cursor timeline reads (`/snapshot` + `/timeline`).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "FeatureFlagDto": {
           "description": "One boolean capability / feature flag entry (`GET /api/v1/features` and\nthe `features` array on `GET /api/v1/bootstrap`).",
           "properties": {
@@ -11207,6 +11716,17 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "clientCapabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Capability negotiation subset; absent on an older hub."
         },
         "features": {
           "items": {
@@ -12609,6 +13129,64 @@
         }
       ],
       "title": "Channel"
+    },
+    "ClientCapabilities": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Optional client-facing contracts the hub serves (`2.1-W1-06` / `PR-P2`).\nEach field is the legacy capability number (`1` = supported); omitted\nmeans \"not negotiated\" — a client must never guess what a missing or\nunknown number means. Only the subset the Rust hub actually serves is set.",
+      "properties": {
+        "agentDirectory": {
+          "description": "`/agent-profile` + the flavor directory endpoints.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "changeCheck": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "previewBatch": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sessionCommands": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timelineRange": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timelineRead": {
+          "description": "Single-cursor timeline reads (`/snapshot` + `/timeline`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "ClientCapabilities",
+      "type": "object"
     },
     "ClientSubscribeParams": {
       "$defs": {
@@ -17017,18 +17595,56 @@
               "type": "object"
             },
             {
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
               "properties": {
+                "attempts": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lastProgressAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "reason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PromptWaitReason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "sessionId": {
                   "default": null,
                   "type": [
                     "string",
                     "null"
                   ]
                 },
-                "sessionId": {
+                "since": {
                   "default": null,
+                  "format": "int64",
                   "type": [
-                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "turnStartedAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
                     "null"
                   ]
                 },
@@ -18193,6 +18809,41 @@
             "planId"
           ],
           "type": "object"
+        },
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
         },
         "QuestionRecord": {
           "properties": {
@@ -24065,18 +24716,56 @@
               "type": "object"
             },
             {
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
               "properties": {
+                "attempts": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lastProgressAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "reason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PromptWaitReason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "sessionId": {
                   "default": null,
                   "type": [
                     "string",
                     "null"
                   ]
                 },
-                "sessionId": {
+                "since": {
                   "default": null,
+                  "format": "int64",
                   "type": [
-                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "turnStartedAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
                     "null"
                   ]
                 },
@@ -25216,6 +25905,41 @@
             "planId"
           ],
           "type": "object"
+        },
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
         },
         "QuestionRecord": {
           "properties": {
@@ -32303,15 +33027,112 @@
       "title": "PromptHistory",
       "type": "object"
     },
+    "PromptWaitReason": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+      "oneOf": [
+        {
+          "const": "agent_turn",
+          "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+          "type": "string"
+        },
+        {
+          "const": "awaiting_user",
+          "description": "The running turn is waiting for a person's answer (permission/question).",
+          "type": "string"
+        },
+        {
+          "const": "agent_starting",
+          "description": "The agent process is coming up; ends when it is back.",
+          "type": "string"
+        },
+        {
+          "const": "agent_offline",
+          "description": "The session's runner/agent is offline; ends when it comes back.",
+          "type": "string"
+        },
+        {
+          "const": "session_archived",
+          "description": "The session is archived; nothing moves until a person reopens it.",
+          "type": "string"
+        },
+        {
+          "const": "dispatching",
+          "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+          "type": "string"
+        }
+      ],
+      "title": "PromptWaitReason"
+    },
     "PromptWaitView": {
+      "$defs": {
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "reason": {
+        "attempts": {
           "default": null,
+          "description": "`dispatching`: how many times the hub handed the prompt over again.",
+          "format": "uint32",
+          "minimum": 0,
           "type": [
-            "string",
+            "integer",
             "null"
           ]
+        },
+        "lastProgressAt": {
+          "default": null,
+          "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptWaitReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "sessionId": {
           "default": null,
@@ -32322,6 +33143,16 @@
         },
         "since": {
           "default": null,
+          "description": "Epoch ms when the oldest queued prompt arrived.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "turnStartedAt": {
+          "default": null,
+          "description": "`agent_turn` / `awaiting_user`: when the holding turn started.",
           "format": "int64",
           "type": [
             "integer",
@@ -36456,18 +37287,56 @@
               "type": "object"
             },
             {
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
               "properties": {
+                "attempts": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lastProgressAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "reason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PromptWaitReason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "sessionId": {
                   "default": null,
                   "type": [
                     "string",
                     "null"
                   ]
                 },
-                "sessionId": {
+                "since": {
                   "default": null,
+                  "format": "int64",
                   "type": [
-                    "string",
+                    "integer",
+                    "null"
+                  ]
+                },
+                "turnStartedAt": {
+                  "default": null,
+                  "format": "int64",
+                  "type": [
+                    "integer",
                     "null"
                   ]
                 },
@@ -37607,6 +38476,41 @@
             "planId"
           ],
           "type": "object"
+        },
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
         },
         "QuestionRecord": {
           "properties": {
@@ -43395,14 +44299,72 @@
           ],
           "type": "object"
         },
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
+        },
         "PromptWaitView": {
           "properties": {
-            "reason": {
+            "attempts": {
               "default": null,
+              "description": "`dispatching`: how many times the hub handed the prompt over again.",
+              "format": "uint32",
+              "minimum": 0,
               "type": [
-                "string",
+                "integer",
                 "null"
               ]
+            },
+            "lastProgressAt": {
+              "default": null,
+              "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PromptWaitReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "sessionId": {
               "default": null,
@@ -43413,6 +44375,16 @@
             },
             "since": {
               "default": null,
+              "description": "Epoch ms when the oldest queued prompt arrived.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "turnStartedAt": {
+              "default": null,
+              "description": "`agent_turn` / `awaiting_user`: when the holding turn started.",
               "format": "int64",
               "type": [
                 "integer",
@@ -48045,14 +49017,72 @@
           ],
           "type": "object"
         },
+        "PromptWaitReason": {
+          "description": "Why a queued prompt is still waiting (`prompt.wait_changed`, legacy\n`shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).\n\nThe wait is stated by the hub, never inferred from its age: each value\nnames what ends it. Old Rust-only internal names (`turn_active`, `queue`,\n`runner_offline`) stay readable through serde aliases; any other value\ndecodes to `Unknown` (G8 forward compatibility).",
+          "oneOf": [
+            {
+              "const": "agent_turn",
+              "description": "The agent's own running turn holds the queue; ends when that turn finishes.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person's answer (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "agent_starting",
+              "description": "The agent process is coming up; ends when it is back.",
+              "type": "string"
+            },
+            {
+              "const": "agent_offline",
+              "description": "The session's runner/agent is offline; ends when it comes back.",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "The session is archived; nothing moves until a person reopens it.",
+              "type": "string"
+            },
+            {
+              "const": "dispatching",
+              "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            }
+          ]
+        },
         "PromptWaitView": {
           "properties": {
-            "reason": {
+            "attempts": {
               "default": null,
+              "description": "`dispatching`: how many times the hub handed the prompt over again.",
+              "format": "uint32",
+              "minimum": 0,
               "type": [
-                "string",
+                "integer",
                 "null"
               ]
+            },
+            "lastProgressAt": {
+              "default": null,
+              "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PromptWaitReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "sessionId": {
               "default": null,
@@ -48063,6 +49093,16 @@
             },
             "since": {
               "default": null,
+              "description": "Epoch ms when the oldest queued prompt arrived.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "turnStartedAt": {
+              "default": null,
+              "description": "`agent_turn` / `awaiting_user`: when the holding turn started.",
               "format": "int64",
               "type": [
                 "integer",

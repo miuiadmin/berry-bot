@@ -619,7 +619,16 @@ pub struct PromptWaitState {
     #[serde(default)]
     pub waiting: bool,
     #[serde(default)]
-    pub reason: Option<String>,
+    pub reason: Option<berry_protocol::PromptWaitReason>,
+    /// Epoch ms when the oldest queued prompt arrived.
+    #[serde(default)]
+    pub since: Option<i64>,
+    #[serde(default)]
+    pub turn_started_at: Option<i64>,
+    #[serde(default)]
+    pub last_progress_at: Option<i64>,
+    #[serde(default)]
+    pub attempts: Option<u32>,
     #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]

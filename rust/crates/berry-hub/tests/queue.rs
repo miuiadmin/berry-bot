@@ -1503,3 +1503,185 @@ async fn the_first_live_delta_of_a_turn_is_noted_once_without_message_text() {
 
     db.cleanup().await;
 }
+
+/// `2.1-W1-06` / `PR-P1`: the full legacy `prompt.wait_changed` contract,
+/// end to end — dispatching behind an unannounced turn, agent_turn with the
+/// holding turn's clock, awaiting_user while a permission is pending and back,
+/// then the clear once the queue drains.
+#[tokio::test]
+async fn prompt_wait_changed_follows_the_queue_state_machine() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping prompt_wait_changed_follows_the_queue_state_machine: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session =
+        create_session(&client, &hub, json!({"machineId": "m1", "agent": "claude"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // The agent's own turn opens; `turn.started` carries the hub's clock.
+    runner_send_event(
+        &mut runner,
+        "e-wait-start",
+        vec![turn_started("evt-wait-start", &session_id, "turn_1")],
+    )
+    .await;
+    let started = recv_event(&mut client_ws, "turn.started").await;
+    assert_eq!(started["turnId"], "turn_1");
+    let turn_started_at = 1_700_000_000_000i64;
+
+    // Prompt A joins the queue behind the open turn.
+    let prompt_path = format!("/api/v1/sessions/{session_id}/prompt");
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "prompt A", "commandId": "cmd-wa", "clientMessageId": "cm-wa"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    let _queued = recv_event(&mut client_ws, "prompt.queued").await;
+    let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["waiting"], true, "{wait}");
+    assert_eq!(wait["payload"]["reason"], "agent_turn", "{wait}");
+    assert_eq!(wait["payload"]["turnStartedAt"], turn_started_at, "{wait}");
+    assert!(
+        wait["payload"]["since"].as_i64().unwrap_or(0) > 1_700_000_000_000,
+        "{wait}"
+    );
+    assert_eq!(wait["payload"]["lastProgressAt"], turn_started_at, "{wait}");
+    assert!(wait["payload"]["attempts"].is_null(), "{wait}");
+
+    // Prompt B behind A: same oldest arrival, same wait — nothing new is said.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "prompt B", "commandId": "cmd-wb", "clientMessageId": "cm-wb"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    let _queued = recv_event(&mut client_ws, "prompt.queued").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let Some(frame) = recv_json(&mut client_ws, remaining).await else {
+            break;
+        };
+        let kind = frame["params"]["event"]["payload"]["type"]
+            .as_str()
+            .unwrap_or("");
+        assert_ne!(
+            kind, "prompt.wait_changed",
+            "unchanged wait must not re-emit: {frame}"
+        );
+    }
+
+    // A permission request holds the turn for the person.
+    let mut asked = BerryEvent::new(
+        "evt-wait-perm",
+        &session_id,
+        Channel::State,
+        BerryEventPayload::PermissionRequested {
+            request: berry_protocol::PermissionRequestRecord {
+                request_id: "perm-wait".into(),
+                turn_id: Some("turn_1".into()),
+                tool_call_id: Some("call-wait".into()),
+                kind: Some("approval".into()),
+                title: Some("Bash".into()),
+                ..Default::default()
+            },
+        },
+    );
+    asked.turn_id = Some("turn_1".into());
+    asked.timestamp = 1_700_000_000_050;
+    runner_send_event(&mut runner, "e-wait-perm", vec![asked]).await;
+    let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["reason"], "awaiting_user", "{wait}");
+    assert_eq!(wait["payload"]["turnStartedAt"], turn_started_at, "{wait}");
+
+    let mut answered = BerryEvent::new(
+        "evt-wait-answered",
+        &session_id,
+        Channel::State,
+        BerryEventPayload::PermissionResolved {
+            request_id: "perm-wait".into(),
+            option_id: Some("allow".into()),
+            outcome: "approved".into(),
+            resolved_by: Some("user".into()),
+        },
+    );
+    answered.turn_id = Some("turn_1".into());
+    answered.timestamp = 1_700_000_000_060;
+    runner_send_event(&mut runner, "e-wait-answered", vec![answered]).await;
+    let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["reason"], "agent_turn", "{wait}");
+
+    // The turn ends: A is dispatched to the runner while B stays queued —
+    // the wait turns to `dispatching` (handed over, not yet taken).
+    runner_send_event(
+        &mut runner,
+        "e-wait-end",
+        vec![turn_ended(
+            "evt-wait-end",
+            &session_id,
+            "turn_1",
+            "completed",
+        )],
+    )
+    .await;
+    let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["waiting"], true, "{wait}");
+    assert_eq!(wait["payload"]["reason"], "dispatching", "{wait}");
+    assert!(wait["payload"]["attempts"].is_null(), "{wait}");
+    let dispatched = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("runner receives the dispatched head prompt");
+    assert_eq!(
+        dispatched["params"]["clientMessageId"], "cm-wa",
+        "{dispatched}"
+    );
+    let turn_2 = dispatched["params"]["turnId"]
+        .as_str()
+        .expect("turnId")
+        .to_string();
+
+    // The runner takes it: B now waits on the new turn's clock.
+    let mut started_2 = turn_started("evt-wait-start-2", &session_id, &turn_2);
+    started_2.timestamp = 1_700_000_000_200;
+    runner_send_event(&mut runner, "e-wait-start-2", vec![started_2]).await;
+    let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["reason"], "agent_turn", "{wait}");
+    assert_eq!(
+        wait["payload"]["turnStartedAt"], 1_700_000_000_200i64,
+        "{wait}"
+    );
+
+    // That turn ends: B is dispatched onto an empty queue — the wait clears.
+    runner_send_event(
+        &mut runner,
+        "e-wait-end-2",
+        vec![turn_ended(
+            "evt-wait-end-2",
+            &session_id,
+            &turn_2,
+            "completed",
+        )],
+    )
+    .await;
+    let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["waiting"], false, "{wait}");
+    assert!(wait["payload"]["reason"].is_null(), "{wait}");
+
+    db.cleanup().await;
+}

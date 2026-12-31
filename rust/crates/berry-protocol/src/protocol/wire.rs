@@ -312,6 +312,29 @@ pub struct PublicHubSettingsDto {
     pub telemetry_enabled: bool,
 }
 
+/// Optional client-facing contracts the hub serves (`2.1-W1-06` / `PR-P2`).
+/// Each field is the legacy capability number (`1` = supported); omitted
+/// means "not negotiated" — a client must never guess what a missing or
+/// unknown number means. Only the subset the Rust hub actually serves is set.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCapabilities {
+    /// Single-cursor timeline reads (`/snapshot` + `/timeline`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_read: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_range: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_batch: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_check: Option<u32>,
+    /// `/agent-profile` + the flavor directory endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_directory: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_commands: Option<u32>,
+}
+
 /// `GET /api/v1/bootstrap` 200 response. No secrets are ever included
 /// (`loginMethods` only names the available login mechanisms:
 /// `"password"` and optionally `"adminToken"`).
@@ -327,6 +350,9 @@ pub struct BootstrapResponse {
     pub login_methods: Vec<String>,
     pub features: Vec<FeatureFlagDto>,
     pub settings: PublicHubSettingsDto,
+    /// Capability negotiation subset; absent on an older hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_capabilities: Option<ClientCapabilities>,
 }
 
 /// What a session starts with when its creator says nothing else — the

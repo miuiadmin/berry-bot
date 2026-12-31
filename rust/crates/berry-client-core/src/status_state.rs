@@ -45,8 +45,11 @@ impl SessionState {
         status.usage = self.usage.clone();
         status.prompt_wait = self.waiting.as_ref().map(|wait| PromptWaitView {
             waiting: wait.waiting,
-            reason: wait.reason.clone(),
-            since: wait.timestamp,
+            reason: wait.reason,
+            since: wait.since.or(wait.timestamp),
+            turn_started_at: wait.turn_started_at,
+            last_progress_at: wait.last_progress_at,
+            attempts: wait.attempts,
             session_id: wait.session_id.clone(),
         });
         status.updated_at = self

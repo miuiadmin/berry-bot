@@ -2197,6 +2197,7 @@ mod tests {
                 default_model: None,
                 telemetry_enabled: true,
             },
+            client_capabilities: None,
         };
         let v = serde_json::to_value(&boot).unwrap();
         assert_eq!(v["hubVersion"], "1.2.3");

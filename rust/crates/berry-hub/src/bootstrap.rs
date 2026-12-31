@@ -164,6 +164,18 @@ pub fn build_features(state: &AppState, settings: &HubSettingsDto) -> Vec<Featur
     ]
 }
 
+/// The capability subset the Rust hub serves (`2.1-W1-06` / `PR-P2`).
+/// Advertise only what is actually served: the single-cursor timeline read
+/// (`/snapshot` + `/timeline`) now; the flavor directory endpoints are not
+/// implemented yet, so `agentDirectory` stays unset rather than promising
+/// routes that do not exist.
+fn client_capabilities() -> berry_protocol::ClientCapabilities {
+    berry_protocol::ClientCapabilities {
+        timeline_read: Some(1),
+        ..Default::default()
+    }
+}
+
 /// `GET /api/v1/bootstrap` — unauthenticated cold-start discovery. Never
 /// returns secrets (tokens / DSNs); `loginMethods` only names mechanisms.
 pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<BootstrapResponse>, ApiError> {
@@ -185,6 +197,7 @@ pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<BootstrapRe
         login_methods,
         features: build_features(&state, &settings),
         settings: public_subset(&settings),
+        client_capabilities: Some(client_capabilities()),
     }))
 }
 

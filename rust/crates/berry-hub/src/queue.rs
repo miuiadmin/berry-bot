@@ -764,6 +764,7 @@ pub fn spawn_queue_reconciler(state: AppState) {
                     dispatch_next_queued(&state, &session_id).await;
                 }
             }
+            crate::queue_wait::sweep_prompt_wait_states(&state).await;
         }
     });
 }

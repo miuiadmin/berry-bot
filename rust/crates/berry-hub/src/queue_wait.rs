@@ -1,73 +1,209 @@
 //! `prompt.wait_changed` producer (Berry 2.1 `2.1-W1-06` / `PR-P1`).
 //!
-//! Emits `prompt.wait_changed` strictly on state transitions (`waiting` or
-//! `reason` actually changed compared to the persisted `session_state.waiting`)
-//! so `session_state.waiting` and every client's `view.waiting` accurately
-//! reflect why queued prompts are waiting (`turn_active` | `runner_offline` |
-//! `queue`) and clear immediately (`waiting: false`) once the queue drains.
+//! The full legacy `shared/src/queuedWait.ts` contract: the hub states why a
+//! queued prompt is still waiting (`agent_turn` | `awaiting_user` |
+//! `agent_starting` | `agent_offline` | `session_archived` | `dispatching`)
+//! together with `since` (when the oldest queued prompt arrived), the holding
+//! turn's `turnStartedAt` / `lastProgressAt`, and `attempts` (how many times
+//! the hub handed a prompt over again because no agent took it). Nothing is
+//! inferred from how long the prompt has waited (G3).
+//!
+//! One producer: [`sync_prompt_wait_state`], recomputed from explicit state
+//! (queue rows, session lifecycle, runner availability, active-turn axis,
+//! pending permission/question requests, redelivery counter) and emitted
+//! only when the wait changes. The persisted `session_state.waiting`
+//! projection is the previous value to compare against (the event log stays
+//! the only truth, G1); callers on the event-ingest hot path spawn it off
+//! the read loop (G4).
 
-use berry_protocol::{BerryEvent, BerryEventPayload, Channel};
+use std::collections::HashSet;
 
+use berry_protocol::{BerryEvent, BerryEventPayload, Channel, PromptWaitReason};
+
+use crate::availability::MachineDirectory;
+use crate::error::ApiError;
 use crate::queue::active_turn;
 use crate::state::{AppState, broadcast_event, now_ms};
 
-/// Recompute the session's prompt-wait state and emit `prompt.wait_changed`
-/// when `(waiting, reason)` differs from the currently persisted projection.
-pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
-    let remaining = state
-        .store
-        .list_queued_prompts(session_id)
-        .await
-        .unwrap_or_default();
-    let (waiting, reason) = if remaining.is_empty() {
-        (false, None)
-    } else if active_turn(state, session_id).await.is_some() {
-        (true, Some("turn_active".to_string()))
-    } else {
-        let offline = match state.store.get_session(session_id).await.ok().flatten() {
-            Some(sess) => match sess.machine_id.as_deref() {
-                Some(mid) => !state.runners.read().await.contains_key(mid),
-                None => false,
-            },
-            None => false,
+/// Whether an event can change a session's prompt wait (turn boundary,
+/// permission/question state). Used by the runner-event ingest path to pick
+/// the sessions to recompute off the hot path.
+pub(crate) fn wait_affected_by(payload: &BerryEventPayload) -> bool {
+    matches!(
+        payload,
+        BerryEventPayload::TurnStarted { .. }
+            | BerryEventPayload::TurnEnded { .. }
+            | BerryEventPayload::PermissionRequested { .. }
+            | BerryEventPayload::PermissionResolved { .. }
+            | BerryEventPayload::PermissionCancelled { .. }
+            | BerryEventPayload::QuestionRequested { .. }
+            | BerryEventPayload::QuestionResolved { .. }
+            | BerryEventPayload::QuestionCancelled { .. }
+    )
+}
+
+/// The wait of one session's queue, derived from facts (legacy `readPromptWait`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PromptWait {
+    pub reason: PromptWaitReason,
+    pub since: i64,
+    pub turn_started_at: Option<i64>,
+    pub last_progress_at: Option<i64>,
+    pub attempts: Option<u32>,
+}
+
+/// What the hub sees of a session, as far as its waiting prompt is concerned
+/// (legacy `PromptWaitFacts`).
+#[derive(Debug, Clone)]
+pub(crate) struct PromptWaitFacts {
+    /// Prompts in the queue the agent has not taken yet.
+    pub queued_count: usize,
+    /// When the oldest of them arrived.
+    pub oldest_queued_at: Option<i64>,
+    /// The session's runner/agent can take work right now.
+    pub active: bool,
+    /// `metadata.lifecycleState` (`resuming` / `archived`), when known.
+    pub lifecycle_state: Option<String>,
+    /// The agent's own turn is open (a turn `turn.started` was seen for).
+    pub agent_turn_open: bool,
+    pub turn_started_at: Option<i64>,
+    pub last_progress_at: Option<i64>,
+    /// A permission or a question is waiting for the person.
+    pub awaiting_user: bool,
+    /// Times the hub handed a prompt over again because no agent took it.
+    pub attempts: u32,
+}
+
+/// The wait of a session's queue from its facts; `None` when nothing waits.
+///
+/// A process that is not there outranks a turn left open by it; an archived
+/// session is apart unless it is being resumed; the agent's own turn is
+/// held by a pending request or at work; what remains is a prompt handed to
+/// a present, idle process (`dispatching`).
+pub(crate) fn read_prompt_wait(facts: &PromptWaitFacts) -> Option<PromptWait> {
+    if facts.queued_count == 0 {
+        return None;
+    }
+    let since = facts.oldest_queued_at.unwrap_or(0);
+    if !facts.active {
+        let reason = match facts.lifecycle_state.as_deref() {
+            Some("resuming") => PromptWaitReason::AgentStarting,
+            Some("archived") => PromptWaitReason::SessionArchived,
+            _ => PromptWaitReason::AgentOffline,
         };
-        // Only emit `waiting: true` when a prompt is genuinely blocked behind
-        // an active turn (`turn_active`) or an offline runner (`runner_offline`),
-        // avoiding transient 1 ms waiting noise on immediate idle pass-through.
-        if offline {
-            (true, Some("runner_offline".to_string()))
-        } else {
-            (false, None)
+        return Some(PromptWait {
+            reason,
+            since,
+            turn_started_at: None,
+            last_progress_at: None,
+            attempts: None,
+        });
+    }
+    if facts.agent_turn_open {
+        return Some(PromptWait {
+            reason: if facts.awaiting_user {
+                PromptWaitReason::AwaitingUser
+            } else {
+                PromptWaitReason::AgentTurn
+            },
+            since,
+            turn_started_at: facts.turn_started_at,
+            last_progress_at: facts.last_progress_at,
+            attempts: None,
+        });
+    }
+    Some(PromptWait {
+        reason: PromptWaitReason::Dispatching,
+        since,
+        turn_started_at: None,
+        last_progress_at: None,
+        attempts: (facts.attempts > 0).then_some(facts.attempts),
+    })
+}
+
+/// Whether the persisted wait entry already says exactly this wait.
+fn wait_matches_previous(prev: &berry_store::WaitEntry, computed: &PromptWait) -> bool {
+    prev.waiting
+        && prev.reason == Some(computed.reason)
+        && prev.since == Some(computed.since)
+        && prev.turn_started_at == computed.turn_started_at
+        && prev.last_progress_at == computed.last_progress_at
+        && prev.attempts == computed.attempts
+}
+
+/// Recompute the session's prompt-wait state and emit `prompt.wait_changed`
+/// when the full wait differs from the persisted projection.
+pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
+    // Stripe lock: two concurrent recomputes of the same session would both
+    // read the same previous value and append duplicate events.
+    let _stripe = state.prompt_wait_stripe(session_id).lock().await;
+
+    let rows = match state.store.list_queued_prompts(session_id).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, "prompt wait: queue lookup failed");
+            return;
         }
     };
-
-    // Change-only semantics: skip emitting if persisted waiting state already
-    // matches `(waiting, reason)` (and do not emit an initial `waiting: false`
-    // when nothing was ever waiting).
-    let prev = state
+    let projection = state
         .store
         .get_session_state(session_id)
         .await
         .ok()
         .flatten()
-        .and_then(|proj| proj.waiting);
-    let unchanged = match prev {
-        Some(cur) => cur.waiting == waiting && cur.reason == reason,
-        None => !waiting,
+        .unwrap_or_default();
+    let prev = projection.waiting.clone();
+
+    let computed = if rows.is_empty() {
+        None
+    } else {
+        match compute_prompt_wait(state, session_id, &rows, &projection).await {
+            Ok(wait) => wait,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id, "prompt wait: facts lookup failed");
+                return;
+            }
+        }
+    };
+
+    let unchanged = match (&prev, &computed) {
+        (Some(prev), Some(computed)) => wait_matches_previous(prev, computed),
+        (None, None) => true,
+        (Some(prev), None) => !prev.waiting && prev.reason.is_none(),
+        (None, Some(_)) => false,
     };
     if unchanged {
+        state.note_prompt_wait_session(session_id, computed.is_some());
         return;
     }
 
+    let payload = match &computed {
+        Some(wait) => BerryEventPayload::PromptWaitChanged {
+            session_id: Some(session_id.to_string()),
+            waiting: Some(true),
+            reason: Some(wait.reason),
+            since: Some(wait.since),
+            turn_started_at: wait.turn_started_at,
+            last_progress_at: wait.last_progress_at,
+            attempts: wait.attempts,
+        },
+        None => BerryEventPayload::PromptWaitChanged {
+            session_id: Some(session_id.to_string()),
+            waiting: Some(false),
+            reason: None,
+            since: None,
+            turn_started_at: None,
+            last_progress_at: None,
+            attempts: None,
+        },
+    };
+    // Canonical hub-event envelope (every hub-emitted event): `evt_*` id,
+    // `origin: live`, `source.kind: hub`.
     let mut ev = BerryEvent::new(
         state.gen_id("evt"),
         session_id.to_string(),
         Channel::Control,
-        BerryEventPayload::PromptWaitChanged {
-            session_id: Some(session_id.to_string()),
-            waiting: Some(waiting),
-            reason,
-        },
+        payload,
     );
     ev.timestamp = now_ms();
     ev.origin = Some(berry_protocol::Origin::Live);
@@ -80,9 +216,251 @@ pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
             if !appended.deduplicated {
                 broadcast_event(state, session_id, &appended.event).await;
             }
+            state.note_prompt_wait_session(session_id, computed.is_some());
         }
         Err(err) => {
-            tracing::warn!(error = %err, session_id = %session_id, "failed to append prompt.wait_changed");
+            tracing::warn!(error = %err, session_id, "failed to append prompt.wait_changed");
         }
+    }
+}
+
+/// Derive one session's wait from the facts the hub can see right now.
+async fn compute_prompt_wait(
+    state: &AppState,
+    session_id: &str,
+    rows: &[berry_store::QueuedPromptRow],
+    projection: &berry_store::SessionStateProjection,
+) -> Result<Option<PromptWait>, ApiError> {
+    let Some(session) = state
+        .store
+        .get_session(session_id)
+        .await
+        .map_err(ApiError::from_store)?
+    else {
+        return Ok(None);
+    };
+    let availability = MachineDirectory::snapshot(state)
+        .await
+        .availability(&session);
+    let mut active = availability.is_ready();
+    let mut lifecycle_state = session
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get("lifecycleState"))
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
+    if session.status == "archived" && lifecycle_state.is_none() {
+        lifecycle_state = Some("archived".to_string());
+    }
+    if active {
+        let conn_id = match session
+            .machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(machine_id) => state
+                .runners
+                .read()
+                .await
+                .get(machine_id)
+                .map(|handle| handle.conn_id),
+            None => None,
+        };
+        let replaying_spool = conn_id.is_some_and(|conn_id| state.is_replaying_spool(conn_id));
+        let draining = session
+            .machine_id
+            .as_deref()
+            .is_some_and(|machine_id| state.is_machine_draining(machine_id));
+        // A runner that is back but still replaying its offline spool (or
+        // draining for an upgrade) has not taken work yet: the agent is
+        // starting. It is not offline; nothing was lost.
+        if replaying_spool || draining {
+            active = false;
+            lifecycle_state = Some("resuming".to_string());
+        }
+    }
+    let turn = active_turn(state, session_id).await;
+    let agent_turn_open = active && turn.as_ref().is_some_and(|turn| turn.started);
+    let turn_started_at = if agent_turn_open {
+        turn.as_ref().map(|turn| turn.started_at_ms)
+    } else {
+        None
+    };
+    let last_progress_at = if agent_turn_open {
+        state.last_visible_progress_at(session_id)
+    } else {
+        None
+    };
+    let awaiting_user =
+        !projection.pending_permissions.is_empty() || !projection.questions.is_empty();
+    let facts = PromptWaitFacts {
+        queued_count: rows.len(),
+        oldest_queued_at: rows.iter().map(|row| row.enqueued_at).min(),
+        active,
+        lifecycle_state,
+        agent_turn_open,
+        turn_started_at,
+        last_progress_at,
+        awaiting_user,
+        attempts: state.prompt_redelivery_attempts(session_id),
+    };
+    Ok(read_prompt_wait(&facts))
+}
+
+/// Recompute a set of sessions (deduplicated), one after the other.
+pub(crate) async fn sync_prompt_wait_sessions(
+    state: &AppState,
+    session_ids: impl IntoIterator<Item = String>,
+) {
+    let mut seen = HashSet::new();
+    for session_id in session_ids {
+        if seen.insert(session_id.clone()) {
+            sync_prompt_wait_state(state, &session_id).await;
+        }
+    }
+}
+
+/// Recompute the wait of every session that has queued prompts or was last
+/// announced as waiting (the periodic sweep that clears stale waits).
+pub(crate) async fn sweep_prompt_wait_states(state: &AppState) {
+    let mut sessions: HashSet<String> = state.prompt_wait_session_ids().into_iter().collect();
+    if let Ok(queued) = state.store.sessions_with_queued_prompts().await {
+        sessions.extend(queued);
+    }
+    sync_prompt_wait_sessions(state, sessions).await;
+}
+
+/// Recompute every session of a machine that has queued prompts (runner
+/// connected / went away: the wait turns between offline, starting and
+/// dispatching).
+pub(crate) async fn sync_prompt_wait_for_machine(state: &AppState, machine_id: &str) {
+    let Ok(sessions) = state.store.sessions_with_queued_prompts().await else {
+        return;
+    };
+    for session_id in sessions {
+        let Ok(Some(session)) = state.store.get_session(&session_id).await else {
+            continue;
+        };
+        if session.machine_id.as_deref() == Some(machine_id) {
+            sync_prompt_wait_state(state, &session_id).await;
+        }
+    }
+}
+
+/// Spawn the recompute off the caller's path (event ingest hot path, G4).
+pub(crate) fn spawn_prompt_wait_sync(
+    state: &AppState,
+    session_ids: impl IntoIterator<Item = String> + Send + 'static,
+) {
+    let ids: Vec<String> = session_ids.into_iter().collect();
+    if ids.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        sync_prompt_wait_sessions(&state, ids).await;
+    });
+}
+
+/// Spawn a machine-wide recompute off the caller's path (runner hello /
+/// disconnect / spool-drained).
+pub(crate) fn spawn_prompt_wait_sync_for_machine(state: &AppState, machine_id: String) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        sync_prompt_wait_for_machine(&state, &machine_id).await;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(queued: usize, active: bool, turn_open: bool) -> PromptWaitFacts {
+        PromptWaitFacts {
+            queued_count: queued,
+            oldest_queued_at: Some(1_000),
+            active,
+            lifecycle_state: None,
+            agent_turn_open: turn_open,
+            turn_started_at: turn_open.then_some(1_100),
+            last_progress_at: turn_open.then_some(1_200),
+            awaiting_user: false,
+            attempts: 0,
+        }
+    }
+
+    #[test]
+    fn nothing_queued_means_no_wait() {
+        assert_eq!(read_prompt_wait(&facts(0, true, false)), None);
+    }
+
+    #[test]
+    fn offline_outranks_a_turn_and_states_why() {
+        let mut f = facts(2, false, true);
+        assert_eq!(
+            read_prompt_wait(&f).unwrap().reason,
+            PromptWaitReason::AgentOffline
+        );
+        f.lifecycle_state = Some("archived".into());
+        assert_eq!(
+            read_prompt_wait(&f).unwrap().reason,
+            PromptWaitReason::SessionArchived
+        );
+        f.lifecycle_state = Some("resuming".into());
+        assert_eq!(
+            read_prompt_wait(&f).unwrap().reason,
+            PromptWaitReason::AgentStarting
+        );
+    }
+
+    #[test]
+    fn a_working_turn_reports_its_clock_and_a_pending_request_names_the_user() {
+        let f = facts(1, true, true);
+        let wait = read_prompt_wait(&f).unwrap();
+        assert_eq!(wait.reason, PromptWaitReason::AgentTurn);
+        assert_eq!(wait.since, 1_000);
+        assert_eq!(wait.turn_started_at, Some(1_100));
+        assert_eq!(wait.last_progress_at, Some(1_200));
+        assert_eq!(wait.attempts, None);
+
+        let mut awaiting = f.clone();
+        awaiting.awaiting_user = true;
+        assert_eq!(
+            read_prompt_wait(&awaiting).unwrap().reason,
+            PromptWaitReason::AwaitingUser
+        );
+    }
+
+    #[test]
+    fn an_idle_present_agent_is_dispatching_with_attempts_only_when_retried() {
+        let wait = read_prompt_wait(&facts(1, true, false)).unwrap();
+        assert_eq!(wait.reason, PromptWaitReason::Dispatching);
+        assert_eq!(wait.attempts, None);
+
+        let mut retried = facts(1, true, false);
+        retried.attempts = 2;
+        let wait = read_prompt_wait(&retried).unwrap();
+        assert_eq!(wait.reason, PromptWaitReason::Dispatching);
+        assert_eq!(wait.attempts, Some(2));
+    }
+
+    #[test]
+    fn a_changed_clock_is_a_changed_wait() {
+        let prev = berry_store::WaitEntry {
+            waiting: true,
+            reason: Some(PromptWaitReason::AgentTurn),
+            since: Some(1_000),
+            turn_started_at: Some(1_100),
+            last_progress_at: Some(1_200),
+            attempts: None,
+            ..Default::default()
+        };
+        let same = read_prompt_wait(&facts(1, true, true)).unwrap();
+        assert!(wait_matches_previous(&prev, &same));
+        let mut progressed = facts(1, true, true);
+        progressed.last_progress_at = Some(1_300);
+        let later = read_prompt_wait(&progressed).unwrap();
+        assert!(!wait_matches_previous(&prev, &later));
     }
 }

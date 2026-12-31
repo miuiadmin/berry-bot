@@ -31,27 +31,13 @@ pub const DEFAULT_PERMISSION_MODES: &[&str] = &[
     "plan",
 ];
 
-/// Allowed permission modes for an agent flavor (the old
-/// `shared/src/flavors.ts` `permissionModes` tables; a flavor that has no
-/// entry takes Claude's list).
+/// Allowed permission modes for an agent flavor. The flavor table lives in
+/// [`crate::flavors`] (single registry, G6); a flavor that has no entry (or
+/// an unknown one) takes Claude's list, as the old hub did.
 pub fn permission_modes_for_flavor(flavor: &str) -> &'static [&'static str] {
-    match flavor {
-        "agy" => &["request-review", "acceptEdits", "plan", "always-proceed"],
-        "claude" => DEFAULT_PERMISSION_MODES,
-        "codex" => &["default", "read-only", "autoReview", "yolo"],
-        "dsh" => &["default", "read-only", "safe-yolo", "yolo"],
-        "copilot" => &["default", "read-only", "safe-yolo", "yolo"],
-        "cursor" => &["default", "plan", "ask", "debug", "autoReview", "yolo"],
-        "gemini" => &["default", "read-only", "safe-yolo", "yolo"],
-        "grok" => &["default", "auto", "plan", "bypassPermissions"],
-        "kimi" => &["default", "read-only", "safe-yolo", "yolo"],
-        "opencode" => &["default", "plan", "yolo"],
-        "pi" => &[],
-        "hermes" => &["default", "safe-yolo", "yolo"],
-        "berry" => &["default", "read-only", "safe-yolo", "yolo"],
-        "zcode" => &["default", "read-only", "safe-yolo", "yolo"],
-        _ => DEFAULT_PERMISSION_MODES,
-    }
+    crate::flavors::flavor_spec(flavor)
+        .map(|spec| spec.permission_modes)
+        .unwrap_or(DEFAULT_PERMISSION_MODES)
 }
 
 /// Whether `mode` is one the flavor may be launched in.

@@ -4721,8 +4721,8 @@ async fn rest_client_fetch_snapshot_parses_state_and_session_modes() {
     assert_eq!(projected.compactions.len(), 1);
     assert_eq!(projected.prompts.len(), 1);
     assert_eq!(
-        projected.waiting.as_ref().unwrap().reason.as_deref(),
-        Some("approval")
+        projected.waiting.as_ref().unwrap().reason,
+        Some(berry_protocol::PromptWaitReason::Unknown)
     );
     assert_eq!(projected.tools.len(), 1);
     assert_eq!(projected.images.len(), 1);

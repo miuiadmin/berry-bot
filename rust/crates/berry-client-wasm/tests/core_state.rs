@@ -229,7 +229,7 @@ fn apply_snapshot_state_json_overlays_projection_and_keeps_timeline() {
     assert_eq!(view["notices"][0]["id"], "n1");
     assert_eq!(view["compactions"][0]["id"], "c1");
     assert_eq!(view["prompts"][0]["status"], "queued");
-    assert_eq!(view["waiting"]["reason"], "approval");
+    assert_eq!(view["waiting"]["reason"], "unknown");
     assert_eq!(view["tools"][0]["callId"], "call_1");
     assert_eq!(view["images"][0]["imageId"], "img1");
     assert_eq!(view["diffs"][0]["path"], "a.rs");

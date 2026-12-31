@@ -39,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::metrics_http::router())
         .merge(crate::auth_http::router())
         .merge(crate::sessions_http::router())
+        .merge(crate::agent_profile::router())
         .merge(crate::fork_http::router())
         // Session operations (`session_ops`): restart and clear a
         // conversation, read what became of a command.

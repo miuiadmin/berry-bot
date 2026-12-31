@@ -194,9 +194,20 @@ pub struct WaitingView {
 pub struct PromptWaitView {
     pub waiting: bool,
     #[serde(default)]
-    pub reason: Option<String>,
+    pub reason: Option<crate::event::PromptWaitReason>,
+    /// Epoch ms when the oldest queued prompt arrived.
     #[serde(default)]
     pub since: Option<i64>,
+    /// `agent_turn` / `awaiting_user`: when the holding turn started.
+    #[serde(default)]
+    pub turn_started_at: Option<i64>,
+    /// `agent_turn` / `awaiting_user`: when the agent last produced anything
+    /// in that turn; absent when nothing says so.
+    #[serde(default)]
+    pub last_progress_at: Option<i64>,
+    /// `dispatching`: how many times the hub handed the prompt over again.
+    #[serde(default)]
+    pub attempts: Option<u32>,
     #[serde(default)]
     pub session_id: Option<String>,
 }

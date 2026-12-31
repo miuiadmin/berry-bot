@@ -1411,18 +1411,45 @@ fn permissions_questions_usage_errors_notices_compaction_and_prompts() {
     assert_eq!(p.status, PromptStatus::Cancelled);
     assert_eq!(p.reason.as_deref(), Some("user"));
 
-    // prompt.wait_changed
+    // prompt.wait_changed: the legacy `queue` alias decodes to `dispatching`,
+    // and the full queuedWait fields flow into the state (PR-P1).
     let changes = send(
         &mut state,
-        json!({"type": "prompt.wait_changed", "sessionId": sid, "waiting": true, "reason": "queue"}),
+        json!({
+            "type": "prompt.wait_changed", "sessionId": sid, "waiting": true,
+            "reason": "queue", "since": 1_000, "attempts": 2
+        }),
     );
     assert!(matches!(
         changes.as_slice(),
-        [StateChange::WaitChanged { waiting: true, reason: Some(reason), .. }] if reason == "queue"
+        [StateChange::WaitChanged { waiting: true, reason: Some(reason), .. }]
+            if *reason == berry_protocol::PromptWaitReason::Dispatching
     ));
     let waiting = session(&state, sid).waiting.as_ref().unwrap();
     assert!(waiting.waiting);
-    assert_eq!(waiting.reason.as_deref(), Some("queue"));
+    assert_eq!(
+        waiting.reason,
+        Some(berry_protocol::PromptWaitReason::Dispatching)
+    );
+    assert_eq!(waiting.since, Some(1_000));
+    assert_eq!(waiting.attempts, Some(2));
+
+    // Canonical legacy values and the turn fields.
+    send(
+        &mut state,
+        json!({
+            "type": "prompt.wait_changed", "sessionId": sid, "waiting": true,
+            "reason": "agent_turn", "since": 2_000, "turnStartedAt": 2_100,
+            "lastProgressAt": 2_200
+        }),
+    );
+    let waiting = session(&state, sid).waiting.as_ref().unwrap();
+    assert_eq!(
+        waiting.reason,
+        Some(berry_protocol::PromptWaitReason::AgentTurn)
+    );
+    assert_eq!(waiting.turn_started_at, Some(2_100));
+    assert_eq!(waiting.last_progress_at, Some(2_200));
 }
 
 // ---------------------------------------------------------------------------
@@ -2429,8 +2456,8 @@ fn hub_snapshot_state_overlays_baseline_and_keeps_recent_events_timeline() {
     let cm2 = view.prompts.iter().find(|p| p.key == "cm2").unwrap();
     assert_eq!(cm2.status, PromptStatus::Indeterminate);
     assert_eq!(
-        view.waiting.as_ref().unwrap().reason.as_deref(),
-        Some("approval")
+        view.waiting.as_ref().unwrap().reason,
+        Some(berry_protocol::PromptWaitReason::Unknown)
     );
     assert_eq!(view.tools.len(), 1);
     assert_eq!(view.tools[0].call_id, "call_9");

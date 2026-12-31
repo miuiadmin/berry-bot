@@ -85,6 +85,7 @@ pub(crate) async fn take_back_untaken_prompts(
     }
     if handed_back {
         dispatch_next_queued(state, session_id).await;
+        crate::queue_wait::spawn_prompt_wait_sync(state, [session_id.to_string()]);
     }
 }
 
@@ -152,6 +153,7 @@ pub(crate) async fn take_back_untaken_prompt(
         )
         .await
         .map_err(ApiError::from_store)?;
+    state.note_prompt_redelivery(session_id, message_id);
     realign_queued_projection(state, session_id).await;
     if let Err(err) = state
         .store

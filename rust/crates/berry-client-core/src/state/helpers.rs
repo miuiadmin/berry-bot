@@ -922,7 +922,7 @@ pub enum StateChange {
     WaitChanged {
         session_id: String,
         waiting: bool,
-        reason: Option<String>,
+        reason: Option<berry_protocol::PromptWaitReason>,
     },
     NeedsResync {
         session_id: String,

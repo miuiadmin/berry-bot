@@ -201,12 +201,22 @@ impl SessionStatusState {
                 session_id,
                 waiting,
                 reason,
+                since,
+                turn_started_at,
+                last_progress_at,
+                attempts,
             } => {
                 let is_waiting = waiting.unwrap_or(false);
                 self.prompt_wait = Some(PromptWaitView {
                     waiting: is_waiting,
-                    reason: reason.clone(),
-                    since: is_waiting.then_some(event.timestamp),
+                    reason: *reason,
+                    // The hub states when the oldest queued prompt arrived;
+                    // older events carried no `since`, so they fall back to
+                    // the event timestamp (bounded by the log's own clock).
+                    since: since.or_else(|| is_waiting.then_some(event.timestamp)),
+                    turn_started_at: *turn_started_at,
+                    last_progress_at: *last_progress_at,
+                    attempts: *attempts,
                     session_id: session_id
                         .clone()
                         .or_else(|| Some(event.session_id.clone())),
@@ -1207,7 +1217,11 @@ mod tests {
             BerryEventPayload::PromptWaitChanged {
                 session_id: None,
                 waiting: Some(true),
-                reason: Some("agent_offline".into()),
+                reason: Some(berry_protocol::PromptWaitReason::AgentOffline),
+                since: Some(1_000),
+                turn_started_at: None,
+                last_progress_at: None,
+                attempts: None,
             },
             13,
         ));

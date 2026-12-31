@@ -365,6 +365,17 @@ pub struct AppState {
     pub stream_tickets: Arc<std::sync::Mutex<HashMap<String, StreamTicketEntry>>>,
     /// Sliding 1-hour peer-spawn timestamps per parent session (P0 S-02 / A-02 quota).
     pub peer_spawn_history: Arc<std::sync::Mutex<HashMap<String, Vec<i64>>>>,
+    /// Serializes `prompt.wait_changed` recomputation per session (striped
+    /// `tokio::sync::Mutex`): change-only compare + append stays atomic, and
+    /// callers inside `queue_gate` never deadlock (a sync takes only its stripe).
+    pub prompt_wait_stripes: Arc<Vec<tokio::sync::Mutex<()>>>,
+    /// Sessions currently announced as having a waiting prompt (`session_id ->
+    /// last touched ms`), bounded; the periodic sweep clears stale waits.
+    pub prompt_wait_sessions: Arc<std::sync::Mutex<HashMap<String, i64>>>,
+    /// In-memory prompt-redelivery attempt counts (`session_id:message_id ->
+    /// (attempts, at_ms)`), like the legacy `queuedRedeliveries` map: feeds the
+    /// optional `attempts` of a `dispatching` wait. Bounded and TTL-pruned.
+    pub prompt_redelivery_attempts: Arc<std::sync::Mutex<HashMap<String, (u32, i64)>>>,
     /// Per-session last visible turn progress timestamp (ms, D7 / S-06 / A-04).
     /// Updated only on user-visible output/tool/plan events — NEVER reset by
     /// thinking-only deltas or usage ticks so thinking loops trigger stall watch.
@@ -497,6 +508,9 @@ impl AppState {
             stream_tickets: Arc::new(std::sync::Mutex::new(HashMap::new())),
             peer_spawn_history: Arc::new(std::sync::Mutex::new(HashMap::new())),
             last_visible_progress: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            prompt_wait_stripes: Arc::new((0..64).map(|_| tokio::sync::Mutex::new(())).collect()),
+            prompt_wait_sessions: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            prompt_redelivery_attempts: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             notice_states: Arc::new(std::sync::Mutex::new(HashMap::new())),
             notice_wake: Arc::new(Notify::new()),
@@ -912,6 +926,83 @@ impl AppState {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(session_id)
             .copied()
+    }
+
+    /// The mutex stripe that serializes prompt-wait recomputation for a session.
+    pub fn prompt_wait_stripe(&self, session_id: &str) -> &tokio::sync::Mutex<()> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        session_id.hash(&mut hasher);
+        let index = (hasher.finish() as usize) % self.prompt_wait_stripes.len();
+        &self.prompt_wait_stripes[index]
+    }
+
+    /// Note that the hub handed a prompt over again because no agent took it
+    /// (its queued row was restored): bumps the session-side redelivery count.
+    pub fn note_prompt_redelivery(&self, session_id: &str, message_id: &str) {
+        const TTL_MS: i64 = 24 * 60 * 60 * 1000;
+        const MAX_ENTRIES: usize = 4_096;
+        let now = now_ms();
+        let mut guard = self
+            .prompt_redelivery_attempts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.len() >= MAX_ENTRIES {
+            guard.retain(|_, (_, at)| now.saturating_sub(*at) < TTL_MS);
+        }
+        let entry = guard
+            .entry(format!("{session_id}:{message_id}"))
+            .or_insert((0, now));
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = now;
+    }
+
+    /// The most times the hub handed one of the session's prompts over again
+    /// because no agent took it (max across the session's live entries).
+    pub fn prompt_redelivery_attempts(&self, session_id: &str) -> u32 {
+        let prefix = format!("{session_id}:");
+        self.prompt_redelivery_attempts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .map(|(_, (attempts, _))| *attempts)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Remember (or forget) a session whose prompt wait is currently announced.
+    pub fn note_prompt_wait_session(&self, session_id: &str, waiting: bool) {
+        const MAX_ENTRIES: usize = 4_096;
+        let now = now_ms();
+        let mut guard = self
+            .prompt_wait_sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !waiting {
+            guard.remove(session_id);
+            return;
+        }
+        if guard.len() >= MAX_ENTRIES
+            && !guard.contains_key(session_id)
+            && let Some(oldest) = guard
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(key, _)| key.clone())
+        {
+            guard.remove(&oldest);
+        }
+        guard.insert(session_id.to_string(), now);
+    }
+
+    /// Sessions currently announced as having a waiting prompt.
+    pub fn prompt_wait_session_ids(&self) -> Vec<String> {
+        self.prompt_wait_sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .keys()
+            .cloned()
+            .collect()
     }
 
     /// Note the prompt handed out under `turn_id`, until its `turn.started`

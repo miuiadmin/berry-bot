@@ -1,6 +1,7 @@
 //! `berry-hub`: M1 hub core (REST + runner/client WebSocket endpoints).
 
 pub mod activity;
+pub mod agent_profile;
 pub mod alerts;
 pub mod auth;
 pub mod auth_http;

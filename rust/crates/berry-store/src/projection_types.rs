@@ -208,14 +208,22 @@ pub struct PromptEntry {
     pub seq: Option<i64>,
 }
 
-/// Prompt-wait state (`prompt.wait_changed`).
+/// Prompt-wait state (`prompt.wait_changed`, full `queuedWait` contract).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitEntry {
     #[serde(default)]
     pub waiting: bool,
     #[serde(default)]
-    pub reason: Option<String>,
+    pub reason: Option<berry_protocol::PromptWaitReason>,
+    #[serde(default)]
+    pub since: Option<i64>,
+    #[serde(default)]
+    pub turn_started_at: Option<i64>,
+    #[serde(default)]
+    pub last_progress_at: Option<i64>,
+    #[serde(default)]
+    pub attempts: Option<u32>,
     #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]

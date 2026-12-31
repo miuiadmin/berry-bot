@@ -481,6 +481,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                     tracing::warn!(error = %err, machine_id = %mid, "failed to mark machine online again");
                 }
             }
+            crate::queue_wait::spawn_prompt_wait_sync_for_machine(&state, mid.clone());
         }
     }
 
@@ -699,6 +700,7 @@ async fn handle_spool_drained(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&conn_id);
         crate::queue::dispatch_machine_queues_locked(state, &pending.machine_id).await;
+        crate::queue_wait::spawn_prompt_wait_sync_for_machine(state, pending.machine_id.clone());
     }
     keep
 }
@@ -921,6 +923,7 @@ async fn handle_hello(
         conn_id,
     )
     .await;
+    crate::queue_wait::spawn_prompt_wait_sync_for_machine(state, machine_id.clone());
     // A `resume` upgrade: this hello on the new build is the moment the turns
     // the upgrade cut go in again.
     crate::runner_builds::resume_after_upgrade(
@@ -1332,6 +1335,7 @@ async fn handle_events(
     // dispatch the next queued prompt) after the runner.event response frame
     // is queued, so the runner sees its response before any new command.
     let mut turn_events: Vec<(String, BerryEvent)> = Vec::new();
+    let mut wait_sessions: std::collections::HashSet<String> = std::collections::HashSet::new();
     // `original_order` records (original index, session_id) in batch order;
     // look outcomes up by original index.
     for (index, session_id) in original_order {
@@ -1381,6 +1385,9 @@ async fn handle_events(
                 &outcome.event.payload,
                 outcome.event.timestamp,
             );
+            if crate::queue_wait::wait_affected_by(&outcome.event.payload) {
+                wait_sessions.insert(session_id.clone());
+            }
             match &outcome.event.payload {
                 BerryEventPayload::TurnStarted { .. } | BerryEventPayload::TurnEnded { .. } => {
                     let kind = if matches!(
@@ -1461,6 +1468,9 @@ async fn handle_events(
     }
     if keep {
         crate::queue::handle_turn_end_transitions(state, &turn_events).await;
+    }
+    if !wait_sessions.is_empty() {
+        crate::queue_wait::spawn_prompt_wait_sync(state, wait_sessions);
     }
     // A turn that ended settles what is waited on it — after the transition,
     // which notes the prompt as taken.

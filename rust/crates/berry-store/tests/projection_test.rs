@@ -475,7 +475,11 @@ async fn session_state_projects_full_event_stream() {
         BerryEventPayload::PromptWaitChanged {
             session_id: None,
             waiting: Some(true),
-            reason: Some("thinking".into()),
+            reason: Some(berry_protocol::PromptWaitReason::AgentTurn),
+            since: Some(1_000),
+            turn_started_at: Some(1_100),
+            last_progress_at: Some(1_200),
+            attempts: None,
         },
     )
     .await;

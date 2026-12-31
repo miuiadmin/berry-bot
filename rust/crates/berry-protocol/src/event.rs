@@ -62,6 +62,51 @@ impl Origin {
     }
 }
 
+/// Why a queued prompt is still waiting (`prompt.wait_changed`, legacy
+/// `shared/src/queuedWait.ts` contract; Berry 2.1 `2.1-W1-06`).
+///
+/// The wait is stated by the hub, never inferred from its age: each value
+/// names what ends it. Old Rust-only internal names (`turn_active`, `queue`,
+/// `runner_offline`) stay readable through serde aliases; any other value
+/// decodes to `Unknown` (G8 forward compatibility).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptWaitReason {
+    /// The agent's own running turn holds the queue; ends when that turn finishes.
+    #[serde(alias = "turn_active")]
+    AgentTurn,
+    /// The running turn is waiting for a person's answer (permission/question).
+    AwaitingUser,
+    /// The agent process is coming up; ends when it is back.
+    AgentStarting,
+    /// The session's runner/agent is offline; ends when it comes back.
+    #[serde(alias = "runner_offline")]
+    AgentOffline,
+    /// The session is archived; nothing moves until a person reopens it.
+    SessionArchived,
+    /// The hub is handing the prompt to an idle agent; ends when the agent takes it.
+    #[serde(alias = "queue")]
+    Dispatching,
+    /// Catch-all for unknown wire values (A1 / G8); never produced on the wire.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl PromptWaitReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PromptWaitReason::AgentTurn => "agent_turn",
+            PromptWaitReason::AwaitingUser => "awaiting_user",
+            PromptWaitReason::AgentStarting => "agent_starting",
+            PromptWaitReason::AgentOffline => "agent_offline",
+            PromptWaitReason::SessionArchived => "session_archived",
+            PromptWaitReason::Dispatching => "dispatching",
+            PromptWaitReason::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
@@ -729,6 +774,11 @@ pub enum BerryEventPayload {
         #[serde(default)]
         reason: Option<String>,
     },
+    /// A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full
+    /// `queuedWait` contract): `waiting` and `reason` say what ends the wait;
+    /// `since` is when the oldest queued prompt arrived (epoch ms);
+    /// `turnStartedAt` / `lastProgressAt` accompany `agent_turn` /
+    /// `awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).
     #[serde(rename = "prompt.wait_changed")]
     PromptWaitChanged {
         #[serde(default)]
@@ -736,7 +786,15 @@ pub enum BerryEventPayload {
         #[serde(default)]
         waiting: Option<bool>,
         #[serde(default)]
-        reason: Option<String>,
+        reason: Option<PromptWaitReason>,
+        #[serde(default)]
+        since: Option<i64>,
+        #[serde(default)]
+        turn_started_at: Option<i64>,
+        #[serde(default)]
+        last_progress_at: Option<i64>,
+        #[serde(default)]
+        attempts: Option<u32>,
     },
 
     /// Unknown future event type: preserved as raw payload for forward compat.
