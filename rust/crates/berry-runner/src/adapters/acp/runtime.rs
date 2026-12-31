@@ -285,6 +285,7 @@ impl AgentAdapter for AcpAdapter {
     fn backend(&self) -> &'static str {
         match self.flavor {
             Some("dsh") => "dsh-acp",
+            Some("berry") => "berry-acp",
             Some("cursor") => "cursor-acp",
             Some("opencode") => "opencode-acp",
             Some("kimi") => "kimi-acp",

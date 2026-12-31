@@ -29,6 +29,10 @@ export function LoginPrompt(props: LoginPromptProps) {
     const isBindMode = props.mode === 'bind'
     const isReconnecting = props.mode === 'reconnect'
     const [accessToken, setAccessToken] = useState('')
+    const [authTab, setAuthTab] = useState<'token' | 'account' | 'register'>('token')
+    const [username, setUsername] = useState('')
+    const [password, setPassword] = useState('')
+    const [inviteCode, setInviteCode] = useState('')
     const [isLoading, setIsLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [isServerDialogOpen, setIsServerDialogOpen] = useState(false)
@@ -64,6 +68,61 @@ export function LoginPrompt(props: LoginPromptProps) {
 
     const handleSubmit = useCallback(async (e: React.FormEvent) => {
         e.preventDefault()
+
+        if (!isBindMode && (authTab === 'account' || authTab === 'register')) {
+            const trimmedUser = username.trim()
+            if (!trimmedUser || !password) {
+                setError('Enter username and password.')
+                return
+            }
+            if (props.requireServerUrl && !props.serverUrl) {
+                setServerError(t('login.server.required'))
+                setIsServerDialogOpen(true)
+                return
+            }
+            setIsLoading(true)
+            setError(null)
+            try {
+                const origin = (props.baseUrl || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/+$/, '')
+                if (authTab === 'register') {
+                    const regRes = await fetch(`${origin}/api/v1/auth/register`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            username: trimmedUser,
+                            password,
+                            ...(inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {})
+                        })
+                    })
+                    if (!regRes.ok) {
+                        const body = await regRes.json().catch(() => null) as { error?: { message?: string } } | null
+                        throw new Error(body?.error?.message || `Registration failed (${regRes.status})`)
+                    }
+                }
+                const loginRes = await fetch(`${origin}/api/v1/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: trimmedUser, password })
+                })
+                const loginBody = await loginRes.json().catch(() => null) as {
+                    accessToken?: string
+                    error?: { message?: string }
+                } | null
+                if (!loginRes.ok || !loginBody?.accessToken) {
+                    throw new Error(loginBody?.error?.message || `Sign in failed (${loginRes.status})`)
+                }
+                if (!props.onLogin) {
+                    setError(t('login.error.loginUnavailable'))
+                    return
+                }
+                props.onLogin(loginBody.accessToken)
+            } catch (err) {
+                setError(err instanceof Error ? err.message : t('login.error.authFailed'))
+            } finally {
+                setIsLoading(false)
+            }
+            return
+        }
 
         const trimmedToken = accessToken.trim()
         if (!trimmedToken) {
@@ -104,7 +163,7 @@ export function LoginPrompt(props: LoginPromptProps) {
         } finally {
             setIsLoading(false)
         }
-    }, [accessToken, props, t, isBindMode])
+    }, [accessToken, authTab, inviteCode, isBindMode, password, props, t, username])
 
     useEffect(() => {
         if (!isServerDialogOpen) {
@@ -172,7 +231,23 @@ export function LoginPrompt(props: LoginPromptProps) {
                         {props.onChooseHub ? <Button type="button" variant="secondary" className="w-full" onClick={props.onChooseHub}>{t('login.reconnect.chooseHub')}</Button> : null}
                     </div>
                 ) : <form onSubmit={handleSubmit} className="space-y-4">
-                    <div>
+                    {!isBindMode && (
+                        <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--app-border)] p-1 text-xs" role="tablist" aria-label="Sign-in method">
+                            {(['token', 'account', 'register'] as const).map((tab) => (
+                                <button
+                                    key={tab}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={authTab === tab}
+                                    onClick={() => { setAuthTab(tab); setError(null) }}
+                                    className={`rounded-md py-1.5 font-medium transition-colors ${authTab === tab ? 'bg-[var(--app-button)] text-[var(--app-button-text)]' : 'text-[var(--app-hint)] hover:text-[var(--app-fg)]'}`}
+                                >
+                                    {tab === 'token' ? 'Token' : tab === 'account' ? 'Account' : 'Register'}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    {authTab === 'token' || isBindMode ? <div>
                         <input
                             type="password"
                             value={accessToken}
@@ -182,7 +257,36 @@ export function LoginPrompt(props: LoginPromptProps) {
                             disabled={isLoading}
                             className="w-full px-3 py-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-fg)] placeholder:text-[var(--app-hint)] focus:outline-none focus:ring-2 focus:ring-[var(--app-button)] focus:border-transparent disabled:opacity-50"
                         />
-                    </div>
+                    </div> : <div className="space-y-2.5">
+                        <input
+                            type="text"
+                            value={username}
+                            onChange={(e) => setUsername(e.target.value)}
+                            placeholder="Username"
+                            autoComplete="username"
+                            disabled={isLoading}
+                            className="w-full px-3 py-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-fg)] placeholder:text-[var(--app-hint)] focus:outline-none focus:ring-2 focus:ring-[var(--app-button)] focus:border-transparent disabled:opacity-50"
+                        />
+                        <input
+                            type="password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="Password"
+                            autoComplete={authTab === 'register' ? 'new-password' : 'current-password'}
+                            disabled={isLoading}
+                            className="w-full px-3 py-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-fg)] placeholder:text-[var(--app-hint)] focus:outline-none focus:ring-2 focus:ring-[var(--app-button)] focus:border-transparent disabled:opacity-50"
+                        />
+                        {authTab === 'register' && (
+                            <input
+                                type="text"
+                                value={inviteCode}
+                                onChange={(e) => setInviteCode(e.target.value)}
+                                placeholder="Invite code (optional)"
+                                disabled={isLoading}
+                                className="w-full px-3 py-2.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-fg)] placeholder:text-[var(--app-hint)] focus:outline-none focus:ring-2 focus:ring-[var(--app-button)] focus:border-transparent disabled:opacity-50"
+                            />
+                        )}
+                    </div>}
 
                     {displayError && (
                         <div className="text-sm text-red-500 text-center">
@@ -203,7 +307,13 @@ export function LoginPrompt(props: LoginPromptProps) {
 
                     <button
                         type="submit"
-                        disabled={isLoading || isPasskeyLoading || !accessToken.trim()}
+                        disabled={
+                            isLoading || isPasskeyLoading || (
+                                authTab === 'token' || isBindMode
+                                    ? !accessToken.trim()
+                                    : (!username.trim() || !password)
+                            )
+                        }
                         aria-busy={isLoading}
                         className="w-full py-2.5 rounded-lg bg-[var(--app-button)] text-[var(--app-button-text)] font-medium disabled:opacity-50 hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2"
                     >
