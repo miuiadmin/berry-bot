@@ -13716,6 +13716,44 @@
       "type": "object"
     },
     "CreateSessionRequest": {
+      "$defs": {
+        "SessionWorkspace": {
+          "description": "A session's workspace choice on `POST /api/v1/sessions` (Berry 2.1\n`RC-M7`): `simple` (the session's `cwd` itself) or a git worktree the\nhub asks the machine's runner to create beside the repository.",
+          "oneOf": [
+            {
+              "properties": {
+                "type": {
+                  "const": "simple",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "nameHint": {
+                  "description": "Optional label for the worktree / branch name.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "worktree",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "agent": {
@@ -13776,6 +13814,17 @@
             "string",
             "null"
           ]
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`worktree`: the hub asks the machine's runner to create a sibling Git\nworktree (`cwd` names the repository directory), then stores the\nworktree path as the session's `cwd` and the information under\n`metadata.worktree`. Absent / `simple`: `cwd` as given."
         }
       },
       "title": "CreateSessionRequest",
@@ -28819,6 +28868,37 @@
             "source"
           ],
           "type": "object"
+        },
+        "WorktreeInfo": {
+          "description": "A git worktree created for a session: its paths, branch, name and when it\nwas made (`createdAt`, epoch ms). Returned by `POST\n/api/v1/machines/{id}/worktree` and `hub.local gitWorktreeCreate`, stored\non the session's metadata, and stated to the runner with every prompt\n(`PromptSession.worktree`) for its `BERRY_WORKTREE_*` environment.",
+          "properties": {
+            "basePath": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "worktreePath": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "worktreePath",
+            "branch",
+            "basePath",
+            "name"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -28946,6 +29026,17 @@
             "array",
             "null"
           ]
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorktreeInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`gitWorktreeCreate`: the worktree made (Berry 2.1 `RC-M7`)."
         }
       },
       "title": "LocalResponse",
@@ -33005,6 +33096,17 @@
                 }
               ],
               "description": "The session's own tools (B-07): what an agent that has no title of its\nown — Claude — is given through the runner's MCP bridge (`change_title`),\nand the token they call the hub with. Absent for a bot's home chat (its\ntoken in `bot` serves) and for an agent that renames itself."
+            },
+            "worktree": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorktreeInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session's git worktree (Berry 2.1 `RC-M7`), when it runs in one.\nThe runner exports its five `BERRY_WORKTREE_*` variables into the\nagent's environment for the turn."
             }
           },
           "type": "object"
@@ -33059,6 +33161,37 @@
           "required": [
             "toolToken",
             "titlePerTurn"
+          ],
+          "type": "object"
+        },
+        "WorktreeInfo": {
+          "description": "A git worktree created for a session: its paths, branch, name and when it\nwas made (`createdAt`, epoch ms). Returned by `POST\n/api/v1/machines/{id}/worktree` and `hub.local gitWorktreeCreate`, stored\non the session's metadata, and stated to the runner with every prompt\n(`PromptSession.worktree`) for its `BERRY_WORKTREE_*` environment.",
+          "properties": {
+            "basePath": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "worktreePath": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "worktreePath",
+            "branch",
+            "basePath",
+            "name"
           ],
           "type": "object"
         }
@@ -46100,6 +46233,44 @@
       "title": "SessionTaskRunDto",
       "type": "object"
     },
+    "SessionWorkspace": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A session's workspace choice on `POST /api/v1/sessions` (Berry 2.1\n`RC-M7`): `simple` (the session's `cwd` itself) or a git worktree the\nhub asks the machine's runner to create beside the repository.",
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "simple",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "nameHint": {
+              "description": "Optional label for the worktree / branch name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "worktree",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "SessionWorkspace"
+    },
     "SetSessionModeRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`POST /api/v1/sessions/{id}/mode` body (D-03). At least one of\n`permissionMode` / `interactionMode` must be present. Both use the legacy\n`shared/src/modes.ts` canonical vocabulary; `permissionMode` is additionally\nconstrained to the session agent/flavor's allowed modes (and any explicit\nmachine capability list).",
@@ -49775,6 +49946,39 @@
         "workflowId"
       ],
       "title": "WorkflowRecord",
+      "type": "object"
+    },
+    "WorktreeInfo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A git worktree created for a session: its paths, branch, name and when it\nwas made (`createdAt`, epoch ms). Returned by `POST\n/api/v1/machines/{id}/worktree` and `hub.local gitWorktreeCreate`, stored\non the session's metadata, and stated to the runner with every prompt\n(`PromptSession.worktree`) for its `BERRY_WORKTREE_*` environment.",
+      "properties": {
+        "basePath": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "worktreePath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktreePath",
+        "branch",
+        "basePath",
+        "name"
+      ],
+      "title": "WorktreeInfo",
       "type": "object"
     }
   }

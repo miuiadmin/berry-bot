@@ -502,6 +502,7 @@ impl PiAdapter {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        crate::worktree::apply_worktree_env(&mut cmd, ctx.worktree.as_ref());
         if let Some(url) = &bridge.url {
             cmd.env("BERRY_PI_MCP_URL", url);
         }

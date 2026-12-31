@@ -252,6 +252,7 @@ use crate::{
     SessionTaskDeleteResponse,
     SessionTaskDto,
     SessionTaskRunDto,
+    SessionWorkspace,
     SetSessionModeRequest,
     SetSessionModeResponse,
     SetSessionReadStateRequest,
@@ -298,6 +299,7 @@ use crate::{
     WorkflowAgent,
     WorkflowPhase,
     WorkflowRecord,
+    WorktreeInfo,
 };
 
 /// Generate a self-contained root JSON Schema (with its own `$defs`) for `T`.
@@ -407,6 +409,8 @@ pub fn export_schema_document() -> Value {
         HealthResponse,
         CreateSessionRequest,
         CreateSessionResponse,
+        SessionWorkspace,
+        WorktreeInfo,
         ForkSessionRequest,
         ForkSessionResponse,
         RewindSessionRequest,

@@ -14,7 +14,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use berry_protocol::{CursorChatStoreStatus, RpcError, methods, native_session_metadata_key};
+use berry_protocol::{
+    CursorChatStoreStatus, RpcError, WorktreeInfo, methods, native_session_metadata_key,
+};
 use berry_store::{NewMessage, NewSession, SessionRow};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -215,19 +217,54 @@ async fn machine_create_worktree(
         ));
     }
     let handle = machine_runner(&state, &caller, &id).await?;
-    let answer = runner_request(
+    let worktree = create_worktree_on_machine(
         &state,
         &handle,
+        cwd,
+        req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+    )
+    .await?;
+    Ok(Json(serde_json::to_value(worktree).unwrap_or(Value::Null)))
+}
+
+/// Ask a machine's runner (`hub.local gitWorktreeCreate`) to create a sibling
+/// Git worktree from `HEAD` in `directory`, naming it after `name_hint`.
+/// Shared by `POST /api/v1/machines/{id}/worktree` and `POST
+/// /api/v1/sessions` with `workspace: {type: "worktree"}`. Reads the typed
+/// `worktree` answer; falls back to the pre-typed `{path, git}` answer of an
+/// older runner.
+pub(crate) async fn create_worktree_on_machine(
+    state: &AppState,
+    handle: &crate::state::RunnerHandle,
+    directory: &str,
+    name_hint: Option<&str>,
+) -> Result<WorktreeInfo, ApiError> {
+    let answer = runner_request(
+        state,
+        handle,
         methods::HUB_LOCAL,
         json!({
             "op": "gitWorktreeCreate",
-            "cwd": cwd,
-            "query": req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            "cwd": directory,
+            "query": name_hint,
         }),
         LOCAL_TIMEOUT,
     )
     .await
     .map_err(local_error)?;
+    worktree_info_from_answer(&answer, directory, name_hint)
+}
+
+/// The worktree a runner's `gitWorktreeCreate` answer names.
+fn worktree_info_from_answer(
+    answer: &Value,
+    directory: &str,
+    name_hint: Option<&str>,
+) -> Result<WorktreeInfo, ApiError> {
+    if let Some(worktree) = answer.get("worktree") {
+        return serde_json::from_value::<WorktreeInfo>(worktree.clone())
+            .map_err(|_| ApiError::internal("runner returned a malformed worktree"));
+    }
     let worktree_path = answer
         .get("path")
         .and_then(Value::as_str)
@@ -236,17 +273,32 @@ async fn machine_create_worktree(
         .get("git")
         .and_then(|g| g.get("branch"))
         .and_then(Value::as_str)
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     let base_path = answer
         .get("git")
         .and_then(|g| g.get("output"))
         .and_then(Value::as_str)
-        .unwrap_or(cwd);
-    Ok(Json(json!({
-        "worktreePath": worktree_path,
-        "branch": branch,
-        "basePath": base_path,
-    })))
+        .unwrap_or(directory)
+        .to_string();
+    let name = name_hint
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::path::Path::new(worktree_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| branch.clone());
+    Ok(WorktreeInfo {
+        worktree_path: worktree_path.to_string(),
+        branch,
+        base_path,
+        name,
+        created_at: Some(crate::state::now_ms()),
+    })
 }
 
 /// `GET /api/v1/sessions/{id}/files?query=&limit=` -> `{paths}`: the files
@@ -453,7 +505,7 @@ async fn session_git_diff(
 }
 
 /// The runner of a machine the caller may see, when it is connected.
-async fn machine_runner(
+pub(crate) async fn machine_runner(
     state: &AppState,
     caller: &crate::auth::Caller,
     id: &str,

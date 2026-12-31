@@ -545,6 +545,12 @@ impl TurnRunner {
         lock_or_recover(&self.runtime).tools = tools;
     }
 
+    /// Record the session's git worktree, as the last prompt stated it
+    /// (RC-M7): adapters export its `BERRY_WORKTREE_*` variables.
+    pub fn apply_prompt_worktree(&self, worktree: Option<berry_protocol::WorktreeInfo>) {
+        lock_or_recover(&self.runtime).worktree = worktree;
+    }
+
     /// Record runner-local model / reasoning effort overrides (H-12).
     pub fn apply_model_config(&self, model: Option<String>, reasoning_effort: Option<String>) {
         lock_or_recover(&self.runtime).apply_model_config(model, reasoning_effort);
@@ -1048,6 +1054,7 @@ impl TurnRunner {
             relay,
             bot,
             tools,
+            worktree,
             bind_native_session,
             report_effort,
         ) = {
@@ -1059,6 +1066,7 @@ impl TurnRunner {
                 runtime.relay.clone(),
                 runtime.bot.clone(),
                 runtime.tools.clone(),
+                runtime.worktree.clone(),
                 self.binder_for_turn(),
                 self.effort_reporter.clone(),
             )
@@ -1082,6 +1090,7 @@ impl TurnRunner {
             relay,
             bot,
             tools,
+            worktree,
             bind_native_session,
             report_effort,
             processes: self.processes.clone(),

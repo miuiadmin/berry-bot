@@ -138,6 +138,7 @@ pub fn handle(
         path: None,
         seeded: None,
         cursor_store: None,
+        worktree: None,
     };
     let agent = request
         .agent
@@ -207,6 +208,14 @@ pub fn handle(
                 &working_dir(&request)?,
                 request.query.as_deref(),
             )?;
+            response.worktree = Some(berry_protocol::WorktreeInfo {
+                worktree_path: created.worktree_path.clone(),
+                branch: created.branch.clone(),
+                base_path: created.base_path.clone(),
+                name: created.name.clone(),
+                created_at: created.created_at,
+            });
+            // Kept for hubs older than the typed `worktree` field.
             response.path = Some(created.worktree_path);
             response.git = Some(LocalGit {
                 branch: Some(created.branch),

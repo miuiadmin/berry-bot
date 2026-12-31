@@ -17,6 +17,8 @@ pub struct WorktreeCreated {
     pub branch: String,
     pub base_path: String,
     pub name: String,
+    /// Epoch ms when the worktree was made (`BERRY_WORKTREE_CREATED_AT`).
+    pub created_at: Option<i64>,
 }
 
 fn rpc_err(code: &str, message: impl Into<String>) -> RpcError {
@@ -141,7 +143,34 @@ pub fn create_worktree(
         branch: candidate_branch,
         base_path: toplevel.to_string_lossy().to_string(),
         name: branch_base,
+        created_at: Some(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+        ),
     })
+}
+
+/// Export the legacy `BERRY_WORKTREE_*` contract into an agent's child
+/// process when the session runs in a git worktree (Berry 2.1 `RC-M7`,
+/// `rust/docs/parity/fixtures/legacy-worktree.json`). No-op otherwise; only
+/// these five variables, never tokens.
+pub fn apply_worktree_env(
+    cmd: &mut tokio::process::Command,
+    worktree: Option<&berry_protocol::WorktreeInfo>,
+) {
+    let Some(worktree) = worktree else {
+        return;
+    };
+    cmd.env("BERRY_WORKTREE_BASE_PATH", &worktree.base_path);
+    cmd.env("BERRY_WORKTREE_BRANCH", &worktree.branch);
+    cmd.env("BERRY_WORKTREE_NAME", &worktree.name);
+    cmd.env("BERRY_WORKTREE_PATH", &worktree.worktree_path);
+    cmd.env(
+        "BERRY_WORKTREE_CREATED_AT",
+        worktree.created_at.unwrap_or_default().to_string(),
+    );
 }
 
 #[cfg(test)]
@@ -190,5 +219,52 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn worktree_env_exports_the_five_legacy_variables_and_nothing_without_a_worktree() {
+        let info = berry_protocol::WorktreeInfo {
+            worktree_path: "/repo-worktrees/wt1".into(),
+            branch: "berry-bot-wt1".into(),
+            base_path: "/repo".into(),
+            name: "wt1".into(),
+            created_at: Some(1_700_000_000_000),
+        };
+        let mut cmd = tokio::process::Command::new("true");
+        apply_worktree_env(&mut cmd, Some(&info));
+        let env: Vec<(String, Option<String>)> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        let get = |name: &str| {
+            env.iter()
+                .find(|(k, _)| k == name)
+                .and_then(|(_, v)| v.clone())
+        };
+        assert_eq!(get("BERRY_WORKTREE_BASE_PATH").as_deref(), Some("/repo"));
+        assert_eq!(
+            get("BERRY_WORKTREE_BRANCH").as_deref(),
+            Some("berry-bot-wt1")
+        );
+        assert_eq!(get("BERRY_WORKTREE_NAME").as_deref(), Some("wt1"));
+        assert_eq!(
+            get("BERRY_WORKTREE_PATH").as_deref(),
+            Some("/repo-worktrees/wt1")
+        );
+        assert_eq!(
+            get("BERRY_WORKTREE_CREATED_AT").as_deref(),
+            Some("1700000000000")
+        );
+        assert_eq!(env.len(), 5, "exactly the five contract variables: {env:?}");
+
+        let mut bare = tokio::process::Command::new("true");
+        apply_worktree_env(&mut bare, None);
+        assert_eq!(bare.as_std().get_envs().count(), 0);
     }
 }

@@ -693,7 +693,22 @@ pub(crate) async fn prompt_session_info(
         history: None,
         bot: None,
         tools: None,
+        worktree: None,
     };
+    // The session's git worktree (RC-M7), as stored on its metadata when the
+    // hub created the session in one: stated to the runner with every prompt
+    // so the agent's environment gets the `BERRY_WORKTREE_*` contract.
+    stated.worktree = metadata
+        .and_then(|meta| meta.get("worktree"))
+        .and_then(|value| {
+            serde_json::from_value::<berry_protocol::WorktreeInfo>(value.clone()).ok()
+        })
+        .map(|mut worktree| {
+            if worktree.created_at.is_none() {
+                worktree.created_at = Some(session.created_at);
+            }
+            worktree
+        });
     // A bot's home chat gets the bot's powers: its tools, and the token they
     // call the hub with (G-05).
     stated.bot = crate::bots::bot_launch(state, session).await?;

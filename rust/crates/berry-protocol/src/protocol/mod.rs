@@ -250,6 +250,40 @@ pub struct HealthResponse {
     pub db_ok: bool,
 }
 
+/// A session's workspace choice on `POST /api/v1/sessions` (Berry 2.1
+/// `RC-M7`): `simple` (the session's `cwd` itself) or a git worktree the
+/// hub asks the machine's runner to create beside the repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SessionWorkspace {
+    Simple,
+    Worktree {
+        /// Optional label for the worktree / branch name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name_hint: Option<String>,
+    },
+}
+
+/// A git worktree created for a session: its paths, branch, name and when it
+/// was made (`createdAt`, epoch ms). Returned by `POST
+/// /api/v1/machines/{id}/worktree` and `hub.local gitWorktreeCreate`, stored
+/// on the session's metadata, and stated to the runner with every prompt
+/// (`PromptSession.worktree`) for its `BERRY_WORKTREE_*` environment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeInfo {
+    pub worktree_path: String,
+    pub branch: String,
+    pub base_path: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSessionRequest {
@@ -271,6 +305,12 @@ pub struct CreateSessionRequest {
     pub metadata: Option<Value>,
     #[serde(default)]
     pub idempotency_key: Option<String>,
+    /// `worktree`: the hub asks the machine's runner to create a sibling Git
+    /// worktree (`cwd` names the repository directory), then stores the
+    /// worktree path as the session's `cwd` and the information under
+    /// `metadata.worktree`. Absent / `simple`: `cwd` as given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspace>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -812,6 +852,11 @@ pub struct PromptSession {
     /// token in `bot` serves) and for an agent that renames itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<SessionTools>,
+    /// The session's git worktree (Berry 2.1 `RC-M7`), when it runs in one.
+    /// The runner exports its five `BERRY_WORKTREE_*` variables into the
+    /// agent's environment for the turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<WorktreeInfo>,
 }
 
 /// What a runner needs to give an ordinary session its tools.
@@ -1160,6 +1205,9 @@ pub struct LocalResponse {
     /// store holds it (legacy `CursorChatStoreStatus`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_store: Option<crate::cursor_store::CursorChatStoreStatus>,
+    /// `gitWorktreeCreate`: the worktree made (Berry 2.1 `RC-M7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<WorktreeInfo>,
 }
 
 /// The hub's answer to [`RunnerSessionStateParams`].
@@ -2090,6 +2138,7 @@ mod tests {
                 history: None,
                 bot: None,
                 tools: None,
+                worktree: None,
             }),
             ..params
         };

@@ -576,6 +576,8 @@ pub struct SessionRuntimeState {
     /// The session's own tools, as the last prompt stated them (B-07): what
     /// gives the turn `change_title`.
     pub tools: Option<berry_protocol::SessionTools>,
+    /// The session's git worktree, as the last prompt stated it (RC-M7).
+    pub worktree: Option<berry_protocol::WorktreeInfo>,
     pub goal: Option<TrackedGoal>,
     pub last_plan: Option<TrackedPlan>,
     pub last_plan_response: Option<RecordedPlanResponse>,

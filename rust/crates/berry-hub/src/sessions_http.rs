@@ -100,6 +100,72 @@ async fn create_session(
             format!("machine {machine_id} belongs to another namespace"),
         ));
     }
+    // A `worktree` workspace (Berry 2.1 `RC-M7`): ask the machine's runner to
+    // create a sibling Git worktree beside `cwd`'s repository, then store its
+    // path as the session's `cwd` and the typed info under `metadata.worktree`.
+    // Get-or-create on an existing id does not provision a second worktree.
+    let mut cwd = req.cwd.clone();
+    let mut metadata = req.metadata.clone();
+    if let Some(berry_protocol::SessionWorkspace::Worktree { name_hint }) = req.workspace.as_ref() {
+        let already_exists = match req.session_id.as_deref() {
+            Some(id) => state
+                .store
+                .get_session(id)
+                .await
+                .map_err(ApiError::from_store)?
+                .is_some(),
+            None => false,
+        };
+        if !already_exists {
+            let repo_dir = cwd
+                .as_deref()
+                .map(str::trim)
+                .filter(|dir| !dir.is_empty())
+                .ok_or_else(|| {
+                    ApiError::bad_request(
+                        "invalid_request",
+                        "cwd must name the repository directory for a worktree workspace",
+                    )
+                })?;
+            if let Some(meta) = &metadata
+                && !meta.is_object()
+            {
+                return Err(ApiError::bad_request(
+                    "invalid_metadata",
+                    "metadata must be an object",
+                ));
+            }
+            let machine_id = req
+                .machine_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    ApiError::bad_request(
+                        "invalid_request",
+                        "machineId is required for a worktree workspace",
+                    )
+                })?;
+            let handle = crate::machine_local::machine_runner(&state, &caller, machine_id).await?;
+            let worktree = crate::machine_local::create_worktree_on_machine(
+                &state,
+                &handle,
+                repo_dir,
+                name_hint.as_deref(),
+            )
+            .await?;
+            cwd = Some(worktree.worktree_path.clone());
+            let mut meta = metadata.take().unwrap_or_else(|| json!({}));
+            if let Some(object) = meta.as_object_mut() {
+                object.insert(
+                    "worktree".to_string(),
+                    serde_json::to_value(&worktree)
+                        .map_err(|_| ApiError::internal("failed to serialize the worktree"))?,
+                );
+            }
+            metadata = Some(meta);
+        }
+    }
     let new = NewSession {
         id: req.session_id,
         namespace: Some(namespace),
@@ -107,8 +173,8 @@ async fn create_session(
         tag: req.tag,
         agent: req.agent,
         model: req.model,
-        cwd: req.cwd,
-        metadata: req.metadata,
+        cwd,
+        metadata,
     };
     let row = state
         .store

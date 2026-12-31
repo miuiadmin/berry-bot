@@ -394,6 +394,7 @@ impl ClaudeAdapter {
             arg == "--permission-prompt-tool" || arg.starts_with("--permission-prompt-tool=")
         });
         let mut cmd = Command::new(&self.command);
+        crate::worktree::apply_worktree_env(&mut cmd, ctx.worktree.as_ref());
         // Claude Code's print mode stops background tasks (workflows,
         // background agents) after its wait ceiling — 10 minutes by default —
         // and exits; the workflow then dies with the process. Keep the turn

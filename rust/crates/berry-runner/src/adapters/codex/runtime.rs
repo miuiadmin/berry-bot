@@ -228,6 +228,7 @@ impl AgentAdapter for CodexAdapter {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        crate::worktree::apply_worktree_env(&mut cmd, ctx.worktree.as_ref());
         if let Some(inj) = &codex_relay {
             cmd.envs(&inj.env);
         }

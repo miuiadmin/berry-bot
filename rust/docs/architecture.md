@@ -354,6 +354,11 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `BERRY_AGENT_DATA_DIR` | `~/.berry-agent` | runner 本地数据根（`agent=berry` 的会话与 agent 文件；`local.rs`）。 |
+| `BERRY_WORKTREE_BASE_PATH` | 由 Runner 注入 | 工作树会话的子 Agent 环境变量：仓库根目录（`WorktreeInfo.basePath`；`worktree::apply_worktree_env`，`RC-M7`）。 |
+| `BERRY_WORKTREE_BRANCH` | 由 Runner 注入 | 工作树会话的子 Agent 环境变量：工作分支名。 |
+| `BERRY_WORKTREE_NAME` | 由 Runner 注入 | 工作树会话的子 Agent 环境变量：工作树名称。 |
+| `BERRY_WORKTREE_PATH` | 由 Runner 注入 | 工作树会话的子 Agent 环境变量：工作树绝对路径（= 会话 `cwd`）。 |
+| `BERRY_WORKTREE_CREATED_AT` | 由 Runner 注入 | 工作树会话的子 Agent 环境变量：工作树创建时间（epoch ms，十进制字符串）。 |
 | `BERRY_CLAUDE_RESULT_SILENCE_MS` | `120000`（120s） | Claude `result` 之后的静默等待窗口（测试可用短值；`0`/非法回退默认）。 |
 | `BERRY_CLI_TOKEN` | — | runner 任务/CLI 客户端 token：`BERRY_CLIENT_TOKEN` 未设时的回落（旧 CLI 同名）。 |
 | `BERRY_DSH_KEY_FIXED` | — | dsh 改址固定路由的 API key 环境变量名（`model_launch::DSH_FIXED_KEY_ENV`，随计划下发为 `apiKeyEnv`）。 |

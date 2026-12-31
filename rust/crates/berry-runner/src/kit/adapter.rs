@@ -84,6 +84,10 @@ pub struct TurnContext {
     /// without a title of its own; `None` for a bot's home chat and for an
     /// agent that renames itself.
     pub tools: Option<berry_protocol::SessionTools>,
+    /// The session's git worktree, as the hub stated it with the prompt
+    /// (`PromptSession.worktree`); adapters export the legacy
+    /// `BERRY_WORKTREE_*` variables into the agent's environment when set.
+    pub worktree: Option<berry_protocol::WorktreeInfo>,
     /// H-16: child-process tracker used by adapters to record spawned agent
     /// pids for orphan cleanup.
     pub processes: Option<Arc<crate::process::ProcessTracker>>,
