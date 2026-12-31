@@ -74,7 +74,7 @@ jobs:
                   java-version: '21'
             # Android SDK is preinstalled on GitHub ubuntu runners (licenses
             # accepted); AGP auto-installs any missing platform/build-tools.
-            - uses: gradle/actions/setup-gradle@v4
+            - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
             # Robolectric fetches an `android-all` jar per SDK level on first use.
             # `build.yml` has kept these since it grew this job; this gate did not,
             # so its very first run failed eighteen Robolectric tests with
@@ -130,7 +130,7 @@ jobs:
               with:
                   distribution: temurin
                   java-version: '21'
-            - uses: gradle/actions/setup-gradle@v4
+            - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
             - name: Enable KVM
               run: |
                   echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

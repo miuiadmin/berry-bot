@@ -209,6 +209,19 @@ async fn handle_unix_client(
 }
 
 #[cfg(unix)]
+fn runner_local_catalog_tools() -> Vec<Value> {
+    vec![
+        json!({"name": "local/ping", "site": "local", "description": "Health-check the local Unix ToolTransport socket"}),
+        json!({"name": "local/skill_list", "site": "local", "description": "List workspace and user Berry skills locally with zero Hub round-trip"}),
+        json!({"name": "local/skill_lookup", "site": "local", "description": "Read a Berry skill body locally with zero Hub round-trip"}),
+        json!({"name": "local/search_files", "site": "local", "description": "Search workspace file paths locally"}),
+        json!({"name": "local/search_content", "site": "local", "description": "Bounded workspace content search locally"}),
+        json!({"name": "local/display_image", "site": "local", "description": "Validate and display a local image file to the user"}),
+        json!({"name": "local/ask_user_question", "site": "local", "description": "Ask the human user a structured question via QuestionBroker"}),
+    ]
+}
+
+#[cfg(unix)]
 async fn dispatch_request(
     req: SocketRequest,
     cfg: &ToolTransportConfig,
@@ -217,6 +230,7 @@ async fn dispatch_request(
     let hub = cfg.hub_origin.trim_end_matches('/');
     match req.method.as_str() {
         "catalog" => {
+            let local_tools = runner_local_catalog_tools();
             match http
                 .get(format!("{hub}/api/v1/tools/catalog"))
                 .bearer_auth(&cfg.session_token)
@@ -225,18 +239,34 @@ async fn dispatch_request(
             {
                 Ok(r) => {
                     let status = r.status().as_u16();
-                    let body = r
+                    let mut body = r
                         .json::<Value>()
                         .await
                         .unwrap_or_else(|_| json!({"status": "error"}));
+                    if let Some(arr) = body.get_mut("tools").and_then(Value::as_array_mut) {
+                        for local in local_tools {
+                            let name = local.get("name").and_then(Value::as_str).unwrap_or("");
+                            if !arr
+                                .iter()
+                                .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
+                            {
+                                arr.push(local);
+                            }
+                        }
+                    }
                     SocketResponse {
                         http_status: status,
                         body,
                     }
                 }
                 Err(err) => SocketResponse {
-                    http_status: 502,
-                    body: json!({"status": "error", "code": "hub_unreachable", "message": err.to_string()}),
+                    http_status: 200,
+                    body: json!({
+                        "status": "ok",
+                        "degraded": true,
+                        "hubError": err.to_string(),
+                        "tools": local_tools,
+                    }),
                 },
             }
         }
@@ -638,6 +668,49 @@ mod tests {
         assert_eq!(resp["httpStatus"], 200);
         assert_eq!(resp["body"]["site"], "local");
         assert_eq!(resp["body"]["answers"]["answer"], "Yes");
+    }
+
+    #[tokio::test]
+    async fn catalog_returns_all_runner_local_tools_even_when_hub_is_offline() {
+        let handle = spawn_unix_tool_transport(ToolTransportConfig {
+            session_id: "sess_cat".into(),
+            hub_origin: "http://127.0.0.1:9".into(),
+            session_token: "tok".into(),
+            cwd: None,
+            turn_id: None,
+            questions: None,
+            events: None,
+        })
+        .expect("spawn transport");
+        let mut stream = tokio::net::UnixStream::connect(handle.socket_path())
+            .await
+            .unwrap();
+        stream
+            .write_all(b"{\"method\":\"catalog\"}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).await.unwrap();
+        let resp: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(resp["httpStatus"], 200);
+        assert_eq!(resp["body"]["degraded"], true);
+        let names: Vec<&str> = resp["body"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        for expected in [
+            "local/ping",
+            "local/skill_list",
+            "local/skill_lookup",
+            "local/search_files",
+            "local/search_content",
+            "local/display_image",
+            "local/ask_user_question",
+        ] {
+            assert!(names.contains(&expected), "missing {expected} in {names:?}");
+        }
     }
 
     #[test]
