@@ -96,6 +96,9 @@ impl StreamStarts {
 
     pub(crate) fn put(&self, key: (String, i64, String, i64), started_at: i64) {
         if let Ok(mut cache) = self.0.lock() {
+            if cache.len() >= 4096 {
+                cache.clear();
+            }
             cache.insert(key, started_at);
         }
     }

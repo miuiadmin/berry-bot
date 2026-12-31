@@ -139,12 +139,26 @@ function mergePeerSpawnDefaultsPatch(
 async function handleGetHubSettings(ctx: RouteContext): Promise<HandlerResult> {
     try {
         const hub = await coreRequest(ctx, 'GET', '/api/v1/hub/settings')
-        const stored = isRecord(hub) ? hub.peerSpawnDefaults : undefined
-        if (isRecord(stored) && typeof stored.agent === 'string' && typeof stored.permissionMode === 'string') {
-            overlayFor(ctx.facade).peerSpawnDefaults = mergePeerSpawnDefaultsPatch(
-                cloneStockPeerSpawnDefaults(),
-                stored
-            )
+        if (isRecord(hub)) {
+            const overlay = overlayFor(ctx.facade)
+            const stored = hub.peerSpawnDefaults
+            if (isRecord(stored) && typeof stored.agent === 'string' && typeof stored.permissionMode === 'string') {
+                overlay.peerSpawnDefaults = mergePeerSpawnDefaultsPatch(
+                    cloneStockPeerSpawnDefaults(),
+                    stored
+                )
+            }
+            if (typeof hub.telemetryEnabled === 'boolean' && overlay.telemetryLevel === undefined) {
+                overlay.telemetryLevel = hub.telemetryEnabled ? 1 : 0
+            }
+            const flags = hub.featureFlags
+            if (isRecord(flags)) {
+                for (const key of BOOLEAN_SETTING_KEYS) {
+                    if (typeof flags[key] === 'boolean') {
+                        overlay[key] = flags[key]
+                    }
+                }
+            }
         }
     } catch (error) {
         if (isCoreBridgeError(error) && (error.status === 401 || error.status === 0)) throw error
@@ -158,11 +172,13 @@ async function handlePutHubSettings(ctx: RouteContext): Promise<HandlerResult> {
     const body = parseBodyObject(ctx.req)
     const overlay = overlayFor(ctx.facade)
     let changed = false
+    const hubPatch: Record<string, unknown> = {}
 
     for (const key of BOOLEAN_SETTING_KEYS) {
         const value = booleanField(body, key)
         if (value !== undefined) {
             overlay[key] = value
+            hubPatch[key] = value
             changed = true
         }
     }
@@ -170,11 +186,7 @@ async function handlePutHubSettings(ctx: RouteContext): Promise<HandlerResult> {
         && body.telemetryLevel >= 0 && body.telemetryLevel <= 3) {
         overlay.telemetryLevel = body.telemetryLevel
         changed = true
-        // The one Rust-hub-backed legacy knob: 0 = telemetryEnabled false,
-        // 1..3 = true (the hub stores a boolean, not the legacy 0-3 level).
-        await coreRequest(ctx, 'PUT', '/api/v1/hub/settings', {
-            body: { telemetryEnabled: body.telemetryLevel > 0 }
-        })
+        hubPatch.telemetryEnabled = body.telemetryLevel > 0
     }
     if (body.peerSpawnDefaults !== undefined) {
         overlay.peerSpawnDefaults = mergePeerSpawnDefaultsPatch(
@@ -182,11 +194,12 @@ async function handlePutHubSettings(ctx: RouteContext): Promise<HandlerResult> {
             body.peerSpawnDefaults
         )
         changed = true
-        await coreRequest(ctx, 'PUT', '/api/v1/hub/settings', {
-            body: { peerSpawnDefaults: overlay.peerSpawnDefaults }
-        })
+        hubPatch.peerSpawnDefaults = overlay.peerSpawnDefaults
     }
     if (!changed) throw badRequest('invalid_request', 'At least one hub setting field is required')
+    if (Object.keys(hubPatch).length > 0) {
+        await coreRequest(ctx, 'PUT', '/api/v1/hub/settings', { body: hubPatch })
+    }
     return { body: projectLegacyHubSettings(overlay) }
 }
 

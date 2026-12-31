@@ -1016,6 +1016,24 @@ export function projectMetadataNormalized(dto: NormalizedSessionDto, view: Norma
     const machineId = dto.machineId ?? (typeof base.machineId === 'string' ? base.machineId : undefined)
     const flavor = dto.agent ?? (typeof base.flavor === 'string' ? base.flavor : null)
     const lifecycleState = dto.status === 'archived' ? 'archived' : (resolveActiveTurn(dto, view) ? 'running' : 'idle')
+    // Berry 2.1 (`WB-P3` P1 & `WB-P6`): every Rust Hub session supports
+    // epoch-based fork/rewind via /fork & /rewind and concurrent multi-client
+    // observation. Synthesize defaults unless metadata explicitly overrides them.
+    const rawCaps = isRecord(base.capabilities) ? base.capabilities : {}
+    const defaultConvHistory = {
+        supported: true,
+        forkCurrent: true,
+        forkAtMessage: true,
+        rewindToMessage: true,
+        forkLatestCompleted: true
+    }
+    const capabilities: Record<string, unknown> = {
+        ...rawCaps,
+        concurrentClients: typeof rawCaps.concurrentClients === 'boolean' ? rawCaps.concurrentClients : true,
+        conversationHistory: isRecord(rawCaps.conversationHistory)
+            ? { ...defaultConvHistory, ...rawCaps.conversationHistory }
+            : defaultConvHistory
+    }
 
     const result: LegacySessionMetadata = {
         ...base,
@@ -1023,7 +1041,8 @@ export function projectMetadataNormalized(dto: NormalizedSessionDto, view: Norma
         host,
         titleLocked,
         lifecycleState,
-        lifecycleStateSince: dto.updatedAt
+        lifecycleStateSince: dto.updatedAt,
+        capabilities
     }
     if (name !== undefined) result.name = name
     if (machineId !== undefined) result.machineId = machineId
@@ -1059,7 +1078,13 @@ export function projectSummaryMetadata(dto: NormalizedSessionDto, view: Normaliz
     const capabilities = metadata.capabilities
     const conversationHistory = isRecord(capabilities) && isRecord(capabilities.conversationHistory)
         ? capabilities.conversationHistory
-        : undefined
+        : {
+            supported: true,
+            forkCurrent: true,
+            forkAtMessage: true,
+            rewindToMessage: true,
+            forkLatestCompleted: true
+        }
 
     let lastModelError: unknown
     if (isRecord(metadata.lastModelError)) {

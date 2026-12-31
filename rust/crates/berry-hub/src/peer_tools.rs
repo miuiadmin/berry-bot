@@ -98,6 +98,42 @@ fn snippet(text: String, max: usize) -> String {
     format!("{cut}…")
 }
 
+async fn require_peer_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<crate::auth::Caller, ApiError> {
+    let caller = resolve_caller(state, bearer_from_headers(headers).as_deref()).await?;
+    if let Ok(Some(row)) = state.store.get_hub_setting("disablePeerTools").await
+        && row.value.as_bool() == Some(true)
+    {
+        return Err(ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "peer_tools_disabled",
+            "peer session tools are disabled by hub settings",
+        ));
+    }
+    if let Ok(Some(row)) = state.store.get_hub_setting("peerToolsBotsOnly").await
+        && row.value.as_bool() == Some(true)
+        && let Some(sid) = caller.session_id()
+        && let Ok(Some(sess)) = state.store.get_session(sid).await
+    {
+        let is_bot = sess
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("botId"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if !is_bot {
+            return Err(ApiError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "peer_tools_disabled",
+                "peer session tools are restricted to bots by hub settings",
+            ));
+        }
+    }
+    Ok(caller)
+}
+
 /// `GET /api/v1/peer/sessions?limit=` -> `{sessions: [...]}` — the owner's
 /// sessions, newest first, the calling session itself excluded.
 async fn list_peers(
@@ -105,7 +141,7 @@ async fn list_peers(
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
+    let caller = require_peer_caller(&state, &headers).await?;
     let limit = params.limit.unwrap_or(30).clamp(1, 100);
     let rows = state
         .store
@@ -176,7 +212,7 @@ async fn inspect_peer(
     Path(id): Path<String>,
     Query(params): Query<InspectParams>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
+    let caller = require_peer_caller(&state, &headers).await?;
     let row = resolve_peer(&state, &caller, &id).await?;
     let limit = params.message_limit.unwrap_or(30).clamp(1, 100);
     let messages = state
@@ -213,7 +249,7 @@ async fn message_peer(
     Path(id): Path<String>,
     body: Result<Json<MessageBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
+    let caller = require_peer_caller(&state, &headers).await?;
     let target = resolve_peer(&state, &caller, &id).await?;
     if caller.session_id() == Some(target.id.as_str()) {
         return Err(ApiError::bad_request(
@@ -258,7 +294,7 @@ async fn spawn_peer(
     headers: HeaderMap,
     body: Result<Json<SpawnBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
+    let caller = require_peer_caller(&state, &headers).await?;
     let Some(own_id) = caller.session_id().map(str::to_string) else {
         return Err(ApiError::forbidden(
             "session_tools_only",

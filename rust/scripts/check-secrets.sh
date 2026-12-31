@@ -52,8 +52,8 @@ EXCLUDES=(
 # 测试文件里手工拼的 JWT（sub 是 1、1234567890 这种）不是凭据——JWT 这一条不看它们。
 JWT_INDEX=4
 NOT_TESTS=(':!*.test.ts' ':!*.test.tsx' ':!*.spec.ts' ':!*Test.kt' ':!*Tests.kt' ':!*/tests/*' ':!*/test/*')
-# 允许出现「BEGIN … PRIVATE KEY」标记的文件：测试里的假私钥。私钥正文那一条对它们照查。
-KEY_FIXTURES='hub/src/push-ios/iosPushConfig.test.ts'
+# 允许出现「BEGIN … PRIVATE KEY」标记的文件（当前为空；私钥正文仍照查）。
+KEY_FIXTURES=''
 
 hits=0
 report() {  # report <file:line | file> <kind>

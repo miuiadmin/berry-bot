@@ -179,6 +179,9 @@ pub(crate) async fn next_turn_number(state: &AppState, session_id: &str) -> u64 
                     number
                 }
             };
+            if numbers.len() >= 4096 {
+                numbers.clear();
+            }
             numbers.insert(session_id.to_string(), number);
             number
         }
@@ -186,6 +189,9 @@ pub(crate) async fn next_turn_number(state: &AppState, session_id: &str) -> u64 
     let next = seeded + 1;
     if let Err(err) = state.store.set_turn_counter(session_id, next as i64).await {
         tracing::warn!(error = %err, session_id, "could not store the turn counter");
+    }
+    if numbers.len() >= 4096 {
+        numbers.clear();
     }
     numbers.insert(session_id.to_string(), next);
     next

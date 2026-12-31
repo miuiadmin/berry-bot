@@ -772,6 +772,9 @@ impl AppState {
             .cloned()
             .unwrap_or(berry_domain::HandshakeState::Connecting);
         let (next, actions) = berry_domain::transition_handshake(prev, event);
+        if guard.len() >= 4096 {
+            guard.clear();
+        }
         guard.insert(machine_id.to_string(), next);
         actions
     }

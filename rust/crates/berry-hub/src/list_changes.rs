@@ -100,11 +100,13 @@ pub async fn note(state: &AppState, namespace: &str, session_id: &str, reason: &
     if scopes.is_empty() {
         return;
     }
-    state
-        .session_namespaces
-        .write()
-        .await
-        .insert(session_id.to_string(), namespace.to_string());
+    {
+        let mut ns = state.session_namespaces.write().await;
+        if ns.len() >= 4096 {
+            ns.clear();
+        }
+        ns.insert(session_id.to_string(), namespace.to_string());
+    }
     {
         let mut changes = state
             .list_changes

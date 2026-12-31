@@ -39,10 +39,8 @@
     "./voice-personality": "./src/voicePersonality.ts",
     "./usage": "./src/usage.ts",
     "./usageQuery": "./src/usageQuery.ts",
-    "./settingsFileLock": "./src/settingsFileLock.ts",
     "./observation": "./src/observation.ts",
     "./telemetry": "./src/telemetry.ts",
-    "./agentCliSpawnLease": "./src/agentCliSpawnLease.ts",
     "./agentModelConfig": "./src/agentModelConfig.ts",
     "./modelCatalog": "./src/modelCatalog.ts"
   },
@@ -55,10 +53,6 @@
     "mdast-util-gfm": "^3.1.0",
     "mdast-util-to-string": "^4.0.0",
     "micromark-extension-gfm": "^3.0.0",
-    "proper-lockfile": "^4.1.2",
     "zod": "^4.2.1"
-  },
-  "devDependencies": {
-    "@types/proper-lockfile": "^4.1.4"
   }
 }

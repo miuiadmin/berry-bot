@@ -36,6 +36,30 @@ pub const SETTING_KEYS: &[&str] = &[
     "telemetryEnabled",
     "featureFlags",
     "peerSpawnDefaults",
+    // Berry 2.1 (`HB-P2`): persisted hub boolean switches.
+    "sessionSummaryContract",
+    "sessionSummaryInChat",
+    "autoTitlePerTurn",
+    "disablePeerTools",
+    "peerToolsBotsOnly",
+    "autoBridgeTransientModelErrors",
+    "translateInputByDefault",
+    "agentQuotaAutoRefresh",
+    "agentAutoUpgrade",
+];
+
+/// Boolean hub switches mirrored into `HubSettingsDto.feature_flags` on read
+/// so clients receive persisted values without a wire schema break.
+const PERSISTED_BOOL_SWITCHES: &[&str] = &[
+    "sessionSummaryContract",
+    "sessionSummaryInChat",
+    "autoTitlePerTurn",
+    "disablePeerTools",
+    "peerToolsBotsOnly",
+    "autoBridgeTransientModelErrors",
+    "translateInputByDefault",
+    "agentQuotaAutoRefresh",
+    "agentAutoUpgrade",
 ];
 /// Max characters of `peerSpawnDefaults.agent` / `.permissionMode`.
 pub const MAX_PEER_SPAWN_NAME_CHARS: usize = 64;
@@ -94,6 +118,11 @@ pub async fn load_hub_settings(state: &AppState) -> Result<HubSettingsDto, ApiEr
             }
             "peerSpawnDefaults" => {
                 dto.peer_spawn_defaults = read_peer_spawn_defaults(&row.value);
+            }
+            key if PERSISTED_BOOL_SWITCHES.contains(&key) => {
+                if let Some(b) = row.value.as_bool() {
+                    dto.feature_flags.insert(key.to_string(), b);
+                }
             }
             _ => {}
         }
@@ -415,6 +444,7 @@ pub async fn put_hub_settings(
             "siteName" => validate_site_name(value)?,
             "defaultModel" => validate_default_model(value)?,
             "registrationEnabled" | "telemetryEnabled" => validate_bool(key, value)?,
+            k if PERSISTED_BOOL_SWITCHES.contains(&k) => validate_bool(key, value)?,
             "featureFlags" => validate_feature_flags(value)?,
             "peerSpawnDefaults" => validate_peer_spawn_defaults(value)?,
             _ => unreachable!("SETTING_KEYS match arms"),

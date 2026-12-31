@@ -182,11 +182,14 @@ pub(crate) async fn tool_token(
         )
         .await
         .map_err(ApiError::from_store)?;
-    state
-        .session_tokens
-        .lock()
-        .await
-        .insert(key, (token.clone(), now + TOOL_TOKEN_TTL_MS));
+    {
+        let mut tokens = state.session_tokens.lock().await;
+        tokens.retain(|_, (_, until)| *until > now);
+        if tokens.len() >= 4096 {
+            tokens.clear();
+        }
+        tokens.insert(key, (token.clone(), now + TOOL_TOKEN_TTL_MS));
+    }
     Ok(token)
 }
 

@@ -24,11 +24,10 @@ REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 # 可用环境变量 BERRY_BUILD_LABEL 覆盖。
 export BERRY_BUILD_LABEL="${BERRY_BUILD_LABEL:-$(cd "$RUST_DIR" && git rev-parse --short HEAD 2>/dev/null || true)}"
 [ -n "$BERRY_BUILD_LABEL" ] || export BERRY_BUILD_LABEL=unknown
-WEB_DIR="$REPO_DIR/web-next"
 OUT_DIR="$RUST_DIR/dist"
 sha_cmd() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 BUILD_HOST=0; BUILD_X64=0; BUILD_ARM64=0; WANT_ANY=0
-BUILD_WEB=1; SKIP_BUILD=0; ALLOW_DIRTY="${BERRY_BUILD_ALLOW_DIRTY:-0}"
+BUILD_WEB=0; SKIP_BUILD=0; ALLOW_DIRTY="${BERRY_BUILD_ALLOW_DIRTY:-0}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -50,9 +49,9 @@ done
 case "$ALLOW_DIRTY" in
   1|true|TRUE|yes|YES) ;;
   *)
-    DIRTY="$(git -C "$REPO_DIR" status --short -- rust web-next 2>/dev/null || true)"
+    DIRTY="$(git -C "$REPO_DIR" status --short -- rust 2>/dev/null || true)"
     if [ -n "$DIRTY" ]; then
-      echo "✗ 工作树有未提交的改动（rust/ 或 web-next/），默认拒绝构建：发布产物必须来自提交过的 tip。" >&2
+      echo "✗ 工作树有未提交的改动（rust/），默认拒绝构建：发布产物必须来自提交过的 tip。" >&2
       echo "$DIRTY" | head -20 >&2
       echo "  把改动提交/收走，或确实只是本地冒烟时加 --allow-dirty（或 BERRY_BUILD_ALLOW_DIRTY=1）。" >&2
       exit 4
@@ -108,15 +107,7 @@ build_cross() {
 }
 
 build_web() {
-  local dest="$OUT_DIR/web"
-  echo "== 打包 web-next + wasm pkg =="
-  rm -rf "$dest"
-  mkdir -p "$dest/pkg"
-  cp "$WEB_DIR/index.html" "$WEB_DIR/styles.css" "$WEB_DIR/serve.ts" "$WEB_DIR/README.md" "$dest/"
-  cp -R "$WEB_DIR/src" "$dest/src"
-  cp -R "$RUST_DIR/crates/berry-client-wasm/pkg/." "$dest/pkg/"
-  ( cd "$dest" && find . -type f ! -name SHA256SUMS | sort | while IFS= read -r f; do sha_cmd "$f"; done > SHA256SUMS )
-  echo "  → $dest ($(du -sh "$dest" | awk '{print $1}'))"
+  echo "note: web-next/ 已在 Berry 2.1 移除；生产 Web 构建与换装请使用 rust/deploy/scripts/deploy-web.sh。"
 }
 
 [ "$BUILD_HOST" = "1" ] && build_host

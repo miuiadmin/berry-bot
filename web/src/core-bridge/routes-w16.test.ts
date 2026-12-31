@@ -636,7 +636,11 @@ describe('W1.6 settings / usage / model catalog / maintenance safe routes', () =
             telemetryLevelSource: 'file'
         })
         const putReq = h.requests.find((r) => r.path === '/api/v1/hub/settings' && r.method === 'PUT')!
-        expect(putReq.body).toEqual({ telemetryEnabled: true })
+        expect(putReq.body).toEqual({
+            telemetryEnabled: true,
+            disablePeerTools: true,
+            sessionSummaryContract: true
+        })
 
         const peer = await call(h, 'PUT', '/api/hub-settings', {
             body: { peerSpawnDefaults: { agent: 'codex', models: { claude: '' } } }

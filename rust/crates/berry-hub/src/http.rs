@@ -836,6 +836,9 @@ pub(crate) async fn record_command(
 ) {
     {
         let mut guard = state.commands.write().await;
+        if guard.len() >= 4096 {
+            guard.clear();
+        }
         guard.insert(
             command_id.to_string(),
             CommandMeta {

@@ -1,7 +1,7 @@
 // Merges open PRs that the approver approved at their current head once
 // every check on that head has passed. Runs from trusted default-branch code.
 
-const DEFAULT_REQUIRED_CHECKS = ['test', 'integration', 'windows-codex-mcp'];
+const DEFAULT_REQUIRED_CHECKS = ['check', 'web-check'];
 const PASSING_CONCLUSIONS = ['SUCCESS', 'NEUTRAL', 'SKIPPED'];
 const MERGEABILITY_ATTEMPTS = 6;
 const MERGEABILITY_DELAY_MS = 5000;
