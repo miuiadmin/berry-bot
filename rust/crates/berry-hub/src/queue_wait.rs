@@ -60,10 +60,7 @@ pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
     }
 
     let mut ev = BerryEvent::new(
-        format!(
-            "hub:prompt.wait_changed:{session_id}:{}",
-            state.gen_id("pwc")
-        ),
+        state.gen_id("evt"),
         session_id.to_string(),
         Channel::Control,
         BerryEventPayload::PromptWaitChanged {
@@ -74,6 +71,10 @@ pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
     );
     ev.timestamp = now_ms();
     ev.origin = Some(berry_protocol::Origin::Live);
+    ev.source = berry_protocol::EventSource {
+        kind: berry_protocol::SourceKind::Hub,
+        ..Default::default()
+    };
     match state.store.append_event(session_id, ev).await {
         Ok(appended) => {
             if !appended.deduplicated {
