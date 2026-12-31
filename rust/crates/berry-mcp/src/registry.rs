@@ -196,6 +196,22 @@ fn schema_display_image() -> Value {
     })
 }
 
+fn schema_ask_user_question() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "prompt": { "type": "string", "minLength": 1 },
+            "title": { "type": "string" },
+            "options": {
+                "type": "array",
+                "items": { "type": "string" }
+            },
+            "multiSelect": { "type": "boolean" }
+        },
+        "required": ["prompt"]
+    })
+}
+
 fn schema_search() -> Value {
     json!({
         "type": "object",
@@ -458,6 +474,18 @@ static CATALOG: &[ToolSpec] = &[
         bot_home_approval: ApprovalPolicy::Prompt,
         worker_approval: ApprovalPolicy::Prompt,
         schema_fn: schema_display_image,
+    },
+    ToolSpec {
+        name: "ask_user_question",
+        description: "Ask the human user a structured question via the Runner QuestionBroker (`berry ask`).",
+        site: ExecutionSite::Local,
+        capability: Capability::SelfNotify,
+        scoped_route: None,
+        annotations: READ_ONLY,
+        ordinary_approval: ApprovalPolicy::Auto,
+        bot_home_approval: ApprovalPolicy::Auto,
+        worker_approval: ApprovalPolicy::Auto,
+        schema_fn: schema_ask_user_question,
     },
 ];
 
