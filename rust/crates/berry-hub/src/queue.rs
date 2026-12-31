@@ -237,6 +237,7 @@ pub async fn enqueue_prompt_locked(
             return Err(err);
         }
     }
+    crate::queue_wait::sync_prompt_wait_state(state, session_id).await;
     Ok(CommandResponse {
         command_id,
         state: "queued".to_string(),
@@ -285,6 +286,7 @@ pub async fn cancel_queued_prompt(
         return cancel_leftover_prompt(state, session_id, client_message_id).await;
     }
     record_prompt_cancelled(state, session_id, client_message_id).await?;
+    crate::queue_wait::sync_prompt_wait_state(state, session_id).await;
     Ok(cancelled_response(client_message_id))
 }
 
@@ -989,6 +991,7 @@ pub(crate) async fn dispatch_next_queued_locked(state: &AppState, session_id: &s
         if let Err(err) = append_hub_event(state, session_id, event).await {
             tracing::warn!(error = %err, session_id = %session_id, "failed to append prompt.consumed");
         }
+        crate::queue_wait::sync_prompt_wait_state(state, session_id).await;
         // Mark the projection `dispatched` before the runner (and therefore any
         // observer) can see the prompt command.
         let dispatched_state = if runner_awaits_prompt_receipt(state, &session).await {

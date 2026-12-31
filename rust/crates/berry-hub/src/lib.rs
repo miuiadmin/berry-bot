@@ -39,6 +39,7 @@ pub mod prompt_delivery;
 pub mod push;
 pub mod queue;
 pub mod queue_reconcile;
+pub(crate) mod queue_wait;
 pub mod receipts;
 pub mod relay;
 pub mod runner_builds;
