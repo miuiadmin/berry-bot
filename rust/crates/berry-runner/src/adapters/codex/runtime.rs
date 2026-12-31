@@ -154,6 +154,29 @@ impl AgentAdapter for CodexAdapter {
         "codex-app-server"
     }
 
+    async fn steer(&self, session_id: &str, prompt: &str) -> Result<(), String> {
+        let (conn, thread_id, turn_id) = {
+            let guard = lock_or_recover(&self.live_steer);
+            let entry = guard.get(session_id).ok_or_else(|| {
+                "this codex session has no live running turn to steer".to_string()
+            })?;
+            let turn_id = lock_or_recover(&entry.state).native_turn_id.clone();
+            (entry.conn.clone(), entry.thread_id.clone(), turn_id)
+        };
+        let mut params = json!({
+            "threadId": thread_id,
+            "input": [{ "type": "text", "text": prompt }],
+        });
+        if let Some(tid) = turn_id {
+            params["expectedTurnId"] = json!(tid);
+        }
+        tokio::time::timeout(Duration::from_secs(5), conn.request("turn/steer", params))
+            .await
+            .map_err(|_| "codex turn/steer timed out".to_string())?
+            .map(|_| ())
+            .map_err(|err| format!("codex turn/steer rejected: {err}"))
+    }
+
     async fn run_turn(
         &self,
         ctx: TurnContext,
@@ -562,6 +585,31 @@ impl AgentAdapter for CodexAdapter {
             conn.request("turn/start", turn_params)
         });
         let mut turn_start_answered = false;
+        struct CodexSteerDropGuard {
+            map: Arc<Mutex<HashMap<String, CodexLiveSteer>>>,
+            session_id: String,
+        }
+        impl Drop for CodexSteerDropGuard {
+            fn drop(&mut self) {
+                lock_or_recover(&self.map).remove(&self.session_id);
+            }
+        }
+        let _steer_guard = if !compacting {
+            lock_or_recover(&self.live_steer).insert(
+                ctx.session_id.clone(),
+                CodexLiveSteer {
+                    conn: conn.clone(),
+                    thread_id: thread_id.clone(),
+                    state: state.clone(),
+                },
+            );
+            Some(CodexSteerDropGuard {
+                map: self.live_steer.clone(),
+                session_id: ctx.session_id.clone(),
+            })
+        } else {
+            None
+        };
         let mut cancelled = false;
         let mut exit_error: Option<String> = None;
         loop {

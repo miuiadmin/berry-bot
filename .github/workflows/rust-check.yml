@@ -57,6 +57,10 @@ jobs:
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
               with:
                   workspaces: rust
+            # Berry 2.1 `2.1-W3-03`: parallel workspace test acceleration via cargo-nextest.
+            - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
+              with:
+                  tool: nextest
             # check.sh fails when no MySQL is reachable, sets BERRY_TEST_REQUIRE_DB=1
             # so DB-backed tests panic instead of skipping, and runs cargo test with
             # --no-fail-fast. The only #[ignore] is the manual live Web Push test.

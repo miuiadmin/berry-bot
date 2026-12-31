@@ -77,12 +77,21 @@ fn question_timeout_from_env() -> Duration {
         .unwrap_or(DEFAULT_QUESTION_TIMEOUT)
 }
 
+struct CodexLiveSteer {
+    conn: Arc<turn::Connection>,
+    thread_id: String,
+    state: Arc<Mutex<CodexTurnState>>,
+}
+
 pub struct CodexAdapter {
     /// Full argv: `[executable, "app-server", extra args...]`.
     command: Vec<String>,
     request_timeout: Duration,
     question_timeout: Duration,
     permission_timeout: Duration,
+    /// Berry 2.1 (`RC-P1` P1): live app-server connections indexed by session
+    /// id for in-turn `turn/steer` without cancelling the active turn.
+    live_steer: Arc<Mutex<HashMap<String, CodexLiveSteer>>>,
 }
 
 impl CodexAdapter {
@@ -92,6 +101,7 @@ impl CodexAdapter {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             question_timeout: question_timeout_from_env(),
             permission_timeout: permission_timeout_from_env(),
+            live_steer: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 

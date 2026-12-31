@@ -45,6 +45,10 @@ pub struct PiAdapter {
     command: Vec<String>,
     request_timeout: Duration,
     abort_timeout: Duration,
+    /// Berry 2.1 (`RC-P1`/`RC-P3`): live Pi RPC connections indexed by session
+    /// id for in-turn `steer` RPC without cancelling the active generation.
+    live_steer:
+        std::sync::Arc<std::sync::Mutex<HashMap<String, std::sync::Arc<runtime::Connection>>>>,
 }
 
 /// Pick the default Pi binary (precedence `BERRY_PI_PATH` > `BERRY_PI_COMMAND`
@@ -62,6 +66,7 @@ impl PiAdapter {
             command,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             abort_timeout: DEFAULT_ABORT_TIMEOUT,
+            live_steer: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 

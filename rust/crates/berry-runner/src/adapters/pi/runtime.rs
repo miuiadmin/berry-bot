@@ -25,7 +25,7 @@ use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
 
 type PendingMap = Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>;
 
-struct Connection {
+pub(super) struct Connection {
     writer: mpsc::UnboundedSender<String>,
     pending: PendingMap,
     next_id: AtomicU64,
@@ -229,6 +229,21 @@ impl AgentAdapter for PiAdapter {
 
     fn backend(&self) -> &'static str {
         "pi-rpc"
+    }
+
+    async fn steer(&self, session_id: &str, prompt: &str) -> Result<(), String> {
+        let conn = lock_or_recover(&self.live_steer)
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| "this pi session has no live running turn to steer".to_string())?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            conn.request("steer", json!({ "message": prompt })),
+        )
+        .await
+        .map_err(|_| "pi steer timed out".to_string())?
+        .map(|_| ())
+        .map_err(|err| format!("pi steer rejected: {err}"))
     }
 
     async fn run_turn(
@@ -570,6 +585,20 @@ impl PiAdapter {
         }
 
         // 2. prompt + stream until terminal (cancellable).
+        struct PiSteerDropGuard {
+            map: Arc<Mutex<HashMap<String, Arc<Connection>>>>,
+            session_id: String,
+        }
+        impl Drop for PiSteerDropGuard {
+            fn drop(&mut self) {
+                lock_or_recover(&self.map).remove(&self.session_id);
+            }
+        }
+        lock_or_recover(&self.live_steer).insert(ctx.session_id.clone(), conn.clone());
+        let _steer_guard = PiSteerDropGuard {
+            map: self.live_steer.clone(),
+            session_id: ctx.session_id.clone(),
+        };
         let mut prompt_fut = Box::pin(conn.request("prompt", json!({"message": prompt})));
         let mut prompt_answered = false;
         let mut cancelled = false;
