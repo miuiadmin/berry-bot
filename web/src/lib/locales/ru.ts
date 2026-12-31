@@ -1482,7 +1482,6 @@ export default {
   // Страница настроек
   'common.back': 'Назад',
   'settings.title': 'Настройки',
-  'settings.hub.description': 'Выберите категорию, чтобы настроить Berry Bot под свой рабочий процесс.',
   'settings.hub.voice.summary': 'Голос, язык и поведение',
   'settings.general.title': 'Общие',
   'settings.storage.title': 'Хранилище',

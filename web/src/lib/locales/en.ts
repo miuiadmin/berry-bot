@@ -1484,7 +1484,6 @@ export default {
   // Settings page
   'common.back': 'Back',
   'settings.title': 'Settings',
-  'settings.hub.description': 'Choose a category to adjust Berry Bot to your workflow.',
   'settings.hub.voice.summary': 'Voice, language, and behavior',
   'settings.general.title': 'General',
   'settings.storage.title': 'Storage',

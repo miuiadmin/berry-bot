@@ -1488,7 +1488,6 @@ export default {
   // Settings page
   'common.back': '返回',
   'settings.title': '设置',
-  'settings.hub.description': '选择一个分类，按你的工作方式调整 Berry Bot。',
   'settings.hub.voice.summary': '声音、语言和行为',
   'settings.general.title': '通用',
   'settings.storage.title': '存储空间',
