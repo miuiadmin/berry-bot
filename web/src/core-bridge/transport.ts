@@ -475,9 +475,12 @@ export class CoreRest {
                 })
             }
         } catch (error) {
-            outcome = error instanceof CoreBridgeError ? error.code : 'error'
-            if (error instanceof CoreBridgeError) throw error
+            if (error instanceof CoreBridgeError) {
+                outcome = error.code
+                throw error
+            }
             if (timedOut) {
+                outcome = 'timeout'
                 throw new CoreBridgeError(`Request timed out after ${waitMs}ms: ${displayRequest}`, {
                     status: 0,
                     code: 'timeout',
@@ -486,6 +489,7 @@ export class CoreRest {
                 })
             }
             if (outerSignal?.aborted) {
+                outcome = 'aborted'
                 throw new CoreBridgeError(`Request aborted: ${displayRequest}`, {
                     status: 0,
                     code: 'aborted',
@@ -493,6 +497,7 @@ export class CoreRest {
                     cause: error
                 })
             }
+            outcome = 'network_error'
             throw new CoreBridgeError(`Network error: ${displayRequest}: ${errorMessage(error)}`, {
                 status: 0,
                 code: 'network_error',

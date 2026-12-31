@@ -1,4 +1,5 @@
 import { telemetryClient } from '@/lib/telemetryClient'
+import { hasWebDiagnosticSink, recordWebDiagnostic } from '@/lib/webDiagnostics'
 import { peekSessionEntry } from '@/chat/sessionVisitTelemetry'
 
 /**
@@ -118,9 +119,10 @@ const listeners = new Set<() => void>()
 
 function enabled(): boolean {
     try {
+        if (hasWebDiagnosticSink()) return true
         return (telemetryClient.getLevel?.() ?? 0) > 0
     } catch {
-        return false
+        return hasWebDiagnosticSink()
     }
 }
 
@@ -473,6 +475,29 @@ function finalizeSessionOpenTrace(left: boolean): void {
         left
     }
     latestBySession.set(trace.sessionId, finished)
+    const traceAttrs = {
+        entry: finished.entry,
+        fromCache: finished.fromCache,
+        outcome: left ? 'left' : 'settled',
+        rowCount: finished.rowCount,
+        requestCount: finished.requestCount,
+        wireBytes: finished.wireBytes,
+        decodedBytes: finished.decodedBytes,
+        ...(firstRowMs === null ? {} : { first_row_ms: firstRowMs }),
+        ...(settledMs === null ? {} : { settled_ms: settledMs }),
+        leg_kinds: legs.map((leg) => leg.kind).slice(0, 8).join(','),
+        leg_statuses: legs.map((leg) => leg.status ?? -1).slice(0, 8).join(','),
+        leg_ttfb_ms: legs.map((leg) => leg.ttfbMs ?? -1).slice(0, 8).join(',')
+    }
+    try {
+        recordWebDiagnostic(
+            'session_open_trace',
+            settledMs ?? firstRowMs ?? 0,
+            traceAttrs,
+        )
+    } catch {
+        // Instrumentation must never break the feature it watches.
+    }
     try {
         telemetryClient.capture('ux', SESSION_OPEN_TRACE_EVENT, {
             entry: finished.entry,

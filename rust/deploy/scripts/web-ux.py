@@ -18,7 +18,7 @@ import time
 import urllib.parse
 import urllib.request
 
-NAMES = ['boot', 'reload', 'session_open_first_row', 'session_open_ready', 'http',
+NAMES = ['boot', 'reload', 'session_open_first_row', 'session_open_ready', 'session_open_trace', 'http',
          'shell_update', 'ws_close', 'ws_reconnected', 'ws_reconnect_deferred', 'longtask',
          'chat_normalize', 'chat_reduce', 'thread_render', 'session_chat_render', 'session_list_render',
          'timeline_fetch', 'timeline_project', 'snapshot_load', 'snapshot_apply', 'runtime_prepare', 'codeblock_render', 'markdown_render', 'syntax_highlighter_render']

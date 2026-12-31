@@ -128,6 +128,11 @@ export function recordWebDiagnostic(
     }
 }
 
+/** Whether the core-native diagnostics uplink is attached (available in production core mode). */
+export function hasWebDiagnosticSink(): boolean {
+    return sink !== null && !isTest
+}
+
 /** Attach the current hub origin + auth token (called by CoreRest on construction). */
 export function attachWebDiagnosticSink(hubBaseUrl: string, token: string | null): void {
     if (isTest) return
@@ -234,6 +239,7 @@ function installLongTaskObserver(): void {
 // ---- boot / reload ---------------------------------------------------------
 
 const BOOT_KEY = 'berry-diagnostics-boots-v1'
+const RELOAD_INTENT_KEY = 'berry-diagnostics-reload-intent-v1'
 const BOOT_WINDOW_MS = 10 * 60 * 1000
 const moduleLoadedAt = typeof performance !== 'undefined' ? performance.now() : 0
 
@@ -286,6 +292,17 @@ export function recordBootDiagnostic(extra: {
         const bootMs = typeof performance !== 'undefined' ? performance.now() - moduleLoadedAt : 0
         const reloadCount = history.filter((entry) => entry.navigationType === 'reload').length
         const sameRoute = history.filter((entry) => entry.route === route).length
+        let reloadReason: string | undefined
+        try {
+            const rawIntent = sessionStorage.getItem(RELOAD_INTENT_KEY)
+            sessionStorage.removeItem(RELOAD_INTENT_KEY)
+            const parsedIntent = rawIntent ? JSON.parse(rawIntent) as { reason?: unknown; at?: unknown } : null
+            if (parsedIntent && typeof parsedIntent.reason === 'string'
+                && typeof parsedIntent.at === 'number' && Number.isFinite(parsedIntent.at)
+                && now - parsedIntent.at >= 0 && now - parsedIntent.at < 60_000) {
+                reloadReason = parsedIntent.reason.slice(0, 80)
+            }
+        } catch { /* ignore */ }
         recordWebDiagnostic('boot', bootMs, {
             navigation_type: navigationType,
             route,
@@ -299,6 +316,7 @@ export function recordBootDiagnostic(extra: {
             load_event_ms: finite(navigation?.loadEventEnd) ? navigation!.loadEventEnd : undefined,
             sw_controlled: typeof navigator !== 'undefined' && Boolean(navigator.serviceWorker?.controller),
             visibility_hidden: typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false,
+            ...(reloadReason ? { reload_reason: reloadReason } : {}),
             ...(extra.locale_ms !== undefined ? { locale_ms: extra.locale_ms } : {}),
             ...(extra.telegram_sdk_ms !== undefined ? { telegram_sdk_ms: extra.telegram_sdk_ms } : {}),
             ...(extra.render_ms !== undefined ? { render_ms: extra.render_ms } : {})
@@ -366,6 +384,9 @@ export function parseServerTimingMs(header: string | null | undefined): number |
 export function recordReloadDiagnostic(reason: string): void {
     if (isTest) return
     try {
+        try {
+            sessionStorage.setItem(RELOAD_INTENT_KEY, JSON.stringify({ reason, at: Date.now() }))
+        } catch { /* storage unavailable: the flushed event is the only record */ }
         recordWebDiagnostic('reload', 1, {
             reason,
             route: typeof window !== 'undefined' ? webDiagnosticRoute(window.location.pathname) : undefined,
