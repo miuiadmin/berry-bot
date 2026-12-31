@@ -467,6 +467,38 @@ impl SessionState {
                 berry_protocol::close_subagent_record(subagent, ended_at);
             }
         }
+        // Light snapshots keep only the last few turns, so a record from an
+        // older (pruned) turn has no ended-turn entry to match. A subagent or
+        // foreground workflow whose turn is not the active one cannot still
+        // be working; close it so a stale “Agent working” row does not
+        // survive when its turn fell off the snapshot window.
+        let active_id = self.active_turn.as_ref().map(|turn| turn.turn_id.clone());
+        for workflow in self.workflows.values_mut() {
+            if berry_protocol::workflow_status_is_terminal(&workflow.status)
+                || workflow.status == "backgrounded"
+            {
+                continue;
+            }
+            let stale = match workflow.turn_id.as_deref() {
+                Some(id) => active_id.as_deref() != Some(id),
+                None => active_id.is_none(),
+            };
+            if stale {
+                berry_protocol::close_workflow_record(workflow, None, false);
+            }
+        }
+        for subagent in self.subagents.values_mut() {
+            if berry_protocol::subagent_status_is_terminal(&subagent.status) {
+                continue;
+            }
+            let stale = match subagent.turn_id.as_deref() {
+                Some(id) => active_id.as_deref() != Some(id),
+                None => active_id.is_none(),
+            };
+            if stale {
+                berry_protocol::close_subagent_record(subagent, None);
+            }
+        }
     }
 }
 

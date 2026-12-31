@@ -211,6 +211,12 @@ fn snapshot_reconciles_stale_running_threads_from_ended_turns() {
                 "turnId": "turn_old",
                 "status": "running",
                 "title": "verify:${slice.id}"
+            },
+            {
+                "agentId": "ghost-pruned-turn",
+                "turnId": "turn_gone",
+                "status": "running",
+                "title": "ghost"
             }
         ],
         "pendingPermissions": [], "questions": [],
@@ -235,4 +241,5 @@ fn snapshot_reconciles_stale_running_threads_from_ended_turns() {
             .title
             .is_none()
     );
+    assert_eq!(session.subagents["ghost-pruned-turn"].status, "cancelled");
 }

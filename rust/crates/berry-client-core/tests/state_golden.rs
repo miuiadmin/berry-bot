@@ -2576,7 +2576,7 @@ fn turn_ended_closes_open_workflows_and_subagents_and_cleans_template_labels() {
                 "type": "subagent.started",
                 "subagent": {
                     "agentId": "wf-1:audit:${slice.id}",
-                    "turnId": "turn_1",
+                    "turnId": "turn_old",
                     "status": "running",
                     "title": "audit:${slice.id}",
                     "liveText": "partial"

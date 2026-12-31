@@ -335,7 +335,6 @@ impl SessionStateProjection {
                 if error.is_some() {
                     turn.error = error.clone();
                 }
-                let ended_turn_id = turn.turn_id.clone();
                 let close_background = stop_reason.as_deref() == Some("runner_restarted")
                     || outcome.as_str() != "completed";
                 self.turns.push(turn);
@@ -349,11 +348,11 @@ impl SessionStateProjection {
                 for tool in &mut self.tools {
                     close_tool_record(tool, ended_at);
                 }
-                // The same rule closes workflows and subagents the turn left
-                // behind (an abrupt runner restart never runs the adapter's
-                // turn-end flush); a backgrounded workflow survives a normal
-                // completed turn and is closed on abort/restart.
-                self.close_threads_for_turn(&ended_turn_id, ended_at, close_background);
+                // The same rule closes every still-open workflow/subagent at
+                // the turn boundary (the runner's turn-end flush is
+                // unconditional); closing all also clears leftovers from an
+                // abrupt runner restart on an earlier turn.
+                self.close_threads_for_turn(ended_at, close_background);
             }
 
             // ---- permissions / questions ---------------------------------
@@ -862,26 +861,18 @@ impl SessionStateProjection {
         }
     }
 
-    /// Close every workflow/subagent record left open by the turn that just
-    /// ended. Records with no `turn_id` are treated as belonging to the turn
-    /// that just ended (the session has no active turn after this event).
-    fn close_threads_for_turn(
-        &mut self,
-        ended_turn_id: &str,
-        ended_at: Option<i64>,
-        close_background: bool,
-    ) {
-        let matches =
-            |record_turn: Option<&str>| record_turn.is_none_or(|turn| turn == ended_turn_id);
+    /// Close every workflow/subagent record still open when a turn ends —
+    /// the same rule as the runner's `WorkflowState::flush` /
+    /// `SubagentState::flush`: a foreground workflow or a subagent cannot
+    /// still be working once the turn is over. Closing all (not only records
+    /// tagged with this turn) also clears leftovers an abrupt runner restart
+    /// left behind on an earlier turn.
+    fn close_threads_for_turn(&mut self, ended_at: Option<i64>, close_background: bool) {
         for workflow in &mut self.workflows {
-            if matches(workflow.turn_id.as_deref()) {
-                close_workflow_record(workflow, ended_at, close_background);
-            }
+            close_workflow_record(workflow, ended_at, close_background);
         }
         for subagent in &mut self.subagents {
-            if matches(subagent.turn_id.as_deref()) {
-                close_subagent_record(subagent, ended_at);
-            }
+            close_subagent_record(subagent, ended_at);
         }
     }
 

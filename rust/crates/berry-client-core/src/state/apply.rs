@@ -1063,21 +1063,12 @@ impl SessionState {
                         record,
                     });
                 }
-                // The same turn-end rule closes workflows and subagents the
-                // turn left open (an abrupt runner restart never runs the
-                // adapter's flush); they no longer linger as "Agent working"
-                // rows after the answer has finished.
-                let workflow_ids: Vec<String> = self
-                    .workflows
-                    .iter()
-                    .filter(|(_, workflow)| {
-                        workflow
-                            .turn_id
-                            .as_deref()
-                            .is_none_or(|turn| turn == ended_id)
-                    })
-                    .map(|(id, _)| id.clone())
-                    .collect();
+                // The same turn-end rule closes every still-open workflow and
+                // subagent (the runner's flush is unconditional); closing all,
+                // not only this turn's records, also clears leftovers from an
+                // abrupt runner restart on an earlier turn so they never show
+                // as "Agent working" rows after the answer has finished.
+                let workflow_ids: Vec<String> = self.workflows.keys().cloned().collect();
                 for workflow_id in workflow_ids {
                     if let Some(workflow) = self.workflows.get_mut(&workflow_id)
                         && berry_protocol::close_workflow_record(
@@ -1093,17 +1084,7 @@ impl SessionState {
                         });
                     }
                 }
-                let subagent_ids: Vec<String> = self
-                    .subagents
-                    .iter()
-                    .filter(|(_, subagent)| {
-                        subagent
-                            .turn_id
-                            .as_deref()
-                            .is_none_or(|turn| turn == ended_id)
-                    })
-                    .map(|(id, _)| id.clone())
-                    .collect();
+                let subagent_ids: Vec<String> = self.subagents.keys().cloned().collect();
                 for agent_id in subagent_ids {
                     if let Some(subagent) = self.subagents.get_mut(&agent_id)
                         && berry_protocol::close_subagent_record(subagent, ended_at)
