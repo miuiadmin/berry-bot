@@ -23,6 +23,7 @@ if [ "${1:-}" = "--uninstall" ]; then
          "$ETC/berry-rust-backup.service" "$ETC/berry-rust-backup.timer" "$ETC/berry-rust-alert.service" "$ETC/berry-rust-alert.timer" \
          "$ETC/berry-rust-sla.service" "$ETC/berry-rust-sla.timer" \
          "$ETC/berry-rust-restore-drill.service" "$ETC/berry-rust-restore-drill.timer" \
+         "$ETC/berry-rust-alert-unit@.service" \
          "$DROP/10-self-heal.conf" "$SBIN/berry-hub-rescue" "$SBIN/berry-hub-watch" "$SBIN/berry-rust-nightly-backup" "$SBIN/berry-hub-alert" "$SBIN/berry-hub-sla"
   rmdir "$DROP" 2>/dev/null || true
   systemctl daemon-reload
@@ -51,6 +52,7 @@ install -m 644 "$UNITS/berry-rust-sla.service" "$ETC/berry-rust-sla.service"
 install -m 644 "$UNITS/berry-rust-sla.timer" "$ETC/berry-rust-sla.timer"
 install -m 644 "$UNITS/berry-rust-restore-drill.service" "$ETC/berry-rust-restore-drill.service"
 install -m 644 "$UNITS/berry-rust-restore-drill.timer" "$ETC/berry-rust-restore-drill.timer"
+install -m 644 "$UNITS/berry-rust-alert-unit@.service" "$ETC/berry-rust-alert-unit@.service"
 systemctl daemon-reload
 systemctl enable --now berry-rust-hub-watch.timer berry-rust-backup.timer berry-rust-alert.timer berry-rust-sla.timer berry-rust-restore-drill.timer
 # 正在跑的构建若已经跑稳，立刻记成 last-good，不必等下一分钟

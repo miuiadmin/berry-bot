@@ -1,7 +1,7 @@
 [Unit]
 Description=Berry 2.1 weekly automated MySQL restore drill (2.1-W3-02)
 After=berry-rust-hub.service
-OnFailure=berry-rust-alert.service
+OnFailure=berry-rust-alert-unit@%n
 
 [Service]
 Type=oneshot

@@ -1,6 +1,8 @@
 [Unit]
 Description=Berry Rust hub — nightly backup of MySQL, blobs and hub.env
 
+OnFailure=berry-rust-alert-unit@%n
+
 [Service]
 Type=oneshot
 # 备份脚本自己输出；库约 100 MB、blobs 约 200 MB（压缩后）

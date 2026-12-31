@@ -1,0 +1,6 @@
+[Unit]
+Description=Berry Rust unit failure alert (%i)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/berry-hub-alert --unit %i

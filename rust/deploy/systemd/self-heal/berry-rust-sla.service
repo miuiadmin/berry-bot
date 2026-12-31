@@ -1,7 +1,7 @@
 [Unit]
 Description=Berry 2.1 Hub SLA periodic audit (A-15 + MySQL lag + alert on failure)
 After=berry-rust-hub.service
-OnFailure=berry-rust-alert.service
+OnFailure=berry-rust-alert-unit@%n
 
 [Service]
 Type=oneshot

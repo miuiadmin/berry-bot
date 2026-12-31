@@ -104,6 +104,26 @@ if [ "${1:-}" = "--test" ]; then
   [ "$SENT" = 1 ] && exit 0 || exit 1
 fi
 
+if [ "${1:-}" = "--unit" ]; then
+  UNIT="${2:-}"
+  case "$UNIT" in
+    ""|*[!A-Za-z0-9_.@-]*)
+      echo "berry-hub-alert: invalid unit name: ${UNIT:-<missing>}" >&2
+      exit 2
+      ;;
+  esac
+  case "$UNIT" in
+    *.service|*.timer|*.target|*.socket) ;;
+    *) UNIT="$UNIT.service" ;;
+  esac
+  detail="$(systemctl show "$UNIT" -p ActiveState -p Result -p ExecMainStatus -p NRestarts --no-pager 2>/dev/null | tr '\n' ' ')"
+  tail_log="$(journalctl -u "$UNIT" -n 8 --no-pager -o short-iso 2>/dev/null | cut -c1-220)"
+  send "🔴 单元失败：$UNIT
+${detail:-systemctl show returned no detail}
+${tail_log:-journalctl returned no log}"
+  [ "$SENT" = 1 ] && exit 0 || exit 1
+fi
+
 now=$(date +%s)
 if curl -fsS -m 10 "$URL/health" 2>/dev/null | grep -q '"status":"ok"'; then
   if [ -f "$STATE" ]; then
