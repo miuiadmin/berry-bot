@@ -113,7 +113,9 @@ fn unescape_js_string_literal(value: &str) -> String {
 
 /// Read a quoted JS string literal starting at `quote_index` (the opening
 /// quote). Returns `(raw_contents, index_after_closing_quote)`; `None` when the
-/// literal is unterminated or spans a newline.
+/// literal is unterminated, spans a newline, or is a backtick template literal
+/// containing dynamic `${...}` interpolation (which cannot be statically
+/// evaluated and would otherwise leak raw `${expr}` source into UI agent rows).
 fn read_quoted(chars: &[char], quote_index: usize) -> Option<(String, usize)> {
     let quote = *chars.get(quote_index)?;
     if quote != '\'' && quote != '"' && quote != '`' {
@@ -128,6 +130,9 @@ fn read_quoted(chars: &[char], quote_index: usize) -> Option<(String, usize)> {
             raw.push(chars[i + 1]);
             i += 2;
             continue;
+        }
+        if quote == '`' && c == '$' && i + 1 < chars.len() && chars[i + 1] == '{' {
+            return None;
         }
         if c == quote {
             return Some((raw, i + 1));
@@ -1306,6 +1311,19 @@ mod tests {
         assert!(parsed.truncated);
         assert_eq!(parsed.phases.len(), 1);
         assert_eq!(parsed.phases[0].title, "A");
+    }
+
+    #[test]
+    fn ignores_dynamic_template_literal_labels_and_phases() {
+        let input = json!({
+            "meta": { "name": "audit", "phases": [{ "title": "Phase 1" }] },
+            "script": "phase(`Dynamic ${idx}`)\nagent('p', { label: `audit:${slice.id}`, phase: 'Phase 1' })\nagent('q', { label: `static-worker`, phase: 'Phase 1' })"
+        });
+        let parsed = parse_workflow_input(&input).expect("valid workflow input");
+        assert_eq!(parsed.phases.len(), 1);
+        assert_eq!(parsed.phases[0].title, "Phase 1");
+        assert_eq!(parsed.phases[0].agents, vec!["static-worker"]);
+        assert!(parsed.stray_agents.is_empty());
     }
 
     #[test]
