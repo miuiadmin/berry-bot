@@ -296,6 +296,22 @@ impl Store {
             if doomed.is_empty() {
                 continue;
             }
+            // Berry 2.1 (`HS-04` / `W3-1`): protect any ancestor event seq still
+            // referenced by a forked/rewound child session's `session_epoch_cuts`.
+            let protected_seq: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(cutoff_seq), 0) FROM session_epoch_cuts \
+                 WHERE parent_session_id = ? AND parent_epoch = ?",
+            )
+            .bind(&session_id)
+            .bind(epoch)
+            .fetch_one(&self.pool)
+            .await?;
+            if protected_seq > 0 {
+                doomed.retain(|&seq| seq > protected_seq);
+                if doomed.is_empty() {
+                    continue;
+                }
+            }
             doomed.sort_unstable();
             doomed.dedup();
             for chunk in doomed.chunks(DELETE_CHUNK) {

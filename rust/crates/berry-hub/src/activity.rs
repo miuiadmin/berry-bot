@@ -52,6 +52,17 @@ pub async fn record_observation(
     if let Err(err) = state.store.insert_observation(new).await {
         tracing::warn!(error = %err, kind = %kind, "failed to record observation");
     }
+    if let Some(mid) = machine_id
+        && matches!(kind, "machine.online" | "machine.offline")
+    {
+        let online_state = if kind == "machine.online" {
+            "online"
+        } else {
+            "offline"
+        };
+        crate::list_changes::notify_machine_changed(state, namespace, mid, online_state, kind)
+            .await;
+    }
 }
 
 fn parse_opt_i64(query: &HashMap<String, String>, key: &str) -> Result<Option<i64>, ApiError> {

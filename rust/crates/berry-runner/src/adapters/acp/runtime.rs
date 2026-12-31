@@ -373,7 +373,22 @@ impl AgentAdapter for AcpAdapter {
         if let Some(fingerprint) = fingerprint.as_deref()
             && let Some(warm) = self.take_warm(&ctx, fingerprint)
         {
-            return self.run_warm_turn(ctx, prompt, turn_sink, warm).await;
+            let outcome = self
+                .run_warm_turn(ctx.clone(), prompt.clone(), turn_sink.clone(), warm)
+                .await;
+            let transient = outcome.outcome != "completed"
+                && !ctx.cancel.is_cancelled()
+                && outcome.error.as_deref().is_some_and(|m| {
+                    let l = m.to_ascii_lowercase();
+                    l.contains("stdin is closed")
+                        || l.contains("process closed")
+                        || l.contains("broken pipe")
+                        || l.contains("reader closed")
+                });
+            if !transient {
+                return outcome;
+            }
+            tracing::warn!(session_id = %ctx.session_id, "warm dsh process failed transiently; retrying once on fresh process");
         }
         // For dsh, all events go through one persistent sink whose current
         // destination is swapped when a turn starts: a kept process's reader

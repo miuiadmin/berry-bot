@@ -277,6 +277,40 @@ pub fn ensure_teller(state: &AppState) {
     });
 }
 
+/// Broadcast `hub.machines.changed` to namespace + admin watchers when a
+/// Runner comes online, disconnects, or updates capabilities (`WB-P10`).
+pub async fn notify_machine_changed(
+    state: &AppState,
+    namespace: &str,
+    machine_id: &str,
+    online_state: &str,
+    reason: &str,
+) {
+    let params = json!({
+        "machines": [{
+            "machineId": machine_id,
+            "namespace": namespace,
+            "onlineState": online_state,
+            "reason": reason,
+        }]
+    });
+    let Ok(frame) = serde_json::to_string(&notification("hub.machines.changed", params)) else {
+        return;
+    };
+    let scopes: [ListScope; 2] = [Some(namespace.to_string()), None];
+    let watchers: Vec<ListWatcher> = {
+        let guard = state.list_watchers.read().await;
+        scopes
+            .iter()
+            .filter_map(|scope| guard.get(scope))
+            .flat_map(|map| map.values().cloned())
+            .collect()
+    };
+    for watcher in watchers {
+        let _ = watcher.conn_tx.try_send(frame.clone());
+    }
+}
+
 /// `hub.bots.changed` to a scope's watchers.
 async fn tell_bots(state: &AppState, scope: &ListScope, changes: Vec<BotChange>) {
     if changes.is_empty() {
