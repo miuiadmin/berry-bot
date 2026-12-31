@@ -159,10 +159,19 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
         fireEvent.click(trigger)
 
-        expect(screen.getByTestId('composer-model-popup')).toBeInTheDocument()
+        const popup = screen.getByTestId('composer-model-popup')
+        expect(popup).toBeInTheDocument()
         expect(screen.getByText('Model')).toBeInTheDocument()
         expect(screen.getByTestId('model-picker-filter')).toBeInTheDocument()
         expect(screen.getByRole('slider', { name: 'Thinking strength' })).toBeInTheDocument()
+        // The card clips its own overflow; the popover's containing block must be
+        // the positioned wrapper around the card, not the card itself, or it
+        // renders above the card inside the clipped box and never shows.
+        const card = screen.getByTestId('composer-card')
+        expect(card.className.split(/\s+/)).not.toContain('relative')
+        const containingBlock = popup.parentElement?.closest('.relative')
+        expect(containingBlock).not.toBe(card)
+        expect(containingBlock?.contains(card)).toBe(true)
 
         // Real browsers deliver pointerdown before click; the popup must not close
         // itself when an interaction lands inside it.

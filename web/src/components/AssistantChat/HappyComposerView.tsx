@@ -997,14 +997,7 @@ export function useHappyComposerView(ctx: any) {
                         </button>
                     ) : null}
 
-                    <div
-                        className={`relative flex min-w-0 w-full max-w-full flex-col overflow-hidden rounded-2xl border-[0.5px] border-[var(--z-input-border)] bg-[var(--z-input)] shadow-[var(--z-shadow-composer)] transition-colors hover:border-[var(--z-input-border-hover)] focus-within:border-[var(--z-input-border-hover)] ${
-                            isExpanded ? 'min-h-0 flex-1' : ''
-                        } ${
-                            sendError ? 'ring-1 ring-red-500' : ''
-                        }`}
-                        data-testid="composer-card"
-                    >
+                    <div className={`relative flex min-w-0 w-full max-w-full flex-col ${isExpanded ? 'min-h-0 flex-1' : ''}`}>
                         {isExpanded ? (
                             <button
                                 type="button"
@@ -1017,6 +1010,14 @@ export function useHappyComposerView(ctx: any) {
                                 <ChevronDownIcon className="h-4 w-4" />
                             </button>
                         ) : null}
+                    <div
+                        className={`flex min-w-0 w-full max-w-full flex-col overflow-hidden rounded-2xl border-[0.5px] border-[var(--z-input-border)] bg-[var(--z-input)] shadow-[var(--z-shadow-composer)] transition-colors hover:border-[var(--z-input-border-hover)] focus-within:border-[var(--z-input-border-hover)] ${
+                            isExpanded ? 'min-h-0 flex-1' : ''
+                        } ${
+                            sendError ? 'ring-1 ring-red-500' : ''
+                        }`}
+                        data-testid="composer-card"
+                    >
                         <div className={`flex min-w-0 flex-1 flex-col ${
                             isExpanded ? 'min-h-0' : ''
                         }`}>
@@ -1300,6 +1301,7 @@ export function useHappyComposerView(ctx: any) {
                                 />
                             ) : null}
                         </div>
+                    </div>
                     </div>
                 </ComposerPrimitive.Root>
             </div>
