@@ -8,7 +8,6 @@ import { HappyAssistantMessage } from './AssistantMessage'
 import { HappyUserMessage } from './UserMessage'
 import { HappySystemMessage } from './SystemMessage'
 import { HappyChatProvider } from '@/components/AssistantChat/context'
-import { ASSISTANT_MESSAGE_VISIBLE_PARTS } from './AssistantMessageContent'
 
 afterEach(() => cleanup())
 
@@ -69,32 +68,30 @@ function textBlocks(count: number) {
 }
 
 describe('AssistantMessageContent part window', () => {
-    it('mounts only the tail parts of a long joined assistant card and expands all earlier items on click', () => {
-        const total = ASSISTANT_MESSAGE_VISIBLE_PARTS + 40
+    it('renders every part of a long joined assistant card without hiding earlier items', () => {
+        const total = 40
         render(<Harness blocks={textBlocks(total)} />)
 
+        expect(screen.getByText('part-0')).toBeTruthy()
         expect(screen.getByText(`part-${total - 1}`)).toBeTruthy()
-        expect(screen.queryByText('part-0')).toBeNull()
-        const earlier = screen.getByRole('button', { name: /40 earlier items/ })
-        fireEvent.click(earlier)
-        expect(screen.getByText('part-0')).toBeTruthy()
-        expect(screen.queryByRole('button', { name: /earlier items/ })).toBeNull()
+        expect(screen.queryByText(/earlier items/)).toBeNull()
+        expect(document.querySelector('[data-berry-show-earlier-parts]')).toBeNull()
     })
 
-    it('mounts every part when the message holds the active search target', () => {
-        const total = ASSISTANT_MESSAGE_VISIBLE_PARTS + 12
-        render(<Harness blocks={textBlocks(total)} activeTargetMessageId="a0" />)
+    it('keeps every part mounted when the message holds the active search target', () => {
+        render(<Harness blocks={textBlocks(28)} activeTargetMessageId="a0" />)
         expect(screen.getByText('part-0')).toBeTruthy()
+        expect(screen.getByText('part-27')).toBeTruthy()
     })
 
-    it('expands every part for a share snapshot event', () => {
-        const total = ASSISTANT_MESSAGE_VISIBLE_PARTS + 12
-        const { container } = render(<Harness blocks={textBlocks(total)} />)
-        expect(screen.queryByText('part-0')).toBeNull()
+    it('keeps every part mounted for a share snapshot event', () => {
+        const { container } = render(<Harness blocks={textBlocks(28)} />)
+        expect(screen.getByText('part-0')).toBeTruthy()
         const root = container.querySelector('[data-berry-message-role="assistant"]')
         expect(root).toBeTruthy()
         root!.dispatchEvent(new CustomEvent('berry-expand-all-parts', { bubbles: true }))
         expect(screen.getByText('part-0')).toBeTruthy()
+        expect(screen.getByText('part-27')).toBeTruthy()
     })
 
     it('keeps the stock content path for a short message', () => {
@@ -103,6 +100,34 @@ describe('AssistantMessageContent part window', () => {
         expect(screen.getByText('part-2')).toBeTruthy()
         expect(screen.queryByRole('button', { name: /earlier items/ })).toBeNull()
     })
+
+    it('remembers a user-opened work panel and a collapsed summary group across remounts', () => {
+        const blocks = [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            {
+                kind: 'tool-call', id: 'edit-1', localId: 'L1', createdAt: 1_100, invokedAt: 1_000,
+                tool: {
+                    id: 'edit-1', name: 'Edit', state: 'completed',
+                    input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' },
+                    createdAt: 1_100, startedAt: 1_100, completedAt: 1_200,
+                    execStartedAt: null, execCompletedAt: null, description: null, result: 'ok',
+                },
+                children: [],
+            },
+            { kind: 'agent-text', id: 'a1', localId: 'L1', createdAt: 1_300, invokedAt: 1_000, text: 'done' },
+        ]
+        const first = render(<Harness blocks={blocks as never} />)
+        fireEvent.click(screen.getByTestId('turn-work-header'))
+        expect(screen.getByTestId('turn-work-header')).toHaveAttribute('aria-expanded', 'true')
+        fireEvent.click(screen.getByTestId('work-summary-toggle'))
+        expect(screen.getByTestId('work-summary-toggle')).toHaveAttribute('aria-expanded', 'false')
+        first.unmount()
+
+        render(<Harness blocks={blocks as never} />)
+        expect(screen.getByTestId('turn-work-header')).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByTestId('work-summary-toggle')).toHaveAttribute('aria-expanded', 'false')
+    })
+
     it('shows a ZCode-style turn work header with duration and collapses work before the final answer', () => {
         render(<Harness blocks={[
             { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
@@ -117,6 +142,16 @@ describe('AssistantMessageContent part window', () => {
         fireEvent.click(header)
         expect(header).toHaveAttribute('aria-expanded', 'true')
         expect(screen.getByText('hidden thinking')).toBeTruthy()
+    })
+
+    it('opens a work-only turn (no final reply text) by default, like ZCode', () => {
+        render(<Harness blocks={[
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            { kind: 'agent-reasoning', id: 'r1', localId: null, createdAt: 1_100, invokedAt: 1_000, text: 'only work' },
+        ] as never} />)
+        const header = screen.getByTestId('turn-work-header')
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByText('only work')).toBeTruthy()
     })
 
     it('opens the turn work header while running and ticks its working duration', async () => {

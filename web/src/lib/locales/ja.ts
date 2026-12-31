@@ -33,7 +33,6 @@ export default {
   'branch.uncertain': '起動結果が不明です。別のブランチを作成する前に、このセッションとキューに入っている指示を確認してください。',
   'message.fork': 'フォーク',
   'message.rewind': '巻き戻し',
-  'message.showEarlierParts': '以前の {count} 項目を表示',
   'message.fork.confirmTitle': '会話をフォーク',
   'message.fork.confirmDescription': 'この時点から新しいセッションを作成しますか？現在のセッションは変更されません。',
   'message.fork.confirming': 'フォーク中…',

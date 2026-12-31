@@ -31,6 +31,7 @@ import { TraceSection } from '@/components/ToolCard/trace'
 import { isSubagentToolName } from '@/chat/subagentTool'
 import { Spinner } from '@/components/Spinner'
 import { useExpandTruncatedMessages } from '@/hooks/useExpandTruncatedMessages'
+import { rememberedOpen, rememberOpen } from '@/lib/expansionMemory'
 
 const ELAPSED_INTERVAL_MS = 1000
 // Canonical spellings only; flavor ids resolve through resolveToolNameAlias.
@@ -472,7 +473,18 @@ export function ToolDetailDialogContent(props: {
 
 function ToolCardInner(props: ToolCardProps) {
     const { t } = useTranslation()
-    const [detailsOpen, setDetailsOpen] = useState(false)
+    const detailMemoryKey = props.sessionId ? `${props.sessionId}:tool:${props.block.id}:detail` : null
+    const [detailsOpen, setDetailsOpenState] = useState(() => rememberedOpen(detailMemoryKey) ?? false)
+    useEffect(() => {
+        setDetailsOpenState(rememberedOpen(detailMemoryKey) ?? false)
+    }, [detailMemoryKey])
+    const setDetailsOpen = (next: boolean | ((value: boolean) => boolean)) => {
+        setDetailsOpenState((value) => {
+            const resolved = typeof next === 'function' ? next(value) : next
+            rememberOpen(detailMemoryKey, resolved)
+            return resolved
+        })
+    }
     const isLoadingFullContent = useExpandTruncatedMessages(
         props.api,
         props.sessionId,

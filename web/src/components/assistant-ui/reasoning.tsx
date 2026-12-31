@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { useReasoningCollapse } from '@/hooks/useReasoningCollapse'
 import { useExpandTruncatedMessages } from '@/hooks/useExpandTruncatedMessages'
 import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
+import { rememberedOpen, rememberOpen } from '@/lib/expansionMemory'
 import { I18nContext } from '@/lib/i18n-context'
 import {
     MARKDOWN_CLASSNAME,
@@ -136,13 +137,23 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         const context = useContext(I18nContext)
         return context ?? { t: fallbackTranslate }
     })()
-    const [isOpen, setIsOpen] = useState(false)
+    const chatContext = useOptionalHappyChatContext()
+    const messageId = useAuiState((state) => state.message.id)
+    const reasoningMemoryKey = chatContext?.sessionId
+        ? `${chatContext.sessionId}:reasoning:${messageId}:${startIndex}`
+        : null
+    const [isOpen, setIsOpenState] = useState(() => rememberedOpen(reasoningMemoryKey) ?? false)
     const [durationSec, setDurationSec] = useState<number | null>(null)
     const startTimeRef = useRef<number | null>(null)
     const wasStreamingRef = useRef(false)
-    const userInteractedRef = useRef(false)
+    const userInteractedRef = useRef(rememberedOpen(reasoningMemoryKey) !== undefined)
     const summaryViewportRef = useRef<HTMLSpanElement | null>(null)
     const [summaryOverflowing, setSummaryOverflowing] = useState(false)
+    const openByUser = (next: boolean) => {
+        userInteractedRef.current = true
+        rememberOpen(reasoningMemoryKey, next)
+        setIsOpenState(next)
+    }
 
     const isStreaming = useAuiState((state) => {
         const end = endIndex === undefined ? state.message.parts.length - 1 : endIndex
@@ -181,7 +192,6 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         [truncatedMessageIdsKey]
     )
     const { reasoningCollapsed } = useReasoningCollapse()
-    const chatContext = useOptionalHappyChatContext()
     const isLoadingFullContent = useExpandTruncatedMessages(
         chatContext?.api,
         chatContext?.sessionId,
@@ -196,19 +206,19 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                     setDurationSec(Math.max(1, Math.ceil((Date.now() - startTimeRef.current) / 1000)))
                 }
                 startTimeRef.current = null
-                if (!userInteractedRef.current) setIsOpen(false)
+                if (!userInteractedRef.current) setIsOpenState(false)
             }
             wasStreamingRef.current = false
             return
         }
         if (!wasStreamingRef.current) {
             wasStreamingRef.current = true
-            userInteractedRef.current = false
+            if (rememberedOpen(reasoningMemoryKey) === undefined) userInteractedRef.current = false
             startTimeRef.current = Date.now()
             setDurationSec(null)
         }
         if (!userInteractedRef.current) {
-            setIsOpen(!reasoningCollapsed)
+            setIsOpenState(!reasoningCollapsed)
         }
         if (!isOpen) return
         const update = () => {
@@ -243,8 +253,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     }, [streamingSummary?.key, streamingSummary?.text, summaryOverflowing])
 
     const handleToggle = () => {
-        userInteractedRef.current = true
-        setIsOpen((value) => !value)
+        openByUser(!isOpen)
     }
 
     const durationText = durationSec === null

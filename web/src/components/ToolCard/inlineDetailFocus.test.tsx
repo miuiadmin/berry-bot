@@ -32,4 +32,17 @@ describe('ToolCard inline detail', () => {
         expect(screen.getByTestId('tool-inline-detail')).toBeInTheDocument()
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
+
+    it('remembers an opened tool detail across remounts in the same session', () => {
+        const renderCard = (sessionId: string) => render(
+            <I18nProvider><ToolCard api={{ request: vi.fn() } as unknown as ApiClient} sessionId={sessionId} metadata={null} terminalToolDisplayMode="detailed" disabled={false} onDone={() => {}} block={block} /></I18nProvider>
+        )
+        const first = renderCard('session-memory')
+        fireEvent.click(first.container.querySelector('button')!)
+        expect(screen.getByTestId('tool-inline-detail')).toBeInTheDocument()
+        first.unmount()
+
+        renderCard('session-memory')
+        expect(screen.getByTestId('tool-inline-detail')).toBeInTheDocument()
+    })
 })

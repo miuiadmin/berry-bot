@@ -12,6 +12,7 @@ import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 import { useExpandTruncatedMessages } from '@/hooks/useExpandTruncatedMessages'
+import { rememberedOpen, rememberOpen, rememberedSelection, rememberSelection } from '@/lib/expansionMemory'
 import { formatZCodeGroupSummary, toolChangeStats, zcodeToolActionLabel } from './zcodeToolPresentation'
 
 const TIMING_INTERVAL_MS = 1000
@@ -242,9 +243,34 @@ export function ToolGroupCard(props: {
     // Sync/paging status comes from its own context: this card re-renders when it
     // flips, the message rows around it do not.
     const status = useHappyChatStatus()
-    const [open, setOpen] = useState(props.block.defaultOpen)
-    const [expandedToolId, setExpandedToolId] = useState<string | null>(null)
-    const [selectedToolId, setSelectedToolId] = useState<string | null>(null)
+    const memoryBase = ctx.sessionId ? `${ctx.sessionId}:tool-group:${props.block.id}` : null
+    const openMemoryKey = memoryBase ? `${memoryBase}:open` : null
+    const expandedMemoryKey = memoryBase ? `${memoryBase}:expanded-tool` : null
+    const selectedMemoryKey = memoryBase ? `${memoryBase}:selected-tool` : null
+    const [open, setOpenState] = useState(() => rememberedOpen(openMemoryKey) ?? props.block.defaultOpen)
+    const [expandedToolId, setExpandedToolIdState] = useState<string | null>(() => rememberedSelection(expandedMemoryKey) ?? null)
+    const [selectedToolId, setSelectedToolIdState] = useState<string | null>(() => rememberedSelection(selectedMemoryKey) ?? null)
+    const setOpen = (next: boolean | ((value: boolean) => boolean)) => {
+        setOpenState((value) => {
+            const resolved = typeof next === 'function' ? next(value) : next
+            rememberOpen(openMemoryKey, resolved)
+            return resolved
+        })
+    }
+    const setExpandedToolId = (next: string | null | ((value: string | null) => string | null)) => {
+        setExpandedToolIdState((value) => {
+            const resolved = typeof next === 'function' ? next(value) : next
+            rememberSelection(expandedMemoryKey, resolved)
+            return resolved
+        })
+    }
+    const setSelectedToolId = (next: string | null | ((value: string | null) => string | null)) => {
+        setSelectedToolIdState((value) => {
+            const resolved = typeof next === 'function' ? next(value) : next
+            rememberSelection(selectedMemoryKey, resolved)
+            return resolved
+        })
+    }
     const [isHydratingHistory, setIsHydratingHistory] = useState(false)
     const [historyExhausted, setHistoryExhausted] = useState(false)
     const [now, setNow] = useState(() => Date.now())
@@ -262,12 +288,14 @@ export function ToolGroupCard(props: {
 
     useEffect(() => {
         hydrationRunRef.current += 1
-        setOpen(props.block.defaultOpen)
-        setSelectedToolId(null)
-        setExpandedToolId(null)
+        setOpenState(rememberedOpen(openMemoryKey) ?? props.block.defaultOpen)
+        setSelectedToolIdState(rememberedSelection(selectedMemoryKey) ?? null)
+        setExpandedToolIdState(rememberedSelection(expandedMemoryKey) ?? null)
         setIsHydratingHistory(false)
         setHistoryExhausted(false)
-    }, [props.block.id, props.block.defaultOpen])
+        // Memory keys change with the group; restoring them is the point.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [props.block.id, props.block.defaultOpen, openMemoryKey, expandedMemoryKey, selectedMemoryKey])
 
     useEffect(() => {
         if (!open) {

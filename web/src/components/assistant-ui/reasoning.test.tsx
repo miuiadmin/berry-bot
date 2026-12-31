@@ -37,7 +37,7 @@ vi.mock('@/components/assistant-ui/markdown-text', () => ({
 }))
 
 vi.mock('@/components/AssistantChat/context', () => ({
-    useOptionalHappyChatContext: () => ({}),
+    useOptionalHappyChatContext: () => ({ sessionId: 'reasoning-memory-session' }),
 }))
 
 import { Reasoning, ReasoningGroup } from './reasoning'
@@ -85,6 +85,16 @@ describe('ReasoningGroup', () => {
     it('is collapsed by default', () => {
         const { container } = renderGroup()
         expect(isCollapsed(container)).toBe(true)
+    })
+
+    it('remembers a user-expanded reasoning block across remounts', () => {
+        const first = renderGroup()
+        fireEvent.click(first.container.querySelector('button')!)
+        expect(isCollapsed(first.container)).toBe(false)
+        first.unmount()
+
+        const second = renderGroup()
+        expect(isCollapsed(second.container)).toBe(false)
     })
 
     it('expands on click into its own scroll region with priority over the page', () => {

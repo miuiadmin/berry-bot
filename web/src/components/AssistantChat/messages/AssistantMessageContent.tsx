@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
-import { flushSync } from 'react-dom'
 import { MessagePrimitive, useAuiState } from '@assistant-ui/react'
 import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
@@ -12,19 +11,17 @@ import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { useToolSemantic } from '@/components/ToolCard/ToolSemanticsProvider'
 import { formatZCodeToolsSummary } from '@/components/ToolCard/zcodeToolPresentation'
 import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
+import { rememberedOpen, rememberOpen } from '@/lib/expansionMemory'
 
 /**
  * Assistant-ui joins consecutive assistant blocks into one rendered card, so a
  * long agent turn with hundreds of tool calls / text segments is a single
- * thread message. The thread's row window cannot bound what is inside such a
- * message; mounting every part at once is where the remaining open long task
- * lives (mounted rows = 6 while `nodes` is in the thousands).
- *
- * For a message with more parts than this, render its tail first; earlier
- * parts mount when the reader asks for them (or all at once for a search
- * target / share snapshot). Normal messages keep the stock Content path.
+ * thread message. Like ZCode, the card never hides earlier parts behind a
+ * "show earlier" control: the conversation-level row window bounds mounted
+ * messages, and the collapsed work panel / summary groups keep a large turn
+ * cheap until the reader opens it. Expansion state the reader chose is kept in
+ * session-scoped memory so it survives remounts and session switches.
  */
-export const ASSISTANT_MESSAGE_VISIBLE_PARTS = 16
 const TURN_WORK_TICK_MS = 1000
 const TURN_WORK_COLLAPSE_MS = 300
 
@@ -51,21 +48,41 @@ function WorkSummaryIcon({ tool, metadata }: { tool?: ToolCallBlock; metadata: S
 /**
  * ZCode-style work summary group for standalone (non-grouped) work rows:
  * one summary line ("已查阅 N 项，已执行 N 命令，已修改 N 文件") above the
- * rows, with a guide line and a collapsible body. It is open by default so
- * existing replies keep showing their work, and only folds when the reader
- * clicks the summary.
+ * rows, with a guide line and a collapsible body. It opens by default (this
+ * workspace's earlier behaviour) and remembers a reader's toggle in
+ * session-scoped memory across remounts/session switches.
  */
 function WorkSummaryGroup({
     tools,
     metadata,
+    memoryKey,
     children,
 }: {
     tools: readonly ToolCallBlock[]
     metadata: SessionMetadataSummary | null
+    memoryKey?: string | null
     children: ReactNode
 }) {
     const { t } = useTranslation()
-    const [open, setOpen] = useState(true)
+    const [open, setOpenState] = useState(() => rememberedOpen(memoryKey) ?? true)
+    useEffect(() => {
+        const remembered = rememberedOpen(memoryKey)
+        if (remembered !== undefined) setOpenState(remembered)
+    }, [memoryKey])
+    const setOpen = (next: boolean) => {
+        setOpenState(next)
+        rememberOpen(memoryKey, next)
+    }
+    const [contentMounted, setContentMounted] = useState(open)
+    useEffect(() => {
+        if (open) {
+            setContentMounted(true)
+            return
+        }
+        if (!contentMounted) return
+        const timer = window.setTimeout(() => setContentMounted(false), 300)
+        return () => window.clearTimeout(timer)
+    }, [open, contentMounted])
     const anyRunning = tools.some((tool) => tool.tool.state === 'running' || tool.tool.state === 'pending')
     const summaryText = formatZCodeToolsSummary(tools, !anyRunning, t)
     return (
@@ -76,7 +93,7 @@ function WorkSummaryGroup({
                 aria-expanded={open}
                 aria-label={summaryText}
                 title={summaryText}
-                onClick={() => setOpen((value) => !value)}
+                onClick={() => setOpen(!open)}
                 className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
             >
                 <span
@@ -99,18 +116,20 @@ function WorkSummaryGroup({
                     className="text-[var(--app-fg-subtlest)] opacity-0 group-hover/tool-summary:opacity-100 group-focus-visible/tool-summary:opacity-100"
                 />
             </button>
-            <div
-                data-testid="work-summary-collapse"
-                data-open={open ? 'true' : undefined}
-                aria-hidden={!open}
-                className="zcode-collapse-panel"
-            >
-                <div className="zcode-collapse-inner">
-                    <div className="zcode-work-rows relative ml-2 mt-2 flex min-w-0 flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
-                        {children}
+            {contentMounted ? (
+                <div
+                    data-testid="work-summary-collapse"
+                    data-open={open ? 'true' : undefined}
+                    aria-hidden={!open}
+                    className="zcode-collapse-panel"
+                >
+                    <div className="zcode-collapse-inner">
+                        <div className="zcode-work-rows relative ml-2 mt-2 flex min-w-0 flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
+                            {children}
+                        </div>
                     </div>
                 </div>
-            </div>
+            ) : null}
         </div>
     )
 }
@@ -124,27 +143,32 @@ export function AssistantMessageContent(props: {
     const { t, locale } = useTranslation()
     const chatContext = useOptionalHappyChatContext()
     const partTypesKey = useAuiState((state) => state.message.parts.map((part) => part.type).join('\u0000'))
+    const messageId = useAuiState((state) => state.message.id)
     const types = useMemo(() => (partTypesKey ? partTypesKey.split('\u0000') : []), [partTypesKey])
     const total = types.length
-    const [windowStart, setWindowStart] = useState<number | null>(null)
-    const [expandAll, setExpandAll] = useState(false)
+    const hasFinalText = types.includes('text')
     const running = props.workHeader?.running === true
-    const [workOpen, setWorkOpen] = useState(running)
-    const [workMounted, setWorkMounted] = useState(running)
-    const userToggledRef = useRef(false)
+    const sessionId = chatContext?.sessionId ?? null
+    const workMemoryKey = sessionId ? `${sessionId}:${messageId}:work` : null
+    const [workOpen, setWorkOpenState] = useState(
+        () => running || !hasFinalText || (rememberedOpen(workMemoryKey) ?? false)
+    )
+    const [workMounted, setWorkMounted] = useState(workOpen)
+    const userToggledRef = useRef(rememberedOpen(workMemoryKey) !== undefined)
     const [now, setNow] = useState(() => Date.now())
 
     useEffect(() => {
         if (!props.workHeader) return
         if (running) {
-            if (!userToggledRef.current) setWorkOpen(true)
-        } else if (!userToggledRef.current) {
-            setWorkOpen(false)
+            setWorkOpenState(true)
+        } else if (!userToggledRef.current && hasFinalText) {
+            setWorkOpenState(false)
         }
         // The header identity changes every runtime conversion; only its
-        // running transition should move an untouched panel.
+        // running transition and the appearance of a final reply should move
+        // an untouched panel.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [running])
+    }, [running, hasFinalText])
 
     useEffect(() => {
         if (!running) return
@@ -165,26 +189,20 @@ export function AssistantMessageContent(props: {
 
     useEffect(() => {
         if (!props.expandForTarget) return
-        setExpandAll(true)
         if (props.workHeader) {
-            userToggledRef.current = true
-            setWorkOpen(true)
+            setWorkOpenState(true)
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [props.expandForTarget])
 
-    useEffect(() => {
-        const root = props.rootRef?.current
-        if (!root) return
-        const onExpand = () => {
-            flushSync(() => {
-                setExpandAll(true)
-                setWindowStart(0)
-            })
-        }
-        root.addEventListener('berry-expand-all-parts', onExpand)
-        return () => root.removeEventListener('berry-expand-all-parts', onExpand)
-    }, [props.rootRef])
+    const toggleWorkOpen = () => {
+        userToggledRef.current = true
+        setWorkOpenState((value) => {
+            const next = !value
+            rememberOpen(workMemoryKey, next)
+            return next
+        })
+    }
 
     const lastTextIndex = types.lastIndexOf('text')
     const workEnd = props.workHeader
@@ -195,12 +213,9 @@ export function AssistantMessageContent(props: {
         && workEnd > 0
         && types.slice(0, workEnd).some((type) => type === 'reasoning' || type === 'tool-call' || type === 'text')
     )
-    if (!hasWorkHeader && total <= ASSISTANT_MESSAGE_VISIBLE_PARTS) {
+    if (!hasWorkHeader) {
         return <MessagePrimitive.Content components={props.components} />
     }
-
-    const defaultStart = Math.max(0, total - ASSISTANT_MESSAGE_VISIBLE_PARTS)
-    const start = expandAll ? 0 : windowStart === null ? defaultStart : Math.min(Math.max(0, windowStart), total)
 
     const renderRange = (from: number, to: number): ReactNode[] => {
         const rendered: ReactNode[] = []
@@ -243,31 +258,6 @@ export function AssistantMessageContent(props: {
         return rendered
     }
 
-    const renderEarlierButton = (count: number, key: string) => count > 0 ? (
-        <button
-            key={key}
-            type="button"
-            data-berry-show-earlier-parts="true"
-            onClick={() => {
-                setExpandAll(true)
-                setWindowStart(0)
-            }}
-            className="self-start text-ui-sm text-[var(--app-fg-subtle)] transition-colors hover:text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
-        >
-            {t('message.showEarlierParts', { count })}
-        </button>
-    ) : null
-
-    if (!hasWorkHeader) {
-        return <>{renderEarlierButton(start, 'earlier-parts')}{renderRange(start, total)}</>
-    }
-
-    // Keep the part window when the work panel is open: only the tail of the
-    // work range mounts until the reader asks for all earlier items.
-    const workStart = start < workEnd ? start : 0
-    const hiddenWorkCount = workStart
-    const hiddenTailCount = start > workEnd ? start - workEnd : 0
-
     const workTools = props.workHeader?.tools ?? []
     const workSliceIsPureWork = !types.slice(0, workEnd).some((type) => type !== 'reasoning' && type !== 'tool-call')
     const showWorkSummary = workTools.length > 0
@@ -297,10 +287,7 @@ export function AssistantMessageContent(props: {
                     type="button"
                     data-testid="turn-work-header"
                     aria-expanded={workOpen}
-                    onClick={() => {
-                        userToggledRef.current = true
-                        setWorkOpen((value) => !value)
-                    }}
+                    onClick={toggleWorkOpen}
                     className="inline-flex max-w-full items-center gap-2 text-left text-ui-base text-[var(--app-fg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                 >
                     <span className={cn('truncate', running && 'animated-gradient-text animated-gradient-text-foreground')}>
@@ -320,21 +307,23 @@ export function AssistantMessageContent(props: {
                     className="zcode-collapse-panel"
                 >
                     <div className="zcode-collapse-inner">
-                        <div className="flex min-w-0 flex-col gap-1 pt-2">
-                            {renderEarlierButton(hiddenWorkCount, 'earlier-work-parts')}
+                        <div className="flex min-w-0 flex-col gap-2 pt-2">
                             {showWorkSummary ? (
-                                <WorkSummaryGroup tools={workTools} metadata={chatContext?.metadata ?? null}>
-                                    {renderRange(workStart, workEnd)}
+                                <WorkSummaryGroup
+                                    tools={workTools}
+                                    metadata={chatContext?.metadata ?? null}
+                                    memoryKey={workMemoryKey ? `${workMemoryKey}:summary` : null}
+                                >
+                                    {renderRange(0, workEnd)}
                                 </WorkSummaryGroup>
-                            ) : renderRange(workStart, workEnd)}
+                            ) : renderRange(0, workEnd)}
                         </div>
                     </div>
                 </div>
             ) : null}
             {workEnd < total ? (
                 <div className="flex min-w-0 flex-col gap-1 pt-5">
-                    {renderEarlierButton(hiddenTailCount, 'earlier-tail-parts')}
-                    {renderRange(Math.max(start, workEnd), total)}
+                    {renderRange(workEnd, total)}
                 </div>
             ) : null}
         </>

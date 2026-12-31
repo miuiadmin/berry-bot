@@ -121,6 +121,21 @@ describe('ToolGroupCard', () => {
         expect(toggle.querySelector('svg[data-state="closed"]')).toHaveClass('opacity-0')
     })
 
+    it('remembers an opened group and its expanded row across remounts', () => {
+        const group = makeGroup()
+        const first = renderCard(group)
+        fireEvent.click(screen.getByTestId('tool-group-card-header'))
+        const row = screen.getByTestId('tool-row-read-1')
+        fireEvent.click(row)
+        expect(screen.getByTestId('tool-inline-detail')).toBeInTheDocument()
+        first.unmount()
+
+        renderCard(group)
+        expect(screen.getByTestId('tool-group-card-header')).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByTestId('tool-row-read-1')).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByTestId('tool-inline-detail')).toBeInTheDocument()
+    })
+
     it('derives completed group wall-clock timing from the earliest start and latest finish', () => {
         const first = makeToolBlock('read-1', 'Read')
         first.tool.startedAt = 1_000

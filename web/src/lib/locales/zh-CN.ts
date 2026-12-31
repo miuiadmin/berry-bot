@@ -33,7 +33,6 @@ export default {
   "branch.uncertain": "启动结果不确定。请先检查此会话和排队指令，再创建其他分支。",
   'message.fork': '分叉',
   'message.rewind': '回退',
-  'message.showEarlierParts': '展开更早的 {count} 项',
   'message.fork.confirmTitle': '分叉对话',
   'message.fork.confirmDescription': '从此处创建新会话？当前会话不会被修改。',
   'message.fork.confirming': '分叉中…',

@@ -4,6 +4,7 @@ import { afterEach, beforeEach } from 'vitest'
 import { loadLocaleDictionary } from '@/lib/i18n-context'
 import { loadRehypeKatex } from '@/lib/lazyKatex'
 import { flushLazyComponentsForTests } from '@/lib/lazyWithRetry'
+import { resetExpansionMemoryForTests } from '@/lib/expansionMemory'
 
 // Locale dictionaries and KaTeX load lazily in the app (code splitting),
 // but tests assert localized strings and rendered math synchronously. Warm
@@ -22,6 +23,7 @@ beforeEach(async () => {
 
 afterEach(() => {
     cleanup()
+    resetExpansionMemoryForTests()
 })
 
 // Node 25+ exposes its own Web Storage globals, which shadow jsdom's. Tests spy on
