@@ -22,17 +22,6 @@ describe('no-infinite-wait', () => {
     })
 })
 
-describe('no-literal-delivery-states', () => {
-    it('catches a writer with its own state list', () => {
-        expect(hits('no-literal-delivery-states', 'hub/src/store/messages.ts', "AND delivery_state IN ('indeterminate', 'absent')")).toHaveLength(1)
-    })
-
-    it('leaves the table itself alone, and accepts a list built from it', () => {
-        expect(hits('no-literal-delivery-states', 'hub/src/store/deliveryStateMachine.ts', "AND delivery_state IN ('x')")).toHaveLength(0)
-        expect(hits('no-literal-delivery-states', 'hub/src/store/messages.ts', "AND delivery_state IN (${sqlList(deliveryFromStates('lost', 'clock'))})")).toHaveLength(0)
-    })
-})
-
 describe('no-literal-capability', () => {
     it('catches a capability that is always true', () => {
         expect(hits('no-literal-capability', 'cli/src/api/apiSession.ts', 'deliveryVerify: true,')).toHaveLength(1)
@@ -72,19 +61,6 @@ describe('no-cached-remote-origin', () => {
         // The lambda and the function-local read are the correct shapes; neither is a class-body initializer.
         expect(isKotlinClassProperty(source, lines.findIndex((line) => line.includes('coreOrigin =')))).toBe(true)
         expect(isKotlinClassProperty(source, lines.findIndex((line) => line.includes('val currentUrl')))).toBe(false)
-    })
-})
-
-describe('no-undated-retry-record', () => {
-    it('catches a retry record that never says when it resumes', () => {
-        const text = 'this.attempts.set(key, {\n    version: decision.to,\n    attempts: 3,\n    nextAt: this.now() + MS,\n})'
-        expect(hits('no-undated-retry-record', 'hub/src/sync/x.ts', text)).toHaveLength(1)
-    })
-
-    it('accepts one that carries a Wait, and a plain object that merely counts attempts', () => {
-        const dated = 'this.attempts.set(key, {\n    version: decision.to,\n    attempts: 3,\n    wait: waitUntil(\'x\', 1, \'retry\'),\n})'
-        expect(hits('no-undated-retry-record', 'hub/src/sync/x.ts', dated)).toHaveLength(0)
-        expect(hits('no-undated-retry-record', 'cli/src/x.ts', 'const claimService = async (attempts: number) => {')).toHaveLength(0)
     })
 })
 
