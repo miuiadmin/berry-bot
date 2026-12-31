@@ -583,15 +583,15 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
         &config.hub_url,
         std::env::var("BERRY_HUB_URLS").ok().as_deref(),
     );
-    let mut url_idx: usize = 0;
+    let mut failover = crate::hub_failover::HubFailoverManager::new(hub_urls);
     let mut wait = INITIAL_BACKOFF;
     loop {
         if shutdown.is_cancelled() {
             break;
         }
         let mut attempt_config = config.clone();
-        if let Some(active_url) = hub_urls.get(url_idx) {
-            attempt_config.hub_url = active_url.clone();
+        if let Some(active_url) = failover.active_url() {
+            attempt_config.hub_url = active_url.to_string();
         }
         let started = std::time::Instant::now();
         let result = run_once_inner(&attempt_config, Some(&shutdown), &shared).await;
@@ -606,6 +606,7 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
             }
             let hub_closed =
                 matches!(&result, Err(err) if err.starts_with("hub closed connection"));
+            let now = std::time::Instant::now();
             if hub_closed {
                 // The hub shuts down on purpose before a swap and reconnects
                 // are expected right away; do not carry a backoff earned by
@@ -613,16 +614,27 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
                 wait = CLEAN_CLOSE_BACKOFF;
             } else if started.elapsed() >= STABLE_CONNECTION {
                 wait = INITIAL_BACKOFF;
-            } else if hub_urls.len() > 1 {
-                // Berry 2.1 (`RC-M10`): rotate to the next configured Hub URL
-                // when the current endpoint fails to establish a stable link.
-                url_idx = (url_idx + 1) % hub_urls.len();
+            }
+            if let crate::hub_failover::FailoverDecision::Switched { to_idx, .. } =
+                failover.record_attempt(started.elapsed(), STABLE_CONNECTION, hub_closed, now)
+            {
                 tracing::info!(
-                    next_hub = %hub_urls[url_idx],
-                    candidate_index = url_idx,
-                    total_hubs = hub_urls.len(),
+                    next_hub = failover.active_url().unwrap_or(""),
+                    candidate_index = to_idx,
+                    total_hubs = failover.total(),
                     "failing over to next configured Hub URL"
                 );
+            } else if failover.on_backup() {
+                let healthy = failover.probe_primary_health().await;
+                if matches!(
+                    failover.record_primary_probe(healthy, std::time::Instant::now()),
+                    crate::hub_failover::FailoverDecision::Switched { to_idx: 0, .. }
+                ) {
+                    tracing::info!(
+                        primary_hub = failover.active_url().unwrap_or(""),
+                        "primary Hub healthy; failing back to primary URL"
+                    );
+                }
             }
             tokio::select! {
                 _ = shutdown.cancelled() => break,

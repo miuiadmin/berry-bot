@@ -39,6 +39,7 @@ pub mod flavors;
 pub mod goal;
 pub mod history;
 pub mod host_health;
+pub mod hub_failover;
 pub mod kit;
 pub mod local;
 pub mod machine_id;

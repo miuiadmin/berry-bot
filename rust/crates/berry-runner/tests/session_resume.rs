@@ -841,6 +841,7 @@ async fn a_dsh_turn_is_started_with_its_routes_its_keys_and_its_permission_mode(
         runner.apply_session_config(SessionConfigState {
             permission_mode: mode.map(str::to_string),
             interaction_mode: None,
+            ..Default::default()
         });
         let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
         assert_eq!(outcome.outcome, "completed", "mode {mode:?}");
@@ -1626,6 +1627,7 @@ async fn state_restores_cwd_goal_modes_and_source_seq() {
     runner.apply_session_config(berry_runner::commands::SessionConfigState {
         permission_mode: Some("plan".into()),
         interaction_mode: None,
+        ..Default::default()
     });
     runner.apply_model_config(Some("sess-model".into()), Some("high".into()));
     runner

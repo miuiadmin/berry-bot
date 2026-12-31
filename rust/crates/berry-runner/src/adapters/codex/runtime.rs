@@ -525,9 +525,37 @@ impl AgentAdapter for CodexAdapter {
             "threadId": thread_id,
             "cwd": cwd,
             "input": [{"type": "text", "text": prompt}],
+            "clientUserMessageId": ctx.turn_id,
         });
         if let Some(model) = relay_turn_model.as_deref() {
             turn_params["model"] = json!(model);
+        }
+        if let Some(tier) = ctx
+            .session_config
+            .service_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            turn_params["serviceTier"] = json!(tier);
+        }
+        if let Some(personality) = ctx
+            .session_config
+            .personality
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            turn_params["personality"] = json!(personality);
+        }
+        if let Some(dev_inst) = ctx
+            .session_config
+            .developer_instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            turn_params["developerInstructions"] = json!(dev_inst);
         }
         if let Some(effort) = ctx
             .reasoning_effort
@@ -550,7 +578,11 @@ impl AgentAdapter for CodexAdapter {
                 match model {
                     Some(model) => {
                         turn_params["collaborationMode"] =
-                            crate::commands::codex_collaboration_mode_params(mode, &model);
+                            crate::commands::codex_collaboration_mode_params_with_instructions(
+                                mode,
+                                &model,
+                                ctx.session_config.developer_instructions.as_deref(),
+                            );
                         tracing::info!(
                             session_id = %ctx.session_id,
                             collaboration_mode = mode,

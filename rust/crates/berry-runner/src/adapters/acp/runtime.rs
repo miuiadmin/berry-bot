@@ -682,6 +682,9 @@ impl AgentAdapter for AcpAdapter {
                 return AdapterOutcome::failed(message);
             }
         };
+        // Berry 2.1 (`RC-M14`): run ACP `authenticate` handshake when the agent
+        // advertises an automatic auth method (e.g. `cursor_login`).
+        super::cursor_ext::maybe_authenticate_acp(&conn, &init_value, &ctx.cancel).await;
         // What the agent can do with a session it had before (H-08): the
         // newer `session/resume` (dsh 0.2.x offers it and not `session/load`),
         // the older `session/load`, and `session/close`, which releases a

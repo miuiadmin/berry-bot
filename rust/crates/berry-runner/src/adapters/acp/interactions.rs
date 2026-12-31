@@ -435,6 +435,10 @@ pub(super) async fn handle_reverse_request(
         handle_permission(id, params, ctx).await;
     } else if let Some(kind) = question_method(method) {
         handle_question(kind, id, params, ctx).await;
+    } else if super::cursor_ext::handle_cursor_reverse_request(method, id.clone(), params, ctx)
+        .await
+    {
+        // Handled by Cursor ACP reverse-request extension (`RC-M4`).
     } else {
         ctx.conn.send_value(json!({
             "jsonrpc": "2.0",

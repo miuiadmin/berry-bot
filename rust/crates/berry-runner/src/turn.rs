@@ -1478,6 +1478,7 @@ mod command_state_tests {
         runner.apply_session_config(SessionConfigState {
             permission_mode: Some("plan".into()),
             interaction_mode: None,
+            ..Default::default()
         });
         runner
             .apply_goal_command(

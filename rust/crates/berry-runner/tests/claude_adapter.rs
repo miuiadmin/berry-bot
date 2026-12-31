@@ -285,6 +285,7 @@ JSON
     runner.apply_session_config(berry_runner::commands::SessionConfigState {
         permission_mode: Some("acceptEdits".into()),
         interaction_mode: None,
+        ..Default::default()
     });
     run(runner).await;
     let args: Vec<String> = std::fs::read_to_string(&args_path)
@@ -306,6 +307,7 @@ JSON
     runner.apply_session_config(berry_runner::commands::SessionConfigState {
         permission_mode: Some("auto".into()),
         interaction_mode: None,
+        ..Default::default()
     });
     run(runner).await;
     let args: Vec<String> = std::fs::read_to_string(&args_path)
@@ -320,6 +322,7 @@ JSON
     runner.apply_session_config(berry_runner::commands::SessionConfigState {
         permission_mode: Some("default".into()),
         interaction_mode: Some("plan".into()),
+        ..Default::default()
     });
     run(runner).await;
     let args: Vec<String> = std::fs::read_to_string(&args_path)
@@ -343,6 +346,7 @@ JSON
     runner.apply_session_config(berry_runner::commands::SessionConfigState {
         permission_mode: Some("acceptEdits".into()),
         interaction_mode: None,
+        ..Default::default()
     });
     run(runner).await;
     let args: Vec<String> = std::fs::read_to_string(&args_path)

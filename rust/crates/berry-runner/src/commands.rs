@@ -135,11 +135,19 @@ pub fn validate_session_id(session_id: &str) -> Result<(), RpcError> {
 pub struct SessionConfigState {
     pub permission_mode: Option<String>,
     pub interaction_mode: Option<String>,
+    /// Berry 2.1 (`RC-P2`): optional Codex turn/thread tuning parameters.
+    pub service_tier: Option<String>,
+    pub personality: Option<String>,
+    pub developer_instructions: Option<String>,
 }
 
 impl SessionConfigState {
     pub fn is_empty(&self) -> bool {
-        self.permission_mode.is_none() && self.interaction_mode.is_none()
+        self.permission_mode.is_none()
+            && self.interaction_mode.is_none()
+            && self.service_tier.is_none()
+            && self.personality.is_none()
+            && self.developer_instructions.is_none()
     }
 }
 
@@ -191,6 +199,7 @@ pub fn validate_session_config(
     Ok(SessionConfigState {
         permission_mode,
         interaction_mode,
+        ..Default::default()
     })
 }
 
@@ -805,6 +814,7 @@ pub fn claude_cli_permission_mode(
     let config = SessionConfigState {
         permission_mode: permission_mode.map(String::from),
         interaction_mode: interaction_mode.map(String::from),
+        ..Default::default()
     };
     let Some((mode, source)) = effective_mode(&config) else {
         return Ok(None);
@@ -925,11 +935,19 @@ pub fn codex_collaboration_mode(
 /// Build the Codex `turn/start.collaborationMode` object (requires the model
 /// resolved by `thread/start`, mirroring the legacy `buildTurnStartParams`).
 pub fn codex_collaboration_mode_params(mode: &str, model: &str) -> Value {
+    codex_collaboration_mode_params_with_instructions(mode, model, None)
+}
+
+pub fn codex_collaboration_mode_params_with_instructions(
+    mode: &str,
+    model: &str,
+    developer_instructions: Option<&str>,
+) -> Value {
     json!({
         "mode": mode,
         "settings": {
             "model": model,
-            "developer_instructions": null,
+            "developer_instructions": developer_instructions,
         }
     })
 }
@@ -1446,6 +1464,7 @@ mod tests {
         let config = SessionConfigState {
             permission_mode: Some("yolo".into()),
             interaction_mode: None,
+            ..Default::default()
         };
         assert_eq!(
             acp_mode_selection(Some("dsh"), &config, &json!({})),
@@ -1458,6 +1477,7 @@ mod tests {
         let config = SessionConfigState {
             permission_mode: Some("plan".into()),
             interaction_mode: None,
+            ..Default::default()
         };
         assert_eq!(
             acp_mode_selection(None, &config, &json!({})),
@@ -1471,6 +1491,7 @@ mod tests {
         let default_cfg = SessionConfigState {
             permission_mode: Some("default".into()),
             interaction_mode: None,
+            ..Default::default()
         };
         assert_eq!(
             acp_mode_selection(Some("cursor"), &default_cfg, &json!({})),
@@ -1483,6 +1504,7 @@ mod tests {
         let poll = SessionConfigState {
             permission_mode: Some("read-only".into()),
             interaction_mode: None,
+            ..Default::default()
         };
         assert_eq!(
             acp_mode_selection(Some("zcode"), &poll, &json!({})),
@@ -1511,6 +1533,7 @@ mod tests {
         let interaction = SessionConfigState {
             permission_mode: None,
             interaction_mode: Some("plan".into()),
+            ..Default::default()
         };
         assert_eq!(
             acp_mode_selection(None, &interaction, &json!({})),
@@ -1519,6 +1542,7 @@ mod tests {
         let permission_wins = SessionConfigState {
             permission_mode: Some("acceptEdits".into()),
             interaction_mode: Some("plan".into()),
+            ..Default::default()
         };
         assert_eq!(
             acp_mode_selection(None, &permission_wins, &json!({})),
@@ -1535,6 +1559,7 @@ mod tests {
         let cfg = SessionConfigState {
             permission_mode: Some("default".into()),
             interaction_mode: Some("ask".into()),
+            ..Default::default()
         };
         assert!(!session_config_warnings("pi", &cfg).is_empty());
         assert!(!session_config_warnings("claude", &cfg).is_empty());

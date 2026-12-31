@@ -1450,6 +1450,7 @@ impl AcpTurnState {
     }
 }
 
+mod cursor_ext;
 mod interactions;
 mod runtime;
 mod updates;
