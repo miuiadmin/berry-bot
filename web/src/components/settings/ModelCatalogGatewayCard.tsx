@@ -283,6 +283,79 @@ function SourceKeyHolders(props: {
     )
 }
 
+/** Which machine relays this gateway's calls; empty = the caller's own machine. */
+function RelayMachineField(props: {
+    source: ModelCatalogSourceView
+    machines: readonly ModelCatalogMachineStatus[]
+    disabled: boolean
+    onChange: Change
+}) {
+    const { t } = useTranslation()
+    const saved = props.source.relayMachineId ?? ''
+    const [draft, setDraft] = useState(saved)
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+
+    useEffect(() => {
+        setDraft(saved)
+    }, [saved])
+
+    async function submit() {
+        if (saving || draft === saved) return
+        setSaving(true)
+        setError(null)
+        try {
+            await props.onChange({ relayMachineId: draft || null })
+        } catch (err) {
+            setError(messageOf(err, t))
+        } finally {
+            setSaving(false)
+        }
+    }
+
+    const known = props.machines.map((machine) => ({ id: machine.machineId, name: machine.name || machine.machineId }))
+    // A pin to a machine the list no longer names still shows (so it can be cleared or re-pointed).
+    if (saved && !known.some((machine) => machine.id === saved)) known.push({ id: saved, name: saved })
+    const selectId = useId()
+
+    return (
+        <div>
+            <label className="mb-1 block text-sm font-medium text-[var(--app-fg)]" htmlFor={selectId}>
+                {t('modelCatalog.gateway.relayMachine')}
+            </label>
+            <form
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                    event.preventDefault()
+                    void submit()
+                }}
+            >
+                <select
+                    id={selectId}
+                    value={draft}
+                    disabled={saving || props.disabled}
+                    onChange={(event) => setDraft(event.target.value)}
+                    className={CATALOG_TEXT_INPUT_CLASS}
+                >
+                    <option value="">{t('modelCatalog.gateway.relayMachineNone')}</option>
+                    {known.map((machine) => (
+                        <option key={machine.id} value={machine.id}>{machine.name}</option>
+                    ))}
+                </select>
+                <button
+                    type="submit"
+                    disabled={saving || props.disabled || draft === saved}
+                    className={SMALL_PRIMARY_BUTTON_CLASS}
+                >
+                    {t('button.save')}
+                </button>
+            </form>
+            <div className={`mt-1 text-xs leading-snug ${HINT_CLASS}`}>{t('modelCatalog.gateway.relayMachineHint')}</div>
+            {error ? <div role="alert" className={`mt-1 text-xs ${ERROR_CLASS}`}>{error}</div> : null}
+        </div>
+    )
+}
+
 /** What Claude Code runs its small chores on; empty = the main model. */
 function FastModelField(props: { source: ModelCatalogSourceView; disabled: boolean; onChange: Change }) {
     const { t } = useTranslation()
@@ -405,6 +478,12 @@ export function ModelCatalogGatewayCard(props: {
                 ) : (
                     <div className={`break-all font-mono text-xs ${HINT_CLASS}`}>{source.baseUrl}</div>
                 )}
+                <RelayMachineField
+                    source={source}
+                    machines={props.machines}
+                    disabled={Boolean(props.disabled)}
+                    onChange={props.onChange}
+                />
                 {/* How dsh is told to reach this gateway, when it is not the usual way (it came from a route of a machine). */}
                 {source.dsh?.protocol ? (
                     <div className={`text-xs ${HINT_CLASS}`}>

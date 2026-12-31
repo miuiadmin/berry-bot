@@ -778,6 +778,31 @@ describe('SettingsModelsPage (the tick list)', () => {
         await waitFor(() => expect(updateModelCatalogSource).toHaveBeenCalledWith('src_home001', { context1m: false }))
     })
 
+    it('pins a gateway relay to a machine and clears the pin', async () => {
+        updateModelCatalogSource.mockResolvedValue(status())
+        renderPage()
+        await screen.findByRole('region', { name: 'Home gateway' })
+
+        const relay = within(screen.getByRole('region', { name: 'Home gateway' })).getByLabelText('Relay through machine') as HTMLSelectElement
+        expect(relay).toHaveValue('')
+        fireEvent.change(relay, { target: { value: 'work-mac' } })
+        fireEvent.click(saveButtonOf(relay))
+        await waitFor(() => expect(updateModelCatalogSource).toHaveBeenCalledWith('src_home001', { relayMachineId: 'work-mac' }))
+
+        // A gateway pinned elsewhere can be unpinned again (null, not an empty string).
+        getModelCatalog.mockResolvedValue(status({
+            catalog: { revision: 4, updatedAt: 2000, sources: [{ ...HOME, relayMachineId: 'work-mac' }, WORK], models: MODELS },
+        }))
+        cleanup()
+        renderPage()
+        await screen.findByRole('region', { name: 'Home gateway' })
+        const pinned = within(screen.getByRole('region', { name: 'Home gateway' })).getByLabelText('Relay through machine') as HTMLSelectElement
+        expect(pinned).toHaveValue('work-mac')
+        fireEvent.change(pinned, { target: { value: '' } })
+        fireEvent.click(saveButtonOf(pinned))
+        await waitFor(() => expect(updateModelCatalogSource).toHaveBeenLastCalledWith('src_home001', { relayMachineId: null }))
+    })
+
     it('renames a gateway', async () => {
         renderPage()
         await screen.findByRole('region', { name: 'Home gateway' })

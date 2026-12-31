@@ -210,6 +210,12 @@ export const ModelCatalogSourceSchema = z.object({
      * and tokens are this gateway's. A session or a token that names one of
      * these means this gateway.
      */
+    /**
+     * Pin this gateway's relay to one machine (for a shared engine on that
+     * machine's loopback): every caller's calls go through that runner. Absent
+     * means the caller's own machine. Changing it clears the stored key.
+     */
+    relayMachineId: z.string().min(1).max(128).optional(),
     formerIds: z.array(z.string().regex(MODEL_SOURCE_ID_PATTERN)).max(64).optional(),
     /**
      * Ids of gateways whose Claude Code side was filed under this one when
@@ -1068,6 +1074,14 @@ export type ModelCallAuditResponse = z.infer<typeof ModelCallAuditResponseSchema
 
 export const UpdateModelCatalogSourceRequestSchema = z.object({
     name: optionalTrimmedString(64),
+    /**
+     * Pin this gateway's relay to one machine; `null` clears the pin (back to
+     * the caller's own machine). The hub clears the stored key when it changes.
+     */
+    relayMachineId: z.preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
+        z.string().trim().min(1).max(128).nullable().optional()
+    ),
     /**
      * Move the gateway to another address: it keeps its id (sessions name it
      * by that), its models and its ticks. Another gateway must not already

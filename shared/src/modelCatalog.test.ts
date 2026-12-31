@@ -299,6 +299,11 @@ describe('model catalog contract', () => {
         expect(ModelCatalogMachineStatusSchema.safeParse({ machineId: 'm1', name: 'Home', online: true, capable: true, collectedAt: null, claude: { status: 'not-collected' }, dsh: { status: 'not-collected' }, reachability: {} }).success).toBe(false)
 
         expect(UpdateModelCatalogSourceRequestSchema.parse({ name: 'Mine', fastModel: null, context1m: true })).toEqual({ name: 'Mine', fastModel: null, context1m: true })
+        // A source can be pinned to one machine's relay, read back in the view and cleared on update.
+        expect(ModelCatalogSourceSchema.parse({ id: SOURCE_ID, name: 'home', baseUrl: URL_, relayMachineId: 'work-mac', discoveredAt: null }).relayMachineId).toBe('work-mac')
+        expect(UpdateModelCatalogSourceRequestSchema.parse({ relayMachineId: 'work-mac' })).toEqual({ relayMachineId: 'work-mac' })
+        expect(UpdateModelCatalogSourceRequestSchema.parse({ relayMachineId: null })).toEqual({ relayMachineId: null })
+        expect(UpdateModelCatalogSourceRequestSchema.parse({ relayMachineId: '' })).toEqual({ relayMachineId: null })
         // A gateway is moved to another address with `baseUrl`.
         expect(UpdateModelCatalogSourceRequestSchema.parse({ baseUrl: 'https://moved.example.com/v1' })).toEqual({ baseUrl: 'https://moved.example.com/v1' })
         expect(UpdateModelCatalogSourceRequestSchema.safeParse({}).success).toBe(true)
