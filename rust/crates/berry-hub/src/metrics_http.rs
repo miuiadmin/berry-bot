@@ -9,12 +9,58 @@ use axum::response::{IntoResponse, Response};
 use axum::{Router, routing::get};
 use sqlx::Row;
 
+use crate::alerts::{HTTP_DURATION_BUCKETS, HttpHistogramSnapshot};
 use crate::error::ApiError;
 use crate::http::require_client;
 use crate::state::{AppState, now_ms};
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/metrics", get(metrics))
+}
+
+fn prom_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+
+fn render_http_histograms(rows: &[HttpHistogramSnapshot]) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "# HELP berry_hub_http_request_duration_seconds HTTP request duration in seconds by route, method and status class.\n\
+         # TYPE berry_hub_http_request_duration_seconds histogram\n",
+    );
+    for row in rows {
+        let labels = format!(
+            "route=\"{}\",method=\"{}\",status_class=\"{}\"",
+            prom_escape(&row.route),
+            prom_escape(&row.method),
+            prom_escape(&row.status_class),
+        );
+        let mut cumulative = 0u64;
+        for (index, bound) in HTTP_DURATION_BUCKETS.iter().enumerate() {
+            cumulative += row.buckets[index];
+            out.push_str(&format!(
+                "berry_hub_http_request_duration_seconds_bucket{{{labels},le=\"{bound}\"}} {cumulative}\n"
+            ));
+        }
+        cumulative += row.buckets[HTTP_DURATION_BUCKETS.len()];
+        out.push_str(&format!(
+            "berry_hub_http_request_duration_seconds_bucket{{{labels},le=\"+Inf\"}} {cumulative}\n"
+        ));
+        out.push_str(&format!(
+            "berry_hub_http_request_duration_seconds_sum{{{labels}}} {:.6}\n",
+            row.sum
+        ));
+        out.push_str(&format!(
+            "berry_hub_http_request_duration_seconds_count{{{labels}}} {}\n",
+            row.count
+        ));
+    }
+    out
 }
 
 async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -102,8 +148,16 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         }
     }
 
+    let http_histogram_lines = render_http_histograms(&state.http_metrics.histogram_snapshots());
+    let build_info = format!(
+        "# HELP berry_hub_build_info Hub build and version info.\n\
+         # TYPE berry_hub_build_info gauge\n\
+         berry_hub_build_info{{build=\"{}\",version=\"{}\"}} 1\n",
+        prom_escape(crate::http::build_label()),
+        prom_escape(&state.config.hub_version),
+    );
     let body = format!(
-        "# HELP berry_hub_runners_connected Number of online runner WebSocket connections.\n\
+        "{build_info}# HELP berry_hub_runners_connected Number of online runner WebSocket connections.\n\
          # TYPE berry_hub_runners_connected gauge\n\
          berry_hub_runners_connected {runners_connected}\n\
          # HELP berry_hub_active_turns Number of currently active agent turns tracked by Hub.\n\
@@ -156,7 +210,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          {table_bytes_lines}\
          # HELP berry_hub_mysql_table_rows Estimated row count per core MySQL table (information_schema).\n\
          # TYPE berry_hub_mysql_table_rows gauge\n\
-         {table_rows_lines}"
+         {table_rows_lines}{http_histogram_lines}"
     );
 
     Ok((

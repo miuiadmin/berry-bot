@@ -45,13 +45,121 @@ pub const COOLDOWN_MS: i64 = 30 * 60 * 1000;
 /// Cooldown of the 5xx alert (shorter: a failing hub should say so again).
 pub const HTTP_5XX_COOLDOWN_MS: i64 = 15 * 60 * 1000;
 
-/// Per-second HTTP request and 5xx counters for the current window.
+/// Fixed histogram buckets for HTTP request duration (seconds).
+pub const HTTP_DURATION_BUCKETS: [f64; 12] = [
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
+];
+/// One additional slot for the implicit `+Inf` bucket.
+pub const HTTP_DURATION_BUCKET_COUNT: usize = HTTP_DURATION_BUCKETS.len() + 1;
+/// Bound the number of distinct route/method/status-class histogram series so
+/// a misbehaving client cannot grow the Prometheus output without limit.
+pub const MAX_HTTP_HISTOGRAM_SERIES: usize = 128;
+
+/// One Prometheus histogram series snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpHistogramSnapshot {
+    pub route: String,
+    pub method: String,
+    pub status_class: String,
+    /// Non-cumulative per-bucket counts: indices 0..12 match the fixed bounds,
+    /// the final index is `+Inf`.
+    pub buckets: [u64; HTTP_DURATION_BUCKET_COUNT],
+    pub count: u64,
+    pub sum: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct HttpHistogramState {
+    buckets: [u64; HTTP_DURATION_BUCKET_COUNT],
+    count: u64,
+    sum: f64,
+}
+
+impl HttpHistogramState {
+    fn observe(&mut self, duration_secs: f64) {
+        let value = if duration_secs.is_finite() && duration_secs >= 0.0 {
+            duration_secs
+        } else {
+            0.0
+        };
+        let index = HTTP_DURATION_BUCKETS
+            .iter()
+            .position(|bound| value <= *bound)
+            .unwrap_or(HTTP_DURATION_BUCKETS.len());
+        self.buckets[index] += 1;
+        self.count += 1;
+        self.sum += value;
+    }
+}
+
+/// Per-second HTTP request/5xx counters plus bounded route duration histograms.
 #[derive(Debug, Default)]
 pub struct HttpMetrics {
     buckets: Mutex<Vec<(i64, u64, u64)>>,
+    histograms: Mutex<HashMap<(String, String, String), HttpHistogramState>>,
 }
 
 impl HttpMetrics {
+    /// Record one completed HTTP response with its route/method/status/duration.
+    pub fn observe(&self, method: &str, route: &str, status: u16, duration_secs: f64) {
+        self.observe_at(method, route, status, duration_secs, now_ms() / 1000);
+    }
+
+    /// Deterministic-clock variant of [`HttpMetrics::observe`] (tests).
+    pub fn observe_at(
+        &self,
+        method: &str,
+        route: &str,
+        status: u16,
+        duration_secs: f64,
+        second: i64,
+    ) {
+        self.record_at(status, second);
+        let status_class = format!("{}xx", status / 100);
+        let mut key = (route.to_string(), method.to_ascii_uppercase(), status_class);
+        let mut histograms = self
+            .histograms
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !histograms.contains_key(&key) && histograms.len() >= MAX_HTTP_HISTOGRAM_SERIES {
+            key = (
+                "other".to_string(),
+                "OTHER".to_string(),
+                "other".to_string(),
+            );
+        }
+        histograms.entry(key).or_default().observe(duration_secs);
+    }
+
+    /// Sorted snapshot of every recorded duration histogram series.
+    pub fn histogram_snapshots(&self) -> Vec<HttpHistogramSnapshot> {
+        let histograms = self
+            .histograms
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut rows: Vec<HttpHistogramSnapshot> = histograms
+            .iter()
+            .map(
+                |((route, method, status_class), state)| HttpHistogramSnapshot {
+                    route: route.clone(),
+                    method: method.clone(),
+                    status_class: status_class.clone(),
+                    buckets: state.buckets,
+                    count: state.count,
+                    sum: state.sum,
+                },
+            )
+            .collect();
+        rows.sort_by(|left, right| {
+            (&left.route, &left.method, &left.status_class).cmp(&(
+                &right.route,
+                &right.method,
+                &right.status_class,
+            ))
+        });
+        rows
+    }
+
     /// Count one response at the current clock.
     pub fn record(&self, status: u16) {
         self.record_at(status, now_ms() / 1000);

@@ -46,6 +46,20 @@ async fn metrics_reports_pending_notice_outbox_state() {
         value, "1",
         "pending notice_outbox gauge must count state='pending' rows"
     );
+    assert!(body.contains("berry_hub_build_info{build=\""));
+    // The scrape itself is a request; the next scrape must expose its
+    // normalized route in the duration histogram family.
+    let second = client
+        .get(hub.url("/metrics"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(second.contains("berry_hub_http_request_duration_seconds_bucket{route=\"/metrics\""));
+    assert!(second.contains("berry_hub_http_request_duration_seconds_count{route=\"/metrics\""));
 
     // A tool-scoped token must still be refused with 403.
     let tool_tok = "tok-metrics-tool-token-0001";

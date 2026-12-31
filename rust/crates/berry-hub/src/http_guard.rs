@@ -186,6 +186,33 @@ pub fn origin_allowed(allowed: &[String], origin: &str) -> bool {
     })
 }
 
+/// Normalize a request path to a bounded-cardinality route template for
+/// Prometheus labels: numeric / long opaque identifiers become `:id`.
+pub fn route_template(path: &str) -> String {
+    let mut out = String::with_capacity(path.len().min(160));
+    let mut segments = 0usize;
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        if segments >= 12 {
+            out.push_str("/…");
+            break;
+        }
+        segments += 1;
+        out.push('/');
+        let opaque = segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && (segment.len() >= 16
+                || segment.chars().all(|c| c.is_ascii_digit())
+                || (segment.starts_with("sess_") && segment.len() > 5));
+        if opaque {
+            out.push_str(":id");
+        } else {
+            out.push_str(&segment.chars().take(64).collect::<String>());
+        }
+    }
+    if out.is_empty() { "/".to_string() } else { out }
+}
+
 /// Router guard: Origin allow-list check (when `BERRY_ALLOWED_ORIGINS` is
 /// set) followed by the global per-caller rate limit. `/health` is exempt.
 pub async fn guard_middleware(
@@ -194,14 +221,23 @@ pub async fn guard_middleware(
     next: Next,
 ) -> Response {
     let started = Instant::now();
+    let method = request.method().as_str().to_string();
+    let route = route_template(request.uri().path());
     let mut response = if request.uri().path() == "/health" {
         next.run(request).await
     } else {
         guard_request(&state, request, next).await
     };
+    let elapsed = started.elapsed();
+    let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
+    state.http_metrics.observe(
+        &method,
+        &route,
+        response.status().as_u16(),
+        elapsed.as_secs_f64(),
+    );
     // The hub's own processing time, so a browser request's duration can be
     // split into hub work and the network/proxy/queue in front of it.
-    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     if let Ok(value) = HeaderValue::from_str(&format!("app;dur={elapsed_ms:.1}")) {
         response.headers_mut().insert("server-timing", value);
     }
@@ -227,7 +263,6 @@ async fn guard_request(state: &AppState, request: Request, next: Next) -> Respon
                 "request Origin is not in the allowed origins list",
             )
             .into_response();
-            state.http_metrics.record(response.status().as_u16());
             return response;
         }
     }
@@ -249,14 +284,11 @@ async fn guard_request(state: &AppState, request: Request, next: Next) -> Respon
             )
             .with_retry_after(retry_after)
             .into_response();
-            state.http_metrics.record(response.status().as_u16());
             return response;
         }
     }
 
-    let response = next.run(request).await;
-    state.http_metrics.record(response.status().as_u16());
-    response
+    next.run(request).await
 }
 
 /// L-11: maximum serialized size of a client permission/question answer payload.
@@ -403,5 +435,19 @@ mod tests {
         // Exhausting the read bucket must not starve writes or uploads.
         assert!(limiter.check_at("write:tok:abc", t0 + 2).is_ok());
         assert!(limiter.check_at("upload:tok:abc", t0 + 2).is_ok());
+    }
+
+    #[test]
+    fn route_template_collapses_ids_and_keeps_static_segments() {
+        assert_eq!(
+            route_template("/api/v1/sessions/sess_18f5e6bb21583d48_1d19_1d/timeline"),
+            "/api/v1/sessions/:id/timeline"
+        );
+        assert_eq!(
+            route_template("/api/v1/sessions/928e2600-1234-5678-9abc-def012345678/snapshot"),
+            "/api/v1/sessions/:id/snapshot"
+        );
+        assert_eq!(route_template("/ws/v1/client"), "/ws/v1/client");
+        assert_eq!(route_template("/"), "/");
     }
 }
