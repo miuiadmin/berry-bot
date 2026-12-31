@@ -416,6 +416,8 @@ export function ToolDetailDialogContent(props: {
     loadingFullContent?: boolean
     /** Rendered inside a tool row instead of a modal dialog. */
     inline?: boolean
+    /** Give this inline detail its own bounded scroll area (single-tool rows). */
+    scrollable?: boolean
 }) {
     const { t } = useTranslation()
     const toolName = props.block.tool.name
@@ -434,8 +436,14 @@ export function ToolDetailDialogContent(props: {
     const isQuestionToolWithAnswers = isQuestionTool
         && permission?.answers
         && Object.keys(permission.answers).length > 0
+    const inlineScroll = props.inline === true && props.scrollable === true
     return (
-        <div className={props.inline ? 'flex flex-col gap-3' : 'mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto'}>
+        <div
+            data-berry-nested-scroll={inlineScroll ? 'true' : undefined}
+            className={props.inline
+                ? `flex min-w-0 flex-col gap-3${inlineScroll ? ' berry-inner-scroll max-h-[min(60dvh,32rem)] overflow-y-auto pr-1' : ''}`
+                : 'mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto'}
+        >
             {props.loadingFullContent ? (
                 <div
                     role="status"
@@ -669,6 +677,7 @@ function ToolCardInner(props: ToolCardProps) {
                                 metadata={props.metadata}
                                 loadingFullContent={isLoadingFullContent}
                                 inline
+                                scrollable
                             />
                         </div>
                     ) : null}

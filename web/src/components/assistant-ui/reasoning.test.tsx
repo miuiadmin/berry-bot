@@ -87,14 +87,14 @@ describe('ReasoningGroup', () => {
         expect(isCollapsed(container)).toBe(true)
     })
 
-    it('expands on click and lets its content flow with the page', () => {
+    it('expands on click into its own scroll region with priority over the page', () => {
         const { container } = renderGroup()
         fireEvent.click(container.querySelector('button')!)
         expect(isCollapsed(container)).toBe(false)
         const content = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        expect(content.className).not.toContain('overflow-y-auto')
-        expect(content.className).not.toContain('max-h-60')
-        expect(content.closest('[data-berry-nested-scroll="true"]')).toBeNull()
+        expect(content).toHaveClass('berry-inner-scroll', 'overflow-y-auto', 'max-h-60')
+        expect(content).toHaveAttribute('data-berry-nested-scroll', 'true')
+        expect(content.className).not.toContain('overscroll-y-contain')
     })
 
     it('stays collapsed while streaming by default, like ZCode', () => {
@@ -140,13 +140,13 @@ describe('ReasoningGroup', () => {
         expect(isCollapsed(container)).toBe(true)
     })
 
-    it('does not create a nested scroll region for long reasoning content', () => {
+    it('keeps native scroll chaining so an expanded reasoning panel hands off to the page at its edge', () => {
         const { container } = renderGroup()
         const content = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        expect(content.className).not.toContain('overflow-y-auto')
-        expect(content.className).not.toContain('max-h-60')
+        expect(content).toHaveAttribute('data-berry-nested-scroll', 'true')
+        expect(content).toHaveClass('berry-inner-scroll')
         expect(content.className).not.toContain('overscroll-y-contain')
-        expect(content.closest('[data-berry-nested-scroll="true"]')).toBeNull()
+        expect(content.className).not.toContain('overscroll-contain')
     })
 
     it('does not show a running indicator when only the message status is running', () => {

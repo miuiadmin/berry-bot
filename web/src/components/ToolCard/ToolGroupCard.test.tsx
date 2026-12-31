@@ -183,6 +183,9 @@ describe('ToolGroupCard', () => {
         expect(screen.getByText('bun test')).toBeInTheDocument()
         expect(view.container.querySelector('[data-testid="tool-group-collapse"]')).toHaveClass('zcode-collapse-panel')
 
+        const scrollArea = view.container.querySelector('[data-berry-nested-scroll="true"]') as HTMLElement
+        expect(scrollArea).toHaveClass('berry-inner-scroll', 'overflow-y-auto')
+        expect(scrollArea.className).toContain('max-h-[min(60dvh,calc(16lh+30*var(--spacing)))]')
         const row = screen.getByTestId('tool-row-read-1')
         expect(row).toHaveTextContent('Read')
         expect(row).toHaveTextContent('src/a.ts')

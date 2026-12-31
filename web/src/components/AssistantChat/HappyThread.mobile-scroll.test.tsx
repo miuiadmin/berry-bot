@@ -251,6 +251,26 @@ describe('mobile initial scroll settling', () => {
         expect(queryByRole('button', { name: /scroll to bottom/i })).toBeNull()
     })
 
+    it('treats a nested scroll gesture as real input when chaining scrolls the outer thread', () => {
+        const { viewport, queryByRole } = renderThread()
+        act(() => { vi.advanceTimersByTime(3_000) })
+        viewport.scrollTop = 702
+        fireEvent.scroll(viewport)
+
+        const nested = document.createElement('div')
+        nested.setAttribute('data-berry-nested-scroll', 'true')
+        viewport.querySelector('.chat-scroll-content')!.appendChild(nested)
+        fireEvent.wheel(nested, { deltaY: -100 })
+
+        // Inner scroll reached its edge; the next movement scrolls the outer
+        // thread. The chained movement must not be mistaken for layout churn
+        // and re-pinned back to the tail.
+        viewport.scrollTop = 600
+        fireEvent.scroll(viewport)
+        expect(viewport.scrollTop).toBe(600)
+        expect(queryByRole('button', { name: /scroll to bottom/i })).not.toBeNull()
+    })
+
     it('uses the explicit tail transition when a send requests a forced scroll', () => {
         const onViewModeChange = vi.fn()
         const onJumpToTail = vi.fn()

@@ -80,6 +80,8 @@ describe('ToolCard inline detail', () => {
         fireEvent.click(trigger)
         expect(trigger).toHaveAttribute('aria-expanded', 'true')
         const detail = screen.getByTestId('tool-inline-detail')
+        const scrollArea = detail.querySelector('[data-berry-nested-scroll="true"]') as HTMLElement
+        expect(scrollArea).toHaveClass('berry-inner-scroll', 'overflow-y-auto')
         expect(within(detail).getAllByText('Input').length).toBeGreaterThan(0)
         expect(within(detail).getAllByText('Result').length).toBeGreaterThan(0)
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

@@ -1107,7 +1107,10 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (isNestedScrollEvent(event)) return
+            if (isNestedScrollEvent(event)) {
+                noteScrollInput()
+                return
+            }
             if (!UPWARD_SCROLL_KEYS.has(event.key)) {
                 keyboardResumeActive = false
             }
@@ -1146,7 +1149,11 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handlePointerDown = (event: PointerEvent) => {
-            if (isNestedScrollEvent(event) || event.button !== 0) {
+            if (isNestedScrollEvent(event)) {
+                noteScrollInput()
+                return
+            }
+            if (event.button !== 0) {
                 return
             }
             cancelSearchRecentering()
@@ -1165,7 +1172,10 @@ export const HappyThread = memo(function HappyThread(props: {
         // listeners. Capture pointer and mouse input at the window boundary,
         // then scope it back to the chat viewport by coordinates.
         const handleWindowPointerDown = (event: PointerEvent) => {
-            if (isNestedScrollEvent(event)) return
+            if (isNestedScrollEvent(event)) {
+                noteScrollInput()
+                return
+            }
             if (event.button === 0 && isInsideViewport(event.clientX, event.clientY)) {
                 cancelSearchRecentering()
                 armPointerIntent()
@@ -1173,7 +1183,10 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleWindowMouseDown = (event: MouseEvent) => {
-            if (isNestedScrollEvent(event)) return
+            if (isNestedScrollEvent(event)) {
+                noteScrollInput()
+                return
+            }
             if (event.button === 0 && isInsideViewport(event.clientX, event.clientY)) {
                 cancelSearchRecentering()
                 armPointerIntent()
@@ -1204,7 +1217,10 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleWheel = (event: WheelEvent) => {
-            if (isNestedScrollEvent(event)) return
+            if (isNestedScrollEvent(event)) {
+                noteScrollInput()
+                return
+            }
             cancelSearchRecentering()
             noteScrollInput()
             keyboardResumeActive = false
@@ -1254,7 +1270,10 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleTouchStart = (event: TouchEvent) => {
-            if (isNestedScrollEvent(event)) return
+            if (isNestedScrollEvent(event)) {
+                noteScrollInput()
+                return
+            }
             cancelSearchRecentering()
             noteScrollInput()
             keyboardResumeActive = false
@@ -1278,7 +1297,10 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const handleTouchMove = (event: TouchEvent) => {
-            if (isNestedScrollEvent(event)) return
+            if (isNestedScrollEvent(event)) {
+                noteScrollInput()
+                return
+            }
             if (pullStartY === null) {
                 return
             }
