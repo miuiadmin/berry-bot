@@ -1,0 +1,36 @@
+{
+  "kind": "berry-2.1-legacy-contract-fixture",
+  "id": "legacy-ota-signing",
+  "salvagedFrom": [
+    "archive/legacy-ts-2026-12:cli/src/runner/ota-public.pem",
+    "archive/legacy-ts-2026-12:cli/src/runner/signedOta.ts",
+    "shared/src/otaManifest.ts (still present at W0-06)"
+  ],
+  "salvagedTargets": {
+    "publicKeyPem": "rust/crates/berry-runner/ota-public.pem",
+    "publicKeySha256": "13f77491d785e57711649e6b3298481e6a47b6fead0c7d8a53a585c3d2cfa041",
+    "publicKeySpkiBase64": "MCowBQYDK2VwAyEAArj9hBSRUEeiSIKMaTBB3owJuRyPoQg+W4vpCj0YjM0=",
+    "sameKeyAlsoInlineIn": "shared/src/otaManifest.ts OTA_KEY (identical SPKI; shared/ retires at Wave 3)"
+  },
+  "targetTask": "2.1-W3-01 (RC-P4): embed this public key in berry-runner OTA verification (Ed25519 manifest signature); key rotation requires a release signed by the existing key first",
+  "algorithm": "Ed25519 (SPKI PEM: BEGIN PUBLIC KEY / MCowBQYDK2VwAyEA...); 64-byte signature base64 (86 chars + '==')",
+  "manifest": {
+    "envelope": "JSON { \"payload\": string, \"signature\": base64 }",
+    "signatureCovers": "the exact UTF-8 bytes of the payload string",
+    "payload": "JSON { \"version\": \"X.Y.Z\", \"assets\": { <target>: { \"size\": int > 0, \"sha256\": 64 lowercase hex } } }",
+    "version": "stable semver X.Y.Z (each part 0..999999999, no leading zero except '0'); when requested, must equal the requested stable version (leading 'v' stripped)",
+    "targets": ["darwin-arm64", "darwin-x64", "linux-x64-baseline", "linux-arm64", "windows-x64"],
+    "requiredAssets": "every target in targets must be present; assets count must equal targets length",
+    "limits": { "maxManifestBytes": 16384, "maxArchiveBytes": 536870912 },
+    "fetch": {
+      "sources": ["<hub origin>/gh/miuiadmin/berry-bot/releases/download/v<version>/ota.json (hub GitHub proxy; legacy /gh path)", "https://github.com/miuiadmin/berry-bot/releases/download/v<version>/ota.json"],
+      "fallback": "https://github.com/miuiadmin/berry-bot/releases/latest/download/ota.json when no version pinned",
+      "conflictRule": "if two verified manifests have the same version but different asset sha256/size for any target -> reject (Conflicting signed OTA manifests)"
+    },
+    "download": "downloadVerifiedOta: ranged/streamed acquisition with multi-source rotation; asset sha256 + size verified after download; macOS Darwin upgrade must preserve codesign identity (legacy darwinUpgradeSignature.ts)"
+  },
+  "rustCurrentGap": {
+    "snapshot": "1075af33",
+    "status": "partial: rollback CLI landed at 436a5b5f (`berry-runner rollback`, upgrade.rs::rollback_self); still missing Ed25519 manifest signature verification, ranged multi-source resume and Darwin codesign preservation (RC-P4 → 2.1-W3-01)"
+  }
+}

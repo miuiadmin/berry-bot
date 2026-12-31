@@ -1,0 +1,49 @@
+{
+  "kind": "berry-2.1-legacy-contract-fixture",
+  "id": "legacy-worktree",
+  "salvagedFrom": [
+    "archive/legacy-ts-2026-12:cli/src/runner/worktree.ts",
+    "archive/legacy-ts-2026-12:cli/src/utils/worktreeEnv.ts"
+  ],
+  "snapshotLineRefs": {
+    "worktreeCreate": "51651596 cli/src/runner/worktree.ts:100-160",
+    "worktreeRemove": "51651596 cli/src/runner/worktree.ts:164-178",
+    "envRead": "51651596 cli/src/utils/worktreeEnv.ts:8-35"
+  },
+  "targetTask": "2.1-W1-05 (RC-M7): implement worktree creation in hub/runner and inject BERRY_WORKTREE_* into the session",
+  "env": {
+    "required": ["BERRY_WORKTREE_BASE_PATH", "BERRY_WORKTREE_BRANCH", "BERRY_WORKTREE_NAME", "BERRY_WORKTREE_PATH", "BERRY_WORKTREE_CREATED_AT"],
+    "rules": "all five must be non-empty, and BERRY_WORKTREE_CREATED_AT must parse as a finite number (epoch ms), otherwise the env is ignored",
+    "infoShape": {
+      "basePath": "string: repository root (repoRoot from git rev-parse --show-toplevel)",
+      "branch": "string: branch created/checked out for the worktree",
+      "name": "string: directory name inside the worktrees root",
+      "worktreePath": "string: absolute path to the new worktree",
+      "createdAt": "number: epoch ms"
+    }
+  },
+  "creation": {
+    "precondition": "basePath must be inside a Git repository (`git rev-parse --show-toplevel`)",
+    "worktreesRoot": "<dirname(repoRoot)>/<basename(repoRoot)>-worktrees (sibling directory; mkdir -p)",
+    "nameHintNormalization": "lowercase; every run of non [a-z0-9] becomes '-'; trim leading/trailing '-'",
+    "defaultName": "<MMDD>-<4 hex> (2 random bytes)",
+    "branch": "berry-bot-<name>",
+    "gitCommand": "git worktree add -b <branch> <worktreePath>  (cwd = repoRoot)",
+    "retries": "5 attempts; retry name = <baseName>-<4 hex>; skip an existing path or an existing branch",
+    "result": "{ ok: true, info: WorktreeInfo } | { ok: false, error: string }"
+  },
+  "removal": {
+    "gitCommand": "git worktree remove --force <worktreePath>  (cwd = repoRoot)",
+    "result": "{ ok: true } | { ok: false, error: string }"
+  },
+  "discovery": {
+    "envFirst": "readWorktreeEnv() prefers the five BERRY_WORKTREE_* env vars",
+    "gitFallback": "if env incomplete: rev-parse --is-inside-work-tree === 'true', git-dir !== git-common-dir, worktree root = --show-toplevel, basePath = dirname(git-common-dir), branch = symbolic-ref --short HEAD ?? rev-parse --short HEAD, name = basename(worktreePath), createdAt = birthtime (or ctime, or now)",
+    "note": "worktree, simple, and branch session types: only worktree gets a created worktree + env; branch mode resumes an existing branch in the normal cwd"
+  },
+  "rustCurrentGap": {
+    "snapshot": "1075af33",
+    "status": "not implemented in Rust (`rg -i worktree rust/crates` only comments/sensitive-paths); bridge writes sessionType/worktreeName into metadata only and the session silently runs in the original cwd (RC-M7)",
+    "notes": "sessionType simple|worktree|branch surface lives in the old Web New Session form and the legacy bridge; W1-05 + W2-04 must decide whether worktree is created by hub create_session or runner spawn"
+  }
+}

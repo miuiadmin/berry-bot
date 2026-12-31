@@ -1,0 +1,339 @@
+{
+  "kind": "berry-2.1-legacy-shared-shapes-fixture",
+  "generatedBy": "rust/scripts/gen-legacy-shared-shapes.ts",
+  "sources": [
+    "shared/src/agentDirectory.ts",
+    "shared/src/modelCatalog.ts"
+  ],
+  "note": "Frozen pre-Rust contract shapes (W0-06 salvage). Rust counterpart: 2.1-W1-06 runtime capability set / agent-profile (PR-P2) and the model catalog / directory work (WB-P2, HB-P5). Never hand-edit; regenerate while shared/ exists.",
+  "agentDirectory": {
+    "schemaKeys": {
+      "AgentCapabilities": [
+        "modelChange",
+        "effort",
+        "reasoningEffort",
+        "combinedEffort",
+        "steer",
+        "active",
+        "remote",
+        "activeSteer",
+        "label",
+        "permissionModes"
+      ],
+      "AgentProfile": [
+        "contract",
+        "flavor",
+        "capabilities",
+        "sessionId"
+      ],
+      "AgentDirectory": [
+        "contract",
+        "flavor",
+        "capabilities",
+        "scope",
+        "id",
+        "section",
+        "success",
+        "hasItems",
+        "items",
+        "meta"
+      ]
+    },
+    "constants": {
+      "sections": [
+        "models",
+        "efforts",
+        "variants"
+      ],
+      "scopes": [
+        "session",
+        "machine"
+      ],
+      "contract": 1
+    },
+    "directoryFields": {
+      "claude.models": [
+        "availableModels",
+        "value",
+        "displayName"
+      ],
+      "claude.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "claude.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "codex.models": [
+        "models",
+        "id",
+        "displayName"
+      ],
+      "codex.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "codex.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "dsh.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "dsh.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "dsh.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "pi.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "pi.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "pi.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "opencode.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "opencode.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "opencode.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "agy.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "agy.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "agy.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "grok.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "grok.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "grok.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "kimi.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "kimi.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "kimi.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "cursor.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "cursor.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "cursor.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "copilot.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "copilot.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "copilot.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "hermes.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "hermes.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "hermes.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "zcode.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "zcode.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "zcode.variants": [
+        null,
+        "modelId",
+        "name"
+      ],
+      "berry.models": [
+        "availableModels",
+        "modelId",
+        "name"
+      ],
+      "berry.efforts": [
+        "options",
+        "value",
+        "name"
+      ],
+      "berry.variants": [
+        null,
+        "modelId",
+        "name"
+      ]
+    },
+    "semantics": {
+      "capabilities": "hints for presenting existing controls, never grants or client-supplied policy",
+      "profile": "contract=1 + flavor + capabilities + sessionId",
+      "directory": "contract + flavor + capabilities + scope + id + section + success + hasItems + items[{id,label?,extra}] + meta",
+      "restoreAgentDirectory": "bridge existing pickers without a second copy of the native response on the wire",
+      "directoryFields": "[listKey, valueKey, nameKey] per flavor+section (null listKey = no list)"
+    }
+  },
+  "modelCatalog": {
+    "constants": {
+      "sourceIdPattern": "/^src_[a-z0-9]{8}$/",
+      "catalogIdPattern": "/^m_[a-z0-9]{8}$/",
+      "dshRoutePrefix": "berry-",
+      "dshRoutePattern": "/^berry-[a-z0-9]{8}$/",
+      "dshKeyEnvPrefix": "BERRY_DSH_KEY_",
+      "dshKeyEnvPattern": "/^BERRY_DSH_KEY_[a-z0-9]{8}$/",
+      "agents": [
+        "claude",
+        "dsh"
+      ],
+      "protocols": [
+        "anthropic-messages",
+        "openai-responses",
+        "openai-completions",
+        "google-generative-ai"
+      ],
+      "defaultProtocol": "anthropic-messages",
+      "readVersion": 3
+    },
+    "schemaKeys": {
+      "ModelCatalogSource": [
+        "id",
+        "name",
+        "baseUrl",
+        "machineId",
+        "formerIds",
+        "claudeFormerIds",
+        "claude",
+        "dshRoute",
+        "dshFormerIds",
+        "dsh",
+        "discoveredAt"
+      ],
+      "ModelCatalogModel": [
+        "id",
+        "sourceId",
+        "model",
+        "name",
+        "claudeModel",
+        "dshModel",
+        "agents",
+        "shownInPicker",
+        "tickChosen",
+        "missing",
+        "origin"
+      ],
+      "ModelCatalogMachineAgent": [
+        "status",
+        "note",
+        "ownSourceId"
+      ],
+      "ModelCatalogMachine": [
+        "name",
+        "collectedAt",
+        "readWith",
+        "lastReadError",
+        "setupFingerprint",
+        "claude",
+        "dsh"
+      ],
+      "ModelCatalog": [
+        "revision",
+        "updatedAt",
+        "sources",
+        "models",
+        "machines",
+        "forgotten"
+      ],
+      "CollectModelSetupRequest": [
+        "agents",
+        "shape"
+      ],
+      "CollectModelSetupResponse": [
+        "claude",
+        "dsh"
+      ]
+    }
+  }
+}

@@ -1,0 +1,463 @@
+{
+  "kind": "berry-2.1-legacy-flavors-fixture",
+  "generatedBy": "rust/scripts/gen-legacy-flavors-fixture.ts",
+  "source": "shared/src/flavors.ts",
+  "note": "Frozen pre-Rust flavor capability table (W0-06 salvage). Rust counterpart: rust/crates/berry-runner/src/flavors.rs (launch recipes) + the 2.1-W1-06 runtime capability set. Never hand-edit; regenerate from shared/src/flavors.ts until shared/ retires.",
+  "order": [
+    "agy",
+    "berry",
+    "claude",
+    "codex",
+    "dsh",
+    "copilot",
+    "cursor",
+    "gemini",
+    "grok",
+    "hermes",
+    "kimi",
+    "opencode",
+    "pi",
+    "zcode"
+  ],
+  "creatable": [
+    "agy",
+    "berry",
+    "claude",
+    "codex",
+    "dsh",
+    "copilot",
+    "cursor",
+    "grok",
+    "hermes",
+    "kimi",
+    "opencode",
+    "pi",
+    "zcode"
+  ],
+  "steeringSupported": [
+    "agy",
+    "claude",
+    "codex",
+    "cursor",
+    "opencode",
+    "pi"
+  ],
+  "flavors": {
+    "agy": {
+      "label": "Antigravity",
+      "creatable": true,
+      "steering": {
+        "activeTurnState": "steeringActive",
+        "supportsSessionGate": true
+      },
+      "capabilities": [
+        "model-change",
+        "effort-change"
+      ],
+      "permissionModes": [
+        "request-review",
+        "acceptEdits",
+        "plan",
+        "always-proceed"
+      ],
+      "permissionReplyStyle": "generic",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "always-proceed",
+      "yoloToggleMigrationMode": "always-proceed",
+      "effort": {
+        "wireField": "effort",
+        "valueSource": "runtime-first",
+        "hasCreateField": true,
+        "displayWireField": "effort",
+        "defaultWhenUnset": false,
+        "withModelChange": true
+      },
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 0
+    },
+    "berry": {
+      "label": "Berry Agent",
+      "creatable": true,
+      "steering": null,
+      "capabilities": [],
+      "permissionModes": [
+        "default",
+        "read-only",
+        "safe-yolo",
+        "yolo"
+      ],
+      "permissionReplyStyle": "generic",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "yolo-toggle",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": null,
+      "modelField": null,
+      "settingsFieldCount": 0
+    },
+    "claude": {
+      "label": "Claude",
+      "creatable": true,
+      "steering": {
+        "activeTurnState": "steeringActive",
+        "supportsSessionGate": false
+      },
+      "capabilities": [
+        "model-change",
+        "effort-change"
+      ],
+      "permissionModes": [
+        "default",
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "plan"
+      ],
+      "permissionReplyStyle": "allowTools",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "bypassPermissions",
+      "yoloToggleMigrationMode": "bypassPermissions",
+      "effort": {
+        "wireField": "effort",
+        "valueSource": "runtime-first",
+        "hasCreateField": true,
+        "displayWireField": "effort",
+        "defaultWhenUnset": true,
+        "withModelChange": true
+      },
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 0
+    },
+    "codex": {
+      "label": "Codex",
+      "creatable": true,
+      "steering": {
+        "activeTurnState": "steeringActive",
+        "supportsSessionGate": false
+      },
+      "capabilities": [
+        "model-change"
+      ],
+      "permissionModes": [
+        "default",
+        "read-only",
+        "autoReview",
+        "yolo"
+      ],
+      "permissionReplyStyle": "decision",
+      "decisionToolNamePrefix": "Codex",
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": "yolo",
+      "effort": {
+        "wireField": "modelReasoningEffort",
+        "valueSource": "runtime-first",
+        "hasCreateField": true,
+        "displayWireField": "modelReasoningEffort",
+        "defaultWhenUnset": true,
+        "withModelChange": false
+      },
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 2
+    },
+    "dsh": {
+      "label": "DeepSeek Harness",
+      "creatable": true,
+      "steering": null,
+      "capabilities": [
+        "model-change"
+      ],
+      "permissionModes": [
+        "default",
+        "read-only",
+        "safe-yolo",
+        "yolo"
+      ],
+      "permissionReplyStyle": "generic",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": {
+        "wireField": "modelReasoningEffort",
+        "valueSource": "runtime-first",
+        "hasCreateField": true,
+        "displayWireField": "modelReasoningEffort",
+        "defaultWhenUnset": false,
+        "withModelChange": false
+      },
+      "modelField": null,
+      "settingsFieldCount": 0
+    },
+    "copilot": {
+      "label": "Copilot",
+      "creatable": true,
+      "steering": null,
+      "capabilities": [
+        "model-change",
+        "effort-change"
+      ],
+      "permissionModes": [
+        "default",
+        "read-only",
+        "safe-yolo",
+        "yolo"
+      ],
+      "permissionReplyStyle": "decision",
+      "decisionToolNamePrefix": "Copilot",
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": {
+        "wireField": "effort",
+        "valueSource": "runtime",
+        "hasCreateField": false,
+        "displayWireField": "effort",
+        "defaultWhenUnset": false,
+        "withModelChange": false
+      },
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 0
+    },
+    "cursor": {
+      "label": "Cursor",
+      "creatable": true,
+      "steering": {
+        "activeTurnState": "steeringActive",
+        "supportsSessionGate": true
+      },
+      "capabilities": [
+        "model-change"
+      ],
+      "permissionModes": [
+        "default",
+        "plan",
+        "ask",
+        "debug",
+        "autoReview",
+        "yolo"
+      ],
+      "permissionReplyStyle": "decision",
+      "decisionToolNamePrefix": "Cursor",
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": "yolo",
+      "effort": null,
+      "modelField": {
+        "kind": "dependent-select"
+      },
+      "settingsFieldCount": 0
+    },
+    "gemini": {
+      "label": "Gemini",
+      "creatable": false,
+      "steering": null,
+      "capabilities": [
+        "model-change"
+      ],
+      "permissionModes": [
+        "default",
+        "read-only",
+        "safe-yolo",
+        "yolo"
+      ],
+      "permissionReplyStyle": "decision",
+      "decisionToolNamePrefix": "Gemini",
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": null,
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 0
+    },
+    "grok": {
+      "label": "Grok Build",
+      "creatable": true,
+      "steering": null,
+      "capabilities": [
+        "model-change",
+        "effort-change"
+      ],
+      "permissionModes": [
+        "default",
+        "auto",
+        "plan",
+        "bypassPermissions"
+      ],
+      "permissionReplyStyle": "decision",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "separate",
+      "yoloPermissionMode": "bypassPermissions",
+      "yoloToggleMigrationMode": null,
+      "effort": {
+        "wireField": "effort",
+        "valueSource": "runtime-first",
+        "hasCreateField": true,
+        "displayWireField": "effort",
+        "defaultWhenUnset": true,
+        "withModelChange": false
+      },
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 0
+    },
+    "hermes": {
+      "label": "Hermes",
+      "creatable": true,
+      "steering": null,
+      "capabilities": [
+        "model-change"
+      ],
+      "permissionModes": [
+        "default",
+        "safe-yolo",
+        "yolo"
+      ],
+      "permissionReplyStyle": "generic",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": {
+        "wireField": "modelReasoningEffort",
+        "valueSource": "runtime-first",
+        "hasCreateField": false,
+        "displayWireField": "modelReasoningEffort",
+        "defaultWhenUnset": false,
+        "withModelChange": false
+      },
+      "modelField": null,
+      "settingsFieldCount": 0
+    },
+    "kimi": {
+      "label": "Kimi",
+      "creatable": true,
+      "steering": null,
+      "capabilities": [
+        "model-change",
+        "effort-change"
+      ],
+      "permissionModes": [
+        "default",
+        "read-only",
+        "safe-yolo",
+        "yolo"
+      ],
+      "permissionReplyStyle": "decision",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": {
+        "wireField": "effort",
+        "valueSource": "runtime",
+        "hasCreateField": false,
+        "displayWireField": "effort",
+        "defaultWhenUnset": false,
+        "withModelChange": false
+      },
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 0
+    },
+    "opencode": {
+      "label": "OpenCode",
+      "creatable": true,
+      "steering": {
+        "activeTurnState": "steeringActive",
+        "supportsSessionGate": false
+      },
+      "capabilities": [
+        "model-change"
+      ],
+      "permissionModes": [
+        "default",
+        "plan",
+        "yolo"
+      ],
+      "permissionReplyStyle": "decision",
+      "decisionToolNamePrefix": "OpenCode",
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": {
+        "wireField": "modelReasoningEffort",
+        "valueSource": "runtime",
+        "hasCreateField": true,
+        "displayWireField": "modelReasoningEffort",
+        "defaultWhenUnset": true,
+        "withModelChange": false
+      },
+      "modelField": {
+        "kind": "select"
+      },
+      "settingsFieldCount": 0
+    },
+    "pi": {
+      "label": "Pi",
+      "creatable": true,
+      "steering": {
+        "activeTurnState": "thinking",
+        "supportsSessionGate": false
+      },
+      "capabilities": [
+        "model-change",
+        "effort-change"
+      ],
+      "permissionModes": [],
+      "permissionReplyStyle": "generic",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "managed",
+      "yoloPermissionMode": null,
+      "yoloToggleMigrationMode": null,
+      "effort": {
+        "wireField": "effort",
+        "valueSource": "runtime-first",
+        "hasCreateField": true,
+        "displayWireField": "effort",
+        "defaultWhenUnset": false,
+        "withModelChange": false
+      },
+      "modelField": {
+        "kind": "grouped-select"
+      },
+      "settingsFieldCount": 0
+    },
+    "zcode": {
+      "label": "ZCode",
+      "creatable": true,
+      "steering": null,
+      "capabilities": [
+        "model-change"
+      ],
+      "permissionModes": [
+        "default",
+        "read-only",
+        "safe-yolo",
+        "yolo"
+      ],
+      "permissionReplyStyle": "generic",
+      "decisionToolNamePrefix": null,
+      "permissionCreateFormModeSource": "shared",
+      "yoloPermissionMode": "yolo",
+      "yoloToggleMigrationMode": null,
+      "effort": null,
+      "modelField": null,
+      "settingsFieldCount": 0
+    }
+  }
+}

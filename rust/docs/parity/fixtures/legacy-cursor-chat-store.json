@@ -1,0 +1,44 @@
+{
+  "kind": "berry-2.1-legacy-contract-fixture",
+  "id": "legacy-cursor-chat-store",
+  "salvagedFrom": "archive/legacy-ts-2026-12:cli/src/cursor/cursorChatStoreStatus.ts",
+  "snapshotLineRefs": {
+    "inspect": "51651596 cli/src/cursor/cursorChatStoreStatus.ts:1-90"
+  },
+  "targetTask": "2.1-W1-05 (RC-M9): runner local op inspecting the Cursor chat store; non-active Cursor sessions must be reopenable from the Web",
+  "input": {
+    "home": "string: runner user's home directory",
+    "workspacePath": "string: session workspace path (must be non-empty)",
+    "cursorSessionId": "string: trimmed; must match ^[A-Za-z0-9][A-Za-z0-9._-]*$ (rejects '.' and '..')"
+  },
+  "output": {
+    "shape": "{ onDisk: boolean, store: 'acp' | 'legacy' | 'empty' | null }",
+    "meaning": "whether the session's Cursor native data still exists on disk, and which store holds it"
+  },
+  "probeOrder": [
+    {
+      "when": "~/.cursor/acp-sessions/<cursorSessionId>/store.db is a file",
+      "result": { "onDisk": true, "store": "acp" }
+    },
+    {
+      "when": "~/.cursor/chats/<md5(workspacePath)>/<cursorSessionId>/store.db is a file",
+      "result": { "onDisk": true, "store": "legacy" }
+    },
+    {
+      "when": "exactly one ~/.cursor/chats/<anyWorkspaceDrawer>/<cursorSessionId>/store.db is a file (scan chats root; more than one match = not unique)",
+      "result": { "onDisk": true, "store": "legacy" }
+    },
+    {
+      "when": "~/.cursor/acp-sessions/<cursorSessionId>/meta.json is a file",
+      "result": { "onDisk": true, "store": "empty" }
+    },
+    {
+      "when": "none of the above",
+      "result": { "onDisk": false, "store": null }
+    }
+  ],
+  "rustCurrentGap": {
+    "snapshot": "1075af33",
+    "status": "bridge returns fixed { onDisk: false, store: null }; runner local.rs has no probe op; inactive Cursor sessions are judged 'missing' on the Web and cannot be reopened (RC-M9); berry-importer has cursor_transcript reading logic to reuse"
+  }
+}

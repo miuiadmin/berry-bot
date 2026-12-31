@@ -1,0 +1,76 @@
+{
+  "kind": "berry-2.1-legacy-web-events-baseline",
+  "generatedBy": "rust/scripts/gen-web-parity-baseline.py",
+  "generatedAt": "2026-12-31T02:21:12+00:00",
+  "sourceCommit": "5a5fa730",
+  "generatedFrom": {
+    "sourceCommit": "5a5fa730",
+    "files": [
+      "shared/src/schemas.ts#SyncEventSchema",
+      "shared/src/sse.ts#SSEStreamEventSchema",
+      "web/src/hooks/useSSE.ts",
+      "web/src/hooks/sseHelpers.ts"
+    ]
+  },
+  "syncEventTypes": [
+    "session-added",
+    "session-updated",
+    "session-removed",
+    "message-received",
+    "messages-invalidated",
+    "scheduled-matured",
+    "session-tasks-changed",
+    "prompt-wait-changed",
+    "bots-changed",
+    "bot-items-changed",
+    "session-ended",
+    "machine-updated",
+    "machine-agy-models-updated",
+    "toast",
+    "messages-consumed",
+    "messages-indeterminate",
+    "messages-requeued",
+    "delivery-verified",
+    "message-cancelled",
+    "heartbeat",
+    "connection-changed"
+  ],
+  "streamEventTypes": [
+    "stream-delta",
+    "stream-baseline",
+    "stream-end"
+  ],
+  "oldWebHandledEventTypes": [
+    "bot-items-changed",
+    "bots-changed",
+    "connection-changed",
+    "delivery-verified",
+    "heartbeat",
+    "machine-agy-models-updated",
+    "machine-updated",
+    "message-cancelled",
+    "message-received",
+    "messages-consumed",
+    "messages-indeterminate",
+    "messages-requeued",
+    "prompt-wait-changed",
+    "scheduled-matured",
+    "session-added",
+    "session-removed",
+    "session-tasks-changed",
+    "session-updated",
+    "stream-baseline",
+    "stream-delta",
+    "stream-end",
+    "toast"
+  ],
+  "messageStreamEventTypes": [
+    "delivery-verified",
+    "message-cancelled",
+    "message-received",
+    "messages-consumed",
+    "messages-indeterminate",
+    "messages-requeued",
+    "scheduled-matured"
+  ]
+}

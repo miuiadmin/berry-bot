@@ -47,6 +47,8 @@
   - `shared/` 中移动端仍依赖的静态资产仍按原计划抽 `contracts/`（Wave 2 保全，Wave 3 退役）。
 - **退出门禁**：本文件链接有效；`W0-04` 删除清单中每一项都有「已打捞 / 已明确弃用」记录；93 项去向表状态为 0 未分配。
 
+> **状态（2026-12-31）**：**文档 / fixture / 模板部分已落**——台账 [`berry-2.1-w0-06-salvage-ledger.md`](berry-2.1-w0-06-salvage-ledger.md)、基线目录 [`../parity/README.md`](../parity/README.md)（旧 Web 148 条 RouteDef + 21 种 SyncEvent + 6 份契约 fixture）、救援模板 [`../../deploy/rescue/`](../../deploy/rescue/)、OTA 公钥 `rust/crates/berry-runner/ota-public.pem`。⚠ **顺序偏差**：`2.1-W0-04`（`3d63cce9`）已先于本任务把旧 `cli/` `hub/` `relay/` `deploy/` 物理删除，打捞改从归档 tag `archive/legacy-ts-2026-12`（= 删除前最后提交 `a15f4b42`）与仍在树的 `shared/`、`web/src/core-bridge/` 完成。代码侧收口（worktree/cursor store/prompt.wait 完整载荷/agent-profile/OTA Ed25519/rescue 接线）仍归 `W1-05`/`W1-06`/`W3-01`/`W3-05`。
+
 ### 1.2 `2.1-W1-05` Runner 全 Adapter 能力补齐（Wave 1；P3，含 4 条 P1 中的 3 条）
 
 **归属**：P3（对话引擎/删叉退）+ P2（协议消费）；主要 crate：`berry-runner/src/adapters/{claude,codex,acp,pi}`、`kit/adapter.rs`、`local.rs`、`flavors.rs`、`berry-hub/src/session_ops.rs`。

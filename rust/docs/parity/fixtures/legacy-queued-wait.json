@@ -1,0 +1,33 @@
+{
+  "kind": "berry-2.1-legacy-contract-fixture",
+  "id": "legacy-queued-wait",
+  "salvagedFrom": "shared/src/queuedWait.ts (still present at W0-06; snapshot 51651596 lines 17-44)",
+  "targetTask": "2.1-W1-06 residual (PR-P1): bring the Rust producer/consumer payload to this contract",
+  "note": "The pre-Rust contract for what a queued prompt is waiting on. It was fixed after the 2026-12-25 incident (a scheduled prompt waited 19 minutes behind a working turn and a stale age-based hint told its owner to restart the session). 'It is stated, never inferred from age.'",
+  "reasons": [
+    { "value": "agent_turn", "meaning": "the running turn holds the queue; ends when that turn finishes", "fields": ["since", "turnStartedAt", "lastProgressAt"] },
+    { "value": "awaiting_user", "meaning": "the running turn is waiting for a person's answer (permission/question); ends when the person answers", "fields": ["since", "turnStartedAt", "lastProgressAt"] },
+    { "value": "agent_starting", "meaning": "the agent process is coming up; ends when the process is back", "fields": ["since"] },
+    { "value": "agent_offline", "meaning": "the machine's agent is offline; ends when it comes back", "fields": ["since"] },
+    { "value": "session_archived", "meaning": "the session is archived: no agent will come back; nothing moves until a person reopens the session", "fields": ["since"] },
+    { "value": "dispatching", "meaning": "the hub is handing the prompt over; ends when the agent takes it", "fields": ["since", "attempts"] }
+  ],
+  "payload": {
+    "reason": "one of reasons[].value (required)",
+    "since": "epoch ms: when the oldest prompt of this queue arrived (required, int >= 0)",
+    "turnStartedAt": "epoch ms: agent_turn | awaiting_user — when the holding turn opened (optional)",
+    "lastProgressAt": "epoch ms | null: agent_turn | awaiting_user — when the agent last produced anything in that turn; null when nothing says so (optional, nullable)",
+    "attempts": "int >= 0: dispatching — how many times the hub has handed the prompt over again (optional)"
+  },
+  "wireShape": {
+    "event": "prompt.wait_changed",
+    "sessionLevel": "the wait belongs to the whole queue of the session, not to one prompt"
+  },
+  "rustCurrentGap": {
+    "snapshot": "1075af33",
+    "producer": "rust/crates/berry-hub/src/queue_wait.rs",
+    "event": "rust/crates/berry-protocol/src/event.rs PromptWaitChanged { session_id, waiting, reason }",
+    "status": "partial: producer emits change-only waiting/reason only, with reasons turn_active | runner_offline | queue; missing the six legacy reason names and the since / turnStartedAt / lastProgressAt / attempts fields",
+    "legacyWebConsumer": "web/src/lib/promptWait.ts + web/src/hooks/useSSE.ts (event.type === 'prompt-wait-changed')"
+  }
+}
