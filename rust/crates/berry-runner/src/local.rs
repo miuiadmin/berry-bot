@@ -201,6 +201,19 @@ pub fn handle(
                 },
             )?);
         }
+        "gitWorktreeCreate" => {
+            let created = crate::worktree::create_worktree(
+                &working_dir(&request)?,
+                request.query.as_deref(),
+            )?;
+            response.path = Some(created.worktree_path);
+            response.git = Some(LocalGit {
+                branch: Some(created.branch),
+                files: Vec::new(),
+                output: Some(created.base_path),
+                diff: None,
+            });
+        }
         // The sessions the agent keeps on this machine, for a page that
         // offers to take one into a session of its own (`agent_sessions.rs`).
         "agentSessions" => {

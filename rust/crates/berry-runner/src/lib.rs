@@ -66,6 +66,7 @@ pub mod upgrade;
 pub mod usage;
 pub mod util;
 pub mod workflow;
+pub mod worktree;
 pub mod ws;
 pub mod ws_commands;
 

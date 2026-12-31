@@ -58,6 +58,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/machines/{id}/paths/exists",
             get(machine_path_exists),
         )
+        .route(
+            "/api/v1/machines/{id}/worktree",
+            post(machine_create_worktree),
+        )
         .route("/api/v1/machines/{id}/restart-runner", post(restart_runner))
         .route(
             "/api/v1/machines/{id}/agent-sessions",
@@ -177,6 +181,68 @@ async fn session_directory(
         ask_session_runner(&state, &session, "listDirectory", &[("path", json!(path))]).await?;
     let entries = answer.get("entries").cloned().unwrap_or(Value::Null);
     Ok(Json(json!({ "path": path, "entries": entries })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateWorktreeRequest {
+    directory: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// `POST /api/v1/machines/{id}/worktree` body `{directory, name?}` ->
+/// `{worktreePath, branch, basePath}` (Berry 2.1 `RC-M7`): asks the machine's
+/// runner (`hub.local` `gitWorktreeCreate`) to create an isolated sibling Git
+/// worktree from `HEAD`.
+async fn machine_create_worktree(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<CreateWorktreeRequest>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let Json(req) = body.map_err(|err| ApiError::bad_request("invalid_json", err.body_text()))?;
+    let cwd = req.directory.trim();
+    if cwd.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "directory is required",
+        ));
+    }
+    let handle = machine_runner(&state, &caller, &id).await?;
+    let answer = runner_request(
+        &state,
+        &handle,
+        methods::HUB_LOCAL,
+        json!({
+            "op": "gitWorktreeCreate",
+            "cwd": cwd,
+            "query": req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        }),
+        LOCAL_TIMEOUT,
+    )
+    .await
+    .map_err(local_error)?;
+    let worktree_path = answer
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::internal("runner returned no worktree path"))?;
+    let branch = answer
+        .get("git")
+        .and_then(|g| g.get("branch"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let base_path = answer
+        .get("git")
+        .and_then(|g| g.get("output"))
+        .and_then(Value::as_str)
+        .unwrap_or(cwd);
+    Ok(Json(json!({
+        "worktreePath": worktree_path,
+        "branch": branch,
+        "basePath": base_path,
+    })))
 }
 
 /// `GET /api/v1/sessions/{id}/files?query=&limit=` -> `{paths}`: the files

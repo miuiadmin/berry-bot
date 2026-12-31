@@ -109,6 +109,32 @@ function handleSpawn(ctx: RouteContext): Promise<HandlerResult> {
 
     return (async () => {
         try {
+            // Berry 2.1 (`RC-M7`): create a real sibling Git worktree on the
+            // machine before spawning a worktree session (Cursor manages its
+            // own ~/.cursor/worktrees natively).
+            if (body.sessionType === 'worktree' && agent !== 'cursor') {
+                const wtRaw = await coreRequest(ctx, 'POST', `/api/v1/machines/${encodeURIComponent(machineId)}/worktree`, {
+                    body: {
+                        directory,
+                        ...(typeof body.worktreeName === 'string' && body.worktreeName.trim()
+                            ? { name: body.worktreeName.trim() }
+                            : {})
+                    }
+                })
+                if (isRecord(wtRaw) && typeof wtRaw.worktreePath === 'string' && wtRaw.worktreePath) {
+                    payload.cwd = wtRaw.worktreePath
+                    metadata.worktree = {
+                        basePath: typeof wtRaw.basePath === 'string' && wtRaw.basePath ? wtRaw.basePath : directory,
+                        branch: typeof wtRaw.branch === 'string' ? wtRaw.branch : undefined,
+                        name: typeof body.worktreeName === 'string' && body.worktreeName.trim()
+                            ? body.worktreeName.trim()
+                            : (typeof wtRaw.branch === 'string' ? wtRaw.branch : undefined),
+                        worktreePath: wtRaw.worktreePath,
+                        createdAt: Date.now()
+                    }
+                    payload.metadata = metadata
+                }
+            }
             const raw = await coreRequest(ctx, 'POST', '/api/v1/sessions', { body: payload })
             const sessionRaw = isRecord(raw) && isRecord(raw.session) ? raw.session : raw
             const bridge = ctx.facade.ensureBridge(ctx.token)
