@@ -736,6 +736,7 @@ pub(super) fn merge_claude(
                 name: host_name_of(&base_url),
                 base_url: base_url.clone(),
                 machine_id: loopback.then(|| machine_id.to_string()),
+                relay_machine_id: None,
                 former_ids: Vec::new(),
                 claude_former_ids: former,
                 dsh_former_ids: Vec::new(),
