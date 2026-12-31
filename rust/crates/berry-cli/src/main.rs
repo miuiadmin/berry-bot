@@ -75,6 +75,31 @@ enum Commands {
         #[command(subcommand)]
         action: SessionCommands,
     },
+    /// Search session messages across the caller's namespace (`session_search`).
+    Search {
+        query: String,
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// List machines visible to the caller (`list_machines`).
+    Machines,
+    /// Inspect or manage the bound session's goal (`goal`).
+    Goal {
+        #[arg(long)]
+        action: Option<String>,
+        #[arg(long)]
+        objective: Option<String>,
+    },
+    /// Inspect or manage session tasks (`session_task`).
+    Tasks {
+        #[arg(long, default_value = "list")]
+        action: String,
+    },
+    /// List or inspect Berry skills (`skill_list` / `skill_lookup`).
+    Skill {
+        #[command(subcommand)]
+        action: SkillCommands,
+    },
     /// Inspect and compose Berry 2.1 plugin overlays locally (`PatchIndex` explain).
     Plugin {
         #[command(subcommand)]
@@ -118,6 +143,14 @@ enum SessionCommands {
     Title { title: String },
     /// List background jobs of the bound session (`session_job`).
     Jobs,
+}
+
+#[derive(Debug, Subcommand)]
+enum SkillCommands {
+    /// List available Berry skills (`skill_list`).
+    List,
+    /// Load a Berry skill by exact name (`skill_lookup`).
+    Lookup { name: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -507,6 +540,34 @@ async fn main() -> ExitCode {
             }
             SessionCommands::Jobs => invoke_tool(&cli, "session_job", json!({}), None).await,
         },
+        Commands::Search { query, limit } => {
+            invoke_tool(
+                &cli,
+                "session_search",
+                json!({"query": query, "limit": limit}),
+                None,
+            )
+            .await
+        }
+        Commands::Machines => invoke_tool(&cli, "list_machines", json!({}), None).await,
+        Commands::Goal { action, objective } => {
+            invoke_tool(
+                &cli,
+                "goal",
+                json!({"action": action, "objective": objective}),
+                None,
+            )
+            .await
+        }
+        Commands::Tasks { action } => {
+            invoke_tool(&cli, "session_task", json!({"action": action}), None).await
+        }
+        Commands::Skill { action } => match action {
+            SkillCommands::List => invoke_tool(&cli, "skill_list", json!({}), None).await,
+            SkillCommands::Lookup { name } => {
+                invoke_tool(&cli, "skill_lookup", json!({"name": name}), None).await
+            }
+        },
         Commands::Plugin { action } => match action {
             PluginCommands::Explain { files } => run_plugin_explain(files, cli.pretty),
             PluginCommands::Validate { files } => run_plugin_validate(files, cli.pretty),
@@ -555,6 +616,46 @@ mod tests {
             parsed.command,
             Commands::Peer {
                 action: PeerCommands::Spawn { .. }
+            }
+        ));
+    }
+
+    #[test]
+    fn cli_parses_search_machines_goal_tasks_skill_and_plugin_validate() {
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "search", "redis", "--limit", "5"])
+                .unwrap()
+                .command,
+            Commands::Search { limit: Some(5), .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "machines"]).unwrap().command,
+            Commands::Machines
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "goal", "--action", "get"])
+                .unwrap()
+                .command,
+            Commands::Goal { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "tasks"]).unwrap().command,
+            Commands::Tasks { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "skill", "lookup", "berry-notify-channel"])
+                .unwrap()
+                .command,
+            Commands::Skill {
+                action: SkillCommands::Lookup { .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "plugin", "validate", "a.json"])
+                .unwrap()
+                .command,
+            Commands::Plugin {
+                action: PluginCommands::Validate { .. }
             }
         ));
     }
