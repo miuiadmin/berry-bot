@@ -130,6 +130,16 @@ data class BerryTokenSet(
     // Lines, overlays and small decorations.
     /** `--app-link-muted`. */
     val linkMuted: Color,
+    /** `--app-fg-subtle`. */
+    val fgSubtle: Color,
+    /** `--app-focus-ring`. */
+    val focusRing: Color,
+    /** `--app-diff-added-stat`. */
+    val diffAddedStat: Color,
+    /** `--app-diff-removed-stat`. */
+    val diffRemovedStat: Color,
+    /** `--app-orb`. */
+    val orb: Color,
     /** `--app-scrollbar-thumb`. */
     val scrollbarThumb: Color,
     /** `--app-scrollbar-thumb-hover`. */

@@ -232,10 +232,19 @@ else
     if [ "${#SCRUB[@]}" -gt 0 ]; then
         echo "测试不带调用方环境里的 BERRY_*：$UNWANTED"
     fi
-    if ! env ${SCRUB[@]+"${SCRUB[@]}"} cargo test --locked --workspace --no-fail-fast; then
-        echo "" >&2
-        echo "FAIL: cargo test --workspace --no-fail-fast 未通过。" >&2
-        exit 1
+    if command -v cargo-nextest >/dev/null 2>&1; then
+        echo "检测到 cargo-nextest：使用并行 nextest 运行全量 workspace 测试"
+        if ! env ${SCRUB[@]+"${SCRUB[@]}"} cargo nextest run --locked --workspace --no-fail-fast; then
+            echo "" >&2
+            echo "FAIL: cargo nextest run --workspace --no-fail-fast 未通过。" >&2
+            exit 1
+        fi
+    else
+        if ! env ${SCRUB[@]+"${SCRUB[@]}"} cargo test --locked --workspace --no-fail-fast; then
+            echo "" >&2
+            echo "FAIL: cargo test --workspace --no-fail-fast 未通过。" >&2
+            exit 1
+        fi
     fi
 fi
 
