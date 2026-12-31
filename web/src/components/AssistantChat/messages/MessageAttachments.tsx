@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AttachmentMetadata } from '@/types/api'
 import { FileIcon } from '@/components/FileIcon'
 import { isImageMimeType } from '@/lib/fileAttachments'
@@ -13,8 +13,9 @@ function formatFileSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const IMAGE_BUTTON_CLASS_NAME = 'relative overflow-hidden rounded-lg text-left cursor-zoom-in'
-const IMAGE_CAPTION_CLASS_NAME = 'absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-2 py-1.5'
+const IMAGE_THUMBNAIL_SIZE_CLASS = 'size-20 shrink-0'
+const IMAGE_BUTTON_CLASS_NAME = `${IMAGE_THUMBNAIL_SIZE_CLASS} group relative block overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] text-left cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]`
+const IMAGE_THUMBNAIL_CLASS_NAME = 'h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]'
 
 function ImageAttachment(props: { attachment: AttachmentMetadata; src: string }) {
     const { attachment, src } = props
@@ -25,14 +26,8 @@ function ImageAttachment(props: { attachment: AttachmentMetadata; src: string })
             label={attachment.filename}
             fileSize={attachment.size}
             buttonClassName={IMAGE_BUTTON_CLASS_NAME}
-            imageClassName="max-h-48 max-w-full object-contain"
-            caption={(
-                <div className={IMAGE_CAPTION_CLASS_NAME}>
-                    <span className="text-xs text-white/90 line-clamp-1">
-                        {attachment.filename}
-                    </span>
-                </div>
-            )}
+            imageClassName={IMAGE_THUMBNAIL_CLASS_NAME}
+            thumbnailProps={{ title: attachment.filename }}
         />
     )
 }
@@ -73,16 +68,39 @@ function progressPercent(progress: TransferProgress): number | null {
 function DownloadProgress({ progress }: { progress: TransferProgress }) {
     const percent = progressPercent(progress)
     return (
-        <div className="flex flex-col gap-1 rounded-lg bg-[var(--app-bg)] px-3 py-2" data-testid="attachment-download-progress">
+        <div
+            className={`${IMAGE_THUMBNAIL_SIZE_CLASS} flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-2`}
+            data-testid="attachment-download-progress"
+        >
             <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--app-subtle-bg)]">
                 <div
                     className="h-full rounded-full bg-[var(--app-link)] transition-[width]"
                     style={{ width: `${percent ?? 30}%` }}
                 />
             </div>
-            <span className="text-xs text-[var(--app-hint)]">
+            <span className="text-[10px] leading-none tabular-nums text-[var(--app-hint)]">
                 {percent === null ? formatFileSize(progress.loaded) : `${percent}%`}
             </span>
+        </div>
+    )
+}
+
+function ImageAttachmentPlaceholder(props: { attachment: AttachmentMetadata; action?: ReactNode }) {
+    const { attachment } = props
+    return (
+        <div
+            className={`${IMAGE_THUMBNAIL_SIZE_CLASS} flex flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-1.5 text-center`}
+            title={attachment.filename}
+        >
+            <FileIcon fileName={attachment.filename} size={16} />
+            <span className="w-full truncate text-[10px] leading-tight font-medium text-[var(--app-fg)]">
+                {attachment.filename}
+            </span>
+            {props.action ?? (
+                <span className="text-[10px] leading-none text-[var(--app-hint)]">
+                    {formatFileSize(attachment.size)}
+                </span>
+            )}
         </div>
     )
 }
@@ -152,31 +170,29 @@ export function LazyImageAttachment(props: { attachment: AttachmentMetadata; mes
     const manual = !autoLoadChatMedia && !startedRef.current && !objectUrl && !failed
 
     return (
-        <div ref={rootRef}>
+        <div ref={rootRef} className="shrink-0">
             {objectUrl ? (
                 <ImageAttachment attachment={attachment} src={objectUrl} />
             ) : progress ? (
                 <DownloadProgress progress={progress} />
             ) : manual || failed ? (
-                <div className="flex items-center gap-2 rounded-lg bg-[var(--app-bg)] px-3 py-2">
-                    <FileIcon fileName={attachment.filename} size={24} />
-                    <div className="min-w-0 flex-1">
-                        <div className="truncate text-base font-medium text-[var(--app-fg)]">{attachment.filename}</div>
-                        <div className="text-xs text-[var(--app-hint)]">{formatFileSize(attachment.size)}</div>
-                    </div>
-                    <button
-                        type="button"
-                        className="shrink-0 rounded-md px-2 py-1 text-sm text-[var(--app-link)] hover:underline"
-                        onClick={() => {
-                            startedRef.current = false
-                            load()
-                        }}
-                    >
-                        {failed ? '重试' : '加载'}
-                    </button>
-                </div>
+                <ImageAttachmentPlaceholder
+                    attachment={attachment}
+                    action={(
+                        <button
+                            type="button"
+                            className="text-[10px] leading-none text-[var(--app-link)] hover:underline"
+                            onClick={() => {
+                                startedRef.current = false
+                                load()
+                            }}
+                        >
+                            {failed ? '重试' : '加载'}
+                        </button>
+                    )}
+                />
             ) : (
-                <FileAttachment attachment={attachment} />
+                <ImageAttachmentPlaceholder attachment={attachment} />
             )}
         </div>
     )
@@ -187,8 +203,12 @@ export function MessageAttachments(props: { attachments: AttachmentMetadata[]; m
     if (!attachments || attachments.length === 0) return null
 
     const isInlineImage = (a: AttachmentMetadata) => isImageMimeType(a.mimeType) && Boolean(a.previewUrl)
+    // Core-projected image attachments carry only their hub file id (no inline
+    // preview), and older rows may omit hasPreview. Attempt the preview route
+    // (which falls back to /api/v1/files/:id/content) whenever we have both ids;
+    // a missing file still degrades to the file placeholder tile.
     const isLazyImage = (a: AttachmentMetadata) =>
-        isImageMimeType(a.mimeType) && !a.previewUrl && a.hasPreview === true && Boolean(messageId)
+        isImageMimeType(a.mimeType) && !a.previewUrl && Boolean(a.id) && Boolean(messageId)
 
     // One grid in the original attachment order; file rows follow the images.
     const media = attachments.filter(a => isInlineImage(a) || isLazyImage(a))
@@ -198,7 +218,7 @@ export function MessageAttachments(props: { attachments: AttachmentMetadata[]; m
         <div className="mt-2 flex flex-col gap-2">
             {media.length > 0 && (
                 <div
-                    className="berry-share-media-grid flex flex-wrap gap-2"
+                    className="berry-share-media-grid berry-message-attachment-grid flex flex-wrap gap-1.5"
                     data-berry-image-count={media.length}
                 >
                     {media.map(attachment => (

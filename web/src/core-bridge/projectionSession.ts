@@ -1037,26 +1037,30 @@ function userEnvelope(text: string, attachments: unknown): Record<string, unknow
         for (const item of attachments) {
             if (!isRecord(item)) continue
             if (typeof item.id === 'string') {
+                const mimeType = asString(item.mimeType) ?? asString(item.mime) ?? 'application/octet-stream'
                 const attachment: Record<string, unknown> = {
                     id: item.id,
                     filename: asString(item.filename) ?? '',
-                    mimeType: asString(item.mimeType) ?? asString(item.mime) ?? 'application/octet-stream',
+                    mimeType,
                     size: asNumber(item.size) ?? 0,
                     path: asString(item.path) ?? item.id
                 }
                 if (typeof item.previewUrl === 'string') attachment.previewUrl = item.previewUrl
                 if (typeof item.hasPreview === 'boolean') attachment.hasPreview = item.hasPreview
+                else if (!attachment.previewUrl && mimeType.toLowerCase().startsWith('image/')) attachment.hasPreview = true
                 mapped.push(attachment)
                 continue
             }
             const fileId = nonEmptyString(item.fileId)
             if (!fileId) continue
+            const mimeType = asString(item.mime) ?? asString(item.mimeType) ?? 'application/octet-stream'
             mapped.push({
                 id: fileId,
                 filename: asString(item.filename) ?? '',
-                mimeType: asString(item.mime) ?? asString(item.mimeType) ?? 'application/octet-stream',
+                mimeType,
                 size: asNumber(item.size) ?? 0,
-                path: fileId
+                path: fileId,
+                ...(mimeType.toLowerCase().startsWith('image/') ? { hasPreview: true } : {})
             })
         }
         if (mapped.length > 0) content.attachments = mapped

@@ -1253,6 +1253,11 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
   margin-bottom: 0;
 }
 
+.berry-message-attachment-grid {
+  width: fit-content;
+  max-width: min(100%, calc(4 * 5rem + 3 * 0.375rem));
+}
+
 .zcode-collapse-panel {
   display: grid;
   grid-template-rows: 0fr;

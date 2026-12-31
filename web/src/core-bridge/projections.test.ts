@@ -903,7 +903,7 @@ describe('message projections (MessageItem)', () => {
             content: {
                 type: 'text',
                 text: 'see file',
-                attachments: [{ id: 'f1', filename: 'a.png', mimeType: 'image/png', size: 123, path: 'f1' }]
+                attachments: [{ id: 'f1', filename: 'a.png', mimeType: 'image/png', size: 123, path: 'f1', hasPreview: true }]
             }
         })
     })
@@ -1014,7 +1014,7 @@ describe('legacy chat normalizer contract', () => {
             id: 'u1',
             localId: 'l1',
             role: 'user',
-            content: { type: 'text', text: 'hello', attachments: [{ id: 'f1', filename: 'a.png', mimeType: 'image/png', size: 3, path: 'f1' }] }
+            content: { type: 'text', text: 'hello', attachments: [{ id: 'f1', filename: 'a.png', mimeType: 'image/png', size: 3, path: 'f1', hasPreview: true }] }
         })
     })
 

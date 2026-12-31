@@ -101,16 +101,20 @@ describe('MessageAttachments image previews', () => {
         expect(screen.getByText('shot.jpg')).toBeInTheDocument()
     })
 
-    it('shows an image without any preview as a plain file row and never fetches', () => {
-        // No `hasPreview` (old hub, or the attachment never had a preview) or no
-        // hub message id (a local, not-yet-acked message): nothing to fetch.
-        const { unmount } = renderWithI18n(<MessageAttachments attachments={[attachment({})]} messageId="message-1" />)
-        act(() => bringIntoView(true))
-        expect(screen.queryByAltText('shot.jpg')).toBeNull()
+    it('lazy-loads an image attachment by its file id even when no preview flag is present', async () => {
+        // Core-projected hub attachments carry only fileId/filename/mime/size;
+        // the thumbnail route falls back to /api/v1/files/:id/content.
+        renderWithI18n(<MessageAttachments attachments={[attachment({ hasPreview: undefined })]} messageId="message-1" />)
         expect(screen.getByText('shot.jpg')).toBeInTheDocument()
-        expect(fetchPreview).not.toHaveBeenCalled()
-        unmount()
+        expect(screen.getByText('539.0 KB')).toBeInTheDocument()
+        act(() => bringIntoView(true))
+        await waitFor(() => expect(screen.getByAltText('shot.jpg')).toBeInTheDocument())
+        expect(fetchPreview).toHaveBeenCalledTimes(1)
+        expect(screen.getByAltText('shot.jpg')).toHaveClass('object-cover')
+    })
 
+    it('keeps a plain file row when there is no hub message id', () => {
+        // A local, not-yet-acked message has no hub row id to fetch a preview by.
         renderWithI18n(<MessageAttachments attachments={[attachment({ hasPreview: true })]} />)
         act(() => bringIntoView(true))
         expect(screen.getByText('shot.jpg')).toBeInTheDocument()
