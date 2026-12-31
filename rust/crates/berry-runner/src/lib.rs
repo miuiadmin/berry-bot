@@ -37,6 +37,7 @@ pub mod dsh_notices;
 pub mod flavors;
 pub mod goal;
 pub mod history;
+pub mod host_health;
 pub mod kit;
 pub mod local;
 pub mod machine_id;

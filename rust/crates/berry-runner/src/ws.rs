@@ -764,6 +764,10 @@ async fn run_once_inner(
                         if !roots.is_empty() {
                             map.insert("workspaceRoots".to_string(), serde_json::json!(roots));
                         }
+                        let health = crate::host_health::sample(
+                            config.cwd.as_deref().map(std::path::Path::new),
+                        );
+                        map.insert("hostHealth".to_string(), health.to_json());
                         map
                     },
                 }),

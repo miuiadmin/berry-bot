@@ -564,16 +564,54 @@ impl Store {
         agent: &str,
         value: Option<&str>,
     ) -> Result<Option<Value>> {
-        if self.get_session(id).await?.is_none() {
+        let Some(existing) = self.get_session(id).await? else {
             return Ok(None);
-        }
+        };
         let key = native_session_metadata_key(agent);
         let value = value
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
         let patch = match &value {
-            Some(value) => serde_json::json!({ key: value }),
+            Some(value) => {
+                let mut obj = serde_json::Map::new();
+                obj.insert(key.to_string(), Value::String(value.clone()));
+                // Berry 2.1 (`HB-M3`): maintain a deduplicated history (<= 32)
+                // of Claude native session ids for import & cross-resume matching.
+                if agent == "claude" {
+                    let mut hist: Vec<String> = existing
+                        .metadata
+                        .as_ref()
+                        .and_then(|m| m.get("claudeSessionIdHistory"))
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(prev) = existing
+                        .native_session_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && *s != value.as_str())
+                        && !hist.iter().any(|h| h == prev)
+                    {
+                        hist.push(prev.to_string());
+                    }
+                    hist.retain(|h| h != value);
+                    hist.push(value.clone());
+                    if hist.len() > 32 {
+                        let drop_n = hist.len() - 32;
+                        hist.drain(0..drop_n);
+                    }
+                    obj.insert(
+                        "claudeSessionIdHistory".to_string(),
+                        serde_json::json!(hist),
+                    );
+                }
+                Value::Object(obj)
+            }
             None => serde_json::json!({ key: null }),
         };
         let raw = serde_json::to_string(&patch)?;
