@@ -73,6 +73,9 @@ fn result_silence_limit() -> std::time::Duration {
 /// kept in the session state (see `AdapterScratch`).
 pub const CLAUDE_USAGE_BASELINE_KEY: &str = "claude.usageBaseline";
 
+type ClaudeSteerMap =
+    Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>>>>;
+
 pub struct ClaudeAdapter {
     command: String,
     extra_args: Vec<String>,
@@ -82,6 +85,9 @@ pub struct ClaudeAdapter {
     /// Runner-level permission policy (`--permissions auto` answers a plain
     /// can_use_tool ask itself, as the ACP adapter does).
     permissions: crate::config::PermissionMode,
+    /// Berry 2.1 (`RC-P1` P1): live `--input-format stream-json` stdin handles
+    /// indexed by session id for mid-turn `steer` user message injection.
+    live_steer: ClaudeSteerMap,
 }
 
 impl ClaudeAdapter {
@@ -99,6 +105,7 @@ impl ClaudeAdapter {
             extra_args: Vec::new(),
             launch_settings_dir: None,
             permissions: crate::config::PermissionMode::Defer,
+            live_steer: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -141,6 +148,7 @@ impl ClaudeAdapter {
                 extra_args: args,
                 launch_settings_dir: None,
                 permissions: crate::config::PermissionMode::Defer,
+                live_steer: Arc::new(std::sync::Mutex::new(HashMap::new())),
             }
         } else {
             let mut a = Self::new(None);
@@ -638,6 +646,30 @@ impl ClaudeAdapter {
             Arc::new(tokio::sync::Mutex::new(stdin))
                 as Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>
         });
+        struct ClaudeSteerDropGuard {
+            map: ClaudeSteerMap,
+            session_id: String,
+        }
+        impl Drop for ClaudeSteerDropGuard {
+            fn drop(&mut self) {
+                self.map
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&self.session_id);
+            }
+        }
+        let _steer_guard = if let Some(stdin) = &stdin_handle {
+            self.live_steer
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(ctx.session_id.clone(), stdin.clone());
+            Some(ClaudeSteerDropGuard {
+                map: self.live_steer.clone(),
+                session_id: ctx.session_id.clone(),
+            })
+        } else {
+            None
+        };
         if let Some(stdin) = &stdin_handle {
             // The SDK's user message (Claude Agent SDK, `query()`): content is a
             // block array, `parent_tool_use_id` is null. A bare string content is
@@ -766,6 +798,10 @@ impl ClaudeAdapter {
                                 stdin_close_at = None;
                                 stdin_handle = None;
                                 stdin_closed_at = Some(now);
+                                self.live_steer
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .remove(&ctx.session_id);
                                 if state.has_live_background_work() {
                                     post_result_deadline = None;
                                     post_result_cap = None;
@@ -1028,6 +1064,37 @@ impl AgentAdapter for ClaudeAdapter {
 
     fn backend(&self) -> &'static str {
         "claude-stream-json"
+    }
+
+    async fn steer(&self, session_id: &str, prompt: &str) -> Result<(), String> {
+        let stdin = self
+            .live_steer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| "this claude session has no live stdin channel to steer".to_string())?;
+        let user_message = json!({
+            "type": "user",
+            "session_id": "",
+            "uuid": crate::util::fresh_uuid(),
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": prompt}],
+            },
+            "parent_tool_use_id": null,
+        });
+        let mut guard = tokio::time::timeout(Duration::from_secs(5), stdin.lock())
+            .await
+            .map_err(|_| "claude steer timed out acquiring stdin".to_string())?;
+        guard
+            .write_all(format!("{user_message}\n").as_bytes())
+            .await
+            .map_err(|err| format!("claude steer write failed: {err}"))?;
+        guard
+            .flush()
+            .await
+            .map_err(|err| format!("claude steer flush failed: {err}"))
     }
 
     async fn run_turn(
