@@ -1,11 +1,11 @@
 {
   "kind": "berry-2.1-legacy-web-parity-baseline",
   "generatedBy": "rust/scripts/gen-web-parity-baseline.py",
-  "generatedAt": "2026-12-31T02:21:12+00:00",
-  "sourceCommit": "5a5fa730",
+  "generatedAt": "2026-12-31T17:29:26+00:00",
+  "sourceCommit": "dcc1bfe3",
   "sourceRoot": "web/src/core-bridge",
   "note": "Frozen baseline of the legacy Web route surface (W0-06). After W2-04 deletes core-bridge this file is read-only history; never hand-edit.",
-  "routeCount": 148,
+  "routeCount": 143,
   "routes": [
     {
       "module": "routes-agent-sessions.ts",
@@ -738,14 +738,6 @@
     {
       "module": "routes-search.ts",
       "method": "GET",
-      "name": "getMessageContext",
-      "pattern": "^/api/sessions/${SESSION_ID}/messages/${MESSAGE_ID}/context$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-search.ts",
-      "method": "GET",
       "name": "searchSessionContentGet",
       "pattern": "^/api/sessions/content-search$",
       "kind": "bridge",
@@ -962,22 +954,6 @@
     {
       "module": "routes-sessions.ts",
       "method": "POST",
-      "name": "listMachineDirectory",
-      "pattern": "^/api/machines/:id/list-directory$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-sessions.ts",
-      "method": "POST",
-      "name": "checkMachinePathsExists",
-      "pattern": "^/api/machines/:id/paths/exists$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-sessions.ts",
-      "method": "POST",
       "name": "spawnSession",
       "pattern": "^/api/machines/:id/spawn$",
       "kind": "bridge",
@@ -1100,22 +1076,6 @@
       "method": "GET",
       "name": "getAttendedUpgrades",
       "pattern": "^/api/machines/attended-upgrade$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-settings.ts",
-      "method": "GET",
-      "name": "dbPruneStatus",
-      "pattern": "^/api/maintenance/db-prune$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-settings.ts",
-      "method": "GET",
-      "name": "hubUpgradeStatus",
-      "pattern": "^/api/maintenance/hub-upgrade$",
       "kind": "bridge",
       "dynamic": false
     },

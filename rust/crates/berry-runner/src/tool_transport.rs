@@ -58,6 +58,7 @@ struct SocketResponse {
 /// unlinks the `0600` socket file.
 pub struct ToolTransportHandle {
     socket_path: PathBuf,
+    session_id: String,
     task: JoinHandle<()>,
 }
 
@@ -140,6 +141,11 @@ pub fn attach_env(cmd: &mut tokio::process::Command, handle: &Option<ToolTranspo
     }
     if let Some(h) = handle {
         cmd.env("BERRY_TOOL_SOCK", h.socket_path());
+        // Berry 2.1 (`RC-P6`): safe non-secret session identity subset for all
+        // ordinary & bot sessions (never exposes BERRY_*TOKEN*).
+        if !h.session_id.is_empty() {
+            cmd.env("BERRY_SESSION_ID", &h.session_id);
+        }
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -171,6 +177,7 @@ pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<To
     let listener = tokio::net::UnixListener::bind(&socket_path)?;
     std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
 
+    let session_id = cfg.session_id.clone();
     let cfg = Arc::new(cfg);
     let http = reqwest::Client::new();
     let task = tokio::spawn(async move {
@@ -183,7 +190,11 @@ pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<To
         }
     });
 
-    Ok(ToolTransportHandle { socket_path, task })
+    Ok(ToolTransportHandle {
+        socket_path,
+        session_id,
+        task,
+    })
 }
 
 #[cfg(unix)]
@@ -767,6 +778,10 @@ mod tests {
         assert!(
             stdout.contains(&format!("BERRY_TOOL_SOCK={expected_sock}")),
             "expected BERRY_TOOL_SOCK in child env"
+        );
+        assert!(
+            stdout.contains("BERRY_SESSION_ID=sess_env_strip"),
+            "expected safe non-secret BERRY_SESSION_ID in child env"
         );
     }
 

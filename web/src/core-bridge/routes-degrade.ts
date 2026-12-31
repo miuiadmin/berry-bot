@@ -165,7 +165,27 @@ export const degradeRoutes: RouteDef[] = [
         method: 'GET',
         pattern: new RegExp(`^/api/sessions/${ID}/cursor-chat-store$`),
         name: 'getCursorChatStoreStatus',
-        handler: async () => ({ body: { onDisk: false, store: null } })
+        // Berry 2.1 (`RC-M9`): probe the live Runner `~/.cursor` store via Hub
+        // `GET /api/v1/sessions/{id}/cursor-chat-store`, falling back to empty
+        // only on 404/405/501 for older Hubs.
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            try {
+                const raw = await coreRequest(
+                    ctx,
+                    'GET',
+                    `/api/v1/sessions/${encodeURIComponent(sessionId)}/cursor-chat-store`
+                )
+                if (isRecord(raw) && typeof raw.onDisk === 'boolean') {
+                    return { body: { onDisk: raw.onDisk, store: raw.store ?? null } }
+                }
+            } catch (error) {
+                if (!isCoreBridgeError(error) || (error.status !== 404 && error.status !== 405 && error.status !== 501)) {
+                    // Fall back safely when the runner is temporarily offline.
+                }
+            }
+            return { body: { onDisk: false, store: null } }
+        }
     },
 
     // Passkey / Telegram bind: the Rust hub has no passkey routes and no
