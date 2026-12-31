@@ -119,8 +119,10 @@ describe('SessionChat ledger entry', () => {
         const bar = await screen.findByTestId('bot-ledger-bar')
         expect(bar).toHaveTextContent('Ledger')
         expect(screen.getByTestId('bot-ledger-bar-badge')).toHaveTextContent('2')
-        // The header icon is the desktop entry; both point at the same sheet, which starts closed.
-        expect(screen.getByTestId('session-header-ledger')).toBeTruthy()
+        // The overflow menu carries the ledger toggle on desktop; both point at the same sheet, which starts closed.
+        fireEvent.click(screen.getByTitle('More actions'))
+        expect(screen.getByTestId('session-menu-ledger')).toBeTruthy()
+        fireEvent.click(screen.getByTitle('More actions'))
         expect(screen.queryByTestId('bot-ledger-sheet')).toBeNull()
 
         // Either entry opens the bot's ledger over the chat.

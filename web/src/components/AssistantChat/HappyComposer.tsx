@@ -35,6 +35,7 @@ import {
 import { useFue } from '@/lib/use-fue'
 import { FueCallout, FueDot } from '@/components/Fue'
 import type { AgentState, CodexCollaborationMode, PermissionMode, PiModelSummary } from '@/types/api'
+import type { SlashCommand } from '@/types/api'
 import type { SuggestionHandler, Suggestion } from '@/hooks/useActiveSuggestions'
 import type { ConversationStatus } from '@/realtime/types'
 import { useActiveWord } from '@/hooks/useActiveWord'
@@ -154,6 +155,7 @@ export function HappyComposer(props: {
     terminalUnsupported?: boolean
     autocompletePrefixes?: string[]
     autocompleteSuggestions?: SuggestionHandler
+    availableSlashCommands?: readonly SlashCommand[]
     // Voice assistant props
     voiceStatus?: ConversationStatus
     voiceMicMuted?: boolean
@@ -299,6 +301,7 @@ export function HappyComposer(props: {
         terminalUnsupported = false,
         autocompletePrefixes = ['@', '/', '$'],
         autocompleteSuggestions = defaultSuggestionHandler,
+        availableSlashCommands = [],
         voiceStatus = 'disconnected',
         voiceMicMuted = false,
         onVoiceToggle,
@@ -1438,7 +1441,7 @@ export function HappyComposer(props: {
     // Re-clicking with a different anchor while open switches the anchor
     // instead of closing, so model->effort moves between sections directly.
     return useHappyComposerView({
-        abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments,
+        abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments, availableSlashCommands, activeWord,
         attachmentsReady, availableEffortOptions, availableModelOptions,
         availableModelReasoningEffortOptions, blocksScheduling, bottomPaddingClass, canSend,
         claudeEffortOptions, clearCursorDrillDown, codexReasoningEffortOptions, collaborationMode,

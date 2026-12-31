@@ -8,35 +8,6 @@ import type { Ref } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HappyComposer } from './HappyComposer'
 
-vi.mock('@/components/AssistantChat/ComposerButtons', () => ({
-    ComposerButtons: (props: {
-        expanded: boolean
-        onExpandedToggle: () => void
-        showSettingsButton: boolean
-        settingsButtonRef?: Ref<HTMLButtonElement>
-        onSettingsToggle: () => void
-    }) => (
-        <div>
-            <button
-                type="button"
-                aria-label={props.expanded ? 'Collapse message editor' : 'Expand message editor'}
-                onClick={props.onExpandedToggle}
-            />
-            {props.showSettingsButton ? (
-                <button
-                    ref={props.settingsButtonRef}
-                    type="button"
-                    aria-label="Composer settings"
-                    onClick={props.onSettingsToggle}
-                />
-            ) : null}
-        </div>
-    ),
-    UnifiedButton: () => null,
-    DictationButton: () => null,
-    isComposerPrimaryFillHeight: () => true,
-}))
-
 vi.mock('@/components/AssistantChat/StatusBar', () => ({ StatusBar: () => null }))
 vi.mock('@/hooks/useComposerDraft', () => ({
     useComposerDraft: () => ({ sessionId: undefined, complete: true, restoredAny: false, hasStoredAttachments: false }),
@@ -106,10 +77,11 @@ describe('HappyComposer plain-text expansion', () => {
         fireEvent.change(collapsedInput, { target: { value: draft } })
         collapsedInput.setSelectionRange(12, 36, 'forward')
 
-        fireEvent.click(screen.getByRole('button', { name: 'Expand message editor' }))
+        fireEvent.click(screen.getByTestId('composer-add-button'))
+        fireEvent.click(screen.getByTestId('composer-add-expand'))
 
         await waitFor(() => {
-            expect(screen.getByRole('button', { name: 'Collapse message editor' })).toBeInTheDocument()
+            expect(screen.getByTestId('composer-shell')).toHaveAttribute('data-expanded', 'true')
             const expandedInput = screen.getByRole('textbox') as HTMLTextAreaElement
             expect(expandedInput).not.toBe(collapsedInput)
             expect(expandedInput.value).toBe(draft)
@@ -121,10 +93,11 @@ describe('HappyComposer plain-text expansion', () => {
 
         const expandedInput = screen.getByRole('textbox') as HTMLTextAreaElement
         expandedInput.setSelectionRange(42, 67, 'backward')
-        fireEvent.click(screen.getByRole('button', { name: 'Collapse message editor' }))
+        fireEvent.click(screen.getByTestId('composer-add-button'))
+        fireEvent.click(screen.getByTestId('composer-add-expand'))
 
         await waitFor(() => {
-            expect(screen.getByRole('button', { name: 'Expand message editor' })).toBeInTheDocument()
+            expect(screen.getByTestId('composer-shell')).not.toHaveAttribute('data-expanded')
             const nextCollapsedInput = screen.getByRole('textbox') as HTMLTextAreaElement
             expect(nextCollapsedInput).not.toBe(expandedInput)
             expect(nextCollapsedInput.value).toBe(draft)
@@ -135,32 +108,30 @@ describe('HappyComposer plain-text expansion', () => {
         })
     })
 
-    it('closes settings when clicking outside while preserving inside and trigger interactions', () => {
+    it('closes the mode popup when clicking outside while preserving inside and trigger interactions', () => {
         render(<TestRuntime withSettings />)
 
-        const settingsButton = screen.getByRole('button', { name: 'Composer settings' })
-        fireEvent.click(settingsButton)
+        const modeButton = screen.getByTestId('composer-mode-button')
+        fireEvent.click(modeButton)
+        expect(screen.getByTestId('composer-mode-popup')).toBeInTheDocument()
 
-        const panelLabel = screen.getByText('misc.permissionMode')
-        fireEvent.pointerDown(panelLabel)
-        expect(screen.getByText('misc.permissionMode')).toBeInTheDocument()
+        fireEvent.pointerDown(screen.getByTestId('composer-mode-popup').firstElementChild!)
+        expect(screen.getByTestId('composer-mode-popup')).toBeInTheDocument()
 
-        fireEvent.pointerDown(settingsButton)
-        expect(screen.getByText('misc.permissionMode')).toBeInTheDocument()
+        fireEvent.pointerDown(modeButton)
+        expect(screen.getByTestId('composer-mode-popup')).toBeInTheDocument()
 
-        fireEvent.click(settingsButton)
-        expect(screen.queryByText('misc.permissionMode')).not.toBeInTheDocument()
+        fireEvent.click(modeButton)
+        expect(screen.queryByTestId('composer-mode-popup')).not.toBeInTheDocument()
 
-        fireEvent.click(settingsButton)
-        expect(screen.getByText('misc.permissionMode')).toBeInTheDocument()
-
+        fireEvent.click(modeButton)
+        expect(screen.getByTestId('composer-mode-popup')).toBeInTheDocument()
         fireEvent.pointerDown(screen.getByRole('textbox'))
-        expect(screen.queryByText('misc.permissionMode')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('composer-mode-popup')).not.toBeInTheDocument()
 
-        fireEvent.click(settingsButton)
-        expect(screen.getByText('misc.permissionMode')).toBeInTheDocument()
-
+        fireEvent.click(modeButton)
+        expect(screen.getByTestId('composer-mode-popup')).toBeInTheDocument()
         fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside action' }))
-        expect(screen.queryByText('misc.permissionMode')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('composer-mode-popup')).not.toBeInTheDocument()
     })
 })

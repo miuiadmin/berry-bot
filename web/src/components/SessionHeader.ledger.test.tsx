@@ -45,21 +45,24 @@ function ui(props: { onToggleLedger?: () => void; ledgerActive?: boolean; ledger
 describe('SessionHeader ledger toggle', () => {
     it('is absent on an ordinary session', () => {
         render(ui({}))
+        fireEvent.click(screen.getByTitle('More actions'))
         expect(screen.queryByTestId('session-header-ledger')).toBeNull()
-        expect(screen.queryByRole('button', { name: 'Open ledger' })).toBeNull()
+        expect(screen.queryByRole('menuitemcheckbox', { name: 'Open ledger' })).toBeNull()
     })
 
     it('opens and closes the ledger, and shows what waits on the owner', () => {
         const onToggleLedger = vi.fn()
         const view = render(ui({ onToggleLedger, ledgerBadge: 3 }))
-        const toggle = screen.getByRole('button', { name: 'Open ledger' })
-        expect(toggle).toHaveAttribute('aria-pressed', 'false')
+        fireEvent.click(screen.getByTitle('More actions'))
+        const toggle = screen.getByRole('menuitemcheckbox', { name: /Open ledger/ })
+        expect(toggle).toHaveAttribute('aria-checked', 'false')
         expect(screen.getByTestId('session-header-ledger-badge')).toHaveTextContent('3')
         fireEvent.click(toggle)
         expect(onToggleLedger).toHaveBeenCalledTimes(1)
 
         view.rerender(ui({ onToggleLedger, ledgerActive: true, ledgerBadge: 0 }))
-        expect(screen.getByRole('button', { name: 'Close ledger' })).toHaveAttribute('aria-pressed', 'true')
+        fireEvent.click(screen.getByTitle('More actions'))
+        expect(screen.getByRole('menuitemcheckbox', { name: /Close ledger/ })).toHaveAttribute('aria-checked', 'true')
         expect(screen.queryByTestId('session-header-ledger-badge')).toBeNull()
     })
 })

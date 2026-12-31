@@ -144,7 +144,7 @@ describe('SessionChat idle session with stale child-agent block', () => {
 
         expect(screen.getByText('Final answer delivered.')).toBeTruthy()
         expect(screen.queryByTestId('thinking-indicator')).toBeNull()
-        const abortButton = screen.getByRole('button', { name: /abort|中止/i }) as HTMLButtonElement
-        expect(abortButton.disabled).toBe(true)
+        // The five-slot bottom row shows Send (never an enabled Stop) while idle.
+        expect(screen.queryByRole('button', { name: /abort|中止/i })).toBeNull()
     })
 })

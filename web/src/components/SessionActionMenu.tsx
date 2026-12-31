@@ -92,6 +92,13 @@ type SessionActionMenuProps = {
      */
     onToggleOutline?: () => void
     outlineActive?: boolean
+    onToggleConciseView?: () => void
+    conciseViewActive?: boolean
+    onToggleLedger?: () => void
+    ledgerActive?: boolean
+    ledgerBadge?: number
+    onToggleTerminal?: () => void
+    terminalActive?: boolean
     /** Developer mode: how this session's open went (timing of the first row and of the requests). */
     onShowOpenTrace?: () => void
     onArchive: () => void
@@ -352,6 +359,13 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         onShowOpenTrace,
         onToggleOutline,
         outlineActive = false,
+        onToggleConciseView,
+        conciseViewActive = false,
+        onToggleLedger,
+        ledgerActive = false,
+        ledgerBadge = 0,
+        onToggleTerminal,
+        terminalActive = false,
         onArchive,
         onReopen,
         reopenDisabledReason,
@@ -447,6 +461,21 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         onToggleOutline?.()
     }
 
+    const handleToggleConciseView = () => {
+        onClose()
+        onToggleConciseView?.()
+    }
+
+    const handleToggleLedger = () => {
+        onClose()
+        onToggleLedger?.()
+    }
+
+    const handleToggleTerminal = () => {
+        onClose()
+        onToggleTerminal?.()
+    }
+
     const handleDelete = () => {
         onClose()
         onDelete()
@@ -502,6 +531,61 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                 aria-labelledby={headingId}
                 className="flex flex-col gap-1"
             >
+                {onToggleConciseView ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={conciseViewActive}
+                        data-testid="session-menu-concise"
+                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        onClick={handleToggleConciseView}
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
+                            <path d="M4 6h16M4 12h10M4 18h16" />
+                        </svg>
+                        {t(conciseViewActive ? 'session.conciseView.disable' : 'session.conciseView.enable')}
+                    </button>
+                ) : null}
+                {onToggleLedger ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={ledgerActive}
+                        data-testid="session-menu-ledger"
+                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        onClick={handleToggleLedger}
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
+                            <path d="M5 4h14v16H5zM9 8h6M9 12h6M9 16h4" />
+                        </svg>
+                        {t(ledgerActive ? 'bots.ledger.close' : 'bots.ledger.open')}
+                        {ledgerBadge > 0 ? (
+                            <span
+                                data-testid="session-header-ledger-badge"
+                                className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-semibold leading-none text-white tabular-nums"
+                            >
+                                {ledgerBadge > 99 ? '99+' : ledgerBadge}
+                            </span>
+                        ) : null}
+                    </button>
+                ) : null}
+                {onToggleTerminal ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={terminalActive}
+                        data-testid="session-menu-terminal"
+                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        onClick={handleToggleTerminal}
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
+                            <rect x="3" y="4" width="18" height="16" rx="2" />
+                            <path d="m7 9 3 3-3 3M12 15h5" />
+                        </svg>
+                        {t('chat.terminal')}
+                    </button>
+                ) : null}
+                <div className="mx-2 my-0.5 h-px bg-[var(--app-border)]" />
                 <button
                     type="button"
                     role="menuitem"

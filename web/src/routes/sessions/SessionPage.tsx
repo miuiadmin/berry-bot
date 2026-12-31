@@ -612,7 +612,18 @@ export default function SessionPage() {
             return sessionHits
         }
         if (query.startsWith('$')) {
-            return await getSkillSuggestions(query)
+            const skills = await getSkillSuggestions(query)
+            return skills.map((suggestion) => ({ ...suggestion, group: 'skills' }))
+        }
+        if (query.startsWith('/')) {
+            const [commands, skills] = await Promise.all([
+                getSlashSuggestions(query),
+                getSkillSuggestions(`$${query.slice(1)}`),
+            ])
+            return [
+                ...commands.map((suggestion) => ({ ...suggestion, group: 'commands' })),
+                ...skills.map((suggestion) => ({ ...suggestion, group: 'skills' })),
+            ]
         }
         return await getSlashSuggestions(query)
     }, [

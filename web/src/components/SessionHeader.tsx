@@ -646,59 +646,6 @@ export function SessionHeader(props: {
                         </button>
                     ) : null}
 
-                    {props.onToggleConciseView ? (
-                        <button
-                            type="button"
-                            onClick={props.onToggleConciseView}
-                            className={headerToggleClass(props.conciseViewActive ?? false)}
-                            title={props.conciseViewActive ? t('session.conciseView.disable') : t('session.conciseView.enable')}
-                            aria-label={props.conciseViewActive ? t('session.conciseView.disable') : t('session.conciseView.enable')}
-                            aria-pressed={props.conciseViewActive ?? false}
-                        >
-                            <ConciseViewIcon />
-                        </button>
-                    ) : null}
-
-                    {/* From phones down the ledger is reached through the row under the header (BotLedgerBar); the header has no room for a sixth icon. */}
-                    {props.onToggleLedger ? (
-                        <span className="hidden sm:contents" data-testid="session-header-ledger-slot">
-                            <button
-                                type="button"
-                                onClick={props.onToggleLedger}
-                                className={`relative shrink-0 ${headerToggleClass(props.ledgerActive ?? false)}`}
-                                title={props.ledgerActive ? t('bots.ledger.close') : t('bots.ledger.open')}
-                                aria-label={props.ledgerActive ? t('bots.ledger.close') : t('bots.ledger.open')}
-                                aria-pressed={props.ledgerActive ?? false}
-                                data-testid="session-header-ledger"
-                                data-ledger-entry=""
-                            >
-                                <LedgerIcon />
-                                {(props.ledgerBadge ?? 0) > 0 ? (
-                                    <span
-                                        className="absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-                                        data-testid="session-header-ledger-badge"
-                                    >
-                                        <span className="sr-only">{t('bots.needsYou.badge', { count: props.ledgerBadge ?? 0 })}</span>
-                                        <span aria-hidden="true">{(props.ledgerBadge ?? 0) > 99 ? '99+' : props.ledgerBadge}</span>
-                                    </span>
-                                ) : null}
-                            </button>
-                        </span>
-                    ) : null}
-
-                    {props.onToggleTerminal ? (
-                        <button
-                            type="button"
-                            onClick={props.onToggleTerminal}
-                            className={headerToggleClass(props.terminalActive ?? false)}
-                            title={t('chat.terminal')}
-                            aria-label={t('chat.terminal')}
-                            aria-pressed={props.terminalActive ?? false}
-                        >
-                            <TerminalIcon />
-                        </button>
-                    ) : null}
-
                     <button
                         type="button"
                         onClick={handleMenuToggle}
@@ -746,6 +693,13 @@ export function SessionHeader(props: {
                 onShowOpenTrace={showOpenTrace ? () => setOpenTraceOpen(true) : undefined}
                 onToggleOutline={props.onToggleOutline}
                 outlineActive={props.outlineActive ?? false}
+                onToggleConciseView={props.onToggleConciseView}
+                conciseViewActive={props.conciseViewActive ?? false}
+                onToggleLedger={props.onToggleLedger}
+                ledgerActive={props.ledgerActive ?? false}
+                ledgerBadge={props.ledgerBadge ?? 0}
+                onToggleTerminal={props.onToggleTerminal}
+                terminalActive={props.terminalActive ?? false}
                 onArchive={() => setArchiveOpen(true)}
                 onRestartSession={session.active ? restart.ask : undefined}
                 restartDisabledReason={restart.stage === 'starting' ? t('dialog.sessionRestart.confirming') : undefined}

@@ -280,9 +280,10 @@ describe('SessionHeader', () => {
             </QueryClientProvider>
         )
 
-        const terminal = screen.getByRole('button', { name: 'Terminal' })
-        expect(terminal).toHaveAttribute('aria-pressed', 'true')
-        terminal.click()
+        fireEvent.click(screen.getByTitle('More actions'))
+        const terminal = screen.getByRole('menuitemcheckbox', { name: 'Terminal' })
+        expect(terminal).toHaveAttribute('aria-checked', 'true')
+        fireEvent.click(terminal)
         expect(onToggleTerminal).toHaveBeenCalledOnce()
     })
 

@@ -3,10 +3,13 @@
 @config "../tailwind.config.ts";
 
 @theme {
+    --text-ui-xl: 1.125rem;
+    --text-ui-lg: 1rem;
     --text-ui-base: 0.875rem;
     --text-ui-caption: 0.8125rem;
     --text-ui-sm: 0.75rem;
     --text-ui-xs: 0.625rem;
+    --text-mobile-input-safe: 1rem;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace;
 }
 
@@ -15,6 +18,36 @@
 }
 
 :root {
+    /* Style 1.0 semantic layer: new composer/popover/side-pane chrome reads --z-*.
+     * Values map onto the existing --app-* theme channels so Telegram themes and
+     * the 16 color-theme presets keep flowing through. */
+    --z-bg: var(--app-bg);
+    --z-fg: var(--app-fg);
+    --z-fg-subtle: var(--app-hint);
+    --z-fg-subtlest: var(--app-fg-subtlest);
+    --z-border: var(--app-border);
+    --z-surface: var(--app-subtle-bg);
+    --z-hover: var(--app-subtle-bg);
+    --z-selected: color-mix(in srgb, var(--app-fg) 10%, transparent);
+    --z-menu: var(--app-bg);
+    --z-popover: var(--app-bg);
+    --z-input: var(--app-bg);
+    --z-input-border: var(--app-border);
+    --z-input-border-hover: color-mix(in srgb, var(--app-fg) 16%, transparent);
+    --z-secondary: var(--app-secondary-bg);
+    --z-brand: var(--app-button);
+    --z-fg-inverse: var(--app-button-text);
+    --z-ring: var(--app-focus-ring);
+    --z-icon-blue: #2563eb;
+    --z-warning: var(--app-badge-warning-text);
+    --z-success: var(--app-badge-success-text);
+    --z-destructive: var(--app-badge-error-text);
+    --z-tooltip-tag: var(--app-secondary-bg);
+    --z-chart-1: #0b7fff;
+    --z-chart-2: #1e8a3e;
+    --z-chart-3: #7c3aed;
+    --z-chart-5: #e07b00;
+    --z-shadow-composer: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
     --app-bg: var(--tg-theme-bg-color, #ffffff);
     --app-fg: var(--tg-theme-text-color, #111827);
     --app-hint: var(--tg-theme-hint-color, #6b7280);
@@ -106,6 +139,15 @@
 }
 
 [data-theme="dark"] {
+    --z-icon-blue: #60a5fa;
+    --z-menu: var(--app-secondary-bg);
+    --z-popover: var(--app-secondary-bg);
+    --z-input: var(--app-secondary-bg);
+    --z-shadow-composer: 0 0 #0000;
+    --z-chart-1: #4099ff;
+    --z-chart-2: #46bf72;
+    --z-chart-3: #7b5ce5;
+    --z-chart-5: #ff8a30;
     /* Primary colors - override fallbacks for non-Telegram browsers */
     --app-bg: var(--tg-theme-bg-color, #1c1c1e);
     --app-fg: var(--tg-theme-text-color, #ffffff);
@@ -192,6 +234,9 @@
 }
 
 [data-theme="oled"] {
+    --z-menu: var(--app-secondary-bg);
+    --z-popover: var(--app-secondary-bg);
+    --z-input: var(--app-secondary-bg);
     /*
      * Pure-black canvas for OLED panels. Unlike Dark mode we never defer to
      * --tg-theme-* here, otherwise Telegram's gray backgrounds would defeat the
@@ -1324,4 +1369,75 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
   .zcode-collapse-panel > .zcode-collapse-inner {
     transition: none;
   }
+}
+
+
+/* Style 1.0 popover entrance (ZCode: 100ms fade + zoom-95 + slide) */
+@keyframes z-pop-in {
+    from {
+        opacity: 0;
+        transform: translateY(4px) scale(0.96);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.z-pop-in {
+    animation: z-pop-in 100ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .z-pop-in {
+        animation: none;
+    }
+}
+
+/* Style 1.0 thought strength slider (ZCode recipe: discrete native range + CSS chrome) */
+.composer-thought-slider[data-disabled="true"] {
+    opacity: 0.5;
+}
+.composer-thought-slider:has(input:focus-visible) {
+    outline: 2px solid var(--z-ring);
+    outline-offset: 2px;
+    border-radius: 8px;
+}
+.composer-thought-slider-thumb {
+    background: #fff;
+    transition: left 120ms ease-out;
+}
+.composer-thought-slider-fill {
+    background: var(--z-success);
+    transition: width 120ms ease-out;
+}
+.composer-thought-slider-fill::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    opacity: 0;
+    transition: opacity 200ms ease-out;
+    background: linear-gradient(270deg in oklch shorter hue, #3b82f6 0%, var(--z-success) 100%);
+}
+.composer-thought-slider-fill[data-max="true"]::before {
+    opacity: 1;
+}
+.composer-thought-slider-bubble {
+    position: absolute;
+    border-radius: 9999px;
+    background: #fff;
+    opacity: 0;
+    animation: composer-thought-bubble-flow linear infinite;
+}
+@keyframes composer-thought-bubble-flow {
+    0% { transform: translateX(104%); opacity: 0; }
+    15%, 80% { opacity: 0.4; }
+    100% { transform: translateX(-4%); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .composer-thought-slider-thumb,
+    .composer-thought-slider-fill,
+    .composer-thought-slider-fill::before { transition: none; }
+    .composer-thought-slider-bubble { display: none; }
 }

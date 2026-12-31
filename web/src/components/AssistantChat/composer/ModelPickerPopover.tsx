@@ -1,0 +1,522 @@
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import type { PiModelSummary } from '@/types/api'
+import { useTranslation } from '@/lib/use-translation'
+import { CheckIcon } from '@/components/icons'
+import { ChevronDownIcon } from '@/components/z/icons'
+import { ChevronRightIcon, PackageIcon, SearchIcon } from '@/components/ToolCard/icons'
+import { ComposerPopover } from './ComposerPopover'
+import { ThoughtSlider, type ThoughtSliderOption } from './ThoughtSlider'
+import type { UnreachableGroup } from '../modelOptions'
+
+export type ModelPickerOption = {
+    value: string | null
+    label: string
+    group?: string
+    sourceId?: string
+    disabled?: boolean
+    disabledReason?: string
+    isCurrent?: boolean
+    isMoreRow?: boolean
+}
+
+export type ModelPickerEffortConfig = {
+    options: readonly ThoughtSliderOption[]
+    value: string | null | undefined
+    disabled: boolean
+    onChange: (value: string | null) => void
+}
+
+export type ModelPickerFastConfig = {
+    value: string | null | undefined
+    options: readonly { value: string; label: string }[]
+    onChange: (value: string) => void
+}
+
+function pickGroupLabel(group: { provider?: string; label?: string }): string {
+    return (group.label ?? group.provider ?? '').trim()
+}
+
+/**
+ * ZCode-style combined model + thought-strength popover and its trigger.
+ * Presentation is rebuilt (provider row, always-on search, right-side check,
+ * discrete gradient slider); selection logic is fed entirely by the existing
+ * Berry model/effort options so all 14 flavors keep their own behavior.
+ */
+export function ModelPickerPopover(props: {
+    open: boolean
+    onOpenChange: (open: boolean) => void
+    triggerRef: RefObject<HTMLButtonElement | null>
+    showTrigger: boolean
+    disabled: boolean
+    hasSelectedModel: boolean
+    modelLabel?: string | null
+    effortLabel?: string | null
+    shortcutHint?: string | null
+    agentFlavor?: string | null
+    modelOptions: readonly ModelPickerOption[]
+    shownModelOptions: readonly ModelPickerOption[]
+    modelFilter: string
+    onModelFilterChange: (value: string) => void
+    filteringModels: boolean
+    modelListIsLong: boolean
+    currentModelGateway?: string | null
+    foldGatewaysByDefault: boolean
+    gatewaysClosed: ReadonlySet<string>
+    gatewaysOpened: ReadonlySet<string>
+    unfoldedModelGroups: ReadonlySet<string>
+    setUnfoldedModelGroups: (updater: (current: ReadonlySet<string>) => ReadonlySet<string>) => void
+    toggleGateway: (group: string, open: boolean) => void
+    unreachableGroups: ReadonlyMap<string, UnreachableGroup>
+    modelListSizes: ReadonlyMap<string, number>
+    selectedModelBase?: string | null
+    selectedModelVariant?: string | null
+    model?: string | null
+    onSelectModel: (value: string | null) => void
+    piModelGroups?: ReadonlyArray<{ provider: string; label?: string; models: readonly PiModelSummary[] }> | null
+    piSelectedModel?: { provider: string; modelId: string } | null
+    onSelectPiModel: (provider: string, modelId: string) => void
+    cursorVariantDrillDownActive: boolean
+    cursorDrillDownBase?: string | null
+    cursorVariantOptions?: readonly { value: string | null; label: string }[]
+    cursorVariantSelectedValue?: string | null
+    cursorVariantDrillDownDefaultVariant?: string | null
+    onSelectCursorVariant?: (value: string | null) => void
+    onCursorBack?: () => void
+    onShowMoreModels?: () => void
+    effort?: ModelPickerEffortConfig | null
+    fast?: ModelPickerFastConfig | null
+}) {
+    const { t } = useTranslation()
+    const localTriggerRef = useRef<HTMLButtonElement | null>(null)
+    const [providerView, setProviderView] = useState(false)
+    const [activeProvider, setActiveProvider] = useState<string | null>(null)
+
+    useEffect(() => {
+        if (!props.open) {
+            setProviderView(false)
+        }
+    }, [props.open])
+
+    const providers = useMemo(() => {
+        if (props.agentFlavor === 'pi') {
+            return (props.piModelGroups ?? []).map((group) => ({
+                id: group.provider,
+                label: pickGroupLabel(group) || group.provider,
+            }))
+        }
+        const seen = new Set<string>()
+        const list: Array<{ id: string; label: string }> = []
+        for (const option of props.modelOptions) {
+            if (option.isMoreRow || !option.group || seen.has(option.group)) continue
+            seen.add(option.group)
+            list.push({ id: option.group, label: option.group })
+        }
+        return list
+    }, [props.agentFlavor, props.modelOptions, props.piModelGroups])
+
+    const selectedOption = props.modelOptions.find((option) => {
+        if (option.isMoreRow) return false
+        if (props.selectedModelBase !== undefined) return option.value === props.selectedModelBase
+        return option.value === (props.model ?? null) || (option.isCurrent === true && option.value != null)
+    })
+    const currentProvider = activeProvider
+        ?? providers.find((provider) => provider.id === selectedOption?.group)?.label
+        ?? providers.find((provider) => provider.id === props.currentModelGateway)?.label
+        ?? providers[0]?.label
+        ?? null
+    const showTrigger = props.showTrigger
+    const showPlaceholder = !props.hasSelectedModel || (props.open && props.hasSelectedModel)
+    const triggerLabel = showPlaceholder
+        ? t('composer.model.select')
+        : (props.modelLabel ?? t('composer.model.select'))
+    const hasEffort = Boolean(props.effort && props.effort.options.length > 0)
+    const hasModelList = props.agentFlavor === 'pi'
+        ? Boolean(props.piModelGroups?.some((group) => group.models.length > 0))
+        : props.modelOptions.length > 0
+    const canShowPopup = hasModelList || hasEffort || Boolean(props.cursorVariantDrillDownActive) || Boolean(props.fast)
+
+    if (!showTrigger) return null
+
+    const close = () => props.onOpenChange(false)
+    const visibleModelOptions = activeProvider
+        ? props.shownModelOptions.filter((option) => option.isMoreRow || option.group === activeProvider)
+        : props.shownModelOptions
+    const piVisibleGroups = (props.piModelGroups ?? []).filter((group) => {
+        if (activeProvider && group.provider !== activeProvider) return false
+        const needle = props.modelFilter.trim().toLowerCase()
+        if (!needle) return true
+        return pickGroupLabel(group).toLowerCase().includes(needle)
+            || group.provider.toLowerCase().includes(needle)
+            || group.models.some((model) => `${model.name ?? ''} ${model.modelId}`.toLowerCase().includes(needle))
+    })
+    const rowClass = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50'
+
+    return (
+        <>
+            <button
+                ref={(node) => {
+                    props.triggerRef.current = node
+                    localTriggerRef.current = node
+                }}
+                type="button"
+                data-testid="composer-model-trigger"
+                data-composer-model-trigger="true"
+                aria-label={triggerLabel}
+                title={triggerLabel}
+                aria-haspopup="dialog"
+                aria-expanded={props.open}
+                disabled={props.disabled}
+                onClick={() => !props.disabled && props.onOpenChange(!props.open)}
+                className={`inline-flex h-7 min-w-0 max-w-[16rem] shrink items-center gap-1 rounded-lg px-2 text-ui-base transition-colors hover:bg-[var(--z-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                    showPlaceholder ? 'text-[var(--z-fg-subtle)]' : 'text-[var(--z-fg)]'
+                }`}
+            >
+                {props.open ? <PackageIcon className="hidden h-4 w-4 shrink-0" /> : null}
+                <span className="min-w-0 truncate text-left font-medium">
+                    {props.hasSelectedModel && !props.open ? (props.modelLabel ?? t('composer.model.select')) : t('composer.model.select')}
+                </span>
+                {props.hasSelectedModel && !props.open && props.effortLabel ? (
+                    <span className="shrink-0 text-[var(--z-fg-subtle)]">{props.effortLabel}</span>
+                ) : null}
+                <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)] transition-transform ${props.open ? 'rotate-180' : ''}`} />
+            </button>
+            <ComposerPopover
+                open={props.open}
+                onClose={close}
+                testId="composer-model-popup"
+                ariaLabel={t('misc.model')}
+                role="dialog"
+                anchorRefs={[localTriggerRef]}
+                className="right-0 flex w-[min(21rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-lg border border-[var(--z-border)] bg-[var(--z-menu)] p-1 text-ui-base text-[var(--z-fg)] shadow-md"
+            >
+                {!canShowPopup ? null : (
+                    <>
+                        {currentProvider && !props.cursorVariantDrillDownActive && !providerView ? (
+                            <div className="flex shrink-0 items-center border-b border-[var(--z-border)] px-1 pb-1">
+                                <button
+                                    type="button"
+                                    data-testid="composer-model-provider-header"
+                                    onClick={() => {
+                                        if (providers.length > 1) setProviderView(true)
+                                    }}
+                                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)]"
+                                >
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--z-secondary)] text-ui-xs font-semibold text-[var(--z-fg)]">
+                                        {currentProvider.slice(0, 1).toUpperCase()}
+                                    </span>
+                                    <span className="min-w-0 flex-1 truncate font-medium">{currentProvider}</span>
+                                    {providers.length > 1 ? <ChevronRightIcon className="h-3.5 w-3.5 shrink-0" open={false} /> : null}
+                                </button>
+                            </div>
+                        ) : null}
+
+                        {providerView ? (
+                            <div className="flex max-h-60 flex-col overflow-y-auto" data-testid="composer-model-provider-list">
+                                <div className="flex items-center gap-1 px-1 py-1">
+                                    <button type="button" onClick={() => setProviderView(false)} className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ui-sm text-[var(--z-fg-subtle)] hover:bg-[var(--z-hover)]">
+                                        {t('misc.backToModelList')}
+                                    </button>
+                                </div>
+                                {providers.map((provider) => {
+                                    const active = (activeProvider ?? currentProvider) === provider.label || (activeProvider ?? currentProvider) === provider.id
+                                    return (
+                                        <button
+                                            key={provider.id}
+                                            type="button"
+                                            role="menuitemradio"
+                                            aria-checked={active}
+                                            data-testid="composer-model-provider-option"
+                                            onClick={() => {
+                                                setActiveProvider(provider.id)
+                                                setProviderView(false)
+                                            }}
+                                            className={rowClass}
+                                        >
+                                            <span className="min-w-0 flex-1 truncate">{provider.label}</span>
+                                            {active ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                        </button>
+                                    )
+                                })}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setActiveProvider(null)
+                                        setProviderView(false)
+                                    }}
+                                    className={rowClass}
+                                >
+                                    <span className="min-w-0 flex-1 text-[var(--z-fg-subtle)]">{t('composer.model.allProviders')}</span>
+                                    {activeProvider === null ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                </button>
+                            </div>
+                        ) : (
+                            <>
+                                {!props.cursorVariantDrillDownActive ? (
+                                    <div className="flex shrink-0 flex-col gap-1 px-1 pb-1">
+                                        <div className="flex items-center gap-2 px-1.5 pt-1">
+                                            <span className="shrink-0 text-ui-base font-medium text-[var(--z-fg)]">{t('misc.model')}</span>
+                                            <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                                                <SearchIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" />
+                                                <input
+                                                    type="text"
+                                                    value={props.modelFilter}
+                                                    data-testid="model-picker-filter"
+                                                    aria-label={t('composer.modelPicker.filterPlaceholder')}
+                                                    placeholder={t('composer.modelPicker.filterPlaceholder')}
+                                                    onChange={(event) => props.onModelFilterChange(event.target.value)}
+                                                    onKeyDown={(event) => event.stopPropagation()}
+                                                    onMouseDown={(event) => event.preventDefault()}
+                                                    className="min-w-0 flex-1 bg-transparent py-1 text-ui-base text-[var(--z-fg)] placeholder:text-[var(--z-fg-subtle)] focus:outline-none"
+                                                />
+                                            </label>
+                                        </div>
+                                    </div>
+                                ) : null}
+
+                                {props.cursorVariantDrillDownActive ? (
+                                    <div className="flex max-h-60 flex-col overflow-y-auto" data-testid="composer-cursor-variant-list">
+                                        <div className="flex items-center justify-between gap-2 px-2 py-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => props.onCursorBack?.()}
+                                                className="inline-flex h-7 items-center rounded-md px-1 text-ui-sm text-[var(--z-fg-subtle)] hover:bg-[var(--z-hover)]"
+                                            >
+                                                {t('misc.backToModelList')}
+                                            </button>
+                                            {props.cursorDrillDownBase ? (
+                                                <span className="min-w-0 truncate text-ui-sm text-[var(--z-fg-subtle)]">{props.cursorDrillDownBase}</span>
+                                            ) : null}
+                                        </div>
+                                        {(props.cursorVariantOptions ?? []).map((option, index) => {
+                                            const value = option.value ?? props.cursorVariantDrillDownDefaultVariant ?? null
+                                            const active = (props.cursorVariantSelectedValue ?? null) === (option.value ?? null)
+                                                || (props.cursorVariantSelectedValue ?? null) === value
+                                            return (
+                                                <button
+                                                    key={`${option.value ?? 'default'}:${index}`}
+                                                    type="button"
+                                                    role="option"
+                                                    aria-selected={active}
+                                                    onClick={() => props.onSelectCursorVariant?.(option.value)}
+                                                    className={rowClass}
+                                                >
+                                                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                                                    {active ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                                </button>
+                                            )
+                                        })}
+                                    </div>
+                                ) : props.agentFlavor === 'pi' ? (
+                                    <div className="max-h-60 overflow-y-auto" role="listbox" aria-label={t('misc.model')}>
+                                        {piVisibleGroups.map((group) => (
+                                            <div key={group.provider}>
+                                                <div className="sticky top-0 z-10 bg-[var(--z-menu)] px-2 py-1 text-ui-xs font-medium text-[var(--z-fg-subtle)]">
+                                                    {pickGroupLabel(group) || group.provider}
+                                                </div>
+                                                {group.models
+                                                    .filter((model) => {
+                                                        const needle = props.modelFilter.trim().toLowerCase()
+                                                        if (!needle) return true
+                                                        return `${model.name ?? ''} ${model.modelId}`.toLowerCase().includes(needle)
+                                                    })
+                                                    .map((model) => {
+                                                        const active = props.piSelectedModel
+                                                            ? props.piSelectedModel.provider === model.provider && props.piSelectedModel.modelId === model.modelId
+                                                            : props.model === model.modelId
+                                                        return (
+                                                            <button
+                                                                key={`${model.provider}:${model.modelId}`}
+                                                                type="button"
+                                                                role="option"
+                                                                aria-selected={active}
+                                                                disabled={props.disabled || props.effort?.disabled}
+                                                                onClick={() => {
+                                                                    if (props.disabled) return
+                                                                    props.onSelectPiModel(model.provider, model.modelId)
+                                                                }}
+                                                                className={rowClass}
+                                                            >
+                                                                <span className="min-w-0 flex-1 truncate">{model.name ?? model.modelId}</span>
+                                                                {active ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                                            </button>
+                                                        )
+                                                    })}
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div
+                                        className="max-h-60 overflow-y-auto"
+                                        role="listbox"
+                                        aria-label={t('misc.model')}
+                                        data-composer-model-list="true"
+                                    >
+                                        {visibleModelOptions.map((option, index) => {
+                                            const isMoreRow = option.isMoreRow === true
+                                            const byValue = props.modelOptions.some((candidate) => !candidate.isMoreRow && candidate.value === option.value)
+                                            const isSelected = props.selectedModelBase !== undefined
+                                                ? props.selectedModelBase === option.value
+                                                : byValue
+                                                    ? props.model === option.value
+                                                    : option.isCurrent === true
+                                            const startsGroup = option.group !== undefined
+                                                && option.group !== visibleModelOptions[index - 1]?.group
+                                            const groupName = option.group
+                                            const folded = groupName !== undefined ? props.unreachableGroups.get(groupName) : undefined
+                                            const gatewayFolded = groupName !== undefined && props.modelListIsLong && !props.filteringModels
+                                                && (props.gatewaysClosed.has(groupName)
+                                                    || (props.foldGatewaysByDefault && groupName !== props.currentModelGateway && !props.gatewaysOpened.has(groupName)))
+                                            const hiddenByFold = (groupName !== undefined && folded !== undefined && !props.unfoldedModelGroups.has(groupName))
+                                                || (folded === undefined && gatewayFolded)
+                                            const rowDisabled = props.disabled || option.disabled === true
+                                            return (
+                                                <div key={isMoreRow ? '__more__' : `${option.group ?? ''}:${option.value ?? 'auto'}`}>
+                                                    {startsGroup && folded ? (
+                                                        <button
+                                                            type="button"
+                                                            aria-expanded={!hiddenByFold}
+                                                            className="sticky top-0 z-10 flex w-full items-center justify-between gap-2 bg-[var(--z-menu)] px-2 py-1 text-left text-ui-xs font-medium text-[var(--z-fg-subtle)] hover:text-[var(--z-fg)]"
+                                                            onClick={() => props.setUnfoldedModelGroups((current) => {
+                                                                const next = new Set(current)
+                                                                if (next.has(groupName!)) next.delete(groupName!)
+                                                                else next.add(groupName!)
+                                                                return next
+                                                            })}
+                                                            onMouseDown={(event) => event.preventDefault()}
+                                                        >
+                                                            <span className="truncate">{groupName}</span>
+                                                            <span className="flex shrink-0 items-center gap-1">
+                                                                {folded.reason
+                                                                    ? t('composer.modelPicker.groupUnreachableReason', { reason: folded.reason, count: folded.count })
+                                                                    : t('composer.modelPicker.groupUnreachable', { count: folded.count })}
+                                                            </span>
+                                                        </button>
+                                                    ) : startsGroup ? (
+                                                        props.modelListIsLong ? (
+                                                            <button
+                                                                type="button"
+                                                                aria-expanded={!hiddenByFold}
+                                                                data-testid="model-picker-gateway"
+                                                                className="sticky top-0 z-10 flex w-full items-center justify-between gap-2 bg-[var(--z-menu)] px-2 py-1 text-left text-ui-xs font-medium text-[var(--z-fg-subtle)] hover:text-[var(--z-fg)]"
+                                                                onClick={() => props.toggleGateway(groupName!, Boolean(hiddenByFold))}
+                                                                onMouseDown={(event) => event.preventDefault()}
+                                                            >
+                                                                <span className="flex min-w-0 items-center gap-2">
+                                                                    <span className="truncate">{groupName}</span>
+                                                                    <span className="shrink-0 font-normal">
+                                                                        {t('composer.modelPicker.gatewayModels', { count: props.modelListSizes.get(groupName ?? '') ?? 0 })}
+                                                                    </span>
+                                                                </span>
+                                                            </button>
+                                                        ) : (
+                                                            <div className="px-2 py-1 text-ui-xs font-medium text-[var(--z-fg-subtle)]">{option.group}</div>
+                                                        )
+                                                    ) : null}
+                                                    {hiddenByFold ? null : (
+                                                        <button
+                                                            type="button"
+                                                            role="option"
+                                                            aria-selected={isSelected}
+                                                            disabled={rowDisabled}
+                                                            title={option.disabledReason}
+                                                            data-is-more-row={isMoreRow || undefined}
+                                                            data-testid={isMoreRow ? 'model-picker-show-more' : undefined}
+                                                            onClick={() => {
+                                                                if (option.disabled === true) return
+                                                                if (isMoreRow) {
+                                                                    if (props.onShowMoreModels) {
+                                                                        close()
+                                                                        props.onShowMoreModels()
+                                                                    }
+                                                                    return
+                                                                }
+                                                                if (props.disabled) return
+                                                                props.onSelectModel(option.value)
+                                                            }}
+                                                            onMouseDown={(event) => event.preventDefault()}
+                                                            className={`${rowClass} ${isMoreRow ? 'sticky bottom-0 border-t border-[var(--z-border)] bg-[var(--z-menu)] text-[var(--z-fg-subtle)]' : ''}`}
+                                                        >
+                                                            {isMoreRow ? (
+                                                                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                                                            ) : (
+                                                                <>
+                                                                    <span className={`min-w-0 flex-1 truncate ${isSelected ? 'font-medium' : ''}`}>
+                                                                        {option.label}
+                                                                    </span>
+                                                                    {option.disabledReason ? (
+                                                                        <span className="shrink-0 text-ui-xs text-[var(--z-fg-subtle)]">{option.disabledReason}</span>
+                                                                    ) : null}
+                                                                    {isSelected ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                                                </>
+                                                            )}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )
+                                        })}
+                                        {props.filteringModels && !visibleModelOptions.some((option) => !option.isMoreRow) ? (
+                                            <div data-testid="model-picker-filter-empty" className="px-2 py-3 text-ui-base text-[var(--z-fg-subtle)]">
+                                                {t('composer.modelPicker.filterEmpty')}
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                )}
+                            </>
+                        )}
+
+                        {hasEffort && props.effort ? (
+                            <div className="mt-1 shrink-0 border-t border-[var(--z-border)] px-2 pb-1 pt-2">
+                                {props.effort.options.length >= 2 ? (
+                                    <ThoughtSlider
+                                        options={props.effort.options}
+                                        value={props.effort.value}
+                                        disabled={props.effort.disabled || props.disabled}
+                                        ariaLabel={t('composer.model.thinkingStrength')}
+                                        shortcutHint={props.shortcutHint}
+                                        onChange={(value) => props.effort?.onChange(value)}
+                                    />
+                                ) : (
+                                    <div className="flex items-center gap-2 pb-1 text-ui-base">
+                                        <span className="text-[var(--z-fg-subtle)]">{t('composer.model.thinkingStrength')}</span>
+                                        <span className="min-w-0 truncate font-medium">{props.effort.options[0]?.label}</span>
+                                    </div>
+                                )}
+                            </div>
+                        ) : null}
+
+                        {props.fast ? (
+                            <div className="mt-1 shrink-0 border-t border-[var(--z-border)] px-2 pb-1 pt-2">
+                                <div className="flex items-center gap-2 pb-1 text-ui-base">
+                                    <span className="text-[var(--z-fg-subtle)]">{t('misc.fastMode')}</span>
+                                </div>
+                                <div className="flex gap-1">
+                                    {props.fast.options.map((option) => {
+                                        const active = (props.fast?.value ?? null) === option.value
+                                            || (option.value === 'standard' && props.fast?.value == null)
+                                        return (
+                                            <button
+                                                key={option.value}
+                                                type="button"
+                                                aria-pressed={active}
+                                                disabled={props.disabled}
+                                                onClick={() => props.fast?.onChange(option.value)}
+                                                className={`inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 text-ui-sm transition-colors ${
+                                                    active
+                                                        ? 'border-[var(--z-border)] bg-[var(--z-selected)] font-medium text-[var(--z-fg)]'
+                                                        : 'border-transparent text-[var(--z-fg-subtle)] hover:bg-[var(--z-hover)]'
+                                                }`}
+                                            >
+                                                {active ? <CheckIcon className="h-3.5 w-3.5" /> : null}
+                                                {option.label}
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+                            </div>
+                        ) : null}
+                    </>
+                )}
+            </ComposerPopover>
+        </>
+    )
+}

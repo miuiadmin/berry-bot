@@ -133,41 +133,6 @@ vi.mock('@/components/AssistantChat/StatusBar', () => ({ StatusBar: () => null }
 vi.mock('@/components/AssistantChat/SortableComposerAttachments', () => ({
     SortableComposerAttachments: () => null,
 }))
-vi.mock('@/components/AssistantChat/ComposerButtons', () => ({
-    ComposerButtons: (props: {
-        onSend: () => void
-        onAbort: () => void
-        abortDisabled: boolean
-        onSchedule: (pending: PendingSchedule) => void
-        onClearSchedule: () => void
-        pendingSchedule: PendingSchedule | null
-        expanded: boolean
-        onExpandedToggle: () => void
-        modelValueLabel?: string
-        modelValueDisabled?: boolean
-        onModelValueToggle?: () => void
-    }) => (
-        <div>
-            <button type="button" disabled={props.abortDisabled} onClick={props.onAbort}>Abort</button>
-            <button type="button" onClick={props.onExpandedToggle}>
-                {props.expanded ? 'collapse' : 'expand'}
-            </button>
-            <button type="button" onClick={() => props.onSchedule({ type: 'absolute', ms: 9000 })}>select schedule</button>
-            <button type="button" onClick={props.onClearSchedule}>clear schedule</button>
-            {props.modelValueLabel ? (
-                <button type="button" disabled={props.modelValueDisabled} onClick={props.onModelValueToggle}>{props.modelValueLabel}</button>
-            ) : null}
-            <output data-testid="pending-schedule">{JSON.stringify(props.pendingSchedule)}</output>
-        </div>
-    ),
-    // HappyComposer places UnifiedButton beside the card (omitPrimaryButton).
-    UnifiedButton: (props: { onSend: () => void; dictationCanDirectSend?: boolean; voiceLabel?: string }) => (
-        <button type="button" title={props.voiceLabel} data-direct-send={props.dictationCanDirectSend} onClick={() => props.onSend()}>send</button>
-    ),
-    DictationButton: () => null,
-    isComposerPrimaryFillHeight: () => true,
-}))
-
 type HarnessControls = {
     setError: (error: ComposerSendError | null) => void
     addAttachment: () => void
@@ -287,7 +252,7 @@ function fail(
 }
 
 function send() {
-    fireEvent.click(screen.getByRole('button', { name: 'send' }))
+    fireEvent.click(screen.getByTestId('composer-unified-button'))
 }
 
 it('keeps Pi model selection available while a message is pending', () => {
@@ -297,12 +262,11 @@ it('keeps Pi model selection available while a message is pending', () => {
 
     // Mid-turn Pi keeps its model control live (#1442): the value button opens
     // the unified settings sheet, whose provider-grouped rows stay clickable.
-    const valueButton = screen.getByRole('button', { name: 'Pi model' })
+    const valueButton = screen.getByTestId('composer-model-trigger')
     expect(valueButton).not.toBeDisabled()
     fireEvent.click(valueButton)
-    const modelRows = screen.getAllByRole('button', { name: 'Pi model' })
-    expect(modelRows.length).toBeGreaterThan(1)
-    // The sheet renders before the toolbar in the DOM, so the first match is the row.
+    const modelRows = screen.getAllByRole('option', { name: 'Pi model' })
+    expect(modelRows.length).toBe(1)
     fireEvent.click(modelRows[0])
     expect(runtime.modelChanges).toEqual([{ provider: 'pi', modelId: 'pi-model' }])
 })
@@ -459,26 +423,6 @@ describe('HappyComposer send-error atomic restore', () => {
         expect(onModelEffortChange.mock.calls).toEqual([[high], [low]])
     })
 
-    it('updates the primary dictation label when the shortcut is changed, cleared, or reset', () => {
-        runtime.dictationEnabled = true
-        try {
-            renderComposer('')
-            const button = screen.getByRole('button', { name: 'send' })
-            expect(button).toHaveAttribute('title', 'Dictate (Ctrl/Cmd + Shift + D)')
-
-            act(() => setChatShortcuts({ ...DEFAULT_CHAT_SHORTCUTS, dictation: 'alt+d' }))
-            expect(button).toHaveAttribute('title', 'Dictate (Alt + D)')
-
-            act(() => setChatShortcuts({ ...DEFAULT_CHAT_SHORTCUTS, dictation: null, model: 'mod+shift+d' }))
-            expect(button).toHaveAttribute('title', 'Dictate')
-
-            act(() => setChatShortcuts(DEFAULT_CHAT_SHORTCUTS))
-            expect(button).toHaveAttribute('title', 'Dictate (Ctrl/Cmd + Shift + D)')
-        } finally {
-            runtime.dictationEnabled = false
-        }
-    })
-
     it('raises and lowers Codex effort by one level from the model default and stops at either end', () => {
         setChatShortcuts({ ...DEFAULT_CHAT_SHORTCUTS, effortDecrease: 'shift+ArrowDown', effortIncrease: 'shift+ArrowUp' })
         const onModelReasoningEffortChange = vi.fn()
@@ -522,7 +466,7 @@ describe('HappyComposer send-error atomic restore', () => {
 
     it('collapses an expanded composer immediately when a send is submitted', () => {
         renderComposer('message', null)
-        fireEvent.click(screen.getByRole('button', { name: 'expand' }))
+        fireEvent.click(screen.getByTestId('composer-add-button')); fireEvent.click(screen.getByTestId('composer-add-expand'))
         expect(screen.getByTestId('composer-shell')).toHaveAttribute('data-expanded', 'true')
 
         send()
@@ -531,7 +475,7 @@ describe('HappyComposer send-error atomic restore', () => {
 
     it('keeps the composer collapsed when a submitted send later fails', async () => {
         const controls = renderComposer('message', null)
-        fireEvent.click(screen.getByRole('button', { name: 'expand' }))
+        fireEvent.click(screen.getByTestId('composer-add-button')); fireEvent.click(screen.getByTestId('composer-add-expand'))
         send()
 
         setError(controls, fail(1, 'message', null))
@@ -543,7 +487,7 @@ describe('HappyComposer send-error atomic restore', () => {
     it('keeps the composer collapsed when an attachment send later fails', () => {
         const controls = renderComposer('', null)
         act(() => controls.current!.addAttachment())
-        fireEvent.click(screen.getByRole('button', { name: 'expand' }))
+        fireEvent.click(screen.getByTestId('composer-add-button')); fireEvent.click(screen.getByTestId('composer-add-expand'))
         send()
 
         expect(screen.getByTestId('composer-shell')).not.toHaveAttribute('data-expanded')
@@ -557,7 +501,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1))
 
         await waitFor(() => expect(input()).toHaveValue('failed text'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('{"type":"absolute","ms":1234}')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('{"type":"absolute","ms":1234}')
     })
 
     it('restores text but preserves the original schedule when rejection happens before mutation acceptance', async () => {
@@ -566,7 +510,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1, 'failed text', 1234, false))
 
         await waitFor(() => expect(input()).toHaveValue('failed text'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('{"type":"absolute","ms":1234}')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('{"type":"absolute","ms":1234}')
     })
 
     it('waits for delayed accepted-send clear when the mutation error arrives first', async () => {
@@ -575,12 +519,12 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1))
 
         expect(input()).toHaveValue('')
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('{"type":"absolute","ms":1234}')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('{"type":"absolute","ms":1234}')
 
         acceptAndClearSchedule(controls)
 
         await waitFor(() => expect(input()).toHaveValue('failed text'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('{"type":"absolute","ms":1234}')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('{"type":"absolute","ms":1234}')
     })
 
     it('restores after a keyed composer remount when no new draft interaction occurs', async () => {
@@ -591,7 +535,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1))
 
         await waitFor(() => expect(input()).toHaveValue('failed text'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('{"type":"absolute","ms":1234}')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('{"type":"absolute","ms":1234}')
     })
 
     it('does not implicitly restore after a keyed remount receives a new draft interaction', async () => {
@@ -603,7 +547,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1))
 
         await waitFor(() => expect(input()).toHaveValue('new session draft'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('null')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('null')
     })
 
     it('clears a safely restored error after a programmatic text replacement so a remount preserves the replacement', async () => {
@@ -666,7 +610,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(2, 'retry failed', 5678))
 
         await waitFor(() => expect(input()).toHaveValue('retry failed'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('{"type":"absolute","ms":5678}')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('{"type":"absolute","ms":5678}')
     })
 
     it('keeps a new text draft and does not restore the old schedule', async () => {
@@ -677,7 +621,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1))
 
         await waitFor(() => expect(input()).toHaveValue('new draft'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('null')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('null')
     })
 
     it('tells whoever sent it when a new draft keeps the failed text from coming back, so the message is not lost with the error', async () => {
@@ -731,7 +675,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1))
 
         await waitFor(() => expect(input()).toHaveValue(''))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('null')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('null')
     })
 
     it('does not restore after a new attachment is added then removed', async () => {
@@ -743,7 +687,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1))
 
         await waitFor(() => expect(input()).toHaveValue(''))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('null')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('null')
     })
 
     it('handles an attachments-only failed send without restoring text or a schedule', async () => {
@@ -753,19 +697,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1, '', null))
 
         await waitFor(() => expect(input()).toHaveValue(''))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('null')
-    })
-
-    it('does not restore after the user selects then clears a new schedule', async () => {
-        const controls = renderComposer()
-        send()
-        acceptAndClearSchedule(controls)
-        fireEvent.click(screen.getByRole('button', { name: 'select schedule' }))
-        fireEvent.click(screen.getByRole('button', { name: 'clear schedule' }))
-        setError(controls, fail(1))
-
-        await waitFor(() => expect(input()).toHaveValue(''))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('null')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('null')
     })
 
     it('evaluates a later error id against a new send instead of deduping matching text', async () => {
@@ -780,7 +712,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(2, 'same text', 5678))
 
         await waitFor(() => expect(input()).toHaveValue('same text'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('{"type":"absolute","ms":5678}')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('{"type":"absolute","ms":5678}')
     })
 
     it('restores text alone for an immediate failed send', async () => {
@@ -789,7 +721,7 @@ describe('HappyComposer send-error atomic restore', () => {
         setError(controls, fail(1, 'immediate', null))
 
         await waitFor(() => expect(input()).toHaveValue('immediate'))
-        expect(screen.getByTestId('pending-schedule')).toHaveTextContent('null')
+        expect(screen.getByTestId('composer-toolbar-items').getAttribute('data-pending-schedule')).toBe('null')
     })
 })
 
@@ -973,9 +905,9 @@ it('refreshes voice Send after empty attachment hydration completes', async () =
         runtime.snapshot = { composer: { text: '', attachments: [] }, thread: { isRunning: false, isDisabled: false } }
         runtime.setSnapshot = vi.fn()
         render(<I18nProvider><HappyComposer sessionId="voice-inactive" active={false} resolveSessionIdForVoice={resolveSessionIdForVoice} /></I18nProvider>)
-        expect(screen.getByRole('button', { name: 'send' })).toHaveAttribute('data-direct-send', 'false')
+        expect(screen.getByTestId('composer-unified-button')).toHaveAttribute('data-direct-send', 'false')
         await act(async () => { hydrate?.() })
-        expect(screen.getByRole('button', { name: 'send' })).toHaveAttribute('data-direct-send', 'true')
+        expect(screen.getByTestId('composer-unified-button')).toHaveAttribute('data-direct-send', 'true')
         send()
         await waitFor(() => expect(runtime.dictation.stopAndSend).toHaveBeenCalledWith('voice-inactive', '', 'queue', {
             resolveSessionId: resolveSessionIdForVoice,

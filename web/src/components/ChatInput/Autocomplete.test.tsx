@@ -46,11 +46,10 @@ describe('Autocomplete', () => {
         )
 
         const list = container.firstElementChild
-        expect(list).not.toHaveClass('pt-1')
-        expect(list).not.toHaveClass('pb-1')
-        expect(screen.getByRole('button', { name: 'second' })).toHaveClass(
-            'bg-[var(--app-button)]',
-            'text-[var(--app-button-text)]'
+        expect(list).toHaveClass('rounded-2xl')
+        expect(screen.getByRole('option', { name: 'second' })).toHaveClass(
+            'bg-[var(--z-selected)]',
+            'text-[var(--z-fg)]'
         )
     })
 
@@ -83,10 +82,10 @@ describe('Autocomplete', () => {
             { key: 'toggle', text: '', label: 'Inactive sessions', action: { expanded: false, onSelect: vi.fn() } },
             suggestion('file'),
         ]} selectedIndex={1} onSelect={onSelect} />)
-        const toggle = screen.getByRole('button', { name: 'Inactive sessions' })
+        const toggle = screen.getByRole('option', { name: 'Inactive sessions' })
         expect(toggle).toHaveAttribute('aria-expanded', 'false')
         fireEvent.click(toggle)
         expect(onSelect).toHaveBeenCalledWith(1)
-        expect(screen.getByRole('button', { name: 'file' })).toBeInTheDocument()
+        expect(screen.getByRole('option', { name: 'file' })).toBeInTheDocument()
     })
 })

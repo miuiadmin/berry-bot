@@ -247,11 +247,11 @@ describe('session tasks in the chat', () => {
         const tab = await screen.findByRole('button', { name: /^Pending: 1/ })
         expect(screen.queryByTestId('agent-terminal')).toBeNull()
 
-        // The header's terminal switch swaps the thread for the terminal, in place (the composer's own button
-        // opens the terminal page instead).
-        const headerToggles = screen.getAllByRole('button', { name: 'Terminal' }).filter((button) => !button.closest('[data-testid="composer-shell"]'))
-        expect(headerToggles).toHaveLength(1)
-        fireEvent.click(headerToggles[0]!)
+        // The overflow menu's terminal switch swaps the thread for the terminal, in place (the composer's own
+        // plus menu opens the terminal page instead).
+        fireEvent.click(screen.getByTitle('More actions'))
+        const headerToggle = screen.getByRole('menuitemcheckbox', { name: 'Terminal' })
+        fireEvent.click(headerToggle)
         await screen.findByTestId('agent-terminal')
         expect(screen.getByTestId('agent-terminal')).toHaveAttribute('data-visible', 'true')
         // The thread made way.
@@ -286,7 +286,9 @@ describe('session tasks in the chat', () => {
     it('offers Repeat and Queue in the clock panel on a hub with the task routes', async () => {
         const api = { listSessionTasks: vi.fn(async () => ({ tasks: [] })) }
         render(shell(api))
-        const clock = await screen.findByRole('button', { name: 'Schedule and tasks' })
+        fireEvent.click(screen.getByTestId('composer-add-button'))
+        const clock = await screen.findByTestId('composer-add-schedule')
+        expect(clock).toHaveTextContent('Schedule and tasks')
         await waitFor(() => expect(api.listSessionTasks).toHaveBeenCalled())
 
         fireEvent.click(clock)
@@ -304,7 +306,9 @@ describe('session tasks in the chat', () => {
             }))
         }
         render(shell(api))
-        const clock = await screen.findByRole('button', { name: 'Schedule and tasks' })
+        fireEvent.click(screen.getByTestId('composer-add-button'))
+        const clock = await screen.findByTestId('composer-add-schedule')
+        expect(clock).toHaveTextContent('Schedule and tasks')
         await waitFor(() => expect(api.listSessionTasks).toHaveBeenCalled())
         expect(screen.queryByText('Tasks')).toBeNull()
 
@@ -329,7 +333,9 @@ describe('session tasks in the chat', () => {
         render(shell(api))
         await waitFor(() => expect(api.listSessionTasks).toHaveBeenCalled())
         // Once the hub has answered, the button goes back to naming scheduled send alone.
-        const clock = await screen.findByRole('button', { name: 'Schedule send' })
+        fireEvent.click(screen.getByTestId('composer-add-button'))
+        const clock = await screen.findByTestId('composer-add-schedule')
+        expect(clock).toHaveTextContent('Schedule send')
 
         fireEvent.click(clock)
         expect(await screen.findByRole('dialog', { name: 'Schedule send' })).toBeTruthy()
@@ -344,7 +350,8 @@ describe('session tasks in the chat', () => {
     it('says in the Repeat and Queue forms that a task runs with the session\'s stored permission mode, when that mode does not ask first', async () => {
         const api = { listSessionTasks: vi.fn(async () => ({ tasks: [] })) }
         render(shell(api, 'bypassPermissions'))
-        fireEvent.click(await screen.findByRole('button', { name: 'Schedule and tasks' }))
+        fireEvent.click(screen.getByTestId('composer-add-button'))
+        fireEvent.click(await screen.findByTestId('composer-add-schedule'))
         const hint = "Runs with this session's permission mode (Yolo), which acts without asking first."
         fireEvent.click(await screen.findByRole('button', { name: 'Repeat' }))
         expect(await screen.findByText(hint)).toBeTruthy()
@@ -355,7 +362,8 @@ describe('session tasks in the chat', () => {
     it('says nothing about permissions in the task forms of a session that asks before it acts', async () => {
         const api = { listSessionTasks: vi.fn(async () => ({ tasks: [] })) }
         render(shell(api, 'acceptEdits'))
-        fireEvent.click(await screen.findByRole('button', { name: 'Schedule and tasks' }))
+        fireEvent.click(screen.getByTestId('composer-add-button'))
+        fireEvent.click(await screen.findByTestId('composer-add-schedule'))
         fireEvent.click(await screen.findByRole('button', { name: 'Repeat' }))
         expect(await screen.findByRole('dialog', { name: 'Repeat' })).toBeTruthy()
         expect(screen.queryByText(/permission mode/)).toBeNull()
