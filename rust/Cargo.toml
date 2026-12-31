@@ -1,6 +1,24 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = [
+    "crates/berry-cli",
+    "crates/berry-client-core",
+    "crates/berry-client-wasm",
+    "crates/berry-domain",
+    "crates/berry-e2e",
+    "crates/berry-hub",
+    "crates/berry-importer",
+    "crates/berry-mcp",
+    "crates/berry-plugin",
+    "crates/berry-probe",
+    "crates/berry-protocol",
+    "crates/berry-runner",
+    "crates/berry-store",
+    "crates/berry-testkit",
+]
+# Mobile UniFFI crate stays excluded until 2.1-W3-04 mobile unlock so
+# uniffi/askama/basic-toml never enter the default workspace Cargo.lock.
+exclude = ["crates/berry-client-uniffi"]
 default-members = [
     "crates/berry-cli",
     "crates/berry-client-core",

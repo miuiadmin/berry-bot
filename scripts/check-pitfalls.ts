@@ -117,25 +117,14 @@ const isTest = (file: string) => /\.(test|spec)\.[a-z]+$/.test(file) || /\/test\
  * The list only shrinks — a new file spelling com.berry.* is a finding.
  */
 export const LEGACY_HAPI_MIGRATION_FILES = [
-    'cli/src/runtime/compatibility.ts',
-    'cli/src/runner/watchdog.ts',
-    'cli/src/runner/launchdStandby.ts',
-    'cli/src/runner/upgrade.ts',
-    'cli/src/commands/codexDesktop.ts',
-    'cli/src/ui/stdioCap.ts',
-    'hub/src/config/paths.ts',
-    'hub/src/hubUpgrade/executor.ts',
     'shared/src/scratchlistAttachments.ts',
-    'deploy/scripts/swap-hub.sh',
-    'deploy/scripts/migrate-local-naming.sh',
-    'deploy/scripts/migrate-hub-naming.sh',
 ]
 
 export const RULES: Rule[] = [
     {
         id: 'no-infinite-wait',
         why: 'a wait with no end is the class this project spent 14 releases fixing: "accepted" became permanent (`nextAt: Infinity`) and a lost receipt blocked the upgrade gate until the Core restarted',
-        dirs: ['hub/src', 'cli/src', 'web/src', 'shared/src'],
+        dirs: ['web/src', 'shared/src'],
         extensions: ['.ts', '.tsx'],
         // Any infinity that can be a wait: the field shapes we have used, plus `?? Infinity`, `.set(..., Infinity)` and
         // `Number.POSITIVE_INFINITY` — the three ways the first version of this rule let a forever-wait through.
@@ -156,7 +145,7 @@ export const RULES: Rule[] = [
     {
         id: 'no-long-literal-timer',
         why: 'a long wait written as a number cannot be reviewed, named or reasoned about — the "wait with no end" class arrived as anonymous literals; a delay over a second must be a named constant so its purpose and bound are in one place',
-        dirs: ['hub/src', 'cli/src', 'shared/src', 'web/src'],
+        dirs: ['shared/src', 'web/src'],
         extensions: ['.ts', '.tsx'],
         // Parsed as a whole call: the callback may contain commas, the call may span lines, and the delay may be an
         // arithmetic expression (`10 * 60_000`) — all three walked past the line-based version (2026-12-18 review).
@@ -165,23 +154,9 @@ export const RULES: Rule[] = [
         except: (file) => isTest(file) || file.endsWith('fixture.ts'),
     },
     {
-        id: 'no-undated-retry-record',
-        why: 'a retry record that says how many attempts but not when they resume is a wait with no end in disguise; it carries a `Wait` (source, deadline, expiry action) so "until when" has an answer',
-        dirs: ['hub/src', 'cli/src'],
-        extensions: ['.ts'],
-        matches: (line, _file, context) => {
-            if (!/\battempts\s*:/.test(line) || /\bwait\s*:/.test(line)) return false
-            // The same object literal, a few lines either side, must carry the wait — and it is a *retry* record only
-            // when it names the build it is retrying.
-            const window = context.text.split('\n').slice(Math.max(0, context.index - 4), context.index + 5).join('\n')
-            return /\bversion\s*:/.test(window) && !/\bwait\s*:/.test(window)
-        },
-        except: (file) => isTest(file),
-    },
-    {
         id: 'no-bare-ttl-field',
         why: 'a cache entry with a bare `expiresAt: number` has no source and no bound; entries carry a `Ttl` (ttlUntil/ttlExpired). A protocol lease field (a wire shape, not this process\'s cache) is listed here with its reason instead of silently passing',
-        dirs: ['hub/src', 'cli/src', 'shared/src'],
+        dirs: ['shared/src'],
         extensions: ['.ts'],
         matches: (line) => /\bexpiresAt\s*:\s*number\b/.test(line),
         except: (file) =>
@@ -195,7 +170,7 @@ export const RULES: Rule[] = [
     {
         id: 'no-bare-wait-field',
         why: 'a wait kept as a bare number is a deadline nobody can describe or reuse — the name says what it waits for, the type says nothing about when it ends; waits carry a Wait (shared/src/wait.ts), reads ask waitBlocks/waitExpired',
-        dirs: ['hub/src', 'cli/src', 'shared/src'],
+        dirs: ['shared/src'],
         extensions: ['.ts'],
         matches: (line) =>
             /\b(retryAt|RetryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt|expiresAtFor|\w*Until\b|\w*Deadline\b|cooldown\w*|nextSlot\w*)\b\s*(:\s*number\b|=\s*0\b|=\s*new\s+Map<[^>]*number>|$)/.test(line)
@@ -204,24 +179,12 @@ export const RULES: Rule[] = [
             isTest(file)
             // Protocol projections and stored columns: the number is what crosses the wire or the row, and is read
             // through `deadlinePassed`; plus two helpers that take a caller-computed deadline as a parameter.
-            || file.endsWith('shared/src/sessionJobs.ts')
-            || file.endsWith('hub/src/web/listJobState.ts')
-            || file.endsWith('hub/src/store/bots.ts')
-            || file.endsWith('cli/src/runner/otaDownload.ts')
-            || file.endsWith('cli/src/claude/claudeRemote.ts'),
-    },
-    {
-        id: 'no-literal-delivery-states',
-        why: 'four writers each carried their own `delivery_state IN (...)` list and they disagreed — a `lost` row read back as `queued`, a stale verdict overwrote a live row; the lists live in hub/src/store/deliveryStateMachine.ts now',
-        dirs: ['hub/src', 'cli/src'],
-        extensions: ['.ts'],
-        matches: (line) => /delivery_state\s*(NOT\s+)?IN\s*\(\s*'/.test(line),
-        except: (file) => file.endsWith('store/deliveryStateMachine.ts') || isTest(file),
+            || file.endsWith('shared/src/sessionJobs.ts'),
     },
     {
         id: 'no-literal-capability',
         why: 'a capability advertised as a literal was true for a session whose process never installed the answerer; the process must say what it can do, from the live value',
-        dirs: ['cli/src', 'hub/src', 'web/src', 'shared/src'],
+        dirs: ['web/src', 'shared/src'],
         extensions: ['.ts', '.tsx'],
         // Any capability that is a constant: `x: true`, `x = true`, or a ternary whose arms are booleans. A capability
         // must come from the live value (`this.deliveryVerifier !== null`), never from a literal (2026-12-18 review).
@@ -270,7 +233,7 @@ export const RULES: Rule[] = [
     {
         id: 'no-new-legacy-hapi-identifier',
         why: 'the product is berry-bot: a new deploy path, LaunchAgent label, data dir or service name spelled with the pre-rename hapi name would drag a second legacy name into every future install (the rename never finishes)',
-        dirs: ['cli/src', 'hub/src', 'shared/src', 'web/src', 'deploy/scripts'],
+        dirs: ['shared/src', 'web/src', 'rust/deploy/scripts', 'scripts'],
         extensions: ['.ts', '.tsx', '.sh'],
         // The literals the rename exists to remove: launchd labels, the hub unit, the database/home paths, the
         // operator's binary. Wire fields, headers, localId prefixes, MCP names and the upstream repository are out of
@@ -283,7 +246,10 @@ export const RULES: Rule[] = [
             || /\/root\/\.hapi\b/.test(line)
             || /\.hapi-happy-guard\b/.test(line)
             || /\/usr\/local\/bin\/hapi\b/.test(line),
-        except: (file) => isTest(file) || LEGACY_HAPI_MIGRATION_FILES.some((entry) => file.replace(/\\/g, '/').endsWith(entry)),
+        except: (file) =>
+            isTest(file)
+            || file.replace(/\\/g, '/').endsWith('scripts/check-pitfalls.ts')
+            || LEGACY_HAPI_MIGRATION_FILES.some((entry) => file.replace(/\\/g, '/').endsWith(entry)),
     },
     {
         id: 'no-else-on-delivery-verdict',

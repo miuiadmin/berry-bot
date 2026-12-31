@@ -33,12 +33,12 @@ const coreHubTarget =
 const appVersion = readAppVersion()
 
 function readAppVersion(): string {
-    const buildInfoPath = resolve(__dirname, '../shared/src/buildInfo.ts')
-    const buildInfo = readFileSync(buildInfoPath, 'utf8')
-    const match = buildInfo.match(/export const APP_VERSION = ['"]([^'"]+)['"]/)
+    const cargoTomlPath = resolve(__dirname, '../rust/Cargo.toml')
+    const cargoToml = readFileSync(cargoTomlPath, 'utf8')
+    const match = cargoToml.match(/\[workspace\.package\][\s\S]*?^version\s*=\s*["']([^"']+)["']/m)
 
     if (!match) {
-        throw new Error(`Could not read APP_VERSION from ${buildInfoPath}`)
+        throw new Error(`Could not read workspace.package.version from ${cargoTomlPath}`)
     }
 
     return match[1]

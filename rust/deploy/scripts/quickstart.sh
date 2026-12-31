@@ -35,7 +35,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
-WEB_DIR="$REPO_DIR/web-next"
+WEB_DIR="$REPO_DIR/web"
 
 CMD="up"
 case "${1:-}" in
@@ -361,29 +361,8 @@ start_runner() {
 }
 
 start_web() {
-  if [ "$NO_WEB" = "1" ] || [ "$WEB_ENABLED" != "1" ]; then
-    info "旧 Web 改造完成前不启动新前端原型（web-next 仅本地协议原型，非产品不部署；本地调试确需时加 --prototype-web）"
-    return 0
-  fi
-  if pid_alive web && port_health "http://127.0.0.1:${WEB_PORT}/"; then
-    info "web-next 原型已在运行（端口 $WEB_PORT）"
-    return 0
-  fi
-  command -v bun >/dev/null 2>&1 || { echo "⚠ 未找到 bun，跳过 web-next 原型（仅 hub+runner 运行；原型调试需安装 bun）" >&2; return 0; }
-  info "启动 web-next 协议原型（非产品，仅本地调试）→ 127.0.0.1:${WEB_PORT} …"
-  ( cd "$WEB_DIR" && \
-    exec env WEB_HOST="$BIND_HOST" WEB_PORT="$WEB_PORT" HUB_URL="http://127.0.0.1:${HUB_PORT}" \
-      bun serve.ts >> "$LOG_DIR/web.log" 2>&1 ) &
-  echo $! > "$PID_DIR/web.pid"
-  for _ in $(seq 1 40); do
-    if port_health "http://127.0.0.1:${WEB_PORT}/"; then return 0; fi
-    if ! pid_alive web; then
-      echo "--- web.log（末尾）---" >&2; tail -n 20 "$LOG_DIR/web.log" >&2 || true
-      die "web 启动失败"
-    fi
-    sleep 0.3
-  done
-  die "web 未就绪（$LOG_DIR/web.log）"
+  info "web-next 原型已在 Berry 2.1 移除；前端开发请运行：bun run --cwd web dev"
+  return 0
 }
 
 maybe_init_user() {

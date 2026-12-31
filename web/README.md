@@ -212,7 +212,7 @@ cached, so SSO HTML/redirects cannot replace a grammar module.
 
 ## Stack
 
-React 19 + Vite + TanStack Router/Query + Tailwind + @assistant-ui/react + xterm.js + @elevenlabs/react + socket.io-client + workbox + shiki.
+React 19 + Vite + TanStack Router/Query + Tailwind + @assistant-ui/react + xterm.js + @elevenlabs/react + workbox + shiki.
 
 ## Source structure
 

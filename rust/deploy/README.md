@@ -26,8 +26,8 @@
 - `scripts/host/nightly-backup.sh` — 每日 03:30 备份 Rust 栈的 MySQL、blobs、hub.env 到 `/root/berry-backups-nightly`（留 7 份；换装时的备份只留 7 份，单独放才不会被挤掉）；`berry-rust-backup.timer`
 - `scripts/host/install-self-heal.sh` — 在主机上装自愈护栏（`host/berry-hub-rescue.sh`、`host/berry-hub-watch.sh`、`systemd/self-heal/`）：中枢连续起不来就换回 last-good
 - `scripts/build-release.sh` — release 构建本机或 Linux musl 交叉产物（→ `rust/dist/`）；其 `rust/dist/web/` 是 web-next 原型打包，**不用于生产**（只发布 Rust 侧可加 `--no-web`）
-- `env/hub.env.example`、`env/runner.env.example` — hub / runner **生产**环境变量模板；`env/web.env.example` 为 **prototype-only（NOT for production）**，仅 web-next 原型调试用
-- `systemd/berry-hub.service`、`systemd/berry-runner.service` — 生产 systemd 单元；`systemd/berry-web.service` 为 **prototype-only（NOT for production）**，生产勿 enable
+- `env/hub.env.example`、`env/runner.env.example` — hub / runner **生产**环境变量模板
+- `systemd/berry-hub.service`、`systemd/berry-runner.service` — 生产 systemd 单元
 - `nginx/berry.conf` — **W4 目标模板**（旧 Web 改造完成后）：nginx 托管旧 Web 静态 + 同源反代 `/api/v1`、`/ws/v1`、`/health` 到 `berry-hub`；当前生产/原型都不部署 web-next 到生产路径
 
 最短路径（本地默认只起 hub + runner + MySQL；不启动 web-next 原型）：

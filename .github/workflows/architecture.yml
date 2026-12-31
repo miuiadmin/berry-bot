@@ -49,7 +49,6 @@ jobs:
         outputs:
             imports: ${{ steps.classify.outputs.imports }}
             headless: ${{ steps.classify.outputs.headless }}
-            android: ${{ steps.classify.outputs.android }}
         steps:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
               with:
@@ -70,12 +69,12 @@ jobs:
                   emit() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
                   run_all() {
                       echo "event ${GITHUB_EVENT_NAME:-unknown}: every job runs"
-                      emit imports true; emit headless true; emit android true
+                      emit imports true; emit headless true
                       exit 0
                   }
                   fail_open() {
                       echo "::warning::classification unavailable ($1); running every job"
-                      emit imports true; emit headless true; emit android true
+                      emit imports true; emit headless true
                       exit 0
                   }
                   # Every non-PR event runs the whole workflow, as it always did.
@@ -96,14 +95,8 @@ jobs:
                   printf '%s\n' "$files"
                   echo '::endgroup::'
                   # Strict per-job inputs:
-                  # - imports: the deploy-script self-tests, approval-race (it
-                  #   imports hub/src, shared/src and cli/src in-process), and
-                  #   check.ts, which scans all five workspaces' src/ trees.
-                  # - headless-continuity: run.mjs launches cli/ and hub/ from
-                  #   source and the weak-network leg drives web/'s own e2e.
-                  # - android-continuity: the Android build tree, the CI shim it
-                  #   runs through, and the hub/src + shared/src modules
-                  #   continuity-device.mjs imports and serves in-process.
+                  # - imports: check.ts (RFC-001 boundary & cycle checks).
+                  # - headless: web/shared integration checks.
                   # A workflow edit re-runs everything: the gate must never
                   # certify its own redefinition.
                   classify() {
@@ -111,8 +104,7 @@ jobs:
                   }
                   classify imports  '^(scripts/architecture/|shared/src/|web/src/|\.github/workflows/architecture\.yml$)|(^|/)package\.json$|^bun\.lock$'
                   classify headless '^(web/e2e/|shared/|web/|\.github/workflows/architecture\.yml$)|(^|/)package\.json$|^bun\.lock$'
-                  classify android  '^$'
-                  grep -E '^(imports|headless|android)=' "$GITHUB_OUTPUT" || true
+                  grep -E '^(imports|headless)=' "$GITHUB_OUTPUT" || true
 
     imports:
         needs: changes
