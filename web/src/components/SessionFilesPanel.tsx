@@ -7,6 +7,8 @@ import { createContext, useContext, useEffect, useState } from 'react'
  * files routes keep their full-pane behavior.
  */
 export const SESSION_FILES_PANEL_QUERY = '(min-width: 1200px)'
+/** A phone in desktop-site mode can report a desktop layout viewport; never dock on a phone-sized screen. */
+export const SESSION_FILES_PANEL_MIN_SCREEN_WIDTH = 1024
 
 export const SESSION_FILES_PANEL_RESIZE = {
     storageKey: 'berry-files-panel-width',
@@ -16,11 +18,19 @@ export const SESSION_FILES_PANEL_RESIZE = {
     side: 'right',
 } as const
 
+function screenSupportsDockedPanel(): boolean {
+    if (typeof window === 'undefined') return false
+    const screenWidth = window.screen?.width
+    if (typeof screenWidth !== 'number' || !Number.isFinite(screenWidth) || screenWidth <= 0) return true
+    return screenWidth >= SESSION_FILES_PANEL_MIN_SCREEN_WIDTH
+}
+
 export function useSessionFilesPanelAvailable(): boolean {
     const [matches, setMatches] = useState(() => (
         typeof window !== 'undefined'
         && typeof window.matchMedia === 'function'
         && window.matchMedia(SESSION_FILES_PANEL_QUERY).matches
+        && screenSupportsDockedPanel()
     ))
 
     useEffect(() => {
@@ -28,7 +38,7 @@ export function useSessionFilesPanelAvailable(): boolean {
             return
         }
         const mql = window.matchMedia(SESSION_FILES_PANEL_QUERY)
-        const update = () => setMatches(mql.matches)
+        const update = () => setMatches(mql.matches && screenSupportsDockedPanel())
         update()
         mql.addEventListener('change', update)
         return () => mql.removeEventListener('change', update)

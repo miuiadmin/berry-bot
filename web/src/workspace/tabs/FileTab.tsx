@@ -352,7 +352,7 @@ export function FileTab(props: {
     const menuItemClass = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base text-[var(--app-fg)] hover:bg-[var(--z-hover)] focus-visible:outline-none focus-visible:bg-[var(--z-hover)]'
 
     return (
-        <div className="flex h-full min-h-0 flex-col" data-testid="workspace-file-tab">
+        <div className="flex h-full min-h-0 w-full min-w-0 max-w-full flex-col" data-testid="workspace-file-tab">
             <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--app-divider)] px-2 py-1.5">
                 <FileIcon fileName={fileName} size={16} />
                 <div

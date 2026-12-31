@@ -213,7 +213,7 @@ export function NewTabPage(props: { sessionId: string; workspacePath?: string | 
     const searchError = search.error ? formatFileSearchError(search.error, t) : null
 
     return (
-        <div className="app-scroll-y flex h-full min-h-0 flex-col overflow-y-auto px-7 py-6" data-testid="workspace-new-tab">
+        <div className="app-scroll-y flex h-full min-h-0 w-full min-w-0 flex-col overflow-y-auto px-7 py-6" data-testid="workspace-new-tab">
             <div className="@container mx-auto w-full max-w-3xl">
                 <div className="relative">
                     <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--app-hint)]" />

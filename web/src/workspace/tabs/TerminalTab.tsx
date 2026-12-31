@@ -462,7 +462,7 @@ export function TerminalTab(props: {
             : null
 
     return (
-        <div className="flex h-full min-h-0 flex-col" data-testid="workspace-terminal-tab">
+        <div className="flex h-full min-h-0 w-full min-w-0 max-w-full flex-col" data-testid="workspace-terminal-tab">
             <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-divider)] px-3 py-1.5">
                 <ConnectionIndicator status={status} />
                 <span className="min-w-0 flex-1 truncate text-ui-sm text-[var(--app-hint)]">{props.workspacePath ?? sessionId}</span>

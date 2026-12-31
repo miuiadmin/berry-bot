@@ -142,7 +142,7 @@ export function SidePaneHost(props: {
 
     const expanded = !store.collapsed && store.tabs.length > 0
     const content = store.tabs.length > 0 ? (
-        <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+        <div className="flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden">
             <SidePaneTabBar sessionId={sessionId} />
             <div className="relative min-h-0 flex-1 overflow-hidden">
                 {store.tabs.map((tab) => {
@@ -203,6 +203,9 @@ export function SidePaneHost(props: {
     }
 
     if (store.tabs.length === 0) return null
+    // Below the docked breakpoint the workspace is its own full-screen page.
+    // A drawer floating over the chat made a phone-width session unusable:
+    // the chat leaked out beside it and both columns clipped their content.
     return (
         <div
             data-testid="workspace-narrow-overlay"
@@ -210,17 +213,11 @@ export function SidePaneHost(props: {
             data-collapsed={store.collapsed || undefined}
             aria-hidden={store.collapsed || undefined}
             inert={store.collapsed}
-            className={`absolute inset-0 z-30 ${store.collapsed ? 'pointer-events-none' : ''}`}
+            className={`absolute inset-0 z-30 overflow-hidden bg-[var(--app-bg)] ${store.collapsed ? 'pointer-events-none' : ''}`}
         >
             <div
-                data-testid="workspace-backdrop"
-                onClick={() => store.setCollapsed(true)}
-                className={`absolute inset-0 bg-[var(--app-bg)]/60 backdrop-blur-[1px] transition-opacity duration-200 ${
-                    store.collapsed ? 'opacity-0' : 'opacity-100'
-                }`}
-            />
-            <div
-                className={`absolute right-0 top-0 flex h-full w-[min(88vw,28rem)] flex-col border-l border-[var(--app-border)] bg-[var(--app-bg)] shadow-2xl transition-transform duration-200 ease-out ${
+                data-testid="workspace-narrow-panel"
+                className={`flex h-full w-full min-h-0 min-w-0 flex-col bg-[var(--app-bg)] transition-transform duration-200 ease-out ${
                     store.collapsed ? 'translate-x-full' : 'translate-x-0'
                 }`}
             >

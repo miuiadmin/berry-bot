@@ -159,7 +159,7 @@ export function ChangesTab(props: {
     const branchFailed = Boolean(status && !status.branch)
 
     return (
-        <div className="flex h-full min-h-0 flex-col" data-testid="workspace-changes-tab">
+        <div className="flex h-full min-h-0 w-full min-w-0 max-w-full flex-col" data-testid="workspace-changes-tab">
             <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-divider)] px-2 py-1.5">
                 <select
                     value={source}

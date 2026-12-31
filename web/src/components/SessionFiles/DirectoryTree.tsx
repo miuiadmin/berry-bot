@@ -365,7 +365,7 @@ export function DirectoryTree(props: {
     }, [])
 
     return (
-        <div className="border-t border-[var(--app-divider)]">
+        <div className="w-full min-w-0 border-t border-[var(--app-divider)]">
             <DirectoryNode
                 api={props.api}
                 sessionId={props.sessionId}

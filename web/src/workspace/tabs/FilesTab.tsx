@@ -289,7 +289,7 @@ export function FilesTab(props: {
     const menuItemClass = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base text-[var(--app-fg)] hover:bg-[var(--z-hover)] focus-visible:outline-none focus-visible:bg-[var(--z-hover)]'
 
     return (
-        <div className="flex h-full min-h-0 flex-col" data-testid="workspace-files-tab">
+        <div className="flex h-full min-h-0 w-full min-w-0 max-w-full flex-col" data-testid="workspace-files-tab">
             <div className="flex shrink-0 items-center gap-1 border-b border-[var(--app-divider)] px-2 py-1.5">
                 <FolderIcon className="h-4 w-4 shrink-0 text-[var(--app-hint)]" />
                 <span className="min-w-0 flex-1 truncate text-ui-caption font-medium text-[var(--app-fg)]" title={workspacePath ?? rootLabel}>
@@ -420,7 +420,7 @@ export function FilesTab(props: {
                 </button>
             </div>
 
-            <div ref={scrollRef} data-berry-session-files-scroll="true" className="app-scroll-y flex-1 min-h-0">
+            <div ref={scrollRef} data-berry-session-files-scroll="true" className="app-scroll-y w-full min-w-0 flex-1 min-h-0 overflow-x-hidden">
                 {trimmedQuery ? (
                     searchResults.isLoading ? (
                         <SearchSkeleton label={t('loading.files')} />

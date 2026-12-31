@@ -349,7 +349,7 @@ describe('terminalRegistry keep-alive', () => {
 })
 
 describe('SessionWorkspaceLayout narrow overlay', () => {
-    it('renders chat + overlay drawer, marks chat inert and closes from backdrop', async () => {
+    it('renders a full-screen workspace page, marks chat inert and returns via the collapse button', async () => {
         const store = getWorkspaceStore(S)
         const terminalId = openWorkspaceTab(S, { kind: 'terminal' }, { workspacePath: '/work/project' })
         expect(terminalId).toBeTruthy()
@@ -379,12 +379,15 @@ describe('SessionWorkspaceLayout narrow overlay', () => {
         expect(screen.getByTestId('chat-stub')).toBeTruthy()
         const overlay = screen.getByTestId('workspace-narrow-overlay')
         expect(overlay).toHaveAttribute('data-workspace-pane', 'overlay')
+        expect(overlay.className).toContain('overflow-hidden')
+        const panel = screen.getByTestId('workspace-narrow-panel')
+        expect(panel.className).toContain('w-full')
+        expect(panel.className).toContain('min-w-0')
+        expect(screen.queryByTestId('workspace-backdrop')).toBeNull()
         const chatColumn = container.querySelector('#session-workspace-chat') as HTMLElement
         expect(chatColumn.hasAttribute('inert')).toBe(true)
 
-        const backdrop = screen.getByTestId('workspace-backdrop')
-        expect(backdrop.className).toContain('backdrop-blur-[1px]')
-        fireEvent.click(backdrop)
+        fireEvent.click(screen.getByTestId('workspace-collapse-button'))
         expect(store.getState().collapsed).toBe(true)
         await waitFor(() => expect(chatColumn.hasAttribute('inert')).toBe(false))
         // Chat remains mounted; overlay stays mounted for its transition.
