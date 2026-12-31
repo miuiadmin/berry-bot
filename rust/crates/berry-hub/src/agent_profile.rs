@@ -28,26 +28,6 @@ pub fn router() -> Router<AppState> {
     )
 }
 
-/// The session's flavor: its `agent` column, else `metadata.flavor`, else
-/// Claude (the legacy default).
-fn session_flavor(session: &berry_store::SessionRow) -> String {
-    session
-        .agent
-        .as_deref()
-        .map(str::trim)
-        .filter(|flavor| !flavor.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            session
-                .metadata
-                .as_ref()
-                .and_then(|meta| meta.get("flavor"))
-                .and_then(|value| value.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| "claude".to_string())
-}
-
 async fn agent_profile_route(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -55,7 +35,8 @@ async fn agent_profile_route(
 ) -> Result<Response, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let flavor = session_flavor(&session);
+    let flavor =
+        berry_protocol::session_agent_flavor(session.agent.as_deref(), session.metadata.as_ref());
     let Some(spec) = flavor_spec(&flavor) else {
         return Err(ApiError::bad_request(
             "unsupported_flavor",
@@ -69,11 +50,39 @@ async fn agent_profile_route(
         .await
         .availability(&session)
         .is_ready();
+    // Steering is offered only when the runner's adapter for this flavor
+    // actually implements it (truthful capability, G2/G6); the registry
+    // metadata gate is applied inside `agent_profile`.
+    let runtime_steer = if active {
+        let machine_id = session
+            .machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|machine_id| !machine_id.is_empty());
+        match machine_id {
+            Some(machine_id) => state
+                .runners
+                .read()
+                .await
+                .get(machine_id)
+                .is_some_and(|handle| handle.can_steer_for(Some(&flavor))),
+            None => false,
+        }
+    } else {
+        false
+    };
     let turn_active = active
         && active_turn(&state, &id)
             .await
             .is_some_and(|turn| turn.started);
-    let profile = agent_profile(spec, &id, active, turn_active, session.metadata.as_ref());
+    let profile = agent_profile(
+        spec,
+        &id,
+        active,
+        turn_active,
+        session.metadata.as_ref(),
+        runtime_steer,
+    );
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         Json(profile),
@@ -83,50 +92,15 @@ async fn agent_profile_route(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn session(
-        agent: Option<&str>,
-        metadata: Option<serde_json::Value>,
-    ) -> berry_store::SessionRow {
-        berry_store::SessionRow {
-            id: "s1".into(),
-            namespace: "default".into(),
-            machine_id: None,
-            tag: None,
-            agent: agent.map(str::to_string),
-            model: None,
-            cwd: None,
-            status: "active".into(),
-            title: None,
-            title_locked: false,
-            pinned: false,
-            pinned_at: None,
-            permission_mode: None,
-            interaction_mode: None,
-            global_pinned: false,
-            reasoning_effort: None,
-            native_session_id: None,
-            native_session_agent: None,
-            metadata,
-            epoch: 0,
-            last_seq: 0,
-            transcript_seq: 0,
-            last_event_at: None,
-            last_user_message_at: None,
-            created_at: 0,
-            updated_at: 0,
-        }
-    }
-
     #[test]
-    fn flavor_falls_back_to_metadata_then_claude() {
-        assert_eq!(session_flavor(&session(Some("codex"), None)), "codex");
+    fn flavor_rule_is_the_shared_protocol_helper() {
+        use berry_protocol::session_agent_flavor;
+        assert_eq!(session_agent_flavor(Some("codex"), None), "codex");
         assert_eq!(
-            session_flavor(&session(None, Some(serde_json::json!({"flavor": "dsh"})))),
+            session_agent_flavor(None, Some(&serde_json::json!({"flavor": "dsh"}))),
             "dsh"
         );
-        assert_eq!(session_flavor(&session(None, None)), "claude");
-        assert_eq!(session_flavor(&session(Some("  "), None)), "claude");
+        assert_eq!(session_agent_flavor(None, None), "claude");
+        assert_eq!(session_agent_flavor(Some("  "), None), "claude");
     }
 }

@@ -427,12 +427,12 @@ pub fn flavor_spec(key: &str) -> Option<&'static FlavorSpec> {
     FLAVORS.iter().find(|spec| spec.key == key)
 }
 
-/// Whether a session of `spec`'s flavor can steer, given its metadata
-/// (legacy `isSteeringSupportedForSession`'s session predicate).
-pub fn steering_supported_for_session(spec: &FlavorSpec, metadata: Option<&Value>) -> bool {
-    if !spec.steer {
-        return false;
-    }
+/// Whether a session of `spec`'s flavor passes its metadata steering gate
+/// (agy: `agyProtocol == "acp"`; cursor: not a legacy stream-json session;
+/// every other flavor: always). Runtime steering support (the adapter the
+/// runner actually has) is a separate fact — the runner states it in
+/// `RunnerCapabilities.steeringAgents` / `RunnerHandle::can_steer_for`.
+pub fn session_steering_allowed(spec: &FlavorSpec, metadata: Option<&Value>) -> bool {
     match spec.steering_gate {
         SteeringGate::Always => true,
         SteeringGate::AgyAcp => {
@@ -454,6 +454,30 @@ pub fn steering_supported_for_session(spec: &FlavorSpec, metadata: Option<&Value
     }
 }
 
+/// Whether a session of `spec`'s flavor can steer by the static (legacy)
+/// capability table, given its metadata (`isSteeringSupportedForSession`
+/// without the runtime adapter fact).
+pub fn steering_supported_for_session(spec: &FlavorSpec, metadata: Option<&Value>) -> bool {
+    spec.steer && session_steering_allowed(spec, metadata)
+}
+
+/// The flavor for a session: its `agent` column, else `metadata.flavor`,
+/// else Claude (the legacy default). One rule for agent-profile, steering
+/// and other per-session flavor lookups.
+pub fn session_agent_flavor(agent: Option<&str>, metadata: Option<&Value>) -> String {
+    agent
+        .map(str::trim)
+        .filter(|flavor| !flavor.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            metadata
+                .and_then(|meta| meta.get("flavor"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "claude".to_string())
+}
+
 /// The flavor's capability hints for a session, mirroring the legacy hub's
 /// `describeAgent` (`agentDirectory.ts`):
 /// - `active`: the session's runner can run it right now;
@@ -461,16 +485,19 @@ pub fn steering_supported_for_session(spec: &FlavorSpec, metadata: Option<&Value
 ///   sessions; legacy `controlledByUser` sessions no longer exist);
 /// - `active_turn`: an agent-owned turn is running (so `activeSteer` says
 ///   whether steering it right now can work);
-/// - `metadata`: session metadata (for the agy/cursor steering gates).
+/// - `metadata`: session metadata (for the agy/cursor steering gates);
+/// - `runtime_steer`: the runner's adapter for this flavor can steer
+///   (`RunnerHandle::can_steer_for`) — capability is truthful, not static.
 pub fn describe_agent_capabilities(
     spec: &FlavorSpec,
     active: bool,
     remote: bool,
     active_turn: bool,
     metadata: Option<&Value>,
+    runtime_steer: bool,
 ) -> AgentCapabilities {
     let model_change = active && spec.supports_model_change();
-    let steer = active && remote && steering_supported_for_session(spec, metadata);
+    let steer = active && remote && runtime_steer && session_steering_allowed(spec, metadata);
     let effort = active && spec.supports_effort() && (remote || spec.key != "grok");
     let reasoning_effort = active && remote && spec.uses_model_reasoning_effort();
     let combined_effort = model_change && spec.uses_effort_with_model_change();
@@ -498,7 +525,7 @@ pub fn describe_agent_capabilities(
 /// The flavor's capability hints without a session (legacy `describeAgent(flavor)`):
 /// `active = true`, `remote = true`, no session fields.
 pub fn describe_agent(spec: &FlavorSpec) -> AgentCapabilities {
-    describe_agent_capabilities(spec, true, true, false, None)
+    describe_agent_capabilities(spec, true, true, false, None, spec.steer)
 }
 
 /// Build a session's [`AgentProfile`] from its flavor spec and session facts.
@@ -508,8 +535,10 @@ pub fn agent_profile(
     active: bool,
     active_turn: bool,
     metadata: Option<&Value>,
+    runtime_steer: bool,
 ) -> AgentProfile {
-    let mut capabilities = describe_agent_capabilities(spec, active, true, active_turn, metadata);
+    let mut capabilities =
+        describe_agent_capabilities(spec, active, true, active_turn, metadata, runtime_steer);
     // `activeSteer` is only meaningful with a session (legacy describes it
     // only when a session is given).
     capabilities.active = Some(active);
@@ -678,7 +707,7 @@ mod tests {
     #[test]
     fn inactive_sessions_offer_no_model_or_steer_control() {
         let claude = flavor_spec("claude").unwrap();
-        let caps = describe_agent_capabilities(claude, false, true, false, None);
+        let caps = describe_agent_capabilities(claude, false, true, false, None, true);
         assert!(!caps.model_change && !caps.effort && !caps.steer);
         assert_eq!(caps.active, Some(false));
     }
@@ -717,7 +746,7 @@ mod tests {
     #[test]
     fn profile_serializes_in_the_legacy_wire_shape() {
         let claude = flavor_spec("claude").unwrap();
-        let profile = agent_profile(claude, "s1", true, true, None);
+        let profile = agent_profile(claude, "s1", true, true, None, true);
         let json = serde_json::to_value(&profile).unwrap();
         assert_eq!(json["contract"], 1);
         assert_eq!(json["flavor"], "claude");

@@ -705,6 +705,7 @@ async fn run_once_inner(
         .flatten();
 
     // Handshake: send runner.hello and wait for the matching response.
+    let steering_agents = shared.registry.steering_agents();
     let hello = RpcRequest {
         id: HELLO_ID.to_string(),
         method: methods::RUNNER_HELLO.to_string(),
@@ -725,9 +726,11 @@ async fn run_once_inner(
                     // This runner answers `hub.local`: what its working
                     // directories hold (skills, files, Git) for the page.
                     local_reads: true,
-                    // DSH's stream plugin exposes agent.steer; hub.steer may
-                    // put a prompt into a running turn's next step.
-                    steer: true,
+                    // The adapters that can put a prompt into a running turn's
+                    // next step (codex `turn/steer`, pi `steer`, DSH's ACP
+                    // steer endpoint); `hub.steer` is offered only to these.
+                    steer: !steering_agents.is_empty(),
+                    steering_agents: Some(steering_agents),
                     // A model call the hub hands over may come with its body
                     // compressed (`bodyZstdB64`): it is megabytes of text.
                     relay_body_zstd: true,

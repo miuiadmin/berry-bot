@@ -30,6 +30,7 @@ pub mod collect;
 pub mod commands;
 pub mod compaction;
 pub mod config;
+pub mod cursor_store;
 pub mod diag;
 pub mod doctor;
 pub mod dsh_bridges;

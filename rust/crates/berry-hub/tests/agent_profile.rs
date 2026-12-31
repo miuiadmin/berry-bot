@@ -24,6 +24,33 @@ async fn create_session(client: &Client, hub: &Hub, body: Value) -> (u16, Value)
     json_response(resp).await
 }
 
+/// A runner that advertises the capabilities given (e.g. `steer` +
+/// `steeringAgents`) instead of the default minimal hello.
+async fn connect_runner_with_caps(hub: &Hub, machine_id: &str, capabilities: Value) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": capabilities,
+                "namespace": "default"
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", std::time::Duration::from_secs(2))
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    ws
+}
+
 #[tokio::test]
 async fn bootstrap_declares_only_the_capabilities_the_hub_serves() {
     let Some(db) = TempDb::new().await else {
@@ -87,9 +114,16 @@ async fn agent_profile_reflects_runner_availability_and_steering_gates() {
     assert_eq!(body["capabilities"]["label"], "Claude");
     assert_eq!(body["capabilities"]["permissionModes"][0], "default");
 
-    // With the machine's runner online the session is active and its
-    // capabilities are offered (legacy `describeAgent` for a claude session).
-    let _runner = connect_runner(&hub, "m-prof").await;
+    // With a steering runner online the session is active; claude offers
+    // model/effort controls but NOT steer — its Rust adapter cannot steer,
+    // so capability is truthful even though the legacy static table says
+    // claude could (G2/G6).
+    let _runner = connect_runner_with_caps(
+        &hub,
+        "m-prof",
+        json!({"test": true, "steer": true, "steeringAgents": ["codex", "dsh", "pi", "agy"]}),
+    )
+    .await;
     let resp = client
         .get(hub.url("/api/v1/sessions/s-prof/agent-profile"))
         .bearer_auth(CLIENT_TOKEN)
@@ -109,7 +143,27 @@ async fn agent_profile_reflects_runner_availability_and_steering_gates() {
     assert_eq!(body["capabilities"]["modelChange"], true);
     assert_eq!(body["capabilities"]["effort"], true);
     assert_eq!(body["capabilities"]["combinedEffort"], true);
-    assert_eq!(body["capabilities"]["steer"], true);
+    assert_eq!(body["capabilities"]["steer"], false);
+    assert_eq!(body["capabilities"]["activeSteer"], false);
+
+    // A flavor the runner's adapter can steer (codex) reports steer true.
+    let (status, _) = create_session(
+        &client,
+        &hub,
+        json!({"sessionId": "s-codex", "machineId": "m-prof", "agent": "codex"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, body) = json_response(
+        client
+            .get(hub.url("/api/v1/sessions/s-codex/agent-profile"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(body["capabilities"]["steer"], true, "{body}");
 
     // agy's steer gate reads the session's metadata: stream-json cannot
     // steer; an acp session can.

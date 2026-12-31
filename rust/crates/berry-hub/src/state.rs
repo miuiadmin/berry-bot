@@ -73,6 +73,9 @@ pub struct RunnerHandle {
     /// Whether the runner said in its hello that it can steer a running turn
     /// (`capabilities.steer`) instead of only cancelling it.
     pub steers: bool,
+    /// The agents whose adapter can steer (`capabilities.steeringAgents`),
+    /// when the runner said; `None` for an older runner (DSH only).
+    pub steering_agents: Option<Vec<String>>,
     /// Whether the runner sends an `accepted` receipt when it takes a prompt
     /// (`capabilities.acceptedReceipt`): until it arrives the prompt's message
     /// stays `sent`, not `dispatched`.
@@ -90,6 +93,24 @@ impl RunnerHandle {
     /// Whether this runner can run `agent`. A session with no agent is sent
     /// as the runner's own default, and a runner that offered no list of
     /// agents is taken as able to run any.
+    /// Whether this runner can take a prompt into a running turn of `flavor`'s
+    /// session right now: it must advertise `hub.steer` and its adapter for
+    /// that flavor must implement it. An older runner that did not name its
+    /// steering agents is taken as steering DSH only (the one endpoint that
+    /// ever worked there).
+    pub fn can_steer_for(&self, flavor: Option<&str>) -> bool {
+        if !self.steers {
+            return false;
+        }
+        let Some(flavor) = flavor.map(str::trim).filter(|flavor| !flavor.is_empty()) else {
+            return false;
+        };
+        match &self.steering_agents {
+            Some(agents) => agents.iter().any(|agent| agent == flavor),
+            None => flavor == "dsh",
+        }
+    }
+
     pub fn supports_agent(&self, agent: Option<&str>) -> bool {
         let (Some(agents), Some(agent)) = (
             self.agents.as_deref(),

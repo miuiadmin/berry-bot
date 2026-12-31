@@ -141,6 +141,18 @@ impl AgentRegistry {
         })
     }
 
+    /// The served agents whose adapter can put a prompt into a running turn
+    /// (`hub.steer`): Claude stream-json stdin injection, Codex `turn/steer`,
+    /// Pi `steer`, and DSH's ACP steer endpoint. Adapters without an
+    /// implementation are never listed.
+    pub fn steering_agents(&self) -> Vec<String> {
+        const STEERING: &[&str] = &["claude", "codex", "dsh", "pi"];
+        self.offered()
+            .into_iter()
+            .filter(|agent| STEERING.contains(&agent.as_str()))
+            .collect()
+    }
+
     /// The agents offered to the hub, in a stable order.
     pub fn offered(&self) -> Vec<String> {
         self.served
@@ -252,6 +264,38 @@ mod tests {
             .iter()
             .map(|(agent, spec)| (agent.to_string(), spec.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn only_adapters_that_implement_steering_are_listed() {
+        let installed = Lookups(vec!["claude", "codex", "pi"]);
+        let registry = AgentRegistry::build_with(
+            "claude",
+            PermissionMode::Defer,
+            &specs(&[("dsh", "dsh --profile acp")]),
+            installed.find(),
+        )
+        .unwrap();
+        let steering = registry.steering_agents();
+        for engine in ["claude", "codex", "dsh", "pi"] {
+            assert!(
+                steering.contains(&engine.to_string()),
+                "{engine} steers natively: {steering:?}"
+            );
+        }
+        assert!(
+            !steering.contains(&"mock".to_string()),
+            "the generic ACP adapter has no steer endpoint: {steering:?}"
+        );
+        let nothing = Lookups(vec![]);
+        let mock_only = AgentRegistry::build_with(
+            "mock:/bin/mock-agent",
+            PermissionMode::Defer,
+            &[],
+            nothing.find(),
+        )
+        .unwrap();
+        assert!(mock_only.steering_agents().is_empty());
     }
 
     #[test]

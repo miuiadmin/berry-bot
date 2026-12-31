@@ -879,6 +879,9 @@ async fn handle_hello(
         awaits_prompt_receipt: crate::availability::advertised_prompt_receipt(
             hello.capabilities.as_ref(),
         ),
+        steering_agents: crate::availability::advertised_steering_agents(
+            hello.capabilities.as_ref(),
+        ),
         relay_zstd: crate::availability::advertised_relay_zstd(hello.capabilities.as_ref()),
         build_sha256: crate::availability::advertised_build_sha256(hello.capabilities.as_ref()),
     };

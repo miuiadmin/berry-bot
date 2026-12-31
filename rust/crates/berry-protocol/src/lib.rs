@@ -3,6 +3,7 @@
 //! every type that crosses a Berry boundary (runner <-> hub <-> client core).
 
 pub mod bots;
+pub mod cursor_store;
 pub mod event;
 pub mod event_class;
 pub mod event_id;
@@ -24,6 +25,7 @@ pub mod session_status;
 pub mod tool_semantics;
 pub mod turn_notices;
 
+pub use cursor_store::*;
 pub use event::*;
 pub use event_id::*;
 pub use flavors::*;

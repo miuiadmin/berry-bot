@@ -14334,6 +14334,76 @@
       "title": "CreateSessionTaskBody",
       "type": "object"
     },
+    "CursorChatStoreStatus": {
+      "$defs": {
+        "CursorStoreKind": {
+          "description": "Which Cursor store holds (or held) a session's data.",
+          "oneOf": [
+            {
+              "const": "acp",
+              "description": "`~/.cursor/acp-sessions/<id>/store.db`",
+              "type": "string"
+            },
+            {
+              "const": "legacy",
+              "description": "`~/.cursor/chats/<md5(workspacePath)>/<id>/store.db` (or a unique\nmatch under `~/.cursor/chats/*/<id>/store.db`).",
+              "type": "string"
+            },
+            {
+              "const": "empty",
+              "description": "`~/.cursor/acp-sessions/<id>/meta.json` without a store yet.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Answer of the `cursorChatStore` local op and the hub route: whether the\nsession's Cursor native data is still on disk, and which store holds it.",
+      "properties": {
+        "onDisk": {
+          "type": "boolean"
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CursorStoreKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`null` when nothing is on disk; the wire shape stays `store: null`."
+        }
+      },
+      "required": [
+        "onDisk"
+      ],
+      "title": "CursorChatStoreStatus",
+      "type": "object"
+    },
+    "CursorStoreKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Which Cursor store holds (or held) a session's data.",
+      "oneOf": [
+        {
+          "const": "acp",
+          "description": "`~/.cursor/acp-sessions/<id>/store.db`",
+          "type": "string"
+        },
+        {
+          "const": "legacy",
+          "description": "`~/.cursor/chats/<md5(workspacePath)>/<id>/store.db` (or a unique\nmatch under `~/.cursor/chats/*/<id>/store.db`).",
+          "type": "string"
+        },
+        {
+          "const": "empty",
+          "description": "`~/.cursor/acp-sessions/<id>/meta.json` without a store yet.",
+          "type": "string"
+        }
+      ],
+      "title": "CursorStoreKind"
+    },
     "DeletePushSubscriptionRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -28366,7 +28436,7 @@
           ]
         },
         "op": {
-          "description": "One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,\n`pathExists`, `readFile`, `searchFiles`, `gitStatus`,\n`gitDiffNumstat`, `gitDiffFile`, `agentSessions`,\n`agentSessionTranscript`, `runner.restart`.",
+          "description": "One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,\n`pathExists`, `readFile`, `searchFiles`, `gitStatus`,\n`gitDiffNumstat`, `gitDiffFile`, `gitWorktreeCreate`,\n`cursorChatStore`, `agentSessions`, `agentSessionTranscript`,\n`prepareBotHome`, `runner.restart`.",
           "type": "string"
         },
         "path": {
@@ -28405,6 +28475,50 @@
     },
     "LocalResponse": {
       "$defs": {
+        "CursorChatStoreStatus": {
+          "description": "Answer of the `cursorChatStore` local op and the hub route: whether the\nsession's Cursor native data is still on disk, and which store holds it.",
+          "properties": {
+            "onDisk": {
+              "type": "boolean"
+            },
+            "store": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CursorStoreKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "`null` when nothing is on disk; the wire shape stays `store: null`."
+            }
+          },
+          "required": [
+            "onDisk"
+          ],
+          "type": "object"
+        },
+        "CursorStoreKind": {
+          "description": "Which Cursor store holds (or held) a session's data.",
+          "oneOf": [
+            {
+              "const": "acp",
+              "description": "`~/.cursor/acp-sessions/<id>/store.db`",
+              "type": "string"
+            },
+            {
+              "const": "legacy",
+              "description": "`~/.cursor/chats/<md5(workspacePath)>/<id>/store.db` (or a unique\nmatch under `~/.cursor/chats/*/<id>/store.db`).",
+              "type": "string"
+            },
+            {
+              "const": "empty",
+              "description": "`~/.cursor/acp-sessions/<id>/meta.json` without a store yet.",
+              "type": "string"
+            }
+          ]
+        },
         "LocalAgentMessage": {
           "description": "One message of a session an agent keeps on the machine (`hub.local`\n`agentSessionTranscript`): what was said, by which side, and when.",
           "properties": {
@@ -28738,6 +28852,17 @@
             "array",
             "null"
           ]
+        },
+        "cursorStore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CursorChatStoreStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`cursorChatStore`: whether the Cursor native data is on disk, and which\nstore holds it (legacy `CursorChatStoreStatus`)."
         },
         "dropped": {
           "description": "`session.drop`: the runner no longer holds anything for the session.",
@@ -40321,6 +40446,16 @@
             "steer": {
               "description": "This runner can take a prompt into a running turn (`hub.steer`).",
               "type": "boolean"
+            },
+            "steeringAgents": {
+              "description": "The agents whose adapter can put a prompt into a running turn\n(`hub.steer`): e.g. `codex`, `dsh`, `pi`. The hub asks `hub.steer`\nonly for a session of one of these (∩ its flavor registry capability).\n`None` from an older runner: only DSH's steer endpoint ever worked.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "streaming": {
               "type": "boolean"

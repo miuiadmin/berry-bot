@@ -1685,3 +1685,97 @@ async fn prompt_wait_changed_follows_the_queue_state_machine() {
 
     db.cleanup().await;
 }
+
+/// `2.1-W1-05` / RC-P1 honesty: a runner that advertises `steer` for some
+/// flavors is never asked `hub.steer` for a session whose adapter it cannot
+/// steer (here claude) — the steer goes straight to cancel + dispatch, with
+/// no failed steer round-trip and no lie in the capability.
+#[tokio::test]
+async fn steer_skips_hub_steer_for_a_flavor_the_runner_cannot_steer() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping steer_skips_hub_steer_for_a_flavor_the_runner_cannot_steer: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session =
+        create_session(&client, &hub, json!({"machineId": "m1", "agent": "claude"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+
+    let mut hello = runner_hello("h1", "m1");
+    hello["params"]["capabilities"] = json!({
+        "test": true,
+        "steer": true,
+        "steeringAgents": ["codex", "dsh", "pi"]
+    });
+    let mut runner = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect steering runner ws");
+    send_json(&mut runner, &hello).await;
+    let resp = recv_response(&mut runner, "h1", WAIT)
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+
+    let prompt_path = format!("/api/v1/sessions/{session_id}/prompt");
+    for (cm, cmd, text) in [("cm-d", "cmd-d", "prompt D"), ("cm-e", "cmd-e", "prompt E")] {
+        let (status, body) = post_json(
+            &client,
+            &hub,
+            &prompt_path,
+            json!({"prompt": text, "commandId": cmd, "clientMessageId": cm}),
+            Some(CLIENT_TOKEN),
+        )
+        .await;
+        assert_eq!(status, 202, "queue {cm}: {body}");
+        let _ = recv_event(&mut client_ws, "prompt.queued").await;
+    }
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-e/steer"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "steer cm-e: {body}");
+    assert_eq!(body["state"], "steered");
+
+    // The runner's first two commands are cancel + prompt — nothing between
+    // them, and in particular no `hub.steer` for an adapter that cannot steer.
+    let mut seen: Vec<String> = Vec::new();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!remaining.is_zero(), "timed out; saw {seen:?}");
+        let Some(frame) = recv_json(&mut runner, remaining).await else {
+            panic!("runner closed; saw {seen:?}");
+        };
+        let method = frame["method"].as_str().unwrap_or("").to_string();
+        seen.push(method.clone());
+        if method == "hub.command.prompt" {
+            assert_eq!(frame["params"]["clientMessageId"], "cm-e", "{frame}");
+            break;
+        }
+    }
+    assert!(
+        !seen.iter().any(|method| method == "hub.steer"),
+        "hub.steer must not be tried for claude: {seen:?}"
+    );
+    assert_eq!(seen, vec!["hub.command.cancel", "hub.command.prompt"]);
+    let _ = recv_event(&mut client_ws, "prompt.steered").await;
+
+    db.cleanup().await;
+}

@@ -39,6 +39,23 @@ pub fn advertised_steer(capabilities: Option<&RunnerCapabilities>) -> bool {
     capabilities.is_some_and(|capabilities| capabilities.steer)
 }
 
+/// The agents whose adapter can steer (`capabilities.steeringAgents`), when
+/// the runner said: trimmed, non-empty names. `None` for an older runner
+/// (only DSH's steer endpoint ever worked).
+pub fn advertised_steering_agents(
+    capabilities: Option<&RunnerCapabilities>,
+) -> Option<Vec<String>> {
+    capabilities
+        .and_then(|capabilities| capabilities.steering_agents.clone())
+        .map(|agents| {
+            agents
+                .into_iter()
+                .map(|agent| agent.trim().to_string())
+                .filter(|agent| !agent.is_empty())
+                .collect()
+        })
+}
+
 /// Whether a runner sends an `accepted` receipt when it takes a prompt
 /// (`capabilities.acceptedReceipt`). A runner that does not leaves the
 /// prompt `dispatched` at once, as before (`sent` would never clear).
@@ -135,6 +152,7 @@ mod tests {
             awaits_prompt_receipt: false,
             relay_zstd: false,
             build_sha256: None,
+            steering_agents: None,
         }
     }
 

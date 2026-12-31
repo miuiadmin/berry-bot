@@ -137,6 +137,7 @@ pub fn handle(
         agent_messages: None,
         path: None,
         seeded: None,
+        cursor_store: None,
     };
     let agent = request
         .agent
@@ -213,6 +214,20 @@ pub fn handle(
                 output: Some(created.base_path),
                 diff: None,
             });
+        }
+        // Cursor's own chat store under the runner user's home: read-only,
+        // mirroring the legacy `cursorChatStoreStatus.ts` probe order.
+        "cursorChatStore" => {
+            let home = home().ok_or_else(|| {
+                RpcError::new("internal_error", "no home directory on this machine")
+            })?;
+            let workspace = working_dir(&request)?;
+            let cursor_session_id = required_field(&request.native_session_id, "nativeSessionId")?;
+            response.cursor_store = Some(crate::cursor_store::inspect(
+                &path_text(&workspace),
+                cursor_session_id,
+                &home,
+            ));
         }
         // The sessions the agent keeps on this machine, for a page that
         // offers to take one into a session of its own (`agent_sessions.rs`).

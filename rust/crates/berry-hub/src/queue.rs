@@ -449,8 +449,17 @@ pub async fn steer_queued_prompt(
     } else {
         None
     };
+    // Truthful gate (G2/G6): `hub.steer` is tried only when the session's
+    // flavor passes its metadata gate, the runner's adapter for that flavor
+    // implements steering, and it advertises `hub.steer`.
+    let flavor =
+        berry_protocol::session_agent_flavor(session.agent.as_deref(), session.metadata.as_ref());
+    let metadata_allows_steer = berry_protocol::flavor_spec(&flavor).is_none_or(|spec| {
+        berry_protocol::session_steering_allowed(spec, session.metadata.as_ref())
+    });
     if let Some((_, handle)) = steer_runner
-        && handle.steers
+        && handle.can_steer_for(Some(&flavor))
+        && metadata_allows_steer
     {
         let deleted = state
             .store

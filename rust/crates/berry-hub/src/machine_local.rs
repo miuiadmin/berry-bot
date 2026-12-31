@@ -14,13 +14,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use berry_protocol::{RpcError, methods, native_session_metadata_key};
+use berry_protocol::{CursorChatStoreStatus, RpcError, methods, native_session_metadata_key};
 use berry_store::{NewMessage, NewSession, SessionRow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::http::{fetch_session_for_caller, require_client, runner_for_session};
+use crate::http::{fetch_session_for_caller, require_client, runner_for_session, session_cwd};
 use crate::state::{AppState, runner_request};
 
 /// How long the hub waits for a machine to answer: a walk of a large tree or
@@ -53,6 +53,10 @@ pub fn router() -> Router<AppState> {
             get(session_git_numstat),
         )
         .route("/api/v1/sessions/{id}/git/diff", get(session_git_diff))
+        .route(
+            "/api/v1/sessions/{id}/cursor-chat-store",
+            get(cursor_chat_store),
+        )
         .route("/api/v1/machines/{id}/directory", get(machine_directory))
         .route(
             "/api/v1/machines/{id}/paths/exists",
@@ -248,6 +252,83 @@ async fn machine_create_worktree(
 /// `GET /api/v1/sessions/{id}/files?query=&limit=` -> `{paths}`: the files
 /// under the working directory whose path holds `query`, closest matches
 /// first; with no query, the first files of the tree.
+/// `GET /api/v1/sessions/{id}/cursor-chat-store` → `CursorChatStoreStatus`
+/// (`{onDisk, store}`), Berry 2.1 `2.1-W1-05` / `RC-M9`. Asks the session's
+/// machine (`hub.local` `cursorChatStore`) to probe `~/.cursor` for the
+/// session's Cursor store; a non-cursor session or one without Cursor resume
+/// metadata answers 409 `resume_unavailable` (legacy contract), an offline
+/// runner 409 `runner_unavailable`, and a runner that predates `hub.local`
+/// 501 `method_not_found` — never a fabricated `{onDisk:false}`.
+async fn cursor_chat_store(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<CursorChatStoreStatus>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let flavor =
+        berry_protocol::session_agent_flavor(session.agent.as_deref(), session.metadata.as_ref());
+    if flavor != "cursor" {
+        return Err(ApiError::conflict(
+            "resume_unavailable",
+            "Cursor resume metadata is unavailable",
+        ));
+    }
+    let metadata = session.metadata.as_ref();
+    let cursor_session_id = non_blank(
+        metadata
+            .and_then(|meta| meta.get("cursorSessionId"))
+            .and_then(Value::as_str),
+    )
+    .or_else(|| non_blank(session.native_session_id.as_deref()))
+    .ok_or_else(|| {
+        ApiError::conflict(
+            "resume_unavailable",
+            "Cursor resume metadata is unavailable",
+        )
+    })?;
+    let workspace = non_blank(
+        metadata
+            .and_then(|meta| meta.get("path"))
+            .and_then(Value::as_str),
+    )
+    .or_else(|| session_cwd(&session))
+    .ok_or_else(|| {
+        ApiError::conflict(
+            "resume_unavailable",
+            "Cursor resume metadata is unavailable",
+        )
+    })?;
+    let (_, handle) = runner_for_session(&state, &session).await?;
+    if !handle.local {
+        return Err(runner_predates_local());
+    }
+    let params = json!({
+        "op": "cursorChatStore",
+        "sessionId": session.id,
+        "cwd": workspace,
+        "agent": "cursor",
+        "nativeSessionId": cursor_session_id,
+    });
+    let answer = runner_request(&state, &handle, methods::HUB_LOCAL, params, LOCAL_TIMEOUT)
+        .await
+        .map_err(local_error)?;
+    let probe_failed = || {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "probe_failed",
+            "the machine did not answer the Cursor store probe",
+        )
+    };
+    let value = answer
+        .get("cursorStore")
+        .cloned()
+        .ok_or_else(probe_failed)?;
+    let status: CursorChatStoreStatus =
+        serde_json::from_value(value).map_err(|_| probe_failed())?;
+    Ok(Json(status))
+}
+
 async fn session_files(
     State(state): State<AppState>,
     headers: HeaderMap,

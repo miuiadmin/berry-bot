@@ -560,6 +560,12 @@ pub struct RunnerCapabilities {
     /// This runner can take a prompt into a running turn (`hub.steer`).
     #[serde(skip_serializing_if = "is_false")]
     pub steer: bool,
+    /// The agents whose adapter can put a prompt into a running turn
+    /// (`hub.steer`): e.g. `codex`, `dsh`, `pi`. The hub asks `hub.steer`
+    /// only for a session of one of these (∩ its flavor registry capability).
+    /// `None` from an older runner: only DSH's steer endpoint ever worked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steering_agents: Option<Vec<String>>,
     /// Model calls handed to this runner may carry a zstd-packed body.
     #[serde(skip_serializing_if = "is_false")]
     pub relay_body_zstd: bool,

@@ -930,8 +930,9 @@ pub struct RunnerSessionStateParams {
 pub struct LocalRequest {
     /// One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,
     /// `pathExists`, `readFile`, `searchFiles`, `gitStatus`,
-    /// `gitDiffNumstat`, `gitDiffFile`, `agentSessions`,
-    /// `agentSessionTranscript`, `runner.restart`.
+    /// `gitDiffNumstat`, `gitDiffFile`, `gitWorktreeCreate`,
+    /// `cursorChatStore`, `agentSessions`, `agentSessionTranscript`,
+    /// `prepareBotHome`, `runner.restart`.
     pub op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -1155,6 +1156,10 @@ pub struct LocalResponse {
     /// `prepareBotHome`: the rules file did not exist and was written by the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seeded: Option<bool>,
+    /// `cursorChatStore`: whether the Cursor native data is on disk, and which
+    /// store holds it (legacy `CursorChatStoreStatus`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_store: Option<crate::cursor_store::CursorChatStoreStatus>,
 }
 
 /// The hub's answer to [`RunnerSessionStateParams`].
