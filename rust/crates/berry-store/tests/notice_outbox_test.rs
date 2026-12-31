@@ -255,3 +255,44 @@ async fn cooldown_check_is_read_only_and_recording_happens_after_success() {
             .expect("expired")
     );
 }
+
+#[tokio::test]
+async fn concurrent_outbox_claims_never_return_the_same_row() {
+    let Some(db) = TempDb::new().await else {
+        return;
+    };
+    let store = &db.store;
+    for index in 0..6 {
+        store
+            .enqueue_notice_outbox(
+                &format!("notice-claim-{index}"),
+                &format!("notice-claim-{index}:sinks:all"),
+                None,
+                "model.rate_limited",
+                "sinks",
+                "all",
+                Some(r#"{"code":"model.rate_limited"}"#),
+                1_000 + index,
+            )
+            .await
+            .expect("enqueue");
+    }
+    let first = store.claim_due_notice_outbox(2_000, 4);
+    let second = store.claim_due_notice_outbox(2_000, 4);
+    let (left, right) = tokio::join!(first, second);
+    let mut ids: Vec<i64> = left
+        .expect("claim a")
+        .into_iter()
+        .chain(right.expect("claim b"))
+        .map(|row| row.id)
+        .collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(
+        ids.len(),
+        total,
+        "two claims must not return the same outbox row"
+    );
+    assert_eq!(total, 6);
+}

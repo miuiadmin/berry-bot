@@ -92,47 +92,49 @@ impl Store {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Claim due outbox rows (state pending + next_attempt_at due). Claiming is
-    /// a conditional UPDATE to `held` so two workers cannot send the same row.
+    /// Claim due outbox rows (state pending + next_attempt_at due). The select
+    /// locks due rows with `FOR UPDATE SKIP LOCKED` inside one transaction and
+    /// marks them `held` before commit, so overlapping hub workers can never
+    /// claim or send the same notice twice.
     pub async fn claim_due_notice_outbox(&self, now: i64, limit: i64) -> Result<Vec<OutboxRow>> {
         let limit = limit.clamp(1, 100);
+        let mut tx = self.pool().begin().await?;
         let rows = sqlx::query(
             "SELECT id, notice_id, dedupe_key, session_id, code, channel, target, payload_json, attempts, created_at, acked_at \
              FROM notice_outbox \
              WHERE state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) \
-             ORDER BY id ASC LIMIT ?",
+             ORDER BY id ASC LIMIT ? FOR UPDATE SKIP LOCKED",
         )
         .bind(now)
         .bind(limit)
-        .fetch_all(self.pool())
+        .fetch_all(&mut *tx)
         .await?;
-        let mut claimed = Vec::new();
+        let mut claimed = Vec::with_capacity(rows.len());
         for row in rows {
             let id: i64 = row.try_get("id")?;
-            let updated = sqlx::query(
+            sqlx::query(
                 "UPDATE notice_outbox SET state = 'held', next_attempt_at = ? \
                  WHERE id = ? AND state = 'pending'",
             )
             .bind(now)
             .bind(id)
-            .execute(self.pool())
+            .execute(&mut *tx)
             .await?;
-            if updated.rows_affected() == 1 {
-                claimed.push(OutboxRow {
-                    id,
-                    notice_id: row.try_get("notice_id")?,
-                    dedupe_key: row.try_get("dedupe_key")?,
-                    session_id: row.try_get("session_id")?,
-                    code: row.try_get("code")?,
-                    channel: row.try_get("channel")?,
-                    target: row.try_get("target")?,
-                    payload_json: row.try_get("payload_json")?,
-                    attempts: row.try_get("attempts")?,
-                    created_at: row.try_get("created_at")?,
-                    acked_at: row.try_get("acked_at")?,
-                });
-            }
+            claimed.push(OutboxRow {
+                id,
+                notice_id: row.try_get("notice_id")?,
+                dedupe_key: row.try_get("dedupe_key")?,
+                session_id: row.try_get("session_id")?,
+                code: row.try_get("code")?,
+                channel: row.try_get("channel")?,
+                target: row.try_get("target")?,
+                payload_json: row.try_get("payload_json")?,
+                attempts: row.try_get("attempts")?,
+                created_at: row.try_get("created_at")?,
+                acked_at: row.try_get("acked_at")?,
+            });
         }
+        tx.commit().await?;
         Ok(claimed)
     }
 
