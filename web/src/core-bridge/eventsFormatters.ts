@@ -274,6 +274,13 @@ export function projectRateLimitEvent(rawInfo: unknown): Record<string, unknown>
     }
 }
 
+/** A display title with script template residue (`${...}`) is never shown. */
+function cleanSubagentLabel(value: unknown): string | null {
+    const text = nonEmptyString(value)
+    if (!text || text.includes('${') || text.includes('`')) return null
+    return text
+}
+
 export function subagentEventData(type: string, sub: Record<string, unknown>, ts: number): Record<string, unknown> {
     const statusByType: Record<string, string> = {
         'subagent.started': 'running',
@@ -282,11 +289,11 @@ export function subagentEventData(type: string, sub: Record<string, unknown>, ts
         'subagent.cancelled': 'cancelled'
     }
     const status = nonEmptyString(sub.status) ?? statusByType[type] ?? 'running'
-    const title = nonEmptyString(sub.title) ?? nonEmptyString(sub.prompt)
-        ?? nonEmptyString(sub.agentType) ?? nonEmptyString(sub.agent_type) ?? 'Subagent'
+    const title = cleanSubagentLabel(sub.title) ?? cleanSubagentLabel(sub.prompt)
+        ?? cleanSubagentLabel(sub.agentType) ?? cleanSubagentLabel(sub.agent_type) ?? 'Subagent'
     const prompt = nonEmptyString(sub.prompt)
     const model = nonEmptyString(sub.model)
-    const agentType = nonEmptyString(sub.agentType) ?? nonEmptyString(sub.agent_type)
+    const agentType = cleanSubagentLabel(sub.agentType) ?? cleanSubagentLabel(sub.agent_type)
     const parentAgentId = nonEmptyString(sub.parentAgentId) ?? nonEmptyString(sub.parent_agent_id)
     const input: Record<string, unknown> = { agentId: nonEmptyString(sub.agentId) ?? nonEmptyString(sub.agent_id) ?? '' }
     if (prompt) input.prompt = prompt

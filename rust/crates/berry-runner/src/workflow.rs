@@ -163,7 +163,10 @@ fn scan_phase_call_titles(script: &str) -> Vec<String> {
                 }
                 if let Some((raw, after)) = read_quoted(&chars, j) {
                     let title = unescape_js_string_literal(&raw).trim().to_string();
-                    if !title.is_empty() && !out.contains(&title) {
+                    if !title.is_empty()
+                        && !out.contains(&title)
+                        && !berry_protocol::has_template_residue(&title)
+                    {
                         out.push(title);
                     }
                     i = after;
@@ -200,7 +203,11 @@ fn scan_phase_sibling(opts: &str) -> Option<String> {
                 }
                 if let Some((raw, _)) = read_quoted(&chars, j) {
                     let title = unescape_js_string_literal(&raw).trim().to_string();
-                    return if title.is_empty() { None } else { Some(title) };
+                    return if title.is_empty() || berry_protocol::has_template_residue(&title) {
+                        None
+                    } else {
+                        Some(title)
+                    };
                 }
             }
             i = end;
@@ -233,7 +240,7 @@ fn scan_script_agents(script: &str) -> (Vec<String>, Vec<ScriptAgent>) {
                     // escaped characters; longer literals are not labels.
                     if (1..=60).contains(&raw_len) {
                         let label = unescape_js_string_literal(&raw).trim().to_string();
-                        if !label.is_empty() {
+                        if !label.is_empty() && !berry_protocol::has_template_residue(&label) {
                             // Restrict the phase sibling search to the enclosing
                             // `{...}` opts literal so adjacent agent() calls do
                             // not bleed in.
@@ -349,7 +356,7 @@ pub fn parse_workflow_input(input: &Value) -> Option<WorkflowInput> {
         .and_then(|m| m.get("name"))
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !berry_protocol::has_template_residue(s))
         .map(String::from);
     let description = meta
         .and_then(|m| m.get("description"))
@@ -370,7 +377,7 @@ pub fn parse_workflow_input(input: &Value) -> Option<WorkflowInput> {
                 .get("title")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.is_empty() && !berry_protocol::has_template_residue(s))
             else {
                 continue;
             };

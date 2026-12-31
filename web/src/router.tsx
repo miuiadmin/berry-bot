@@ -28,6 +28,7 @@ import { useNetworkProfile } from '@/lib/networkProfile'
 import { SessionList } from '@/components/SessionList'
 import { SidebarShowButton } from '@/components/SidebarToggle'
 import { LoadingState } from '@/components/LoadingState'
+import { RouteErrorFallback } from '@/components/RouteErrorFallback'
 import { useAppContext } from '@/lib/app-context'
 import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { isTelegramApp } from '@/hooks/useTelegram'
@@ -1152,6 +1153,7 @@ export function createAppRouter(history?: RouterHistory, basepath = normalizeRou
         basepath,
         scrollRestoration: true,
         getScrollRestorationKey,
+        defaultErrorComponent: RouteErrorFallback,
     })
 }
 

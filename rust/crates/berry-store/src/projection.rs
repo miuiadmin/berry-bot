@@ -21,7 +21,8 @@
 use berry_protocol::{
     BackgroundTaskRecord, BerryEvent, BerryEventPayload, CommandRunRecord, ErrorRecord,
     PermissionRequestRecord, QuestionRecord, SubagentRecord, ToolCallRecord, ToolStatus,
-    UsageRecord, WorkflowRecord,
+    UsageRecord, WorkflowRecord, close_subagent_record, close_workflow_record,
+    sanitize_subagent_record, sanitize_workflow_record,
 };
 use serde_json::Value;
 
@@ -334,6 +335,9 @@ impl SessionStateProjection {
                 if error.is_some() {
                     turn.error = error.clone();
                 }
+                let ended_turn_id = turn.turn_id.clone();
+                let close_background = stop_reason.as_deref() == Some("runner_restarted")
+                    || outcome.as_str() != "completed";
                 self.turns.push(turn);
                 truncate_front(&mut self.turns, MAX_PROJECTED_TURNS);
                 // A tool cannot still be doing foreground work once its turn
@@ -345,6 +349,11 @@ impl SessionStateProjection {
                 for tool in &mut self.tools {
                     close_tool_record(tool, ended_at);
                 }
+                // The same rule closes workflows and subagents the turn left
+                // behind (an abrupt runner restart never runs the adapter's
+                // turn-end flush); a backgrounded workflow survives a normal
+                // completed turn and is closed on abort/restart.
+                self.close_threads_for_turn(&ended_turn_id, ended_at, close_background);
             }
 
             // ---- permissions / questions ---------------------------------
@@ -853,6 +862,95 @@ impl SessionStateProjection {
         }
     }
 
+    /// Close every workflow/subagent record left open by the turn that just
+    /// ended. Records with no `turn_id` are treated as belonging to the turn
+    /// that just ended (the session has no active turn after this event).
+    fn close_threads_for_turn(
+        &mut self,
+        ended_turn_id: &str,
+        ended_at: Option<i64>,
+        close_background: bool,
+    ) {
+        let matches =
+            |record_turn: Option<&str>| record_turn.is_none_or(|turn| turn == ended_turn_id);
+        for workflow in &mut self.workflows {
+            if matches(workflow.turn_id.as_deref()) {
+                close_workflow_record(workflow, ended_at, close_background);
+            }
+        }
+        for subagent in &mut self.subagents {
+            if matches(subagent.turn_id.as_deref()) {
+                close_subagent_record(subagent, ended_at);
+            }
+        }
+    }
+
+    /// Reconcile persisted records from before this rule existed: a workflow
+    /// or subagent still marked open whose turn already appears in the ended
+    /// turn history is closed with that turn's end timestamp and outcome.
+    pub fn reconcile_open_threads(&mut self) {
+        use berry_protocol::{sanitize_subagent_record, sanitize_workflow_record};
+        for workflow in &mut self.workflows {
+            sanitize_workflow_record(workflow);
+            if berry_protocol::workflow_status_is_terminal(&workflow.status) {
+                continue;
+            }
+            let ended = match workflow.turn_id.as_deref() {
+                Some(id) => self
+                    .turns
+                    .iter()
+                    .rev()
+                    .find(|turn| {
+                        turn.turn_id == id && (turn.ended_at.is_some() || turn.outcome.is_some())
+                    })
+                    .cloned(),
+                None if self.active_turn.is_none() => self
+                    .turns
+                    .iter()
+                    .rev()
+                    .find(|turn| turn.ended_at.is_some() || turn.outcome.is_some())
+                    .cloned(),
+                None => None,
+            };
+            if let Some(turn) = ended {
+                let outcome = turn.outcome.as_deref().unwrap_or("completed");
+                let close_background = outcome != "completed"
+                    || turn.stop_reason.as_deref() == Some("runner_restarted");
+                close_workflow_record(
+                    workflow,
+                    turn.ended_at.or(turn.started_at),
+                    close_background,
+                );
+            }
+        }
+        for subagent in &mut self.subagents {
+            sanitize_subagent_record(subagent);
+            if berry_protocol::subagent_status_is_terminal(&subagent.status) {
+                continue;
+            }
+            let ended = match subagent.turn_id.as_deref() {
+                Some(id) => self
+                    .turns
+                    .iter()
+                    .rev()
+                    .find(|turn| {
+                        turn.turn_id == id && (turn.ended_at.is_some() || turn.outcome.is_some())
+                    })
+                    .cloned(),
+                None if self.active_turn.is_none() => self
+                    .turns
+                    .iter()
+                    .rev()
+                    .find(|turn| turn.ended_at.is_some() || turn.outcome.is_some())
+                    .cloned(),
+                None => None,
+            };
+            if let Some(turn) = ended {
+                close_subagent_record(subagent, turn.ended_at.or(turn.started_at));
+            }
+        }
+    }
+
     // -- permission / question helpers -------------------------------------
 
     fn upsert_permission(&mut self, request: &PermissionRequestRecord) {
@@ -910,6 +1008,7 @@ impl SessionStateProjection {
         }
         merged.merge_from(&reading);
         merged.workflow_id = workflow_id;
+        sanitize_workflow_record(&mut merged);
         if reading.updated_at.is_none() && event.timestamp != 0 {
             merged.updated_at = Some(event.timestamp);
         }
@@ -1023,6 +1122,7 @@ impl SessionStateProjection {
             .map(|idx| self.subagents[idx].clone())
             .unwrap_or_default();
         merged.merge_from(incoming, implied_status);
+        sanitize_subagent_record(&mut merged);
         match existing_index {
             Some(idx) => self.subagents[idx] = merged,
             None => self.subagents.push(merged),
@@ -1411,5 +1511,107 @@ mod status_summary_tests {
         assert!(summary.line.iter().any(|seg| seg.kind == "background"
             && seg.code.as_deref() == Some("waiting")
             && seg.count == Some(1)));
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn event(seq: i64, payload: serde_json::Value) -> BerryEvent {
+        serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "eventId": format!("evt-{seq}"),
+            "sessionId": "s-life",
+            "turnId": "turn_1",
+            "epoch": 1,
+            "seq": seq,
+            "timestamp": 1_000 + seq,
+            "source": {"kind": "agent", "agent": "claude"},
+            "channel": "state",
+            "payload": payload
+        }))
+        .expect("event fixture")
+    }
+
+    #[test]
+    fn turn_end_closes_open_threads_and_reconcile_cleans_old_rows() {
+        let mut projection = SessionStateProjection::default();
+        projection.apply(&event(
+            1,
+            json!({
+                "type": "workflow.started",
+                "workflow": {
+                    "workflowId": "wf-1",
+                    "turnId": "turn_1",
+                    "status": "running",
+                    "agents": [{"index": 0, "label": "audit:${slice.id}", "state": "running"}]
+                }
+            }),
+        ));
+        projection.apply(&event(
+            2,
+            json!({
+                "type": "subagent.started",
+                "subagent": {
+                    "agentId": "wf-1:audit:${slice.id}",
+                    "turnId": "turn_1",
+                    "status": "running",
+                    "title": "audit:${slice.id}"
+                }
+            }),
+        ));
+        projection.apply(&event(
+            3,
+            json!({
+                "type": "turn.ended",
+                "outcome": "failed",
+                "stopReason": "runner_restarted",
+                "error": "runner restarted"
+            }),
+        ));
+        assert_eq!(projection.workflows[0].status, "failed");
+        assert_eq!(projection.workflows[0].agents[0].label, "Agent 1");
+        assert_eq!(projection.subagents[0].status, "cancelled");
+        assert!(projection.subagents[0].title.is_none());
+    }
+
+    #[test]
+    fn reconcile_closes_legacy_open_threads_from_persisted_turns() {
+        let mut projection = SessionStateProjection::default();
+        projection.workflows.push(WorkflowRecord {
+            workflow_id: "wf-bg".into(),
+            turn_id: Some("turn_9".into()),
+            status: "backgrounded".into(),
+            agents: vec![berry_protocol::WorkflowAgent {
+                index: 0,
+                label: "verify:${slice.id}".into(),
+                state: Some("running".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        projection.subagents.push(SubagentRecord {
+            agent_id: "wf-bg:verify".into(),
+            turn_id: Some("turn_9".into()),
+            status: "running".into(),
+            title: Some("verify:${slice.id}".into()),
+            ..Default::default()
+        });
+        projection
+            .turns
+            .push(super::super::projection_types::TurnEntry {
+                turn_id: "turn_9".into(),
+                ended_at: Some(500),
+                outcome: Some("failed".into()),
+                stop_reason: Some("runner_restarted".into()),
+                ..Default::default()
+            });
+        projection.reconcile_open_threads();
+        assert_eq!(projection.workflows[0].status, "cancelled");
+        assert_eq!(projection.workflows[0].agents[0].label, "Agent 1");
+        assert_eq!(projection.subagents[0].status, "cancelled");
+        assert!(projection.subagents[0].title.is_none());
     }
 }

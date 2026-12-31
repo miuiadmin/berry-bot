@@ -372,6 +372,7 @@ impl SessionState {
             }
         }
         merged.merge_from(&reading);
+        berry_protocol::sanitize_workflow_record(&mut merged);
         merged.workflow_id = workflow_id.clone();
         if reading.updated_at.is_none() && event.timestamp != 0 {
             merged.updated_at = Some(event.timestamp);
@@ -446,6 +447,7 @@ impl SessionState {
         let agent_id = incoming.agent_id.clone();
         let mut merged = self.subagents.get(&agent_id).cloned().unwrap_or_default();
         merged.merge_from(incoming, implied_status);
+        berry_protocol::sanitize_subagent_record(&mut merged);
         self.subagents.insert(agent_id.clone(), merged.clone());
         changes.push(StateChange::SubagentChanged {
             session_id: self.session_id.clone(),

@@ -390,6 +390,10 @@ impl SessionState {
         self.rate_limit = snapshot.rate_limit.clone();
         self.active_turn = snapshot.active_turn.clone();
         self.turns = snapshot.turns.clone();
+        // Snapshot projections written before turn-end closing existed can
+        // carry workflows/subagents still marked running for an ended turn and
+        // old template-literal labels; reconcile them before status is built.
+        self.reconcile_snapshot_threads();
         self.errors = snapshot.errors.clone();
         self.notices = snapshot.notices.clone();
         self.compactions = snapshot.compactions.clone();
@@ -413,6 +417,56 @@ impl SessionState {
                 .insert(entry.key.clone(), entry.to_prompt_state());
         }
         self.rebuild_status_state();
+    }
+
+    fn reconcile_snapshot_threads(&mut self) {
+        let ended: Vec<(String, Option<i64>, String, Option<String>)> = self
+            .turns
+            .iter()
+            .filter(|turn| turn.ended_at.is_some() || turn.outcome.is_some())
+            .map(|turn| {
+                (
+                    turn.turn_id.clone(),
+                    turn.ended_at.or(turn.started_at),
+                    turn.outcome
+                        .clone()
+                        .unwrap_or_else(|| "completed".to_string()),
+                    turn.stop_reason.clone(),
+                )
+            })
+            .collect();
+        let latest = ended.last().cloned();
+        let active_none = self.active_turn.is_none();
+        for workflow in self.workflows.values_mut() {
+            berry_protocol::sanitize_workflow_record(workflow);
+            if berry_protocol::workflow_status_is_terminal(&workflow.status) {
+                continue;
+            }
+            let info = match workflow.turn_id.as_deref() {
+                Some(id) => ended.iter().rev().find(|(tid, ..)| tid == id).cloned(),
+                None if active_none => latest.clone(),
+                None => None,
+            };
+            if let Some((_, ended_at, outcome, stop_reason)) = info {
+                let close_background =
+                    outcome != "completed" || stop_reason.as_deref() == Some("runner_restarted");
+                berry_protocol::close_workflow_record(workflow, ended_at, close_background);
+            }
+        }
+        for subagent in self.subagents.values_mut() {
+            berry_protocol::sanitize_subagent_record(subagent);
+            if berry_protocol::subagent_status_is_terminal(&subagent.status) {
+                continue;
+            }
+            let info = match subagent.turn_id.as_deref() {
+                Some(id) => ended.iter().rev().find(|(tid, ..)| tid == id).cloned(),
+                None if active_none => latest.clone(),
+                None => None,
+            };
+            if let Some((_, ended_at, _, _)) = info {
+                berry_protocol::close_subagent_record(subagent, ended_at);
+            }
+        }
     }
 }
 

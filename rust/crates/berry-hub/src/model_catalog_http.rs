@@ -981,6 +981,46 @@ async fn set_session_model(
         ));
     }
 
+    // Idempotent effort-only set: when the level is already explicit and the
+    // stored value equals the request, writing it again only duplicates the
+    // runner push and command record. A client retry loop issuing the same
+    // effort 206 times produced 206 session_config commands on 2026-12-31;
+    // this answers with the current session without touching any of it.
+    if request.model.is_none()
+        && let Some(Some(effort)) = &request.effort
+    {
+        let current_effort = session
+            .reasoning_effort
+            .clone()
+            .or_else(|| crate::http::session_effort_from_metadata(session.metadata.as_ref()));
+        let explicit = session
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("effortExplicit"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if explicit && current_effort.as_deref() == Some(effort.trim()) {
+            let dto =
+                crate::http::decorate_session_dto_for_caller(&state, &caller, &session).await?;
+            let response = SetSessionModelResponse {
+                ok: true,
+                model: session.model.clone(),
+                source_id: session
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get("modelSourceId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                fallback: None,
+            };
+            let mut value =
+                serde_json::to_value(&response).map_err(|_| ApiError::internal("serialization"))?;
+            value["session"] =
+                serde_json::to_value(&dto).map_err(|_| ApiError::internal("serialization"))?;
+            return Ok(Json(value));
+        }
+    }
+
     // The catalog answers for the agents it serves; anything else keeps what
     // the machine has.
     let previous_source_id = session

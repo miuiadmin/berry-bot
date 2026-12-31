@@ -2871,4 +2871,10 @@ export default {
   'composer.context.comp.cacheRead': 'Cache read',
   'composer.context.comp.cacheCreation': 'Cache write',
   'composer.context.comp.input': 'New input',
+
+  'routeError.title': 'Page failed to render',
+  'routeError.body': 'Part of this page hit an error. Reloading usually fixes it.',
+  'routeError.reload': 'Reload',
+  'routeError.back': 'Back to sessions',
+  'routeError.details': 'Show details',
 } as const

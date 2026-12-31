@@ -593,36 +593,46 @@ export function useHappyComposerView(ctx: any) {
             haptic('light')
             return
         }
+        if (selectedModelBase === undefined && value === (model ?? null)) return
         onModelChange(value)
         haptic('light')
-    }, [configurationControlsDisabled, haptic, onModelChange, resolveModelVariantsForBase, selectedModelBase, setCursorDrillDownBase, setCursorDrillDownDefaultVariant])
+    }, [configurationControlsDisabled, haptic, model, onModelChange, resolveModelVariantsForBase, selectedModelBase, setCursorDrillDownBase, setCursorDrillDownDefaultVariant])
 
     const applyPiModelSelect = useCallback((provider: string, modelId: string) => {
         if (!onModelChange || configurationControlsDisabled) return
+        if (piSelectedModel?.provider === provider && piSelectedModel?.modelId === modelId) return
         onModelChange({ provider, modelId })
         haptic('light')
-    }, [configurationControlsDisabled, haptic, onModelChange])
+    }, [configurationControlsDisabled, haptic, onModelChange, piSelectedModel])
 
     const applyReasoningEffort = useCallback((value: string | null) => {
         if (!onModelReasoningEffortChange || controlsDisabled) return
+        if ((value ?? null) === (modelReasoningEffort ?? null)) return
         effortDefaultedRef.current = true
         onModelReasoningEffortChange(value)
         haptic('light')
-    }, [controlsDisabled, haptic, onModelReasoningEffortChange])
+    }, [controlsDisabled, haptic, modelReasoningEffort, onModelReasoningEffortChange])
 
     const applyEffort = useCallback((value: string | null) => {
         if (!onEffortChange || configurationControlsDisabled) return
+        if ((value ?? null) === (effort ?? null)) return
         effortDefaultedRef.current = true
         onEffortChange(value)
         haptic('light')
-    }, [configurationControlsDisabled, haptic, onEffortChange])
+    }, [configurationControlsDisabled, effort, haptic, onEffortChange])
 
     const applyModelEffort = useCallback((value: string | null) => {
         const handler = onModelEffortChange ?? onModelChange
         if (!handler || controlsDisabled) return
+        if (modelEffortOptions && value === resolveVisibleModelEffortSelectedValue({
+            options: modelEffortOptions,
+            selectedModelVariant,
+            cursorDrillDownDefaultVariant,
+            model,
+        })) return
         handler(value)
         haptic('light')
-    }, [controlsDisabled, haptic, onModelChange, onModelEffortChange])
+    }, [controlsDisabled, cursorDrillDownDefaultVariant, haptic, model, modelEffortOptions, onModelChange, onModelEffortChange, selectedModelVariant])
 
     const applyServiceTier = useCallback((value: string) => {
         if (!onServiceTierChange || controlsDisabled) return

@@ -54,6 +54,10 @@ function unescapeJsStringLiteral(value: string): string {
     return value.replace(/\\(['"`\\])/g, '$1')
 }
 
+function hasTemplateResidue(value: string): boolean {
+    return value.includes('${') || value.includes('`')
+}
+
 const PHASE_CALL_RE = /\bphase\s*\(\s*(["'])((?:\\.|(?!\1)[^\\\n])*)\1/g
 const LABEL_RE = /\blabel\s*:\s*(["'])((?:\\.|(?!\1)[^\\\n]){1,60})\1/g
 // Used via stateless exec() on one opts literal at a time — no /g flag, so
@@ -66,13 +70,13 @@ function scanScriptAgents(script: string): { phases: string[]; agents: ScriptAge
     const phaseTitles: string[] = []
     for (const match of script.matchAll(PHASE_CALL_RE)) {
         const title = unescapeJsStringLiteral(match[2] ?? '').trim()
-        if (title && !phaseTitles.includes(title)) phaseTitles.push(title)
+        if (title && !hasTemplateResidue(title) && !phaseTitles.includes(title)) phaseTitles.push(title)
     }
 
     const agents: ScriptAgent[] = []
     for (const match of script.matchAll(LABEL_RE)) {
         const label = unescapeJsStringLiteral(match[2] ?? '').trim()
-        if (!label) continue
+        if (!label || hasTemplateResidue(label)) continue
 
         // A `label:` option sits inside its agent's opts object; restrict the
         // `phase:` sibling search to that enclosing {...} literal so adjacent
@@ -83,7 +87,10 @@ function scanScriptAgents(script: string): { phases: string[]; agents: ScriptAge
         if (open >= 0 && close > match.index) {
             const opts = script.slice(open, close)
             const sibling = PHASE_SIBLING_RE.exec(opts)
-            if (sibling) phaseTitle = unescapeJsStringLiteral(sibling[2] ?? '').trim() || null
+            if (sibling) {
+                const candidate = unescapeJsStringLiteral(sibling[2] ?? '').trim()
+                phaseTitle = candidate && !hasTemplateResidue(candidate) ? candidate : null
+            }
         }
         agents.push({ label, phaseTitle })
     }
@@ -109,7 +116,9 @@ export function parseWorkflowInput(input: unknown): WorkflowPlan | null {
         ? stripWorkflowTruncationMarkers(rawScript)
         : { script: '', truncated: false }
 
-    const name = meta && typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim() : null
+    const name = meta && typeof meta.name === 'string' && meta.name.trim() && !hasTemplateResidue(meta.name)
+        ? meta.name.trim()
+        : null
     const description = meta && typeof meta.description === 'string' && meta.description.trim()
         ? meta.description.trim()
         : null
@@ -117,7 +126,7 @@ export function parseWorkflowInput(input: unknown): WorkflowPlan | null {
     const phases: WorkflowPhase[] = []
     if (meta && Array.isArray(meta.phases)) {
         for (const entry of meta.phases) {
-            if (!isObject(entry) || typeof entry.title !== 'string' || !entry.title.trim()) continue
+            if (!isObject(entry) || typeof entry.title !== 'string' || !entry.title.trim() || hasTemplateResidue(entry.title)) continue
             const detail = typeof entry.detail === 'string' && entry.detail.trim() ? entry.detail.trim() : null
             phases.push({ title: entry.title.trim(), detail, agents: [] })
         }

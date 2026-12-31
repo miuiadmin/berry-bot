@@ -43,4 +43,34 @@ describe('ContextUsageButton', () => {
         expect(screen.queryByTestId('context-composition')).toBeNull()
         expect(screen.queryByTestId('context-cache-hit-rate')).toBeNull()
     })
+
+    it('keeps hook order when context arrives after the first empty render', () => {
+        const base = {
+            open: false,
+            onOpenChange: () => {},
+            triggerRef: { current: null },
+            api: undefined,
+        }
+        const { rerender } = render(
+            <I18nProvider>
+                <ContextUsageButton {...base} contextSize={0} contextWindow={0} />
+            </I18nProvider>
+        )
+        expect(screen.queryByTestId('chat-context-usage-trigger')).toBeNull()
+        // Previously the composition useMemo sat after the early return; this second
+        // render called one more hook than the first and crashed the route.
+        rerender(
+            <I18nProvider>
+                <ContextUsageButton
+                    {...base}
+                    contextSize={337000}
+                    contextWindow={500000}
+                    contextCacheRead={330000}
+                    contextInputTokens={5000}
+                    contextCacheCreation={2000}
+                />
+            </I18nProvider>
+        )
+        expect(screen.getByTestId('chat-context-usage-trigger')).toBeInTheDocument()
+    })
 })

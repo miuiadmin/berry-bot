@@ -2523,3 +2523,106 @@ fn hub_snapshot_state_empty_mode_is_none_and_clears_stale_derived_fields() {
     assert_eq!(view.state.as_deref(), Some("idle"));
     assert_eq!(view.cursor, Some(EventCursor::new(1, 1)));
 }
+
+// ---------------------------------------------------------------------------
+// m) turn.ended closes workflows/subagents left open by that turn
+// ---------------------------------------------------------------------------
+
+#[test]
+fn turn_ended_closes_open_workflows_and_subagents_and_cleans_template_labels() {
+    let mut state = ClientState::default();
+    let sid = "sess_threads";
+
+    apply_event(
+        &mut state,
+        &make_turn_event(
+            sid,
+            "evt_t_start",
+            1,
+            1,
+            "turn_1",
+            json!({"type": "turn.started", "trigger": "user_prompt"}),
+        ),
+    );
+    apply_event(
+        &mut state,
+        &make_turn_event(
+            sid,
+            "evt_wf",
+            1,
+            2,
+            "turn_1",
+            json!({
+                "type": "workflow.started",
+                "workflow": {
+                    "workflowId": "wf-1",
+                    "turnId": "turn_1",
+                    "status": "running",
+                    "phases": [{"index": 0, "title": "Audit", "status": "in_progress"}],
+                    "agents": [{"index": 0, "label": "audit:${slice.id}", "state": "running"}]
+                }
+            }),
+        ),
+    );
+    apply_event(
+        &mut state,
+        &make_turn_event(
+            sid,
+            "evt_sa",
+            1,
+            3,
+            "turn_1",
+            json!({
+                "type": "subagent.started",
+                "subagent": {
+                    "agentId": "wf-1:audit:${slice.id}",
+                    "turnId": "turn_1",
+                    "status": "running",
+                    "title": "audit:${slice.id}",
+                    "liveText": "partial"
+                }
+            }),
+        ),
+    );
+    // Sanitization applies as soon as the records are folded.
+    {
+        let s = session(&state, sid);
+        assert_eq!(s.workflows["wf-1"].agents[0].label, "Agent 1");
+        assert!(s.subagents["wf-1:audit:${slice.id}"].title.is_none());
+    }
+
+    let changes = apply_event(
+        &mut state,
+        &make_turn_event(
+            sid,
+            "evt_t_end",
+            1,
+            4,
+            "turn_1",
+            json!({
+                "type": "turn.ended",
+                "outcome": "failed",
+                "stopReason": "runner_restarted",
+                "error": "runner restarted"
+            }),
+        ),
+    );
+    let s = session(&state, sid);
+    let workflow = &s.workflows["wf-1"];
+    assert_eq!(workflow.status, "failed");
+    assert_eq!(workflow.agents[0].state.as_deref(), Some("failed"));
+    assert_eq!(workflow.phases[0].status.as_deref(), Some("failed"));
+    let subagent = &s.subagents["wf-1:audit:${slice.id}"];
+    assert_eq!(subagent.status, "cancelled");
+    assert_eq!(subagent.result.as_deref(), Some("partial"));
+    assert!(subagent.live_text.is_none());
+    assert!(changes.iter().any(|change| matches!(
+        change,
+        StateChange::WorkflowChanged { workflow_id, status, .. }
+            if workflow_id == "wf-1" && status == "failed"
+    )));
+    assert!(changes.iter().any(|change| matches!(
+        change,
+        StateChange::SubagentChanged { status, .. } if status == "cancelled"
+    )));
+}

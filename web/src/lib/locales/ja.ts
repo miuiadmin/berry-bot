@@ -2880,4 +2880,10 @@ export default {
   'composer.context.comp.cacheRead': 'キャッシュ読み取り',
   'composer.context.comp.cacheCreation': 'キャッシュ書き込み',
   'composer.context.comp.input': '新規入力',
+
+  'routeError.title': 'ページの表示に失敗しました',
+  'routeError.body': 'ページの一部でエラーが発生しました。再読み込みで多くの場合回復します。',
+  'routeError.reload': '再読み込み',
+  'routeError.back': 'セッション一覧へ',
+  'routeError.details': '詳細を表示',
 } as const

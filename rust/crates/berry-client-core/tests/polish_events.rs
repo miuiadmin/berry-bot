@@ -168,3 +168,71 @@ fn snapshot_state_overlays_polished_fields() {
         Some("plan")
     );
 }
+
+#[test]
+fn snapshot_reconciles_stale_running_threads_from_ended_turns() {
+    let mut client = ClientState::default();
+    let sid = "s-snap-threads";
+    apply_event(
+        &mut client,
+        &event(
+            sid,
+            "evt-1",
+            1,
+            json!({"type": "session.config.changed", "config": {"model": "m"}}),
+        ),
+    );
+    let snap: SnapshotState = serde_json::from_value(json!({
+        "state": "active",
+        "mode": null,
+        "config": null,
+        "catalog": null,
+        "commands": [],
+        "goal": null,
+        "goalCommands": [], "plan": null,
+        "workflows": [
+            {
+                "workflowId": "wf-bg",
+                "turnId": "turn_old",
+                "status": "backgrounded",
+                "agents": [{"index": 0, "label": "audit:${slice.id}", "state": "running"}]
+            },
+            {
+                "workflowId": "wf-run",
+                "turnId": "turn_old",
+                "status": "running",
+                "agents": [{"index": 0, "label": "verify:${slice.id}", "state": "running"}]
+            }
+        ],
+        "background": [],
+        "subagents": [
+            {
+                "agentId": "wf-run:verify:${slice.id}",
+                "turnId": "turn_old",
+                "status": "running",
+                "title": "verify:${slice.id}"
+            }
+        ],
+        "pendingPermissions": [], "questions": [],
+        "usage": null, "usageRoundSummaries": [], "rateLimit": null,
+        "activeTurn": null,
+        "turns": [{"turnId": "turn_old", "outcome": "failed", "stopReason": "runner_restarted", "status": "failed"}],
+        "errors": [], "notices": [], "compactions": [], "prompts": [], "waiting": null, "tools": [],
+        "images": [], "diffs": []
+    }))
+    .expect("snapshot state");
+    let session = client.sessions.get_mut(sid).unwrap();
+    session.apply_snapshot_state(&snap);
+    assert_eq!(session.workflows["wf-bg"].status, "cancelled");
+    assert_eq!(session.workflows["wf-bg"].agents[0].label, "Agent 1");
+    assert_eq!(session.workflows["wf-run"].status, "failed");
+    assert_eq!(
+        session.subagents["wf-run:verify:${slice.id}"].status,
+        "cancelled"
+    );
+    assert!(
+        session.subagents["wf-run:verify:${slice.id}"]
+            .title
+            .is_none()
+    );
+}

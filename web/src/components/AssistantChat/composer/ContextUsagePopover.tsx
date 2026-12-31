@@ -101,11 +101,10 @@ export function ContextUsageButton(props: {
         }
     }, [hasContext, locale, usedPercent])
 
-    const summary = hasContext
-        ? `${compactTokens(props.contextSize!, locale, 1)}/${compactTokens(maxContextSize!, locale, 0)} (${percentText})`
-        : ''
-    if (!hasContext && buckets.length === 0) return null
-
+    // Every hook must run before the early return below: `hasContext` can flip
+    // from false to true once messages/usage land, and a hook first seen on a
+    // later render throws "Rendered more hooks than during the previous render"
+    // into the route's error boundary (blank "Something went wrong!" page).
     const cacheRead = typeof props.contextCacheRead === 'number' && props.contextCacheRead > 0 ? props.contextCacheRead : 0
     const cacheCreation = typeof props.contextCacheCreation === 'number' && props.contextCacheCreation > 0 ? props.contextCacheCreation : 0
     const freshInput = typeof props.contextInputTokens === 'number' && props.contextInputTokens > 0 ? props.contextInputTokens : 0
@@ -120,12 +119,18 @@ export function ContextUsageButton(props: {
             ? parts.map((part) => ({ ...part, percent: (part.tokens / total) * 100 }))
             : []
     }, [cacheCreation, cacheRead, freshInput])
+
+    if (!hasContext && buckets.length === 0) return null
+
     const cacheHitRate = cacheRead > 0
         ? cacheRead / (cacheRead + cacheCreation + freshInput)
         : null
     const cacheHitText = cacheHitRate !== null
         ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(cacheHitRate)
         : null
+    const summary = hasContext
+        ? `${compactTokens(props.contextSize!, locale, 1)}/${compactTokens(maxContextSize!, locale, 0)} (${percentText})`
+        : ''
 
     const radius = 10
     const circumference = 2 * Math.PI * radius

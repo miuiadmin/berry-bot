@@ -2887,4 +2887,10 @@ export default {
   'composer.context.comp.cacheRead': 'Чтение кэша',
   'composer.context.comp.cacheCreation': 'Запись кэша',
   'composer.context.comp.input': 'Новый ввод',
+
+  'routeError.title': 'Ошибка отображения',
+  'routeError.body': 'Часть страницы не отрисовалась. Обычно помогает перезагрузка.',
+  'routeError.reload': 'Перезагрузить',
+  'routeError.back': 'К списку сессий',
+  'routeError.details': 'Показать подробности',
 } as const

@@ -2875,4 +2875,10 @@ export default {
   'composer.context.comp.cacheRead': '缓存读取',
   'composer.context.comp.cacheCreation': '缓存写入',
   'composer.context.comp.input': '新增输入',
+
+  'routeError.title': '页面渲染出错',
+  'routeError.body': '页面的一部分遇到错误，刷新通常可以恢复。',
+  'routeError.reload': '刷新',
+  'routeError.back': '返回会话列表',
+  'routeError.details': '显示详情',
 } as const

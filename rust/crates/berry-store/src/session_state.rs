@@ -161,7 +161,7 @@ fn parse_vec<T: DeserializeOwned>(row: &MySqlRow, name: &str) -> Result<Vec<T>> 
 }
 
 fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
-    Ok(SessionStateProjection {
+    let mut projection = SessionStateProjection {
         state: parse_opt::<String>(row, "state")?,
         mode: parse_opt(row, "mode")?,
         config: parse_opt(row, "config")?,
@@ -189,7 +189,12 @@ fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
         tools: Vec::new(),
         images: parse_vec(row, "images")?,
         diffs: parse_vec(row, "diffs")?,
-    })
+    };
+    // Persisted rows written before turn-end closing/sanitization existed may
+    // still carry open workflows/subagents from an ended turn or template
+    // residue in labels; every reader gets the reconciled view.
+    projection.reconcile_open_threads();
+    Ok(projection)
 }
 
 fn opt_json<T: Serialize>(value: &Option<T>) -> Result<Option<String>> {

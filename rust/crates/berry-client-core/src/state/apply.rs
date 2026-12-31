@@ -1035,10 +1035,12 @@ impl SessionState {
                     turn.error = error.clone();
                 }
                 let ended_id = turn.turn_id.clone();
+                let close_background = stop_reason.as_deref() == Some("runner_restarted")
+                    || outcome.as_str() != "completed";
                 self.turns.push(turn);
                 changes.push(StateChange::TurnEnded {
                     session_id: self.session_id.clone(),
-                    turn_id: ended_id,
+                    turn_id: ended_id.clone(),
                     outcome: outcome.clone(),
                 });
                 // Parity with the hub/store projection (Constitution G1): a
@@ -1060,6 +1062,58 @@ impl SessionState {
                         status,
                         record,
                     });
+                }
+                // The same turn-end rule closes workflows and subagents the
+                // turn left open (an abrupt runner restart never runs the
+                // adapter's flush); they no longer linger as "Agent working"
+                // rows after the answer has finished.
+                let workflow_ids: Vec<String> = self
+                    .workflows
+                    .iter()
+                    .filter(|(_, workflow)| {
+                        workflow
+                            .turn_id
+                            .as_deref()
+                            .is_none_or(|turn| turn == ended_id)
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for workflow_id in workflow_ids {
+                    if let Some(workflow) = self.workflows.get_mut(&workflow_id)
+                        && berry_protocol::close_workflow_record(
+                            workflow,
+                            ended_at,
+                            close_background,
+                        )
+                    {
+                        changes.push(StateChange::WorkflowChanged {
+                            session_id: self.session_id.clone(),
+                            workflow_id,
+                            status: workflow.status.clone(),
+                        });
+                    }
+                }
+                let subagent_ids: Vec<String> = self
+                    .subagents
+                    .iter()
+                    .filter(|(_, subagent)| {
+                        subagent
+                            .turn_id
+                            .as_deref()
+                            .is_none_or(|turn| turn == ended_id)
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for agent_id in subagent_ids {
+                    if let Some(subagent) = self.subagents.get_mut(&agent_id)
+                        && berry_protocol::close_subagent_record(subagent, ended_at)
+                    {
+                        changes.push(StateChange::SubagentChanged {
+                            session_id: self.session_id.clone(),
+                            agent_id,
+                            status: subagent.status.clone(),
+                        });
+                    }
                 }
             }
 

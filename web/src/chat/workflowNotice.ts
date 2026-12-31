@@ -10,6 +10,14 @@ function nonEmptyString(value: unknown): string | null {
     return trimmed.length > 0 ? trimmed : null
 }
 
+/** Script labels persisted before the scanner skipped dynamic template
+ *  literals can still spell raw `${expr}` source; never show that in a card. */
+function cleanLabel(value: unknown): string | null {
+    const text = nonEmptyString(value)
+    if (!text || text.includes('${') || text.includes('`')) return null
+    return text
+}
+
 function statusAlias(value: string): string {
     const normalized = value.trim().toLowerCase()
     switch (normalized) {
@@ -53,7 +61,7 @@ function projectPhases(raw: unknown): WorkflowNoticePhase[] {
     raw.forEach((entry, position) => {
         if (!isRecord(entry)) return
         const index = typeof entry.index === 'number' && Number.isFinite(entry.index) ? entry.index : position
-        const title = nonEmptyString(entry.title) ?? ''
+        const title = cleanLabel(entry.title) ?? ''
         const status = nonEmptyString(entry.status)
         const detail = nonEmptyString(entry.detail)
         phases.push({
@@ -80,7 +88,7 @@ export function workflowNoticeEvent(
     if (!workflowId) return null
     const rawStatus = nonEmptyString(raw.status)
     const status = rawStatus ? statusAlias(rawStatus) : statusFromEventType(eventType)
-    const name = nonEmptyString(raw.name)
+    const name = cleanLabel(raw.name)
     const description = nonEmptyString(raw.description)
     const error = nonEmptyString(raw.error)
     const returnValue = nonEmptyString(raw.returnValue) ?? nonEmptyString(raw.return_value)
