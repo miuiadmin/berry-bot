@@ -205,7 +205,10 @@ pub fn route_template(path: &str) -> String {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
             && (segment.len() >= 16
                 || segment.chars().all(|c| c.is_ascii_digit())
-                || (segment.starts_with("sess_") && segment.len() > 5));
+                || (segment.starts_with("sess_") && segment.len() > 5)
+                || segment.rsplit_once('_').is_some_and(|(_, suffix)| {
+                    suffix.len() >= 4 && suffix.chars().all(|c| c.is_ascii_hexdigit())
+                }));
         if opaque {
             out.push_str(":id");
         } else {
@@ -449,7 +452,15 @@ mod tests {
             route_template("/api/v1/sessions/928e2600-1234-5678-9abc-def012345678/snapshot"),
             "/api/v1/sessions/:id/snapshot"
         );
+        assert_eq!(
+            route_template("/api/v1/relay/claude/src_8a1cdb8b/v1/messages"),
+            "/api/v1/relay/claude/:id/v1/messages"
+        );
         assert_eq!(route_template("/ws/v1/client"), "/ws/v1/client");
+        assert_eq!(
+            route_template("/api/v1/sessions/read_state"),
+            "/api/v1/sessions/read_state"
+        );
         assert_eq!(route_template("/"), "/");
     }
 }
