@@ -95,6 +95,8 @@ export function NoticeCard(props: {
     tone?: NoticeTone
     icon: ReactNode
     title: ReactNode
+    /** Let a card's title block fill the content column (e.g. two-line compaction cards). */
+    titleClassName?: string
     subtitle?: ReactNode
     dataState?: string
     inline?: boolean
@@ -114,6 +116,7 @@ export function NoticeCard(props: {
                 tone={tone}
                 icon={props.icon}
                 title={props.title}
+                titleClassName={props.titleClassName}
                 subtitle={props.subtitle}
                 dataState={props.dataState}
                 dataAttrs={{
@@ -121,7 +124,7 @@ export function NoticeCard(props: {
                     'data-notice-tone': tone,
                 }}
             >
-                {props.children}
+{props.children}
             </CompactCard>
         </div>
     )

@@ -37,17 +37,33 @@ export function CompactSummaryCard({ delta, text }: { delta: string | null; text
     const [expanded, setExpanded] = useState(false)
     const { t } = useTranslation()
     const hasSummary = text.trim().length > 0
+    // The title is never truncated: it wraps if needed. Token facts live on
+    // their own line beneath it, so narrow phones still show the full title,
+    // numbers and timestamp instead of squeezing one row into an ellipsis.
     const header = (
-        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-            <span className="min-w-0 truncate">{t('system.contextCompacted')}</span>
-            {delta ? <span className="font-normal text-[var(--app-fg-subtle)]">· {delta}</span> : null}
-            <MessageTimestamp className="text-ui-sm font-normal text-[var(--app-fg-subtle)]" />
+        <span className="flex w-full min-w-0 items-start gap-2">
+            <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span data-testid="compact-summary-title" className="break-words font-medium text-[var(--app-fg)]">
+                        {t('system.contextCompacted')}
+                    </span>
+                    <MessageTimestamp className="ml-auto shrink-0 text-ui-sm font-normal text-[var(--app-fg-subtle)]" />
+                </span>
+                {delta ? (
+                    <span
+                        data-testid="compact-summary-delta"
+                        className="mt-0.5 block break-words text-ui-sm font-normal tabular-nums text-[var(--app-fg-subtle)]"
+                    >
+                        {delta}
+                    </span>
+                ) : null}
+            </span>
             {hasSummary ? (
                 <svg
                     aria-hidden="true"
                     viewBox="0 0 16 16"
                     fill="none"
-                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                    className={`mt-1 h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
                 >
                     <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -60,12 +76,13 @@ export function CompactSummaryCard({ delta, text }: { delta: string | null; text
             testId="compact-summary-card"
             tone="info"
             icon={<PackageIcon className="h-4 w-4" />}
+            titleClassName="flex-1 font-medium"
             title={hasSummary ? (
                 <button
                     type="button"
                     aria-expanded={expanded}
                     onClick={() => setExpanded((v) => !v)}
-                    className="min-w-0 max-w-full text-left font-medium text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                    className="-my-0.5 flex w-full min-w-0 items-start gap-2 py-0.5 text-left font-medium text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                 >
                     {header}
                 </button>

@@ -22,6 +22,18 @@ describe('CompactSummaryCard', () => {
         expect(screen.queryByTestId('compact-summary-body')).toBeNull()
     })
 
+    it('never truncates the title or the token delta on narrow cards', () => {
+        render(<I18nProvider><CompactSummaryCard delta="347,207 → 506,847 tokens" text="the summary body" /></I18nProvider>)
+
+        const title = screen.getByTestId('compact-summary-title')
+        const delta = screen.getByTestId('compact-summary-delta')
+        expect(title.className).not.toContain('truncate')
+        expect(delta.className).not.toContain('truncate')
+        expect(delta.textContent).toBe('347,207 → 506,847 tokens')
+        // The numbers get their own block under the title (outside its text row).
+        expect(delta.parentElement).toBe(title.parentElement?.parentElement)
+    })
+
     it('shows the summary body when expanded', () => {
         render(<I18nProvider><CompactSummaryCard delta={null} text="the summary body" /></I18nProvider>)
 

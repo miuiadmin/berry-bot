@@ -228,6 +228,22 @@ export function SessionStatusPanel({
     const activeNotices = (status.activeNotices ?? []).filter(
         (notice) => !notice.noticeId || !ackedNoticeIds.has(notice.noticeId),
     )
+    const hasPendingWait = Boolean(
+        waiting && ((waiting.permissions?.length ?? 0) > 0
+            || (waiting.questions?.length ?? 0) > 0
+            || waiting.promptWait?.waiting)
+    )
+    const hasLiveBackgroundWork = liveBackground.length > 0 || liveSubagents.length > 0 || liveWorkflows.length > 0
+    // The trigger is a notice strip, not a live activity readout. Routine
+    // "running · thinking · task 4/4 · context 14%" summaries are already in
+    // the session header / working row; keeping a second bar for them reads
+    // as a permanent loading banner. Only surface the strip when something
+    // needs the user (a notice or waiting request) or a background task /
+    // subagent / workflow is actually alive. Plan and goal details stay in
+    // the conversation cards; the summary popover is reachable in these
+    // exceptional cases.
+    const wantsAttention = activeNotices.length > 0 || hasPendingWait || hasLiveBackgroundWork
+    if (!wantsAttention) return null
     const handleAckNotice = (noticeId: string) => {
         setAckedNoticeIds((prev) => {
             const next = new Set(prev)
@@ -246,16 +262,6 @@ export function SessionStatusPanel({
     const planEntries = Array.isArray((status.plan as { entries?: unknown } | undefined)?.entries)
         ? ((status.plan as { entries?: Array<{ id?: string; content?: string; status?: string }> }).entries ?? [])
         : []
-    const hasAnything =
-        summaryText.length > 0
-        || Boolean(status.goal)
-        || planEntries.length > 0
-        || items.length > 0
-        || activeNotices.length > 0
-        || Boolean(waiting && ((waiting.permissions?.length ?? 0) > 0 || (waiting.questions?.length ?? 0) > 0 || waiting.promptWait?.waiting))
-        || (status.scheduledTasks?.length ?? 0) > 0
-    if (!hasAnything) return null
-
     return (
         <Popover.Root>
             <Popover.Trigger asChild>

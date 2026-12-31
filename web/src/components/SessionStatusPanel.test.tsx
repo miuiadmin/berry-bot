@@ -3,6 +3,67 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { I18nProvider } from '@/lib/i18n-context'
 import { SessionStatusPanel } from './SessionStatusPanel'
 
+describe('SessionStatusPanel trigger visibility', () => {
+    afterEach(() => {
+        cleanup()
+    })
+
+    it('hides the routine running summary bar (activity, phase, tasks, context)', () => {
+        const { container } = render(
+            <I18nProvider>
+                <SessionStatusPanel
+                    status={{
+                        summary: {
+                            activity: 'foreground',
+                            phase: 'thinking',
+                            tasksCompleted: 4,
+                            tasksTotal: 4,
+                            contextPercent: 14,
+                            line: [
+                                { kind: 'activity', params: { activity: 'foreground' } },
+                                { kind: 'phase', params: { phase: 'thinking' } },
+                                { kind: 'tasks', count: 4, total: 4 },
+                                { kind: 'context', count: 14 },
+                            ],
+                        },
+                        plan: { entries: [] },
+                    }}
+                />
+            </I18nProvider>,
+        )
+        expect(screen.queryByTestId('session-status-trigger')).toBeNull()
+        expect(container.textContent).toBe('')
+    })
+
+    it('shows the strip when a background task is alive', () => {
+        render(
+            <I18nProvider>
+                <SessionStatusPanel
+                    status={{
+                        summary: { activity: 'foreground' },
+                        items: [{ id: 'bg-1', kind: 'background_task', title: 'Build', phase: 'active', status: 'running' }],
+                    }}
+                />
+            </I18nProvider>,
+        )
+        expect(screen.getByTestId('session-status-trigger')).toBeTruthy()
+    })
+
+    it('shows the strip while a prompt wait is pending', () => {
+        render(
+            <I18nProvider>
+                <SessionStatusPanel
+                    status={{
+                        summary: { activity: 'awaiting_human' },
+                        waiting: { promptWait: { waiting: true, reason: 'queued' } },
+                    }}
+                />
+            </I18nProvider>,
+        )
+        expect(screen.getByTestId('session-status-trigger')).toBeTruthy()
+    })
+})
+
 describe('SessionStatusPanel notice ack', () => {
     afterEach(() => {
         cleanup()
