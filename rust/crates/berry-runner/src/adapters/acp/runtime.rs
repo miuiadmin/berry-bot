@@ -75,8 +75,15 @@ impl AcpAdapter {
             .as_ref()
             .map(|tools| serde_json::to_string(tools).unwrap_or_default())
             .unwrap_or_default();
+        // Berry 2.1 (`RC-P10`): include on-disk binary & plugin mtime/size so
+        // upgrading `dsh` or local plugins retires stale warm processes.
+        let disk_fp = self
+            .command
+            .first()
+            .map(|bin| crate::util::disk_binary_fingerprint(bin))
+            .unwrap_or_default();
         format!(
-            "{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}",
             self.flavor.unwrap_or(""),
             ctx.session_config.permission_mode.as_deref().unwrap_or(""),
             ctx.cwd
@@ -86,7 +93,8 @@ impl AcpAdapter {
             launch,
             relay,
             bot,
-            tools
+            tools,
+            disk_fp
         )
     }
 

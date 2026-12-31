@@ -65,6 +65,151 @@ struct ReaderCtx {
     pending: PendingMap,
     signals: mpsc::UnboundedSender<TurnSignal>,
     saw_terminal: Mutex<bool>,
+    /// Berry 2.1 (`RC-M6`): dialog bridge for Pi `extension_ui_request`
+    /// (`confirm`/`select`/`input`/`editor` -> `QuestionBroker` -> `extension_ui_response`).
+    session_id: String,
+    turn_id: String,
+    questions: Option<Arc<crate::question::QuestionBroker>>,
+    writer: mpsc::UnboundedSender<String>,
+}
+
+fn build_pi_ui_response(id: &str, method: &str, answers: Option<&Value>) -> Value {
+    let Some(ans) = answers else {
+        return json!({ "type": "extension_ui_response", "id": id, "cancelled": true });
+    };
+    match method {
+        "confirm" => {
+            let confirmed = ans
+                .as_bool()
+                .or_else(|| ans.get("confirmed").and_then(Value::as_bool))
+                .or_else(|| {
+                    ans.get("answer")
+                        .or_else(|| ans.get("value"))
+                        .or_else(|| ans.as_object().and_then(|m| m.values().next()))
+                        .and_then(|v| {
+                            v.as_bool().or_else(|| {
+                                v.as_str().map(|s| {
+                                    matches!(
+                                        s.trim().to_ascii_lowercase().as_str(),
+                                        "yes" | "true" | "ok" | "allow" | "confirm" | "approve"
+                                    )
+                                })
+                            })
+                        })
+                })
+                .unwrap_or(false);
+            json!({ "type": "extension_ui_response", "id": id, "confirmed": confirmed })
+        }
+        _ => {
+            let value = ans
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| {
+                    ans.get("value")
+                        .or_else(|| ans.get("answer"))
+                        .or_else(|| ans.as_object().and_then(|m| m.values().next()))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| ans.to_string());
+            json!({ "type": "extension_ui_response", "id": id, "value": value })
+        }
+    }
+}
+
+fn handle_pi_ui_dialog(frame: &Value, ctx: &ReaderCtx) -> bool {
+    let method = frame.get("method").and_then(Value::as_str).unwrap_or("");
+    if !matches!(method, "confirm" | "select" | "input" | "editor") {
+        return false;
+    }
+    let Some(id) = frame
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return false;
+    };
+    let title = frame.get("title").and_then(Value::as_str).unwrap_or("");
+    let message = frame
+        .get("message")
+        .or_else(|| frame.get("placeholder"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let prompt = match (title.trim(), message.trim()) {
+        ("", m) => m.to_string(),
+        (t, "") => t.to_string(),
+        (t, m) => format!("{t}: {m}"),
+    };
+    let fields = match method {
+        "confirm" => Some(json!({ "options": ["Allow", "Deny"] })),
+        "select" => frame
+            .get("options")
+            .filter(|v| !v.is_null())
+            .map(|opts| json!({ "options": opts })),
+        _ => frame
+            .get("prefill")
+            .and_then(Value::as_str)
+            .map(|prefill| json!({ "prefill": prefill })),
+    };
+    let Some(broker) = ctx.questions.clone() else {
+        let _ = ctx
+            .writer
+            .send(build_pi_ui_response(&id, method, None).to_string());
+        return true;
+    };
+    let request_id = format!("pi-ui-{id}");
+    let record = berry_protocol::QuestionRecord {
+        request_id: request_id.clone(),
+        session_id: Some(ctx.session_id.clone()),
+        turn_id: Some(ctx.turn_id.clone()),
+        prompt: Some(prompt),
+        fields,
+        ..Default::default()
+    };
+    let events = ctx.events.clone();
+    let writer = ctx.writer.clone();
+    let session_id = ctx.session_id.clone();
+    let method_owned = method.to_string();
+    tokio::spawn(async move {
+        let reg = broker
+            .register(session_id.clone(), request_id.clone())
+            .await;
+        let _ = events.send(
+            AdapterEvent::new(BerryEventPayload::QuestionRequested { question: record })
+                .with_item(request_id.clone())
+                .with_channel(berry_protocol::Channel::Control),
+        );
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(300), reg.receiver).await;
+        match outcome {
+            Ok(Ok(decision)) => {
+                let reply = build_pi_ui_response(&id, &method_owned, decision.answers.as_ref());
+                let _ = events.send(
+                    AdapterEvent::new(BerryEventPayload::QuestionResolved {
+                        request_id,
+                        answers: decision.answers,
+                    })
+                    .with_channel(berry_protocol::Channel::Control),
+                );
+                let _ = writer.send(reply.to_string());
+            }
+            _ => {
+                broker
+                    .cancel_registration(&session_id, &request_id, reg.generation)
+                    .await;
+                let _ = events.send(
+                    AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+                        request_id,
+                        reason: Some("timeout_or_cancelled".into()),
+                    })
+                    .with_channel(berry_protocol::Channel::Control),
+                );
+                let _ = writer.send(build_pi_ui_response(&id, &method_owned, None).to_string());
+            }
+        }
+    });
+    true
 }
 
 fn handle_frame(frame: Value, ctx: &ReaderCtx) {
@@ -73,6 +218,9 @@ fn handle_frame(frame: Value, ctx: &ReaderCtx) {
         .and_then(|v| v.as_str())
         .unwrap_or_default();
     if frame_type.is_empty() {
+        return;
+    }
+    if frame_type == "extension_ui_request" && handle_pi_ui_dialog(&frame, ctx) {
         return;
     }
     if frame_type == "response" {
@@ -426,6 +574,10 @@ impl PiAdapter {
             pending: pending.clone(),
             signals: signal_tx,
             saw_terminal: Mutex::new(false),
+            session_id: ctx.session_id.clone(),
+            turn_id: ctx.turn_id.clone(),
+            questions: ctx.questions.clone(),
+            writer: conn.writer.clone(),
         };
         let reader_handle = spawn_reader(stdout, reader_ctx);
 

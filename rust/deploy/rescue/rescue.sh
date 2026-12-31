@@ -137,39 +137,36 @@ chmod 600 "$NONCE_FILE"
 # --- Dispatch (strict whitelist) -------------------------------------------------
 case "$cmd" in
   restart-runner)
-    # Kill the (possibly wedged) runner, then start a fresh one detached.
-    # Bracket patterns like 'st[a]rt' keep pkill from matching processes
-    # whose command line merely contains the pattern text (self-kill /
-    # innocent-bystander protection; same convention as guard.sh).
-    # guard.sh (60s watchdog) is the backstop if this start ever fails.
-    log "action=restart-runner: killing existing runner"
-    pkill -9 -f 'berry-bot runner st[a]rt' || true
-    sleep 2
-    log "action=restart-runner: starting runner at $RUNNER_WORKSPACE_ROOT"
-    cd "$RUNNER_WORKSPACE_ROOT" && nohup berry-bot runner start --workspace-root "$RUNNER_WORKSPACE_ROOT" >/dev/null 2>&1 &
+    # Berry 2.1 (`HB-L1`): restart Rust `berry-runner` via launchd / systemd
+    # when supervised, falling back to clean PGID restart.
+    log "action=restart-runner: restarting Rust berry-runner"
+    if [ "$(uname -s)" = "Darwin" ] && launchctl list "${RESCUE_LAUNCHD_LABEL:-com.berry.runner}" >/dev/null 2>&1; then
+      launchctl kickstart -k "gui/$(id -u)/${RESCUE_LAUNCHD_LABEL:-com.berry.runner}" || true
+    elif command -v systemctl >/dev/null 2>&1 && systemctl is-enabled berry-runner.service >/dev/null 2>&1; then
+      systemctl restart berry-runner.service || true
+    else
+      pkill -9 -f 'berry-runne[r]' || true
+      sleep 2
+      cd "$RUNNER_WORKSPACE_ROOT" && nohup "${BERRY_RUNNER_BIN:-berry-runner}" >/dev/null 2>&1 &
+    fi
     ;;
   kill-agents)
-    # Nuke runaway agent sessions (claude / resumed claude / dsh) that are
-    # starving the machine — the actual root cause of the 2026-11-11 storm.
-    # Brackets prevent self-matching.
-    log "action=kill-agents: killing agent processes"
-    pkill -9 -f 'berry-bot cl[a]ude' || true
+    # Nuke runaway agent child processes (claude / dsh / codex / pi / opencode / cursor).
+    log "action=kill-agents: killing runaway agent processes"
     pkill -9 -f 'claude --res[u]me' || true
-    pkill -9 -f 'berry-bot ds[h]' || true
+    pkill -9 -f 'claude --output-forma[t]' || true
+    pkill -9 -f 'dsh ac[p]' || true
+    pkill -9 -f 'codex app-serve[r]' || true
     log "action=kill-agents: done"
     ;;
   runner-status)
-    # Read-only diagnosis: freeze the current runner/agent/load snapshot
-    # into the rescue log. The operator reads it via SSH afterwards; the
-    # value is that the snapshot is taken at poll time, even if the machine
-    # state has already changed by the time someone logs in.
     log "action=runner-status: snapshot begin"
     {
-      echo "runner processes (pgrep -fl 'berry-bot runner st[a]rt'):"
-      pgrep -fl 'berry-bot runner st[a]rt' || echo "(none)"
-      echo "claude agent processes: $(pgrep -f 'berry-bot cl[a]ude' | wc -l | tr -d ' ')"
-      echo "resumed claude processes: $(pgrep -f 'claude --res[u]me' | wc -l | tr -d ' ')"
-      echo "dsh agent processes: $(pgrep -f 'berry-bot ds[h]' | wc -l | tr -d ' ')"
+      echo "runner processes (pgrep -fl 'berry-runne[r]'):"
+      pgrep -fl 'berry-runne[r]' || echo "(none)"
+      echo "claude processes: $(pgrep -f 'claude --output-forma[t]' | wc -l | tr -d ' ')"
+      echo "dsh acp processes: $(pgrep -f 'dsh ac[p]' | wc -l | tr -d ' ')"
+      echo "codex processes: $(pgrep -f 'codex app-serve[r]' | wc -l | tr -d ' ')"
       echo "uptime/load: $(uptime)"
     } >> "$LOG_FILE"
     log "action=runner-status: snapshot end"

@@ -37,17 +37,14 @@
 #   ./enqueue-rescue-cmd.sh runner-status    # read-only diag snapshot
 #   ./enqueue-rescue-cmd.sh clear            # remove the pending command
 #
-# Path mapping note (1Panel openresty):
-#   CMD_FILE defaults to the HOST path /opt/1panel/www/berry-diag/rescue.cmd.
-#   The openresty container maps host /opt/1panel/www -> /www, which is the
-#   `root /www/berry-diag/` used by nginx-rescue.conf.snippet — writing the
-#   host file publishes it at the secret URL. Override both paths via
-#   RESCUE_CMD_FILE / RESCUE_SECRET_FILE env vars for local testing.
+# Berry 2.1 (`HB-L1`): writes the signed rescue payload into the static nginx
+# directory served alongside the Rust hub (override via RESCUE_CMD_FILE /
+# RESCUE_SECRET_FILE).
 
 set -u
 
 SECRET_FILE="${RESCUE_SECRET_FILE:-/root/.berry-rescue/secret}"
-CMD_FILE="${RESCUE_CMD_FILE:-/opt/1panel/www/berry-diag/rescue.cmd}"
+CMD_FILE="${RESCUE_CMD_FILE:-/opt/berry/rescue/rescue.cmd}"
 VALIDITY_SECONDS=600
 
 die() {

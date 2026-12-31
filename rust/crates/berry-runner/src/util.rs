@@ -123,6 +123,48 @@ impl CwdPolicy {
     }
 }
 
+/// Compute a lightweight `(mtime_ms, size)` fingerprint for a resolved binary
+/// path (following symlinks) plus `~/.dsh/plugins` mtime when present (`RC-P10`).
+pub(crate) fn disk_binary_fingerprint(bin: &str) -> String {
+    let resolved = resolve_on_path(bin).unwrap_or_else(|| std::path::PathBuf::from(bin));
+    let canonical = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+    let bin_part = path_mtime_size(&canonical);
+    let plugins_part = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".dsh").join("plugins"))
+        .filter(|p| p.exists())
+        .map(|p| path_mtime_size(&p))
+        .unwrap_or_default();
+    format!("{bin_part};{plugins_part}")
+}
+
+fn resolve_on_path(bin: &str) -> Option<std::path::PathBuf> {
+    let p = std::path::Path::new(bin);
+    if p.components().count() > 1 {
+        return p.exists().then(|| p.to_path_buf());
+    }
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn path_mtime_size(path: &std::path::Path) -> String {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return String::new();
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    format!("{}:{}", mtime, meta.len())
+}
+
 /// A fresh UUID-shaped id (v4 text form) for protocol frames that carry one:
 /// the Claude CLI dedupes a re-sent stdin user message by its `uuid` and
 /// silently drops a resumed prompt that repeats an id it saw before

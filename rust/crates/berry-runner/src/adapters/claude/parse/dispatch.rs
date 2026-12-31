@@ -42,6 +42,28 @@ pub fn parse_claude_line_at(
         None => return out,
     };
     match kind {
+        // Berry 2.1 (`RC-P7`): live streaming AI title frame emitted by Claude CLI.
+        "ai-title" => {
+            if let Some(title) = str_at(&value, "aiTitle")
+                .or_else(|| str_at(&value, "title"))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                out.push(
+                    AdapterEvent::new(BerryEventPayload::SessionTitleChanged {
+                        title: title.to_string(),
+                        previous_title: None,
+                        actor: Some("ai".to_string()),
+                        reason: Some("ai-title".to_string()),
+                        cleared: None,
+                        applied: None,
+                        locked: None,
+                        rename_id: None,
+                    })
+                    .with_native_type("ai-title"),
+                );
+            }
+        }
         "system" => {
             let subtype = str_at(&value, "subtype").unwrap_or("");
             match subtype {
