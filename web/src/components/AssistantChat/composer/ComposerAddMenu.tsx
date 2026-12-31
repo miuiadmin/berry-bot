@@ -107,7 +107,7 @@ export function ComposerAddMenu(props: {
                 anchorRefs={[anchorRef]}
                 className="left-0 right-0 w-full overflow-hidden rounded-2xl border border-[var(--z-border)] bg-[var(--z-menu)] shadow-lg"
             >
-                <div className="max-h-[min(24rem,max(8rem,calc(var(--radix-popover-content-available-height,32rem)-6rem)))] overflow-y-auto px-1 py-1">
+                <div className="berry-hide-scrollbar max-h-[min(24rem,max(8rem,calc(var(--radix-popover-content-available-height,32rem)-6rem)))] overflow-y-auto px-1 py-1">
                     <div className={sectionClass}>{t('composer.addMenu.sectionAdd')}</div>
                     <button type="button" role="menuitem" data-testid="composer-add-attachment" disabled={attachDisabled} onClick={openAttachment} className={rowClass}>
                         <PaperclipIcon className="h-4 w-4 shrink-0" />

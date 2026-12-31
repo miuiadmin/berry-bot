@@ -40,7 +40,7 @@ export const Autocomplete = memo(function Autocomplete(props: AutocompleteProps)
             aria-label="Suggestions"
             className="mb-1 flex flex-col overflow-hidden rounded-2xl border border-[var(--z-border)] bg-[var(--z-menu)] shadow-xs"
         >
-            <div ref={listRef} className="max-h-56 overflow-y-auto px-1 py-1 [overflow-anchor:none]">
+            <div ref={listRef} className="berry-hide-scrollbar max-h-56 overflow-y-auto px-1 py-1 [overflow-anchor:none]">
                 {suggestions.map((suggestion, index) => {
                     const previous = index > 0 ? suggestions[index - 1] : null
                     const groupsWithLabels = Boolean(props.groupLabels && suggestion.group && props.groupLabels[suggestion.group])

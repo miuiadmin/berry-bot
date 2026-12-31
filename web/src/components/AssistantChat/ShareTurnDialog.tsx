@@ -441,7 +441,7 @@ function appendTextFallback(target: DocumentFragment | HTMLElement, snapshot: Sh
     if (snapshot.text.trim().length === 0) return
     const fallback = document.createElement('div')
     fallback.className = snapshot.role === 'user'
-        ? 'happy-user-bubble happy-chat-text ml-auto w-fit min-w-0 max-w-[92%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--app-chat-user-surface-bg)] px-4 py-2.5 text-[var(--app-chat-user-fg)] shadow-none'
+        ? 'happy-user-bubble happy-chat-text ml-auto mr-1 w-fit min-w-0 max-w-[92%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--app-chat-user-surface-bg)] px-4 py-2.5 text-[var(--app-chat-user-fg)] shadow-none'
         : 'whitespace-pre-wrap break-words rounded-2xl border border-[var(--app-border)] px-4 py-2.5 text-sm leading-6 text-[var(--app-fg)]'
     if (snapshot.role) fallback.dataset.berryMessageRole = snapshot.role
     fallback.textContent = snapshot.text
@@ -976,7 +976,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                     <DialogTitle>{t('shareTurn.title')}</DialogTitle>
                 </DialogHeader>
 
-                <div className="mt-3 max-h-[58vh] overflow-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-bg)] p-2 sm:max-h-[65vh] sm:p-3">
+                <div className="berry-hide-scrollbar mt-3 max-h-[58vh] overflow-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-bg)] p-2 sm:max-h-[65vh] sm:p-3">
                     <div
                         ref={captureRef}
                         onClick={handlePreviewClick}

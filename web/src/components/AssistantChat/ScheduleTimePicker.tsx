@@ -252,7 +252,7 @@ function ScheduleTaskHistoryView({ history, onUnsupported }: {
         if (unsupported) onUnsupported()
     }, [unsupported, onUnsupported])
     return (
-        <div className="max-h-64 overflow-y-auto px-3 pb-3">
+        <div className="berry-hide-scrollbar max-h-64 overflow-y-auto px-3 pb-3">
             <SessionTaskHistory
                 runs={runs}
                 isLoading={isLoading}
@@ -457,8 +457,8 @@ export function ScheduleTimePicker({ onSchedule, onClose, anchorRef, pendingSche
             }
             className={
                 isMobilePanel
-                    ? `z-50 box-border max-h-[min(85dvh,calc(var(--app-viewport-height,100dvh)-24px))] ${isContentConstrained ? 'overflow-y-auto' : 'overflow-y-visible'} rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] shadow-lg fixed inset-x-3 ${KEYBOARD_OFFSET_CLASS} sm:left-1/2 sm:right-auto sm:w-80 sm:-translate-x-1/2`
-                    : `z-50 box-border w-80 max-w-[calc(100vw-16px)] ${isContentConstrained ? 'overflow-y-auto' : 'overflow-y-visible'} rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] shadow-lg`
+                    ? `z-50 box-border max-h-[min(85dvh,calc(var(--app-viewport-height,100dvh)-24px))] ${isContentConstrained ? 'berry-hide-scrollbar overflow-y-auto' : 'overflow-y-visible'} rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] shadow-lg fixed inset-x-3 ${KEYBOARD_OFFSET_CLASS} sm:left-1/2 sm:right-auto sm:w-80 sm:-translate-x-1/2`
+                    : `z-50 box-border w-80 max-w-[calc(100vw-16px)] ${isContentConstrained ? 'berry-hide-scrollbar overflow-y-auto' : 'overflow-y-visible'} rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] shadow-lg`
             }
             onPointerDown={(e) => e.stopPropagation()}
         >

@@ -347,7 +347,7 @@ function ScratchlistInventory({
     return (
         <ul
             aria-label={t('scratchlist.listAriaLabel')}
-            className="mt-2 flex max-h-64 flex-col gap-1.5 overflow-y-auto"
+            className="berry-hide-scrollbar mt-2 flex max-h-64 flex-col gap-1.5 overflow-y-auto"
         >
             {entries.map((entry, index) => {
                 const isFirst = index === 0
@@ -799,7 +799,7 @@ export function ScratchlistPanel({
                             {entries.length > 0 ? (
                                 <ul
                                     aria-label={t('scratchlist.listAriaLabel')}
-                                    className="mt-2 flex max-h-64 flex-col gap-1.5 overflow-y-auto"
+                                    className="berry-hide-scrollbar mt-2 flex max-h-64 flex-col gap-1.5 overflow-y-auto"
                                 >
                                     {entries.map((entry, index) => {
                                         const isFirst = index === 0

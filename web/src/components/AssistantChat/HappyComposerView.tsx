@@ -722,8 +722,8 @@ export function useHappyComposerView(ctx: any) {
         ? 'relative flex min-h-0 min-w-0 w-full flex-1 flex-col'
         : 'relative min-w-0 w-full'
     const editorClassName = isExpanded
-        ? 'h-full min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
-        : 'max-h-[7.5rem] min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
+        ? 'h-full min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto berry-hide-scrollbar whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
+        : 'max-h-[7.5rem] min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto berry-hide-scrollbar whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
 
     const suggestionPrefix = typeof activeWord === 'string' && activeWord.length > 0 ? activeWord[0] : null
     const suggestionFooter = activeWord && activeWord.length <= 1
@@ -761,7 +761,7 @@ export function useHappyComposerView(ctx: any) {
                         <div
                             role="status"
                             aria-live="polite"
-                            className="mb-2 max-h-20 overflow-y-auto rounded-md bg-[var(--app-subtle-bg)] px-3 py-2 text-sm text-[var(--app-fg)]"
+                            className="berry-hide-scrollbar mb-2 max-h-20 overflow-y-auto rounded-md bg-[var(--app-subtle-bg)] px-3 py-2 text-sm text-[var(--app-fg)]"
                         >
                             {dictation.partialTranscript}
                         </div>
@@ -818,7 +818,7 @@ export function useHappyComposerView(ctx: any) {
                         }`}>
                             {attachments.length > 0 ? (
                                 <div className={`flex flex-wrap gap-2 px-4 pt-3 ${
-                                    isExpanded ? 'max-h-[35%] shrink-0 overflow-y-auto' : ''
+                                    isExpanded ? 'berry-hide-scrollbar max-h-[35%] shrink-0 overflow-y-auto' : ''
                                 }`}>
                                     <SortableComposerAttachments
                                         attachments={attachments}
@@ -892,7 +892,7 @@ export function useHappyComposerView(ctx: any) {
                                                 compact: isNarrowViewport,
                                             }))}
                                             disabled={controlsDisabled}
-                                            className="h-full min-h-0 min-w-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                            className="berry-hide-scrollbar h-full min-h-0 min-w-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                                         />
                                     </ComposerPrimitive.Input>
                                 ) : (

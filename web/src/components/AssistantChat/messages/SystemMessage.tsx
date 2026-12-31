@@ -89,7 +89,7 @@ export function CompactSummaryCard({ delta, text }: { delta: string | null; text
             ) : header}
         >
             {hasSummary && expanded ? (
-                <div className="max-h-96 overflow-y-auto pr-1">
+                <div className="min-w-0 pr-1">
                     <MarkdownRenderer standalone content={text} />
                 </div>
             ) : null}

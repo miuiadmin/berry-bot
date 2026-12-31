@@ -92,7 +92,7 @@ export function TaskPromptTextarea({ id, value, onChange, disabled, placeholder,
             disabled={disabled}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={onSubmit ? handleKeyDown : undefined}
-            className={`${FIELD_CLASS} w-full resize-none overflow-y-auto`}
+            className={`${FIELD_CLASS} berry-hide-scrollbar w-full resize-none overflow-y-auto`}
         />
     )
 }

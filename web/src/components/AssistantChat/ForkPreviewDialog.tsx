@@ -57,7 +57,7 @@ export function ForkPreviewDialog({ isOpen, view, prefixMayHaveMore = false, sta
                 <DialogHeader>
                     <DialogTitle>{t(rewind ? 'forkPreview.rewindTitle' : 'forkPreview.title')}</DialogTitle>
                 </DialogHeader>
-                <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--app-subtle-bg)] p-3" data-testid="fork-preview-thread">
+                <div className="berry-hide-scrollbar min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--app-subtle-bg)] p-3" data-testid="fork-preview-thread">
                     {view.keptTurns.length > 0 ? (
                         <div className="flex flex-col gap-2">
                             {view.keptTurns.map((turn, index) => (

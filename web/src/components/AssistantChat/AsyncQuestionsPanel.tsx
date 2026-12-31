@@ -77,7 +77,7 @@ export function AsyncQuestionsPanel(props: {
                 <span className="rounded-full bg-[var(--app-subtle-bg)] px-2 text-xs tabular-nums">{requests.length}</span>
             </button>
             {/* Keep forms mounted so collapsing never discards a draft. */}
-            <div id={contentId} hidden={!expanded} className="max-h-[35dvh] overflow-y-auto overscroll-contain px-3 pb-3">
+            <div id={contentId} hidden={!expanded} className="berry-hide-scrollbar max-h-[35dvh] overflow-y-auto overscroll-contain px-3 pb-3">
                 <p className="text-xs text-[var(--app-hint)]">{t('chat.asyncQuestions.hint')}</p>
                 {requests.map(([id, request]) => {
                     const tool: ChatToolCall = {

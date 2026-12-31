@@ -326,9 +326,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                 <div className="zcode-collapse-inner">
                     <div className="pt-2">
                         <div
-                            data-berry-nested-scroll="true"
-                            tabIndex={isOpen ? 0 : -1}
-                            className="aui-reasoning-scroll berry-inner-scroll ml-2 max-h-60 space-y-2 overflow-y-auto border-l border-[var(--app-border)] pl-3.5 pr-1 text-ui-base text-[var(--app-fg-subtlest)]"
+                            className="aui-reasoning-scroll ml-2 min-w-0 space-y-2 border-l border-[var(--app-border)] pl-3.5 pr-1 text-ui-base text-[var(--app-fg-subtlest)]"
                         >
                             {isLoadingFullContent ? (
                                 <div

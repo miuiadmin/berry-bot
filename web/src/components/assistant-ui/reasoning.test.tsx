@@ -102,14 +102,18 @@ describe('ReasoningGroup', () => {
         expect(container.querySelector('[data-testid="reasoning-trigger"]')).toHaveClass('zcode-work-row')
     })
 
-    it('expands on click into its own scroll region with priority over the page', () => {
+    it('expands into the conversation flow without an inner scroll region', () => {
         const { container } = renderGroup()
         fireEvent.click(container.querySelector('button')!)
         expect(isCollapsed(container)).toBe(false)
         const content = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        expect(content).toHaveClass('berry-inner-scroll', 'overflow-y-auto', 'max-h-60')
-        expect(content).toHaveAttribute('data-berry-nested-scroll', 'true')
-        expect(content.className).not.toContain('overscroll-y-contain')
+        expect(content).toBeTruthy()
+        // Only an expanded tool may own a scrollbar; the thinking block grows
+        // in the thread and scrolls with the page.
+        expect(content.className).not.toContain('berry-inner-scroll')
+        expect(content.className).not.toContain('overflow-y-auto')
+        expect(content.className).not.toContain('max-h-')
+        expect(content).not.toHaveAttribute('data-berry-nested-scroll')
     })
 
     it('stays collapsed while streaming by default, like ZCode', () => {
@@ -155,12 +159,10 @@ describe('ReasoningGroup', () => {
         expect(isCollapsed(container)).toBe(true)
     })
 
-    it('keeps native scroll chaining so an expanded reasoning panel hands off to the page at its edge', () => {
+    it('does not mark reasoning as a nested scroll target for the thread gesture handlers', () => {
         const { container } = renderGroup()
         const content = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
-        expect(content).toHaveAttribute('data-berry-nested-scroll', 'true')
-        expect(content).toHaveClass('berry-inner-scroll')
-        expect(content.className).not.toContain('overscroll-y-contain')
+        expect(content).not.toHaveAttribute('data-berry-nested-scroll')
         expect(content.className).not.toContain('overscroll-contain')
     })
 

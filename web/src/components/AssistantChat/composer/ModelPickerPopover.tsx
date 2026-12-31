@@ -211,7 +211,7 @@ export function ModelPickerPopover(props: {
                         ) : null}
 
                         {providerView ? (
-                            <div className="flex max-h-60 flex-col overflow-y-auto" data-testid="composer-model-provider-list">
+                            <div className="berry-hide-scrollbar flex max-h-60 flex-col overflow-y-auto" data-testid="composer-model-provider-list">
                                 <div className="flex items-center gap-1 px-1 py-1">
                                     <button type="button" onClick={() => setProviderView(false)} className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ui-sm text-[var(--z-fg-subtle)] hover:bg-[var(--z-hover)]">
                                         {t('misc.backToModelList')}
@@ -274,7 +274,7 @@ export function ModelPickerPopover(props: {
                                 ) : null}
 
                                 {props.cursorVariantDrillDownActive ? (
-                                    <div className="flex max-h-60 flex-col overflow-y-auto" data-testid="composer-cursor-variant-list">
+                                    <div className="berry-hide-scrollbar flex max-h-60 flex-col overflow-y-auto" data-testid="composer-cursor-variant-list">
                                         <div className="flex items-center justify-between gap-2 px-2 py-1">
                                             <button
                                                 type="button"
@@ -307,7 +307,7 @@ export function ModelPickerPopover(props: {
                                         })}
                                     </div>
                                 ) : props.agentFlavor === 'pi' ? (
-                                    <div className="max-h-60 overflow-y-auto" role="listbox" aria-label={t('misc.model')}>
+                                    <div className="berry-hide-scrollbar max-h-60 overflow-y-auto" role="listbox" aria-label={t('misc.model')}>
                                         {piVisibleGroups.map((group) => (
                                             <div key={group.provider}>
                                                 <div className="sticky top-0 z-10 bg-[var(--z-menu)] px-2 py-1 text-ui-xs font-medium text-[var(--z-fg-subtle)]">
@@ -346,7 +346,7 @@ export function ModelPickerPopover(props: {
                                     </div>
                                 ) : (
                                     <div
-                                        className="max-h-60 overflow-y-auto"
+                                        className="berry-hide-scrollbar max-h-60 overflow-y-auto"
                                         role="listbox"
                                         aria-label={t('misc.model')}
                                         data-composer-model-list="true"

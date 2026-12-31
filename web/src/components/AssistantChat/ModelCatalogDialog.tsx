@@ -52,7 +52,7 @@ export function ModelCatalogDialog(props: ModelCatalogDialogProps) {
                     </div>
                 ) : null}
 
-                <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+                <div className="berry-hide-scrollbar min-h-0 flex-1 overflow-y-auto pr-0.5">
                     {query.isLoading ? (
                         <div className="py-6 text-center text-sm text-[var(--app-hint)]">
                             {t('modelCatalog.loading')}

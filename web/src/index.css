@@ -450,6 +450,20 @@ html:has(.chat-scroll-y) #root {
     background-color: var(--app-scrollbar-thumb-hover);
 }
 
+/* Everywhere outside an expanded tool (composer editor, popup lists, inline
+ * panels): the area still scrolls by touch/wheel/keyboard, but no visible
+ * scrollbar is painted. Only expanded tool content keeps `.berry-inner-scroll`. */
+.berry-hide-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.berry-hide-scrollbar::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
 /* Until the first tail rows land there is nothing to scroll. Keeping the
  * loading viewport out of the scroll chain stops an impatient wheel or touch
  * gesture from latching to it and dumping its deltas on the rows the moment
@@ -874,7 +888,10 @@ mark.berry-message-search-target {
 
 .happy-chat-text {
     min-width: 0;
-    max-width: 100%;
+    /* No unlayered max-width here: this file is unlayered and would beat the
+     * Tailwind max-w-[92%] on the user bubble (unlayered CSS outranks every
+     * @layer utility), stretching the bubble to 100% and pushing its right
+     * gap off the screen. Callers that need a cap use max-w-* utilities. */
     overflow-wrap: anywhere;
     word-break: break-word;
     font-size: var(--app-chat-font-size);

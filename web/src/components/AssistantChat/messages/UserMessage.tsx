@@ -161,7 +161,7 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
                 data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
                 className="happy-message scroll-mt-4 px-1 min-w-0 max-w-full overflow-x-hidden"
             >
-                <div className="ml-auto w-full max-w-[92%]">
+                <div className="ml-auto mr-1 w-full max-w-[92%]">
                     <CliOutputBlock text={cliText} />
                     <MessageActions align="end" copyText={cliText} messageElementId={elementId} />
                 </div>
@@ -201,7 +201,7 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
                         {hasText ? <UserBubbleContent text={visibleText} /> : null}
                         {importedReference ? <details className="mt-2 text-xs">
                             <summary className="cursor-pointer">{t('branch.importedReference')}</summary>
-                            <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words">{importedReference}</pre>
+                            <pre className="mt-2 whitespace-pre-wrap break-words">{importedReference}</pre>
                         </details> : null}
                         {hasAttachments ? <MessageAttachments attachments={attachments} messageId={sourceMessageId} /> : null}
                     </div>
