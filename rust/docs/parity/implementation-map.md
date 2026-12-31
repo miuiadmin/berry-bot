@@ -174,7 +174,7 @@
 | `RC-M7` worktree | 未落 | 按 §3 落；当前旧 Web 选 worktree 静默跑原目录 |
 | `RC-M9` cursor store | 未落 | 按 §4 落；桥接仍固定 `{onDisk:false}` |
 | `RC-P4` OTA 验签 | rollback CLI 已落（`436a5b5f`）；`rust-release.yml` 已建（`12dc6870`，SHA256SUMS+SBOM） | Ed25519 manifest 验签、多源 Range 续传、Darwin codesign 保真仍缺 → 按 §5 落（`W3-01`）；公钥已打捞 |
-| `HB-L1` rescue | W0-06 已打捞模板 | 未接线 → 按 §6 在 `W3-05` 接 Rust 部署（不要提前伪接线） |
+| `HB-L1` rescue | ✅ 已接线（W3-05）：`rust/deploy/rescue/` 全部改接 Rust 栈 | 机器侧 `rescue.sh`：日志 `~/.berry-rust/logs/rescue.log`，`restart-runner` 优先 launchd `com.berry.runner` / systemd `berry-runner.service`、兜底载入 `BERRY_RUNNER_ENV` 后 `berry-runner run --cwd "$RUNNER_WORKSPACE_ROOT"`；hub 侧 `enqueue-rescue-cmd.sh` 写 `/opt/berry/rescue/rescue.cmd`（644 原子写）+ Rust hub nginx location 片段；README/plist/deploy README 同步到 Rust 部署；HMAC `cmd\|nonce\|ts` 与白名单不变 |
 | `WB-P1` 登录 | `1075af33`：旧 Web `LoginPrompt` 加 Account/Register 标签（调 `/api/v1/auth/*`） | 方向合规（没有走 core-bridge 旧 auth）；注意 W2-04 的目标仍是原生 v1 Web，不再在旧壳上加其它 domain 补丁 |
 | `WB-P3` Fork/Rewind 等门控 | 未落 | 按 §2/§8 在新 Web + `agent-profile` 落，不写 legacy `metadata.capabilities` |
 

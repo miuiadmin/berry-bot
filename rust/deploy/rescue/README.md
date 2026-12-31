@@ -1,35 +1,35 @@
-# berry-bot Runner 带外救援通道（Out-of-Band Rescue Channel）
+# Berry Runner 带外救援通道（Out-of-Band Rescue Channel）
 
-> **2.1-W0-06 打捞件（2026-12-31）**：源 `archive/legacy-ts-2026-12:rust/deploy/rescue/`（最后一个含旧 TS 栈的提交 `a15f4b42`；`3d63cce9` 的 W0-04 先删了 `deploy/`，故从归档 tag 恢复）。**当前未接线**：冻结契约模板，不含真实密钥或 URL；`2.1-W3-05`（HB-L1）接入 Rust 部署时需把 hub 侧从旧 1Panel openresty 迁到 Rust hub nginx、把机器侧进程名/启动命令从旧 `berry-bot runner start` 迁到 Rust `berry-runner`，并保留与本契约一致的 HMAC 规范串 `cmd|nonce|ts` 与白名单。
+> **2.1-W3-05 / HB-L1 已接线（2026-12-31 起）**：W0-06 打捞的通道（源 `archive/legacy-ts-2026-12:rust/deploy/rescue/`）已迁到 Rust 栈——hub 侧是标准 nginx（`/etc/nginx/conf.d/berry.conf` 等站点配置）托管的静态文件 `/opt/berry/rescue/rescue.cmd`，机器侧轮询器调用 Rust `berry-runner run`（launchd `com.berry.runner` / systemd `berry-runner.service` 优先，起不来才 nohup 兜底），日志在 `~/.berry-rust/logs/rescue.log`。HMAC 规范串 `cmd|nonce|ts` 与白名单（`restart-runner|kill-agents|runner-status`）不变；本目录不含真实密钥或 URL。
 
 ## 背景
 
-2026-11-11 下午公司机负载风暴（load 39，10 核）把 runner 的 Bun 事件循环饿死了 39 分钟：进程活着，但零心跳、零日志、零重连。guard 只能看「进程在不在」，看不出事件循环已经死亡；`berry-bot runner stop` 走的也是同一条死循环，卡住不动——结果是**无法远程修复，用户被迫到机器前手动敲命令**。
+2026-11-11 下午公司机负载风暴（load 39，10 核）把旧 runner 的事件循环饿死了 39 分钟：进程活着，但零心跳、零日志、零重连。guard 只能看「进程在不在」，看不出事件循环已经死亡；`runner stop` 走的也是同一条死循环，卡住不动——结果是**无法远程修复，用户被迫到机器前手动敲命令**。
 
-本目录提供一条**带外救援通道**，设计原则只有一条：**救援路径上绝不能有 Bun**。
+本目录提供一条**带外救援通道**，设计原则只有一条：**救援路径上绝不能依赖 runner 进程本身**。
 
-- 机器侧轮询器是纯 bash + curl + python3 + openssl（macOS 全部自带，LaunchAgent 每 60s 一次）——runner 事件循环死透了它照样活着；
-- hub 侧只是 openresty 上的一个**静态文件**，无任何动态逻辑；
-- 操作员经 SSH 到 hub 投递签名命令。
+- 机器侧轮询器是纯 bash + curl + python3 + openssl（macOS 全部自带，LaunchAgent 每 60s 一次）——`berry-runner` 卡死了它照样活着；
+- hub 侧只是 nginx 上的一个**静态文件**，无任何动态逻辑；
+- 操作员经 SSH 到 hub 投递签名命令，机器侧执行时用 Rust `berry-runner run`。
 
 下次再出现「进程在但不干活」，远程两条命令即可救活，不用再到机器前。
 
 ## 架构
 
 ```
-操作员 ──SSH──▶ hub (<legacy-hub>, 1Panel openresty)
+操作员 ──SSH──▶ Rust hub 主机（nginx）
                  │ enqueue-rescue-cmd.sh（本仓库 rust/deploy/rescue/）
-                 │ 写宿主机 /opt/1panel/www/berry-diag/rescue.cmd
+                 │ 写宿主机 /opt/berry/rescue/rescue.cmd
                  ▼
-        openresty 容器（容器内路径 /www/berry-diag/）
-                 │  GET https://hapi.supertoken.lol/rescue-cmd-<RANDOM_PATH>
+        nginx 站点配置里的 location = /rescue-cmd-<RANDOM_PATH>
+                 │  GET https://<YOUR_HUB_DOMAIN>/rescue-cmd-<RANDOM_PATH>
                  ▼
         目标机 LaunchAgent（com.berry.rescue，每 60s）
         ~/.berry-rescue/rescue.sh
-        验签 → 时间窗 → nonce 防重放 → 白名单执行 → 写 ~/.berry-bot/logs/rescue.log
+        验签 → 时间窗 → nonce 防重放 → 白名单执行 → 写 ~/.berry-rust/logs/rescue.log
 ```
 
-通道是**命令下行单向**的：执行结果只落在机器本地 `~/.berry-bot/logs/rescue.log`，读结果需要再 SSH 到机器（事故场景里机器 SSH 通常仍通；`runner-status` 的价值是把**拉取瞬间**的进程/负载快照固化进日志，即使你登上去时状态已经变了）。
+通道是**命令下行单向**的：执行结果只落在机器本地 `~/.berry-rust/logs/rescue.log`，读结果需要再 SSH 到机器（事故场景里机器 SSH 通常仍通；`runner-status` 的价值是把**拉取瞬间**的进程/负载快照固化进日志，即使你登上去时状态已经变了）。
 
 ## 安全模型
 
@@ -68,29 +68,27 @@ chmod 600 /root/.berry-rescue/secret
 # 2) 随机 URL 路径（生成后记在密码管理器里，别贴文档）
 openssl rand -hex 12        # => RANDOM_PATH
 
-# 3) 发布目录（1Panel 宿主机路径；容器内映射为 /www/berry-diag）
-mkdir -p /opt/1panel/www/berry-diag
+# 3) 发布目录（nginx 站点配置里 root 指向这里）
+mkdir -p /opt/berry/rescue
 
 # 4) nginx location
-#    把 nginx-rescue.conf.snippet 内容（替换掉 <RANDOM_PATH>）放进
-#    /opt/1panel/www/conf.d/hapi.supertoken.lol.conf 的 :443 server {} 块内
-#    （先 cp 该 conf 一个 .bak.$(date +%s) 备份，仓库铁律）
-docker ps | grep openresty                     # 找容器名
-docker exec <openresty容器名> nginx -t && \
-  docker exec <openresty容器名> nginx -s reload
+#    把 nginx-rescue.conf.snippet 内容（替换掉 <RANDOM_PATH>）放进 Rust hub 的
+#    TLS server {} 块内（如 /etc/nginx/conf.d/berry.conf 或生产站点 conf；
+#    先 cp 该 conf 一个 .bak.$(date +%s) 备份，仓库铁律），然后：
+nginx -t && systemctl reload nginx
 
 # 5) 放好操作员工具
 cp enqueue-rescue-cmd.sh /root/bin/ && chmod 700 /root/bin/enqueue-rescue-cmd.sh
 
 # 6) 验证：无命令时应返回 204
 curl -sm 10 -A "berry-rescue/1.0" -o /dev/null -w '%{http_code}\n' \
-  "https://hapi.supertoken.lol/rescue-cmd-<RANDOM_PATH>"
+  "https://<YOUR_HUB_DOMAIN>/rescue-cmd-<RANDOM_PATH>"
 ```
 
 注意事项：
 
-- **必须走 CF 入口域名** `hapi.supertoken.lol`（公司机直连 nip.io 会被跨境 RST，已实测）；`Cache-Control no-store` 已在 location 里，防 CF/中间层缓存。
-- **UA 必须是 `berry-rescue/1.0`**：CF Bot Fight 会拦默认 UA（python-urllib 等），这是仓库已知坑；`rescue.sh` 已内置该 UA。
+- 入口域名建议走 **HTTPS 主入口**（如 `https://berry.ucyy.cn`）；若挂在 CF 后面，`Cache-Control: no-store` 已在 location 里，防 CF/中间层缓存。
+- **UA 必须是 `berry-rescue/1.0`**：经 CF 时 CF Bot Fight 会拦默认 UA（python-urllib 等），这是仓库已知坑；`rescue.sh` 已内置该 UA。
 - hub 机无 jq，脚本只用 python3/openssl，均有。
 
 ## 机器侧安装（每台受管机）
@@ -103,9 +101,13 @@ mkdir -p ~/.berry-rescue
 chmod 700 ~/.berry-rescue/rescue.sh
 
 cat > ~/.berry-rescue/env.sh <<'EOF'
-RESCUE_URL="https://hapi.supertoken.lol/rescue-cmd-<RANDOM_PATH>"
+RESCUE_URL="https://<YOUR_HUB_DOMAIN>/rescue-cmd-<RANDOM_PATH>"
 RESCUE_SECRET="<hub 上 /root/.berry-rescue/secret 的同一串 hex>"
-RUNNER_WORKSPACE_ROOT="/Users/80417957"   # 与该机 runner 实际运行参数一致
+RUNNER_WORKSPACE_ROOT="/Users/<your-user>"   # 与该机 runner 的 --cwd / BERRY_WORKSPACE_ROOTS 一致
+# 可选：runner 二进制与启动环境文件（restart-runner 兜底启动用）
+# BERRY_RUNNER_BIN="/usr/local/bin/berry-runner"
+# BERRY_RUNNER_ENV="$HOME/.berry-rust/runner.env"
+# RESCUE_LAUNCHD_LABEL="com.berry.runner"
 EOF
 chmod 600 ~/.berry-rescue/env.sh
 
@@ -124,7 +126,7 @@ launchctl print gui/$(id -u)/com.berry.rescue     # state = running/已排队
 # hub:
 /root/bin/enqueue-rescue-cmd.sh runner-status
 # 机器:
-tail -n 30 ~/.berry-bot/logs/rescue.log     # 应有 action=runner-status: snapshot begin/end
+tail -n 30 ~/.berry-rust/logs/rescue.log     # 应有 action=runner-status: snapshot begin/end
 cat ~/.berry-rescue/executed.nonces     # 应有 1 条 nonce
 ```
 
@@ -132,10 +134,10 @@ cat ~/.berry-rescue/executed.nonces     # 应有 1 条 nonce
 
 | cmd | 动作 | 适用场景 |
 |-----|------|----------|
-| `restart-runner` | `pkill -9` 旧 runner（含卡死实例）→ sleep 2 → 从 `RUNNER_WORKSPACE_ROOT` 以 nohup detached 重新 `berry-bot runner start --workspace-root ...` | 事件循环饿死/心跳停止但进程还在；`berry-bot runner stop` 卡死时的强制重启 |
-| `kill-agents` | `pkill -9` 三类 agent 进程：`berry-bot cl[a]ude`、`claude --res[u]me`、`berry-bot ds[h]`（方括号写法防 pkill 匹配到自杀/误伤） | 负载风暴源头是失控 agent（11-11 案件：6-7 个 claude + 5 个 resume + 10 个 dsh 吃满 CPU）。杀掉后 runner 通常自行恢复 |
-| `runner-status` | 只读诊断：把 pgrep（runner/各 agent 计数）与 uptime/负载快照追加进 `~/.berry-bot/logs/rescue.log` | 远程确认机器真实状态、事后取证 |
-| `clear`（仅 hub 侧脚本） | 删除 `/opt/1panel/www/berry-diag/rescue.cmd`，机器拉到 204 即 no-op | 收尾清理 |
+| `restart-runner` | 优先 `launchctl kickstart -k gui/$(id -u)/${RESCUE_LAUNCHD_LABEL:-com.berry.runner}`（macOS）或 `systemctl restart berry-runner.service`；都没有时 `pkill -9 -f berry-runne[r]` → sleep 2 → 载入 `BERRY_RUNNER_ENV`（默认 `~/.berry-rust/runner.env`）后从 `RUNNER_WORKSPACE_ROOT` 以 nohup 启动 `berry-runner run --cwd "$RUNNER_WORKSPACE_ROOT"`（输出追加 `~/.berry-rust/logs/runner-start.log`） | 事件循环饿死/心跳停止但进程还在；`berry-runner` 卡死时的强制重启 |
+| `kill-agents` | `pkill -9` 失控 agent 进程：`claude --res[u]me`、`claude --output-forma[t]`、`dsh ac[p]`、`codex app-serve[r]`（方括号写法防 pkill 匹配到自杀/误伤） | 负载风暴源头是失控 agent（11-11 案件：6-7 个 claude + 5 个 resume + 10 个 dsh 吃满 CPU）。杀掉后 runner 通常自行恢复 |
+| `runner-status` | 只读诊断：把 pgrep（runner/各 agent 计数）、runner 二进制/工作区与 uptime/负载快照追加进 `~/.berry-rust/logs/rescue.log` | 远程确认机器真实状态、事后取证 |
+| `clear`（仅 hub 侧脚本） | 删除 `/opt/berry/rescue/rescue.cmd`，机器拉到 204 即 no-op | 收尾清理 |
 
 时间线：投递后机器在 **≤60s** 内拉取执行；签名有效期 **600s**；每条签名命令每台机器**至多执行一次**（nonce 去重）。重复投递同一 cmd 会生成新 nonce/ts，等于再次执行。
 
@@ -156,9 +158,9 @@ cat ~/.berry-rescue/executed.nonces     # 应有 1 条 nonce
 
 | 症状 | 排查 |
 |------|------|
-| 投递后机器没动作 | ① hub：`cat /opt/1panel/www/berry-diag/rescue.cmd` 文件在不在；② 手动 curl URL（带 UA `berry-rescue/1.0`）看能否拿到 body/204；③ 机器：`launchctl print gui/$(id -u)/com.berry.rescue` 看 job 是否在跑；④ 机器：`tail ~/.berry-bot/logs/rescue.log` |
+| 投递后机器没动作 | ① hub：`cat /opt/berry/rescue/rescue.cmd` 文件在不在；② 手动 curl URL（带 UA `berry-rescue/1.0`）看能否拿到 body/204；③ 机器：`launchctl print gui/$(id -u)/com.berry.rescue` 看 job 是否在跑；④ 机器：`tail ~/.berry-rust/logs/rescue.log` |
 | `rescue.log` 完全没有输出 | 正常——空响应/过期/重复 nonce 都是静默退出（防 launchd 日志刷屏）。投一条 `runner-status` 即可确认通路 |
-| 拉到 403/503 或一段 HTML | CF 拦截（UA 不对）或 RANDOM_PATH 与 nginx conf 不匹配；JSON 解析失败时机器静默忽略 |
+| 拉到 403/503 或一段 HTML | 经 CF 时可能是 UA 不对，或 RANDOM_PATH 与 nginx conf 不匹配；JSON 解析失败时机器静默忽略 |
 | 日志出现 `rejected bad signature` | 机器 `RESCUE_SECRET` 与 hub `/root/.berry-rescue/secret` 不一致（或有人篡改 payload） |
 | 日志出现 `rejected unknown cmd` | 有人投了白名单之外的 cmd（已忽略，未执行） |
 | 签名有效但就是不执行 | ts 超出 ±600s：机器与 hub 时钟偏差过大，校时（NTP）后重新投递 |
@@ -185,7 +187,7 @@ rm ~/Library/LaunchAgents/com.berry.rescue.plist ~/.berry-rescue/rescue.sh ~/.be
 | 文件 | 侧 | 用途 |
 |------|----|------|
 | `README.md` | — | 本 SOP |
-| `nginx-rescue.conf.snippet` | hub | openresty location 片段（含 `<RANDOM_PATH>` 替换规则与安装说明） |
-| `enqueue-rescue-cmd.sh` | hub | 操作员投递工具（签名+原子写入+clear） |
-| `rescue.sh` | 机器 | 60s 轮询器（验签/防重放/白名单执行） |
+| `nginx-rescue.conf.snippet` | hub | Rust hub nginx 站点 location 片段（含 `<RANDOM_PATH>` 替换规则与安装说明） |
+| `enqueue-rescue-cmd.sh` | hub | 操作员投递工具（签名+原子写入 `/opt/berry/rescue/rescue.cmd`+clear） |
+| `rescue.sh` | 机器 | 60s 轮询器（验签/防重放/白名单执行，`restart-runner` 调用 Rust `berry-runner run`） |
 | `com.berry.rescue.plist` | 机器 | LaunchAgent 定义（`<HOME>` 占位符安装时替换） |

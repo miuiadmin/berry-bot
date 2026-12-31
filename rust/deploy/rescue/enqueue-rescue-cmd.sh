@@ -1,11 +1,13 @@
 #!/bin/bash
-# 2.1-W0-06 打捞件：源 archive/legacy-ts-2026-12:rust/deploy/rescue/enqueue-rescue-cmd.sh；未接线（2.1-W3-05/HB-L1 接入时适配 Rust runner）。
-# enqueue-rescue-cmd.sh — hub-side operator tool for the berry-bot rescue channel.
+# enqueue-rescue-cmd.sh — hub-side operator tool for the Berry rescue channel.
+#
+# Berry 2.1 `2.1-W3-05` / `HB-L1`：接线到 Rust hub nginx（`/opt/berry/rescue/rescue.cmd`，
+# nginx location 见 `nginx-rescue.conf.snippet`；机器侧 `rescue.sh` 调 `berry-runner`）。
 #
 # Purpose:
 #   Build a signed rescue command and publish it as a static file that the
 #   machine-side pollers (rust/deploy/rescue/rescue.sh) fetch over HTTPS.
-#   Run on the hub host (<legacy-hub>) as root, typically via SSH.
+#   Run on the Rust hub host as root, typically via SSH.
 #
 # Timing contract (must match rescue.sh):
 #   - Machines poll every 60s (LaunchAgent StartInterval), so pickup happens
@@ -97,6 +99,7 @@ dir="$(dirname "$CMD_FILE")"
 mkdir -p "$dir" || die "cannot create directory $dir"
 tmp="$CMD_FILE.tmp.$$"
 printf '%s\n' "$payload" > "$tmp" || die "cannot write $tmp"
+chmod 644 "$tmp" 2>/dev/null || true
 mv -f "$tmp" "$CMD_FILE" || die "cannot move $tmp -> $CMD_FILE"
 
 expire_at=$((ts + VALIDITY_SECONDS))

@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  2.1-W0-06 打捞件：源 archive/legacy-ts-2026-12:rust/deploy/rescue/com.berry.rescue.plist；未接线（2.1-W3-05/HB-L1）。
-  com.berry.rescue.plist — LaunchAgent for the berry-bot out-of-band rescue poller.
+  Berry 2.1 `2.1-W3-05` / `HB-L1`：Rust berry-runner 带外救援通道的机器侧 LaunchAgent。
+  com.berry.rescue.plist — LaunchAgent for the Berry out-of-band rescue poller.
 
   Runs ~/.berry-rescue/rescue.sh once at load and then every 60 seconds.
+  Linux machines can run the same script from a systemd timer instead.
   Full SOP: rust/deploy/rescue/README.md
 
   INSTALL — the &lt;HOME&gt; placeholder (XML-escaped form of <HOME>) below

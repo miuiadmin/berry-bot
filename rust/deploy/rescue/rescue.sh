@@ -1,11 +1,13 @@
 #!/bin/bash
-# 2.1-W0-06 打捞件：源 archive/legacy-ts-2026-12:rust/deploy/rescue/rescue.sh；未接线（2.1-W3-05/HB-L1 接入时适配 Rust runner）。
-# rescue.sh — machine-side out-of-band rescue poller for the berry-bot runner.
+# rescue.sh — machine-side out-of-band rescue poller for the Rust `berry-runner`.
+#
+# Berry 2.1 `2.1-W3-05` / `HB-L1`：从 W0-06 打捞件接线到 Rust 栈（`berry-runner run`、
+# launchd `com.berry.runner` / systemd `berry-runner.service`、日志 `~/.berry-rust/logs`）。
 #
 # Purpose:
 #   Poll the hub over HTTPS for a signed rescue command and execute it.
 #   The whole loop is plain bash + curl + python3 + openssl (all in the
-#   macOS baseline): ZERO dependency on Bun or the berry-bot binary, so it keeps
+#   macOS baseline): ZERO dependency on the runner binary, so it keeps
 #   working even when the runner's event loop is starved to death
 #   (2026-11-11 incident: runner process alive, zero heartbeat/log for 39
 #   minutes under a load-39 storm; remote repair impossible, manual
@@ -25,9 +27,11 @@
 #     /root/.berry-rescue/secret on the hub)
 #
 # Install (summary — full steps in README.md):
-#   ~/.berry-rescue/env.sh                          RESCUE_URL / RESCUE_SECRET / RUNNER_WORKSPACE_ROOT (chmod 600)
+#   ~/.berry-rescue/env.sh                          RESCUE_URL / RESCUE_SECRET / RUNNER_WORKSPACE_ROOT (chmod 600;
+#                                                   optional BERRY_RUNNER_BIN / BERRY_RUNNER_ENV / RESCUE_LAUNCHD_LABEL)
 #   ~/.berry-rescue/rescue.sh                       this file (chmod 700)
 #   ~/Library/LaunchAgents/com.berry.rescue.plist   RunAtLoad + StartInterval 60
+#   （Linux 机器可改用 systemd timer 每分钟跑同一脚本）
 #
 # Silence policy: a machine with no config, an empty hub response, a fetch
 # failure, or an expired/duplicate command exits 0 without output — the
@@ -40,13 +44,13 @@ set -u
 CONF_DIR="$HOME/.berry-rescue"
 ENV_FILE="$CONF_DIR/env.sh"
 NONCE_FILE="$CONF_DIR/executed.nonces"
-LOG_DIR="$HOME/.berry-bot/logs"
+LOG_DIR="${RESCUE_LOG_DIR:-$HOME/.berry-rust/logs}"
 LOG_FILE="$LOG_DIR/rescue.log"
 UA="berry-rescue/1.0"
 
 # launchd runs us with a minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin) that
-# does not include the user-local install dir of the berry-bot binary; add the
-# common locations before "berry-bot runner start" is invoked below.
+# does not include the user-local install dir of the berry-runner binary; add
+# the common locations before "berry-runner run" is invoked below.
 export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
 
 # --- Config ----------------------------------------------------------------
@@ -138,7 +142,7 @@ chmod 600 "$NONCE_FILE"
 case "$cmd" in
   restart-runner)
     # Berry 2.1 (`HB-L1`): restart Rust `berry-runner` via launchd / systemd
-    # when supervised, falling back to clean PGID restart.
+    # when supervised, falling back to a clean restart of `berry-runner run`.
     log "action=restart-runner: restarting Rust berry-runner"
     if [ "$(uname -s)" = "Darwin" ] && launchctl list "${RESCUE_LAUNCHD_LABEL:-com.berry.runner}" >/dev/null 2>&1; then
       launchctl kickstart -k "gui/$(id -u)/${RESCUE_LAUNCHD_LABEL:-com.berry.runner}" || true
@@ -147,7 +151,18 @@ case "$cmd" in
     else
       pkill -9 -f 'berry-runne[r]' || true
       sleep 2
-      cd "$RUNNER_WORKSPACE_ROOT" && nohup "${BERRY_RUNNER_BIN:-berry-runner}" >/dev/null 2>&1 &
+      RUNNER_BIN="${BERRY_RUNNER_BIN:-berry-runner}"
+      RUNNER_ENV="${BERRY_RUNNER_ENV:-$HOME/.berry-rust/runner.env}"
+      if [ -f "$RUNNER_ENV" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "$RUNNER_ENV"
+        set +a
+      fi
+      cd "$RUNNER_WORKSPACE_ROOT" || exit 0
+      nohup "$RUNNER_BIN" run --cwd "$RUNNER_WORKSPACE_ROOT" \
+        >> "$LOG_DIR/runner-start.log" 2>&1 &
+      log "action=restart-runner: started pid $! via $RUNNER_BIN run --cwd $RUNNER_WORKSPACE_ROOT"
     fi
     ;;
   kill-agents)
@@ -164,6 +179,7 @@ case "$cmd" in
     {
       echo "runner processes (pgrep -fl 'berry-runne[r]'):"
       pgrep -fl 'berry-runne[r]' || echo "(none)"
+      echo "runner binary: ${BERRY_RUNNER_BIN:-berry-runner}  workspace: $RUNNER_WORKSPACE_ROOT"
       echo "claude processes: $(pgrep -f 'claude --output-forma[t]' | wc -l | tr -d ' ')"
       echo "dsh acp processes: $(pgrep -f 'dsh ac[p]' | wc -l | tr -d ' ')"
       echo "codex processes: $(pgrep -f 'codex app-serve[r]' | wc -l | tr -d ' ')"
