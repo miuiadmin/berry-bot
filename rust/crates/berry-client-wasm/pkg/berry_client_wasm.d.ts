@@ -17,13 +17,21 @@ export class BerryClientWasm {
     connectWsPersistent(): Promise<any>;
     disconnectWs(): Promise<any>;
     /**
-     * The failed-prompt outbox as JSON (`OutboxEntry[]`).
+     * Query sessions with filter/cursor options (`SessionListQuery` JSON).
      */
     listSessionsFiltered(query_json: string): Promise<any>;
     constructor(config_json: string);
     openSession(session_id: string, after_json?: string | null): Promise<any>;
+    /**
+     * The failed-prompt outbox as JSON (`OutboxEntry[]`, `WB-P7`).
+     */
+    outboxJson(): string;
     respondPermission(session_id: string, request_id: string, option_id?: string | null, payload_json?: string | null, command_id?: string | null): Promise<any>;
     respondQuestion(session_id: string, request_id: string, answers_json?: string | null, command_id?: string | null): Promise<any>;
+    /**
+     * Retry all pending entries in the failed-prompt outbox (`OutboxRetryReport` JSON).
+     */
+    retryOutbox(): Promise<any>;
     sendPromptWith(session_id: string, prompt: string, client_message_id?: string | null, command_id?: string | null, attachments_json?: string | null): Promise<any>;
     /**
      * Full UI snapshot JSON (`ClientSnapshot`: connection + every known
@@ -50,6 +58,11 @@ export class BerryClientWasm {
      * list scope (`scope: "namespace"`; `None` = caller's own / all for admins).
      */
     subscribeNamespace(namespace?: string | null): Promise<any>;
+    /**
+     * Fetch the lightweight `< 50 KB` session snapshot (`?light=1`, `WB-P8`)
+     * and return `SnapshotSyncOutcome` JSON.
+     */
+    syncFromSnapshotLightOutcome(session_id: string): Promise<any>;
     /**
      * Wave 2/5 light snapshot (`?light=1`, < 50 KB state header).
      */
@@ -210,8 +223,10 @@ export interface InitOutput {
     readonly berryclientwasm_listSessionsFiltered: (a: number, b: number, c: number) => any;
     readonly berryclientwasm_new: (a: number, b: number) => [number, number, number];
     readonly berryclientwasm_openSession: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly berryclientwasm_outboxJson: (a: number) => [number, number, number, number];
     readonly berryclientwasm_respondPermission: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly berryclientwasm_respondQuestion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+    readonly berryclientwasm_retryOutbox: (a: number) => any;
     readonly berryclientwasm_sendPromptWith: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly berryclientwasm_sessionViewJsonSync: (a: number, b: number, c: number) => [number, number, number, number];
     readonly berryclientwasm_setListener: (a: number, b: any) => void;
@@ -220,6 +235,7 @@ export interface InitOutput {
     readonly berryclientwasm_snapshotJsonSync: (a: number) => [number, number, number, number];
     readonly berryclientwasm_subscribeNamespace: (a: number, b: number, c: number) => any;
     readonly berryclientwasm_syncFromSnapshotLight: (a: number, b: number, c: number) => any;
+    readonly berryclientwasm_syncFromSnapshotLightOutcome: (a: number, b: number, c: number) => any;
     readonly berryclientwasm_syncFromSnapshotOutcome: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly berryclientwasm_unsubscribeNamespace: (a: number) => any;
     readonly berryclientwasm_withLocalStorage: (a: number, b: number, c: number, d: number) => [number, number, number];
@@ -250,7 +266,7 @@ export interface InitOutput {
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___js_sys_90a05d39b40be05e___Function_fn_wasm_bindgen_29e15d940ca4e0c7___JsValue_____wasm_bindgen_29e15d940ca4e0c7___sys__Undefined___js_sys_90a05d39b40be05e___Function_fn_wasm_bindgen_29e15d940ca4e0c7___JsValue_____wasm_bindgen_29e15d940ca4e0c7___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___wasm_bindgen_29e15d940ca4e0c7___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_29e15d940ca4e0c7___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__51: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__54: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

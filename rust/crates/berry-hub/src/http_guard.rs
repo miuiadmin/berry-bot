@@ -190,13 +190,15 @@ pub fn origin_allowed(allowed: &[String], origin: &str) -> bool {
 /// Prometheus labels: numeric / long opaque identifiers become `:id`.
 pub fn route_template(path: &str) -> String {
     let mut out = String::with_capacity(path.len().min(160));
-    let mut segments = 0usize;
-    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+    for (segments, segment) in path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .enumerate()
+    {
         if segments >= 12 {
             out.push_str("/…");
             break;
         }
-        segments += 1;
         out.push('/');
         let opaque = segment
             .chars()

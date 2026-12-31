@@ -631,8 +631,8 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         pendingRequests: pending.pendingRequests,
         backgroundTaskCount: statusSummary?.backgroundRunning ?? activeBackgroundCount(view),
         derivedToolWork: derivedToolWork(view),
-        futureScheduledMessageCount: 0,
-        nextScheduledAt: null,
+        futureScheduledMessageCount: dto.activeTaskCount ?? 0,
+        nextScheduledAt: dto.nextTaskRunAt ?? null,
         // The session's active tasks (loop and queue tasks), from the hub.
         activeTaskCount: dto.activeTaskCount ?? 0,
         nextTaskRunAt: dto.nextTaskRunAt ?? null,

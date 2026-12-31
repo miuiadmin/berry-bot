@@ -209,7 +209,7 @@ impl BerryClientWasm {
         }
     }
 
-    /// The failed-prompt outbox as JSON (`OutboxEntry[]`).
+    /// Query sessions with filter/cursor options (`SessionListQuery` JSON).
     #[wasm_bindgen(js_name = listSessionsFiltered)]
     pub fn list_sessions_filtered(&self, query_json: &str) -> js_sys::Promise {
         let client = self.client.clone();
@@ -218,6 +218,38 @@ impl BerryClientWasm {
             let query: SessionListQuery = parse_required(&query_json, "SessionListQuery")?;
             let page = client.list_sessions_filtered(query).await.map_err(to_js)?;
             encode(&page)
+        })
+    }
+
+    /// The failed-prompt outbox as JSON (`OutboxEntry[]`, `WB-P7`).
+    #[wasm_bindgen(js_name = outboxJson)]
+    pub fn outbox_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.client.outbox())
+            .map_err(|err| JsValue::from_str(&format!("cannot encode outbox: {err}")))
+    }
+
+    /// Retry all pending entries in the failed-prompt outbox (`OutboxRetryReport` JSON).
+    #[wasm_bindgen(js_name = retryOutbox)]
+    pub fn retry_outbox(&self) -> js_sys::Promise {
+        let client = self.client.clone();
+        promise(async move {
+            let report = client.retry_outbox().await;
+            encode(&report)
+        })
+    }
+
+    /// Fetch the lightweight `< 50 KB` session snapshot (`?light=1`, `WB-P8`)
+    /// and return `SnapshotSyncOutcome` JSON.
+    #[wasm_bindgen(js_name = syncFromSnapshotLightOutcome)]
+    pub fn sync_from_snapshot_light_outcome(&self, session_id: &str) -> js_sys::Promise {
+        let client = self.client.clone();
+        let session_id = session_id.to_string();
+        promise(async move {
+            let outcome = client
+                .sync_from_snapshot_light(&session_id)
+                .await
+                .map_err(to_js)?;
+            encode(&outcome)
         })
     }
 

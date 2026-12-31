@@ -21,6 +21,7 @@
 ---
 
 ## Wave 1 · 死脚本、CI、Cargo Workspace 与部署面彻底清零（6 项）
+**状态**：✅ 已全部完成并同步主干（`756ddeff`：净删 3,400 行死代码与 45 个传递依赖 crate，`0 basic-toml`、`check-pitfalls 0 findings`、`RFC-001 0/0/0`）。
 
 **目标**：全仓 0 个指向已删 `cli/`、`hub/`、`relay/`、`web-next/`、`deploy/` 的死脚本/死规则，彻底清零 `basic-toml` 传递依赖。
 
@@ -36,6 +37,7 @@
 ---
 
 ## Wave 2 · Runner 适配器、CLI-First 脱胶、OTA 验签与救援闭环（7 项）
+**状态**：✅ 已全部完成并发布生产 Runner（`d80a64e1` → `3d7af7a5` → `9d3f010c` → `6b816f74`：`berry ask`/`display-image`、OTA 内嵌 `ota-public.pem` Ed25519 + Range + 早启动换装、Pi 对话框桥、Cursor ACP 扩展与认证、Codex 参数透传、Claude 流式 `ai-title`、DSH 磁盘指纹、`HubFailoverManager` 主备切回与 Rust 救援脚本）。
 
 **目标**：彻底去除 4 端 MCP 胶水与明文 `BERRY_SESSION_TOKEN` 注入，补齐全部 Runner 高级能力与供应链安全。
 
@@ -52,6 +54,7 @@
 ---
 
 ## Wave 3 · Hub/Store 语义补齐与零复制历史读链（6 项）
+**状态**：✅ 已全部完成并热换装上线生产 Hub（`a8f18a54` → `6b816f74`：`session_epoch_cuts` 零复制血缘事件读链、`/api/v1/usage` 多维 `daily`/`byAgent`/`sessions`/`range`、游标消息上下文路由与搜索分页 `offset`/`hasMore`、真实 `/api/v1/machines/{id}/recovery` 账本与定时任务摘要投影）。
 
 **目标**：消除 fork/rewind 事件物理复制，补齐用量多维聚合、消息上下文游标、恢复账本与额度接口（0 假空 200）。
 
@@ -67,6 +70,7 @@
 ---
 
 ## Wave 4 · Web / Wasm 原生化、全事件契约与死 UI 退场（5 项）
+**状态**：✅ 已全部完成并热换装上线生产 Web（`9bf64e27` → `9d3f010c` → `6b816f74` + 终版 Wasm：`outboxJson`/`retryOutbox`/`syncFromSnapshotLightOutcome` 导出、IndexedDB + Web Locks/BroadcastChannel 多标签协同、全 flavor 模型目录、全 6 类剩余 `BerryEvent` 零漏映射、`bootstrap.serverTime` + `X-Berry-Server-Time` → `HubClock`、未打开审批徽标、机器 `workspaceRoots`/`hostHealth`/`runnerState` 与 3 组死路由清理）。
 
 **目标**：达成 `berry-2.1-parity-addendum.md` §6 **Web Parity 100% 门禁**，为 `core-bridge` 最终退场扫清最后障碍。
 

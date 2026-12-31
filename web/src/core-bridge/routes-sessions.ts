@@ -216,7 +216,17 @@ function modelName(model: Record<string, unknown>, id: string): string {
 }
 
 /** The agents the hub's model catalog answers for. */
-const CATALOG_AGENTS = new Set(['claude', 'dsh', 'codex'])
+const CATALOG_AGENTS = new Set([
+    'claude',
+    'dsh',
+    'codex',
+    'cursor',
+    'opencode',
+    'pi',
+    'berry',
+    'hermes',
+    'zcode'
+])
 
 /**
  * What a row of the hub's model catalog says about a model for the machine or
