@@ -172,6 +172,17 @@ impl ModelCatalog {
                     .get_mut(&entry.source.id)
                     .expect("every source has a view");
                 let slot = agent.slot_mut(view);
+                if entry
+                    .source
+                    .relay_machine_id
+                    .as_deref()
+                    .is_some_and(|machine| !machine.trim().is_empty())
+                {
+                    // Pinned sources live behind the pinned machine's runner:
+                    // the hub must not dial their loopback address itself.
+                    *slot = berry_probe::skipped("pinned-machine");
+                    continue;
+                }
                 match snap.reach_to(machine_id, &entry.source.id, agent_name) {
                     Ok(plan::Reach::Relay) => hub_side.push((index, agent)),
                     Ok(plan::Reach::Direct) => {

@@ -1393,7 +1393,7 @@ async fn a_catalog_that_cannot_be_read_is_reported_not_fatal() {
         "{reason}"
     );
     assert!(snap.sources.is_empty());
-    let status = catalog.status(&[]).await;
+    let status = catalog.status(&[], &std::collections::HashSet::new()).await;
     assert_eq!(status.broken.as_deref(), Some(reason.as_str()));
     assert!(status.catalog.is_none());
     assert_eq!(status.disabled, Some(false));
@@ -2637,4 +2637,150 @@ async fn usage_cost_budgets_and_the_provider_breaker_work_end_to_end() {
         .expect("source health");
     assert_eq!(source_health["state"], "closed");
     assert_eq!(source_health["consecutiveFailures"], 0);
+}
+
+/// A cleared sealed key must not come back after the hub reloads the catalog
+/// from MySQL: DELETE /key and readdressing (which clears the key) both flip
+/// `hasKey` inside the source record, so the upsert COALESCE kept the old
+/// ciphertext unless the explicit key write also runs.
+#[tokio::test]
+async fn clearing_a_source_key_survives_a_catalog_reload() {
+    use berry_hub::model_catalog::ModelCatalog;
+    use berry_hub::model_keys::KeyCipher;
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let created: Value = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "key-clear",
+            "baseUrl": "http://0.0.0.0:91",
+            "claude": {"authEnvName": "ANTHROPIC_AUTH_TOKEN"},
+            "models": ["m1"],
+            "key": GATEWAY_KEY
+        }))
+        .send()
+        .await
+        .expect("create source")
+        .json()
+        .await
+        .expect("status json");
+    let source_id = created["catalog"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == "key-clear")
+        .and_then(|source| source["id"].as_str())
+        .expect("source id")
+        .to_string();
+    let encrypted_before: usize = {
+        let catalog = ModelCatalog::new(
+            db.store.clone(),
+            Arc::new(KeyCipher::from_secret(Some("test-secret"))),
+            None,
+        )
+        .unwrap();
+        catalog.load_from_store().await.unwrap();
+        catalog.snapshot().await.sources[0]
+            .sealed_key
+            .as_ref()
+            .map(|key| key.len())
+            .unwrap_or(0)
+    };
+    assert!(encrypted_before > 0, "the key was sealed in MySQL");
+
+    // 1) DELETE /key: the source row is rewritten (hasKey false) and the key
+    //    must be cleared in MySQL too.
+    let deleted = client
+        .delete(hub.url(&format!("/api/v1/model-catalog/sources/{source_id}/key")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("DELETE key");
+    assert_eq!(deleted.status(), 200);
+    let fresh = ModelCatalog::new(
+        db.store.clone(),
+        Arc::new(KeyCipher::from_secret(Some("test-secret"))),
+        None,
+    )
+    .unwrap();
+    fresh
+        .load_from_store()
+        .await
+        .expect("reload after DELETE key");
+    let snap = fresh.snapshot().await;
+    let source = snap
+        .sources
+        .iter()
+        .find(|entry| entry.source.id == source_id)
+        .expect("source after reload");
+    assert!(!source.source.has_key, "hasKey must be false after reload");
+    assert!(
+        source.sealed_key.is_none(),
+        "the cleared sealed key must not come back after reload"
+    );
+
+    // 2) Readdressing a keyed source clears its key; reload must not restore it.
+    let created2: Value = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "key-readdress",
+            "baseUrl": "http://0.0.0.0:92",
+            "claude": {"authEnvName": "ANTHROPIC_AUTH_TOKEN"},
+            "models": ["m2"],
+            "key": GATEWAY_KEY
+        }))
+        .send()
+        .await
+        .expect("create source 2")
+        .json()
+        .await
+        .expect("status json 2");
+    let source2 = created2["catalog"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == "key-readdress")
+        .and_then(|source| source["id"].as_str())
+        .expect("source id 2")
+        .to_string();
+    let patched = client
+        .patch(hub.url(&format!("/api/v1/model-catalog/sources/{source2}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"baseUrl": "http://0.0.0.0:93"}))
+        .send()
+        .await
+        .expect("PATCH readdress");
+    assert_eq!(patched.status(), 200);
+    let fresh2 = ModelCatalog::new(
+        db.store.clone(),
+        Arc::new(KeyCipher::from_secret(Some("test-secret"))),
+        None,
+    )
+    .unwrap();
+    fresh2
+        .load_from_store()
+        .await
+        .expect("reload after readdress");
+    let snap2 = fresh2.snapshot().await;
+    let source2 = snap2
+        .sources
+        .iter()
+        .find(|entry| entry.source.id == source2)
+        .expect("source 2 after reload");
+    assert!(
+        !source2.source.has_key && source2.sealed_key.is_none(),
+        "readdress clears the key and the clear survives reload"
+    );
+    db.cleanup().await;
 }

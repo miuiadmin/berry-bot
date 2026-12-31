@@ -415,7 +415,13 @@ impl ModelCatalog {
                             created_at: entry.created_at,
                             updated_at: now,
                         });
-                    } else if old.sealed_key != entry.sealed_key {
+                    }
+                    // Key changes are persisted independently of source
+                    // changes: upsert COALESCEs NULL to keep an existing key,
+                    // so a cleared key (readdress, re-pin, DELETE /key) must
+                    // be written with the explicit key update or it comes
+                    // back after a reload.
+                    if old.sealed_key != entry.sealed_key {
                         keys.push((
                             entry.source.id.clone(),
                             entry.sealed_key.as_ref().map(|key| key.to_vec()),
@@ -526,7 +532,11 @@ impl ModelCatalog {
     /// `GET /api/v1/model-catalog`: the catalog, and one row per machine —
     /// every machine the hub knows, read or not, and one it no longer lists
     /// while its record stays.
-    pub async fn status(&self, machines: &[MachineRow]) -> ModelCatalogStatusResponse {
+    pub async fn status(
+        &self,
+        machines: &[MachineRow],
+        relays: &HashSet<String>,
+    ) -> ModelCatalogStatusResponse {
         let snap = self.snapshot().await;
         let catalog = (!snap.disabled && snap.broken.is_none()).then(|| ModelCatalogView {
             revision: snap.revision,
@@ -684,7 +694,7 @@ impl ModelCatalog {
                 collected_at: record.map(|record| record.record.collected_at),
                 last_read_error: record.and_then(|record| record.record.last_read_error.clone()),
                 gone: gone.then_some(true),
-                relay_connected: online,
+                relay_connected: relays.contains(&machine_id),
                 claude: agent_view(&claude.status, claude.note.clone()),
                 dsh: agent_view(&dsh.status, dsh.note.clone()),
                 reachability,

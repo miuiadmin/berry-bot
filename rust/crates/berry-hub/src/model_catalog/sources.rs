@@ -212,17 +212,21 @@ impl ModelCatalog {
                 let next_relay_machine = match &req.relay_machine_id {
                     Some(Some(value)) => {
                         let machine_id = value.trim();
-                        if machine_id.is_empty()
-                            || !snap
-                                .machines
-                                .iter()
-                                .any(|machine| machine.machine_id == machine_id)
+                        if machine_id.is_empty() {
+                            // An empty value clears the pin, like create's
+                            // empty string meaning "not pinned".
+                            Some(None)
+                        } else if !snap
+                            .machines
+                            .iter()
+                            .any(|machine| machine.machine_id == machine_id)
                         {
                             return Err(CatalogError::BadRequest(format!(
                                 "relayMachineId {machine_id} names no machine in the catalog"
                             )));
+                        } else {
+                            Some(Some(machine_id.to_string()))
                         }
-                        Some(Some(machine_id.to_string()))
                     }
                     Some(None) => Some(None),
                     None => None,
@@ -233,25 +237,24 @@ impl ModelCatalog {
                     None => snap.sources[index].source.relay_machine_id.as_deref(),
                 };
                 let readdressed = match &req.base_url {
-                    Some(base_url) => {
-                        let base_url = canonical_gateway_url(base_url)?;
-                        let normalized = normalize_gateway_url(&base_url);
-                        if let Some(other) = snap.sources.iter().find(|other| {
-                            other.source.id != id
-                                && normalize_gateway_url(&other.source.base_url) == normalized
-                                && other.source.relay_machine_id.as_deref()
-                                    == effective_relay_machine
-                        }) {
-                            return Err(CatalogError::conflict(
-                                "gateway-exists",
-                                format!("Another gateway already has the address {normalized}"),
-                            )
-                            .with_details(json!({"sourceId": other.source.id})));
-                        }
-                        Some(base_url)
-                    }
+                    Some(base_url) => Some(canonical_gateway_url(base_url)?),
                     None => None,
                 };
+                let effective_base = readdressed
+                    .clone()
+                    .unwrap_or_else(|| snap.sources[index].source.base_url.clone());
+                let normalized = normalize_gateway_url(&effective_base);
+                if let Some(other) = snap.sources.iter().find(|other| {
+                    other.source.id != id
+                        && normalize_gateway_url(&other.source.base_url) == normalized
+                        && other.source.relay_machine_id.as_deref() == effective_relay_machine
+                }) {
+                    return Err(CatalogError::conflict(
+                        "gateway-exists",
+                        format!("Another gateway already has the address {normalized}"),
+                    )
+                    .with_details(json!({"sourceId": other.source.id})));
+                }
                 if let Some(next) = next_relay_machine.clone() {
                     // Changing the relay target can redirect a sealed key to
                     // another machine: forget it, like readdressing does.
@@ -331,7 +334,21 @@ impl ModelCatalog {
                         claude.context_1m = context_1m;
                     }
                 }
-                Ok(entry.source.clone())
+                let source = entry.source.clone();
+                // Facet changes change which agents can use every model of
+                // this gateway; keep the model rows in step instead of
+                // leaving removed agents listed on them.
+                let agents: Vec<String> = RELAY_AGENTS
+                    .iter()
+                    .filter(|agent| source.serves(agent))
+                    .map(|agent| (*agent).to_string())
+                    .collect();
+                for model in &mut snap.models {
+                    if model.source_id == id {
+                        model.agents = agents.clone();
+                    }
+                }
+                Ok(source)
             })
             .await?;
         Ok(source)

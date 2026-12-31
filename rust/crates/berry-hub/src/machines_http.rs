@@ -2,7 +2,7 @@
 //! `GET /api/v1/machines/{id}`, `GET /api/v1/models`) extracted from `http.rs`
 //! under Berry 2.0 monolith decomposition.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -289,7 +289,37 @@ async fn list_models(
         // availability to state.
         (None, _) => crate::model_catalog::plan::picker_rows_without_machine(&snap, agent),
     };
-    let rows = crate::model_catalog::plan::first_of_each_value(rows);
+    let mut rows = crate::model_catalog::plan::first_of_each_value(rows);
+    // A source pinned to a machine only works while that machine's runner is
+    // connected and says it relays model calls; say so in the picker instead
+    // of offering a model whose calls will fail.
+    let relay_capable: HashSet<String> = {
+        let runners = state.runners.read().await;
+        runners
+            .iter()
+            .filter(|(_, handle)| handle.relays)
+            .map(|(machine_id, _)| machine_id.clone())
+            .collect()
+    };
+    for row in &mut rows {
+        let Some(source_id) = row.source_id.as_deref() else {
+            continue;
+        };
+        let Some(entry) = snap.source_of(source_id, agent) else {
+            continue;
+        };
+        if let Some(pinned) = entry
+            .source
+            .relay_machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|machine| !machine.is_empty())
+            && !relay_capable.contains(pinned)
+        {
+            row.available = false;
+            row.unavailable_reason = Some("pinned-machine-offline");
+        }
+    }
     let models = rows
         .into_iter()
         .map(|row| ModelInfo {

@@ -702,6 +702,15 @@ impl RelayRoutes {
         }
     }
 
+    /// Forget what was learned about `source` (it was readdressed, re-pinned
+    /// or removed): the next call starts fresh.
+    pub fn forget(&self, source: &str) {
+        self.unreachable
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(source);
+    }
+
     /// Whether the hub holds that it cannot reach `source`.
     pub fn is_unreachable(&self, source: &str, now_ms: i64) -> bool {
         self.unreachable
@@ -1308,75 +1317,120 @@ async fn relay_inner(
     // gateway's key). For every other gateway the hub's own call comes first,
     // and a machine takes over only when that call cannot even connect.
     let source_id = entry.source.id.clone();
+    let pinned_machine = entry
+        .source
+        .relay_machine_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|machine| !machine.is_empty());
     let holder = relay_holder(
         &state,
         &snap,
         &source_id,
         &token_row.machine_id,
-        entry.source.relay_machine_id.as_deref(),
+        pinned_machine,
     )
     .await;
     let machine_possible = body_bytes.len() <= berry_protocol::MAX_RELAY_REASSEMBLED_BYTES;
-    let machine_first =
-        machine_possible && holder.is_some() && state.relay_routes.is_unreachable(&source_id, now);
-    let direct = if machine_first {
-        None
-    } else {
-        let attempt = send_direct(&state, &method, &url, &forward, body_bytes.clone()).await;
-        if let Err((_, _, true)) = &attempt
-            && state.relay_routes.mark_unreachable(&source_id, now)
-        {
-            tracing::info!(
-                source = %source_id,
-                "the hub cannot reach this gateway: its calls go through a machine until it can"
+    let opened = if let Some(pinned) = pinned_machine {
+        // A pinned source never calls its address from the hub: every call
+        // goes through the pinned machine's runner. If that machine cannot
+        // take it, fail clearly rather than silently trying another path.
+        let Some((machine_id, handle)) = holder.filter(|_| machine_possible) else {
+            let reason = format!(
+                "the machine pinned to relay this gateway ({pinned}) is not online or cannot relay"
             );
+            record.finish(
+                "error",
+                Some(reason.clone()),
+                Some("pinned-machine-offline".to_string()),
+            );
+            return error_response_for_agent(
+                &agent,
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                &reason,
+                "pinned-machine-offline",
+            );
+        };
+        match open_via_machine(
+            &state,
+            &machine_id,
+            &handle,
+            &method,
+            &url,
+            &forward,
+            &body_bytes,
+            &mut record,
+        )
+        .await
+        {
+            Ok(opened) => opened,
+            Err(response) => return response,
         }
-        Some(attempt)
-    };
-    // A machine may make the call only when the hub has not sent it at all
-    // (the gateway is known to be out of reach) or when connecting itself
-    // failed. A call that reached the gateway and then timed out is never
-    // resent through a machine: that would duplicate the model call (and its
-    // billing) for a request the gateway already has.
-    let opened = match direct {
-        Some(Ok(response)) => Opened::Direct(response),
-        Some(Err((reason, code, false))) => {
-            record.finish("error", Some(reason), Some(code.to_string()));
-            return unreachable_response(code);
-        }
-        other => {
-            let holder = holder.filter(|_| machine_possible);
-            match holder {
-                Some((machine_id, handle)) => match open_via_machine(
-                    &state,
-                    &machine_id,
-                    &handle,
-                    &method,
-                    &url,
-                    &forward,
-                    &body_bytes,
-                    &mut record,
-                )
-                .await
-                {
-                    Ok(opened) => opened,
-                    Err(response) => return response,
-                },
-                None => match other {
-                    Some(Err((reason, code, _))) => {
-                        record.finish("error", Some(reason), Some(code.to_string()));
-                        return unreachable_response(code);
-                    }
-                    // Held unreachable with no machine to call through: the
-                    // hub's own try, however it goes.
-                    _ => match send_direct(&state, &method, &url, &forward, body_bytes).await {
-                        Ok(response) => Opened::Direct(response),
-                        Err((reason, code, _)) => {
+    } else {
+        let machine_first = machine_possible
+            && holder.is_some()
+            && state.relay_routes.is_unreachable(&source_id, now);
+        let direct = if machine_first {
+            None
+        } else {
+            let attempt = send_direct(&state, &method, &url, &forward, body_bytes.clone()).await;
+            if let Err((_, _, true)) = &attempt
+                && state.relay_routes.mark_unreachable(&source_id, now)
+            {
+                tracing::info!(
+                    source = %source_id,
+                    "the hub cannot reach this gateway: its calls go through a machine until it can"
+                );
+            }
+            Some(attempt)
+        };
+        // A machine may make the call only when the hub has not sent it at all
+        // (the gateway is known to be out of reach) or when connecting itself
+        // failed. A call that reached the gateway and then timed out is never
+        // resent through a machine: that would duplicate the model call (and its
+        // billing) for a request the gateway already has.
+        match direct {
+            Some(Ok(response)) => Opened::Direct(response),
+            Some(Err((reason, code, false))) => {
+                record.finish("error", Some(reason), Some(code.to_string()));
+                return unreachable_response(code);
+            }
+            other => {
+                let holder = holder.filter(|_| machine_possible);
+                match holder {
+                    Some((machine_id, handle)) => match open_via_machine(
+                        &state,
+                        &machine_id,
+                        &handle,
+                        &method,
+                        &url,
+                        &forward,
+                        &body_bytes,
+                        &mut record,
+                    )
+                    .await
+                    {
+                        Ok(opened) => opened,
+                        Err(response) => return response,
+                    },
+                    None => match other {
+                        Some(Err((reason, code, _))) => {
                             record.finish("error", Some(reason), Some(code.to_string()));
                             return unreachable_response(code);
                         }
+                        // Held unreachable with no machine to call through: the
+                        // hub's own try, however it goes.
+                        _ => match send_direct(&state, &method, &url, &forward, body_bytes).await {
+                            Ok(response) => Opened::Direct(response),
+                            Err((reason, code, _)) => {
+                                record.finish("error", Some(reason), Some(code.to_string()));
+                                return unreachable_response(code);
+                            }
+                        },
                     },
-                },
+                }
             }
         }
     };
@@ -2046,6 +2100,7 @@ pub async fn probe_hub_reach(state: &AppState) {
         .sources
         .iter()
         .filter(|entry| entry.source.serves("claude") || entry.source.serves("dsh"))
+        .filter(|entry| entry.source.relay_machine_id.is_none())
         .filter(|entry| {
             state
                 .model_catalog

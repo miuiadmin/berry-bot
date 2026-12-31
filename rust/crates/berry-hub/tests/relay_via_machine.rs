@@ -821,3 +821,188 @@ async fn a_pinned_source_goes_through_its_machine_from_another_callers_session()
     );
     db.cleanup().await;
 }
+
+/// A pinned source whose address the hub itself CAN reach must still be
+/// relayed through its pinned machine (never dialled from the hub), and when
+/// the pinned machine goes away the call fails clearly instead of falling
+/// back to a direct call. Also checks relayConnected reflects the runner's
+/// declared relay capability, not merely "online".
+#[tokio::test]
+async fn a_pinned_source_never_dials_from_the_hub_and_an_offline_pin_is_explicit() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const OTHER: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hits = std::sync::Arc::new(AtomicUsize::new(0));
+    let hit_count = hits.clone();
+    let app = axum::Router::new().fallback(move || {
+        let hit_count = hit_count.clone();
+        async move {
+            hit_count.fetch_add(1, Ordering::SeqCst);
+            (axum::http::StatusCode::OK, "direct answer")
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind reachable fake gateway");
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let reachable = format!("http://127.0.0.1:{port}");
+
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut pinned = connect_runner_as(&hub, HOME, true, json!({})).await;
+    let mut caller_runner = connect_runner_as(&hub, OTHER, false, json!({})).await;
+    let mut ready = false;
+    for _ in 0..50 {
+        let resp = client
+            .get(hub.url("/api/v1/model-catalog"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET catalog");
+        let catalog: Value = resp.json().await.expect("catalog json");
+        let ids: Vec<&str> = catalog["machines"]
+            .as_array()
+            .map(|ms| ms.iter().filter_map(|m| m["machineId"].as_str()).collect())
+            .unwrap_or_default();
+        if ids.contains(&HOME) && ids.contains(&OTHER) {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert!(ready, "both machines should be in the catalog");
+    let catalog: Value = client
+        .get(hub.url("/api/v1/model-catalog"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let machine = |id: &str| {
+        catalog["machines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["machineId"] == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(
+        machine(HOME)["relayConnected"],
+        true,
+        "HOME says it relays model calls"
+    );
+    assert_eq!(
+        machine(OTHER)["relayConnected"],
+        false,
+        "online without relaysModelCalls is not relayConnected"
+    );
+
+    let created = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "pinned reachable",
+            "baseUrl": reachable,
+            "relayMachineId": HOME,
+            "claude": {"authEnvName": "ANTHROPIC_AUTH_TOKEN"},
+            "models": ["gemini-4-neon"],
+            "key": KEY
+        }))
+        .send()
+        .await
+        .expect("POST source");
+    let status = created.status();
+    let body: Value = created.json().await.unwrap_or(Value::Null);
+    assert_eq!(status, 200, "create source failed: {body}");
+    let source = body["catalog"]["sources"]
+        .as_array()
+        .and_then(|sources| {
+            sources
+                .iter()
+                .find(|source| source["name"] == "pinned reachable")
+                .and_then(|source| source["id"].as_str())
+        })
+        .expect("source id")
+        .to_string();
+    let token = session_token_for(
+        &client,
+        &hub,
+        OTHER,
+        &format!("{source}:gemini-4-neon"),
+        &mut caller_runner,
+    )
+    .await;
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token.clone(),
+        r#"{"model":"gemini-4-neon","max_tokens":8,"messages":[]}"#.to_string(),
+    ));
+    let open = recv_until_method(&mut pinned, "hub.relay_open", WAIT)
+        .await
+        .expect("the pinned runner receives the call even though the hub can dial it");
+    assert!(
+        open["params"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with(&reachable)
+    );
+    let call_id = open["params"]["callId"].as_str().unwrap().to_string();
+    send_json(
+        &mut pinned,
+        &json!({"id": open["id"], "result": {"status": 200, "headers": {"content-type": "application/json"}}}),
+    )
+    .await;
+    send_json(
+        &mut pinned,
+        &json!({"method": "runner.relay_chunk", "params": {"callId": call_id, "data": b64("{\"via\":\"machine\"}")}}),
+    )
+    .await;
+    send_json(
+        &mut pinned,
+        &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+    )
+    .await;
+    let (status, _, text) = call.await.expect("relay call");
+    assert_eq!(status, 200);
+    assert_eq!(text, "{\"via\":\"machine\"}");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "the hub must not dial a pinned source itself"
+    );
+
+    // The pinned machine goes away: the next call fails with an explicit
+    // reason instead of quietly dialling the hub-reachable address.
+    drop(pinned);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (status, reason, text) = relay_call(
+        hub.url(""),
+        source.clone(),
+        token,
+        r#"{"model":"gemini-4-neon","max_tokens":8,"messages":[]}"#.to_string(),
+    )
+    .await;
+    assert_eq!(status, 502, "pinned machine offline: {text}");
+    assert_eq!(reason, "pinned-machine-offline");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "an offline pin never becomes a direct call"
+    );
+    db.cleanup().await;
+}

@@ -7,7 +7,7 @@
 //! (a logged-in user's token gets 403), as the legacy hub answered only the
 //! `default` namespace.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
@@ -153,6 +153,18 @@ async fn machines(state: &AppState) -> Result<Vec<MachineRow>, ApiError> {
         .list_machines(None)
         .await
         .map_err(ApiError::from_store)
+}
+
+/// The machines whose connected runner right now says it relays model calls
+/// (`relaysModelCalls` in its hello). This is what `relayConnected` means;
+/// being online alone is not enough.
+async fn relay_capable(state: &AppState) -> HashSet<String> {
+    let runners = state.runners.read().await;
+    runners
+        .iter()
+        .filter(|(_, handle)| handle.relays)
+        .map(|(machine_id, _)| machine_id.clone())
+        .collect()
 }
 
 async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -309,6 +321,7 @@ async fn update_source(
     if let Err(err) = state.model_catalog.update_source(&id, request).await {
         return catalog_error(err).into_response();
     }
+    state.relay_routes.forget(&id);
     status_response(&state).await
 }
 
@@ -323,10 +336,14 @@ async fn delete_source(
     if let Err(err) = state.model_catalog.delete_source(&id).await {
         return catalog_error(err).into_response();
     }
+    state.relay_routes.forget(&id);
     Json(
         state
             .model_catalog
-            .status(&machines(&state).await.unwrap_or_default())
+            .status(
+                &machines(&state).await.unwrap_or_default(),
+                &relay_capable(&state).await,
+            )
             .await,
     )
     .into_response()
@@ -353,6 +370,7 @@ async fn set_source_key(
         Ok(had_key) => had_key,
         Err(err) => return catalog_error(err).into_response(),
     };
+    state.relay_routes.forget(&id);
     tracing::info!(source_id = %id, replaced = had_key, "a gateway's key was handed to the hub");
     if !had_key {
         let catalog = state.model_catalog.clone();
@@ -378,6 +396,7 @@ async fn clear_source_key(
         Ok(had_key) => had_key,
         Err(err) => return catalog_error(err).into_response(),
     };
+    state.relay_routes.forget(&id);
     tracing::info!(source_id = %id, had_key, "the key the hub held for a gateway was forgotten");
     key_response(id, had_key, false).await
 }
@@ -409,7 +428,10 @@ async fn discover_source(
     let mut value = serde_json::to_value(
         state
             .model_catalog
-            .status(&machines(&state).await.unwrap_or_default())
+            .status(
+                &machines(&state).await.unwrap_or_default(),
+                &relay_capable(&state).await,
+            )
             .await,
     )
     .unwrap_or(Value::Null);
@@ -508,7 +530,13 @@ async fn status_response(state: &AppState) -> Response {
         Ok(machines) => machines,
         Err(err) => return err.into_response(),
     };
-    Json(state.model_catalog.status(&machines).await).into_response()
+    Json(
+        state
+            .model_catalog
+            .status(&machines, &relay_capable(state).await)
+            .await,
+    )
+    .into_response()
 }
 
 async fn delete_machine(
@@ -573,7 +601,10 @@ async fn collect_all(State(state): State<AppState>, headers: HeaderMap) -> Respo
     let mut value = serde_json::to_value(
         state
             .model_catalog
-            .status(&machines(&state).await.unwrap_or_default())
+            .status(
+                &machines(&state).await.unwrap_or_default(),
+                &relay_capable(&state).await,
+            )
             .await,
     )
     .unwrap_or(Value::Null);

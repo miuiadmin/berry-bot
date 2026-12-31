@@ -183,6 +183,20 @@ pub(crate) fn reach(
     if source.disabled {
         return Err("gateway-disabled");
     }
+    // A pinned source is always reached through the hub and the machine it
+    // names — from every machine, including the pinned one. It needs the
+    // hub-held key (the engine token / gateway key the hub injects).
+    if source
+        .relay_machine_id
+        .as_deref()
+        .is_some_and(|machine| !machine.trim().is_empty())
+    {
+        return if entry.sealed_key.is_some() {
+            Ok(Reach::Relay)
+        } else {
+            Err("no-key")
+        };
+    }
     // A gateway on a machine's own loopback address is that machine's (the
     // catalog says so in `machineId` when a read files it): only that machine
     // can reach it, and it does so itself.
