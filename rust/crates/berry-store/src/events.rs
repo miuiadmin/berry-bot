@@ -594,21 +594,28 @@ impl Store {
             start_seq = cursor.seq;
         }
 
-        let sql = format!(
-            "SELECT {EVENT_COLUMNS} FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ? ORDER BY seq ASC LIMIT ?"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(session_id)
-            .bind(epoch)
-            .bind(start_seq)
-            .bind(limit + 1)
-            .fetch_all(&self.read_pool)
-            .await?;
-
-        let mut events = Vec::with_capacity(rows.len());
-        for row in &rows {
-            events.push(row_to_event(row)?);
-        }
+        // Berry 2.1 (`W3-1`): on initial replay (`after.is_none()`), when the
+        // session carries zero-copy fork lineage in `session_epoch_cuts`, stitch
+        // ancestor + child events transparently with dedup protection.
+        let mut events = if after.is_none() && !self.list_epoch_cuts(session_id).await?.is_empty() {
+            self.list_events_with_lineage(session_id, limit + 1).await?
+        } else {
+            let sql = format!(
+                "SELECT {EVENT_COLUMNS} FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ? ORDER BY seq ASC LIMIT ?"
+            );
+            let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(session_id)
+                .bind(epoch)
+                .bind(start_seq)
+                .bind(limit + 1)
+                .fetch_all(&self.read_pool)
+                .await?;
+            let mut out = Vec::with_capacity(rows.len());
+            for row in &rows {
+                out.push(row_to_event(row)?);
+            }
+            out
+        };
         let has_more = events.len() as i64 > limit;
         if has_more {
             events.truncate(limit as usize);

@@ -30,6 +30,7 @@ import { isCoreModeEnabled, resolveCoreConfig } from './config'
 import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
 import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCache'
+import { idbGet, idbSet, MultiTabCoordinator, type TabSyncMessage } from './multiTabSync'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
 import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { matchRoute } from './facadeRoutes'
@@ -194,6 +195,8 @@ export class CoreFacade implements LegacyTransport {
     readonly diagnostics: CoreFacadeDiagnostics
     /** The scheduled rows each session's pages were last served (`./scheduled-send`). */
     readonly servedSchedules = new ServedSchedules()
+    /** Multi-tab Web Locks / BroadcastChannel leader & IndexedDB cache coordinator (`WB-P7`). */
+    readonly multiTab = new MultiTabCoordinator()
 
     private readonly fetchImpl: FetchLike | undefined
     private readonly webSocketFactory: ((url: string) => WebSocketLike) | undefined
@@ -238,6 +241,23 @@ export class CoreFacade implements LegacyTransport {
             messagesAfterFallback: 0,
             manualUnreadNoop: 0
         }
+        void this.multiTab.acquireLeadership()
+    }
+
+    isLeaderTab(): boolean {
+        return this.multiTab.isLeader()
+    }
+
+    broadcastTabSync(type: TabSyncMessage['type'], payload?: unknown): void {
+        this.multiTab.broadcast(type, payload)
+    }
+
+    async persistCursorState(key: string, value: string): Promise<void> {
+        await idbSet(key, value)
+    }
+
+    async readCursorState(key: string): Promise<string | null> {
+        return await idbGet(key)
     }
 
     now(): number {
@@ -510,6 +530,7 @@ export class CoreFacade implements LegacyTransport {
 
     dispose(): void {
         this.disposeBridge()
+        this.multiTab.close()
         this.lastToken = null
         this.restClient.setToken(null)
     }

@@ -126,6 +126,73 @@ fn urlencode(raw: &str) -> String {
     out
 }
 
+/// Verify optional `X-Berry-Ota-Manifest` (base64-encoded Ed25519 signed JSON
+/// envelope) against the embedded release public key (`ota-public.pem`) and
+/// bind it to the requested `(sha256, size)`. Fails closed when
+/// `BERRY_OTA_REQUIRE_SIGNATURE=1` and the header is missing or invalid.
+fn verify_ota_manifest_header(
+    headers: &reqwest::header::HeaderMap,
+    params: &RunnerUpgradeParams,
+) -> Result<(), RpcError> {
+    use base64::Engine as _;
+    let require_sig = std::env::var("BERRY_OTA_REQUIRE_SIGNATURE")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let Some(raw_header) = headers.get("x-berry-ota-manifest") else {
+        if require_sig {
+            return Err(RpcError::new(
+                "upgrade_signature_missing",
+                "BERRY_OTA_REQUIRE_SIGNATURE is enabled but X-Berry-Ota-Manifest header is missing",
+            ));
+        }
+        return Ok(());
+    };
+    let b64 = raw_header.to_str().map_err(|err| {
+        RpcError::new(
+            "upgrade_signature_invalid",
+            format!("X-Berry-Ota-Manifest header is not valid ASCII: {err}"),
+        )
+    })?;
+    let manifest_bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim().as_bytes())
+        .map_err(|err| {
+            RpcError::new(
+                "upgrade_signature_invalid",
+                format!("X-Berry-Ota-Manifest base64 decode failed: {err}"),
+            )
+        })?;
+    let verified = crate::ota_verify::verify_signed_manifest(&manifest_bytes).map_err(|err| {
+        RpcError::new(
+            "upgrade_signature_invalid",
+            format!("OTA manifest Ed25519 verification failed: {err}"),
+        )
+    })?;
+    if !verified.sha256.eq_ignore_ascii_case(params.sha256.trim()) {
+        return Err(RpcError::new(
+            "upgrade_signature_mismatch",
+            format!(
+                "verified OTA manifest sha256 ({}) does not match build sha256 ({})",
+                verified.sha256,
+                params.sha256.trim()
+            ),
+        ));
+    }
+    if let Ok(expected_size) = u64::try_from(params.size)
+        && expected_size > 0
+        && verified.size != expected_size
+    {
+        return Err(RpcError::new(
+            "upgrade_signature_mismatch",
+            format!(
+                "verified OTA manifest size ({}) does not match build size ({})",
+                verified.size, params.size
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Whether something is running on this runner.
 pub type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -188,6 +255,10 @@ async fn stage_beside(
             ),
         ));
     }
+    // Berry 2.1 (`RC-P4`): verify an Ed25519 signed OTA manifest when supplied
+    // via `X-Berry-Ota-Manifest` (base64 JSON) — and fail closed whenever
+    // `BERRY_OTA_REQUIRE_SIGNATURE=1` is enforced on the host.
+    verify_ota_manifest_header(fetched.headers(), params)?;
     let write_failed = |err: std::io::Error| {
         RpcError::new(
             "upgrade_write_failed",
