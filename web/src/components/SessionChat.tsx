@@ -1,5 +1,4 @@
 import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
-import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -183,7 +182,7 @@ import { useSessionChatView } from './SessionChatView'
 import { useSessionChatEffects } from './SessionChatEffects'
 export * from './SessionChatHelpers'
 import {
-    AbortRestoreConsumer, AgentTerminalView, ScratchlistDrawerHost, VoiceBackendSession,
+    AbortRestoreConsumer, ScratchlistDrawerHost, VoiceBackendSession,
     applyGlobalSelectAll, applyModelChangeWithReasoningRollback, buildAgyComposerModelOptions,
     buildGoalStateMessages, isScratchlistHotkeyBlockedTarget, isScratchlistToggleHotkey,
     isUninvokedScheduledMessage, mergeStagedAttachmentsInOrder, opencodeEffortOptionsInvalidationKey,
@@ -302,13 +301,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     )
     const inactiveBanner = inactiveSessionBannerKey(props.session, Boolean(props.checkingSession), inactiveCanResume)
     const terminalSupported = isRemoteTerminalSupported(props.session.metadata)
-    // Offer the agent terminal only for an ACTIVE PTY session: a 'remote'/SDK
-    // session has no agent PTY, and an archived/inactive one has no live PTY (and
-    // no buffer once the runner exits), so its terminal would just be an empty,
-    // misleadingly "connected" view. Matches the composer terminal button, which
-    // is likewise gated on `session.active`.
-    const canViewAgentTerminal =
-        props.session.metadata?.startingMode === 'pty' && props.session.active
     const normalizedCacheRef = useRef<Map<string, { source: DecryptedMessage; normalized: NormalizedMessage | null }>>(new Map())
     const focusComposerRef = useRef<(() => void) | null>(null)
     // Stable identities for two thread props, so the chat context the message rows
@@ -333,7 +325,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     // The pending panel (scheduled sends and tasks) is open. It opens over the same place as the
     // outline, so the two are never open at once.
     const [pendingOpen, setPendingOpen] = useState(false)
-    const [terminalVisible, setTerminalVisible] = useState(false)
     // The ledger is only offered on a bot's home chat: the bot whose
     // `homeChatSessionId` is this session. One list query, shared with the sidebar.
     const { bots: homeBots } = useBots(props.api)
@@ -350,13 +341,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
             ...PRESERVE_SESSION_SIDEBAR_SCROLL,
         })
     }, [navigate])
-    // The terminal chunk + xterm instance only mount on first open; afterwards
-    // the view stays mounted (hidden) so toggling keeps scrollback and the
-    // PTY subscription, matching the pre-splitting behavior.
-    const [terminalMounted, setTerminalMounted] = useState(false)
-    useEffect(() => {
-        if (terminalVisible) setTerminalMounted(true)
-    }, [terminalVisible])
     const pendingRequestSequenceRef = useRef(0)
     const [pendingRequestNavigation, setPendingRequestNavigation] = useState<PendingRequestNavigation | null>(() =>
         props.initialPendingRequestId
@@ -844,7 +828,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     const inputTranslationToggle = inputTranslation.toggle
     return useSessionChatEffects({
         addToast, agentFlavor, blocksByIdRef, branchPoint, canBranchConversation,
-        canViewAgentTerminal, codexCollaborationModeSupported, codexExplorationCollapsed,
+        codexCollaborationModeSupported, codexExplorationCollapsed,
         codexModelOptions, codexModelsState, codexReasoningEffortOptions, conciseChatMode,
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
         copilotEffortOptions, copilotModelOptions, cursorModelsState, cursorSelectedBase,
@@ -863,8 +847,8 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         sessionModel, setBranchPoint, setConciseChatMode, setCursorSelectedBase,
         setForceScrollToken, setHistoryActionPending, setIsScratchlistParking, setLedgerOpen,
         setOutlineOpen, setPendingOpen, setRememberedTailBoundary, setRewindForkFallback,
-        setScratchlistMode, setTerminalVisible, supportsModelReasoningEffort, t,
-        tailAppendReduceRef, terminalMounted, terminalSupported, terminalVisible, toolGroupingMode,
+        setScratchlistMode, supportsModelReasoningEffort, t,
+        tailAppendReduceRef, terminalSupported, toolGroupingMode,
         uploadDraftSnapshotRef, visibleGroupsModeRef, visibleGroupsRef
     })
 })

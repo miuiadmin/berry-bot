@@ -1,0 +1,734 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { Terminal } from '@xterm/xterm'
+import { useAppContext } from '@/lib/app-context'
+import { useSession } from '@/hooks/queries/useSession'
+import { useTerminalSocket } from '@/hooks/useTerminalSocket'
+import { useQuickKeyInput, QuickKeyRows, type QuickInput } from '@/components/QuickKeys/QuickKeys'
+import { useLongPress } from '@/hooks/useLongPress'
+import { useTranslation } from '@/lib/use-translation'
+import { TerminalView } from '@/components/Terminal/TerminalView'
+import { Button } from '@/components/ui/button'
+import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
+import {
+    appendTerminalExcerptToComposerDraft,
+    extractTerminalExcerpt,
+} from '@/lib/terminal-composer'
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog'
+import { acquireTerminalHost, attachTerminalHost, releaseTerminalHost } from '../terminalRegistry'
+import type { WorkspaceTerminalTab } from '../types'
+
+function SendIcon() {
+    return (
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="12" y1="19" x2="12" y2="5" />
+            <polyline points="5 12 12 5 19 12" />
+        </svg>
+    )
+}
+
+function RetryIcon() {
+    return (
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M20 6v6h-6" />
+            <path d="M20 12a8 8 0 1 0-2.34 5.66" />
+        </svg>
+    )
+}
+
+function ConnectionIndicator(props: { status: 'idle' | 'connecting' | 'connected' | 'error' }) {
+    const { t } = useTranslation()
+    const isConnected = props.status === 'connected'
+    const isConnecting = props.status === 'connecting'
+    const label = isConnected
+        ? t('terminal.connection.connected')
+        : isConnecting
+            ? t('terminal.connection.connecting')
+            : t('terminal.connection.offline')
+    const colorClass = isConnected
+        ? 'bg-emerald-500'
+        : isConnecting
+            ? 'bg-amber-400 animate-pulse'
+            : 'bg-[var(--app-hint)]'
+    return (
+        <div className="flex items-center" aria-label={label} title={label} role="status">
+            <span className={`h-2 w-2 rounded-full ${colorClass}`} />
+        </div>
+    )
+}
+
+type TerminalInputMode = 'command' | 'direct'
+type DirectKeyPage = 'control' | 'navigation' | 'shell' | 'symbols'
+
+const COMPACT_TERMINAL_QUERY = '(max-width: 640px), (pointer: coarse)'
+
+function useCompactTerminalControls(): boolean {
+    const [compact, setCompact] = useState(
+        () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(COMPACT_TERMINAL_QUERY).matches,
+    )
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+        const media = window.matchMedia(COMPACT_TERMINAL_QUERY)
+        const update = () => setCompact(media.matches)
+        update()
+        media.addEventListener('change', update)
+        return () => media.removeEventListener('change', update)
+    }, [])
+    return compact
+}
+
+export function buildTerminalCommandSequence(command: string): string {
+    const normalized = command.replace(/\r\n|\n/g, '\r')
+    return normalized.endsWith('\r') ? normalized : `${normalized}\r`
+}
+
+const DIRECT_KEY_PAGE_IDS: DirectKeyPage[] = ['control', 'navigation', 'shell', 'symbols']
+
+const COMPACT_DIRECT_INPUTS: Record<DirectKeyPage, QuickInput[]> = {
+    control: [
+        { label: 'Esc', sequence: '\u001b', description: 'Escape' },
+        { label: 'Tab', sequence: '\t', description: 'Tab' },
+        { label: '⇧Tab', sequence: '\u001b[Z', description: 'Shift Tab' },
+        { label: 'Ctrl', description: 'Control', modifier: 'ctrl' },
+        { label: 'Alt', description: 'Alternate', modifier: 'alt' },
+        { label: 'Space', sequence: ' ', description: 'Space' },
+        { label: 'Enter', sequence: '\r', description: 'Enter' },
+        { label: 'Ctrl+C', sequence: '\u0003', description: 'Interrupt process' },
+        { label: 'Ctrl+D', sequence: '\u0004', description: 'End of input' },
+        { label: 'Ctrl+Z', sequence: '\u001a', description: 'Suspend process' },
+        { label: 'Ctrl+L', sequence: '\u000c', description: 'Clear screen' },
+        { label: 'Ctrl+X', sequence: '\u0018', description: 'Cancel / prefix (C-x)' },
+        { label: 'Ctrl+S', sequence: '\u0013', description: 'XOFF / search / save (C-s)' },
+    ],
+    navigation: [
+        { label: '←', sequence: '\u001b[D', description: 'Arrow left' },
+        { label: '↑', sequence: '\u001b[A', description: 'Arrow up' },
+        { label: '↓', sequence: '\u001b[B', description: 'Arrow down' },
+        { label: '→', sequence: '\u001b[C', description: 'Arrow right' },
+        { label: 'Home', sequence: '\u001b[H', description: 'Home' },
+        { label: 'End', sequence: '\u001b[F', description: 'End' },
+        { label: 'PgUp', sequence: '\u001b[5~', description: 'Page up' },
+        { label: 'PgDn', sequence: '\u001b[6~', description: 'Page down' },
+        { label: '⌫', sequence: '\u007f', description: 'Backspace' },
+        { label: 'Del', sequence: '\u001b[3~', description: 'Delete' },
+        { label: 'Ctrl+A', sequence: '\u0001', description: 'Line start' },
+        { label: 'Ctrl+E', sequence: '\u0005', description: 'Line end' },
+    ],
+    shell: [
+        { label: '/', sequence: '/', description: 'Forward slash' },
+        { label: '-', sequence: '-', description: 'Hyphen' },
+        { label: '|', sequence: '|', description: 'Pipe' },
+        { label: '~', sequence: '~', description: 'Tilde' },
+        { label: '$', sequence: '$', description: 'Dollar sign' },
+        { label: '.', sequence: '.', description: 'Period' },
+        { label: '..', sequence: '..', description: 'Parent directory' },
+        { label: '\\', sequence: '\\', description: 'Backslash' },
+        { label: '&', sequence: '&', description: 'Ampersand' },
+        { label: ';', sequence: ';', description: 'Semicolon' },
+        { label: '>', sequence: '>', description: 'Redirect output' },
+        { label: '>>', sequence: '>>', description: 'Append output' },
+    ],
+    symbols: [
+        { label: '_', sequence: '_', description: 'Underscore' },
+        { label: '"', sequence: '"', description: 'Double quote' },
+        { label: "'", sequence: "'", description: 'Single quote' },
+        { label: '`', sequence: '`', description: 'Backtick' },
+        { label: '(', sequence: '(', description: 'Left parenthesis' },
+        { label: ')', sequence: ')', description: 'Right parenthesis' },
+        { label: '[', sequence: '[', description: 'Left bracket' },
+        { label: ']', sequence: ']', description: 'Right bracket' },
+        { label: '{', sequence: '{', description: 'Left brace' },
+        { label: '}', sequence: '}', description: 'Right brace' },
+        { label: '=', sequence: '=', description: 'Equals' },
+        { label: ':', sequence: ':', description: 'Colon' },
+    ],
+}
+
+const BASIC_COMMANDS = [
+    { label: 'ls', command: 'ls' },
+    { label: 'ls -la', command: 'ls -la' },
+    { label: 'pwd', command: 'pwd' },
+    { label: 'cd', command: 'cd ' },
+    { label: 'git status', command: 'git status' },
+    { label: 'git diff', command: 'git diff' },
+    { label: 'clear', command: 'clear' },
+    { label: 'top', command: 'top' },
+]
+
+const COMPACT_COMMAND_INPUTS: QuickInput[] = [
+    { label: 'Ctrl+C', sequence: '\u0003', description: 'Interrupt process' },
+    { label: 'Esc', sequence: '\u001b', description: 'Escape' },
+]
+
+function QuickKeyButton(props: {
+    input: QuickInput
+    disabled: boolean
+    isActive: boolean
+    onPress: (sequence: string) => void
+    onToggleModifier: (modifier: 'ctrl' | 'alt') => void
+    compact?: boolean
+}) {
+    const { input, disabled, isActive, onPress, onToggleModifier, compact = false } = props
+    const modifier = input.modifier
+    const popupSequence = input.popup?.sequence
+    const popupDescription = input.popup?.description
+    const hasPopup = Boolean(popupSequence)
+    const handleClick = useCallback(() => {
+        if (modifier) {
+            onToggleModifier(modifier)
+            return
+        }
+        onPress(input.sequence ?? '')
+    }, [modifier, onToggleModifier, onPress, input.sequence])
+    const longPressHandlers = useLongPress({
+        onLongPress: () => {
+            if (popupSequence && !modifier) onPress(popupSequence)
+        },
+        onClick: handleClick,
+        disabled,
+        interaction: 'touch-only-native-click',
+        longPressEnabled: !modifier && hasPopup,
+    })
+    return (
+        <button
+            type="button"
+            {...longPressHandlers}
+            disabled={disabled}
+            aria-pressed={modifier ? isActive : undefined}
+            className={`${compact ? 'h-9 min-w-0 w-full rounded-md border border-[var(--app-border)]' : 'flex-1 border-l border-[var(--app-border)] first:border-l-0'} px-2 py-1.5 text-xs font-medium text-[var(--app-fg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-button)] focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent active:bg-[var(--app-subtle-bg)] sm:px-3 sm:text-sm ${
+                isActive ? 'bg-[var(--app-link)] text-[var(--app-bg)]' : 'hover:bg-[var(--app-subtle-bg)]'
+            }`}
+            aria-label={input.description}
+            title={popupDescription ? `${input.description} (long press: ${popupDescription})` : input.description}
+        >
+            {input.label}
+        </button>
+    )
+}
+
+export function TerminalTab(props: {
+    sessionId: string
+    workspacePath?: string | null
+    tab: WorkspaceTerminalTab
+    active: boolean
+}) {
+    const { t } = useTranslation()
+    const { sessionId, tab } = props
+    const compactControls = useCompactTerminalControls()
+    const { api, token, baseUrl, transportOrigin, onAuthError } = useAppContext()
+    const { session } = useSession(api, sessionId)
+    const terminalSupported = isRemoteTerminalSupported(session?.metadata)
+    const terminalId = tab.terminalId
+    const terminalRef = useRef<Terminal | null>(null)
+    const wrapperRef = useRef<HTMLDivElement | null>(null)
+    const commandInputRef = useRef<HTMLTextAreaElement | null>(null)
+    const inputDisposableRef = useRef<{ dispose: () => void } | null>(null)
+    const selectionDisposableRef = useRef<{ dispose: () => void } | null>(null)
+    const connectOnceRef = useRef(false)
+    const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null)
+    const [host, setHost] = useState<HTMLDivElement | null>(null)
+    const [exitInfo, setExitInfo] = useState<{ code: number | null; signal: string | null } | null>(null)
+    const [inputMode, setInputMode] = useState<TerminalInputMode>('command')
+    const [directKeyPage, setDirectKeyPage] = useState<DirectKeyPage>('control')
+    const [commandDraft, setCommandDraft] = useState('')
+    const [pasteDialogOpen, setPasteDialogOpen] = useState(false)
+    const [manualPasteText, setManualPasteText] = useState('')
+    const [hasSelection, setHasSelection] = useState(false)
+
+    const {
+        state: terminalState,
+        connect,
+        write,
+        resize,
+        disconnect,
+        onOutput,
+        onExit,
+    } = useTerminalSocket({
+        token,
+        sessionId,
+        terminalId,
+        baseUrl: transportOrigin ?? baseUrl,
+        onAuthError,
+    })
+
+    // Registry: acquire the detached host on mount, release it when the tab closes.
+    useEffect(() => {
+        const element = acquireTerminalHost(tab.id)
+        setHost(element)
+        return () => {
+            releaseTerminalHost(tab.id)
+            setHost(null)
+        }
+    }, [tab.id])
+
+    useEffect(() => {
+        if (!host) return
+        attachTerminalHost(tab.id, wrapperRef.current, props.active)
+        if (props.active) {
+            try {
+                window.dispatchEvent(new Event('resize'))
+            } catch {
+                // ignore
+            }
+        }
+    }, [host, props.active, tab.id])
+
+    useEffect(() => {
+        onOutput((data) => {
+            terminalRef.current?.write(data)
+        })
+    }, [onOutput])
+
+    useEffect(() => {
+        onExit((code, signal) => {
+            setExitInfo({ code, signal })
+            terminalRef.current?.write(`\r\n[process exited${code !== null ? ` with code ${code}` : ''}]`)
+        })
+    }, [onExit])
+
+    const { ctrlActive, altActive, dispatch, toggleModifier, resetModifiers } = useQuickKeyInput({ onSend: write })
+
+    const syncSelectionState = useCallback((terminal: Terminal) => {
+        setHasSelection(terminal.hasSelection() && terminal.getSelection().trim().length > 0)
+    }, [])
+
+    const handleTerminalMount = useCallback((terminal: Terminal) => {
+        terminalRef.current = terminal
+        inputDisposableRef.current?.dispose()
+        inputDisposableRef.current = terminal.onData((data) => {
+            dispatch(data)
+        })
+        selectionDisposableRef.current?.dispose()
+        selectionDisposableRef.current = terminal.onSelectionChange(() => {
+            syncSelectionState(terminal)
+        })
+        syncSelectionState(terminal)
+        if (!compactControls || inputMode === 'direct') terminal.focus()
+    }, [compactControls, inputMode, dispatch, syncSelectionState])
+
+    const handleResize = useCallback((cols: number, rows: number) => {
+        lastSizeRef.current = { cols, rows }
+        if (!session?.active || !terminalSupported) return
+        if (!connectOnceRef.current) {
+            connectOnceRef.current = true
+            connect(cols, rows)
+        } else {
+            resize(cols, rows)
+        }
+    }, [session?.active, terminalSupported, connect, resize])
+
+    useEffect(() => {
+        if (!session?.active || !terminalSupported) return
+        if (connectOnceRef.current) return
+        const size = lastSizeRef.current
+        if (!size) return
+        connectOnceRef.current = true
+        connect(size.cols, size.rows)
+    }, [session?.active, terminalSupported, connect])
+
+    useEffect(() => {
+        return () => {
+            inputDisposableRef.current?.dispose()
+            selectionDisposableRef.current?.dispose()
+            connectOnceRef.current = false
+            disconnect()
+        }
+    }, [disconnect])
+
+    const handleSendToAgent = useCallback(() => {
+        const terminal = terminalRef.current
+        if (!terminal) return
+        const excerpt = extractTerminalExcerpt(terminal)
+        if (!excerpt) return
+        appendTerminalExcerptToComposerDraft(sessionId, excerpt)
+    }, [sessionId])
+
+    useEffect(() => {
+        if (session?.active === false || !terminalSupported) {
+            disconnect()
+            connectOnceRef.current = false
+        }
+    }, [session?.active, terminalSupported, disconnect])
+
+    useEffect(() => {
+        if (terminalState.status === 'connecting' || terminalState.status === 'connected') {
+            setExitInfo(null)
+        }
+    }, [terminalState.status])
+
+    const quickInputDisabled = !session?.active || terminalState.status !== 'connected'
+    const commandSubmitDisabled = quickInputDisabled || commandDraft.trim().length === 0
+    const writePlainInput = useCallback((text: string) => {
+        if (!text || quickInputDisabled) return false
+        write(text)
+        resetModifiers()
+        terminalRef.current?.focus()
+        return true
+    }, [quickInputDisabled, write, resetModifiers])
+
+    const handlePasteAction = useCallback(async () => {
+        if (quickInputDisabled) return
+        const readClipboard = navigator.clipboard?.readText
+        if (readClipboard) {
+            try {
+                const clipboardText = await readClipboard.call(navigator.clipboard)
+                if (!clipboardText) return
+                if (writePlainInput(clipboardText)) return
+            } catch {
+                // Fall through to manual paste modal.
+            }
+        }
+        setManualPasteText('')
+        setPasteDialogOpen(true)
+    }, [quickInputDisabled, writePlainInput])
+
+    const handleManualPasteSubmit = useCallback(() => {
+        if (!manualPasteText.trim()) return
+        if (writePlainInput(manualPasteText)) {
+            setPasteDialogOpen(false)
+            setManualPasteText('')
+        }
+    }, [manualPasteText, writePlainInput])
+
+    const handleQuickInput = useCallback((sequence: string) => {
+        if (quickInputDisabled) return
+        dispatch(sequence)
+        if (compactControls && inputMode === 'command') {
+            commandInputRef.current?.focus()
+        } else {
+            terminalRef.current?.focus()
+        }
+    }, [quickInputDisabled, compactControls, inputMode, dispatch])
+
+    const handleModifierToggle = useCallback((modifier: 'ctrl' | 'alt') => {
+        if (quickInputDisabled) return
+        toggleModifier(modifier)
+        terminalRef.current?.focus()
+    }, [quickInputDisabled, toggleModifier])
+
+    const handleCommandSubmit = useCallback(() => {
+        if (commandSubmitDisabled) return
+        write(buildTerminalCommandSequence(commandDraft))
+        setCommandDraft('')
+        resetModifiers()
+        requestAnimationFrame(() => commandInputRef.current?.focus())
+    }, [commandDraft, commandSubmitDisabled, write, resetModifiers])
+
+    const handleCommandKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+        const nativeEvent = event.nativeEvent
+        const isImeEvent = nativeEvent.isComposing || nativeEvent.keyCode === 229
+        if (event.key !== 'Enter' || event.shiftKey || isImeEvent) return
+        event.preventDefault()
+        handleCommandSubmit()
+    }, [handleCommandSubmit])
+
+    const handleCommandTemplate = useCallback((command: string) => {
+        setCommandDraft(command)
+        requestAnimationFrame(() => {
+            const input = commandInputRef.current
+            input?.focus()
+            input?.setSelectionRange(command.length, command.length)
+        })
+    }, [])
+
+    const handleInputModeChange = useCallback((mode: TerminalInputMode) => {
+        setInputMode(mode)
+        resetModifiers()
+        requestAnimationFrame(() => {
+            if (mode === 'command') commandInputRef.current?.focus()
+            else terminalRef.current?.focus()
+        })
+    }, [resetModifiers])
+
+    const handleRetry = useCallback(() => {
+        const size = lastSizeRef.current
+        if (!size || !session?.active || !terminalSupported) return
+        setExitInfo(null)
+        connect(size.cols, size.rows)
+    }, [session?.active, terminalSupported, connect])
+
+    const status = terminalState.status
+    const errorMessage = !terminalSupported
+        ? t('terminal.unsupportedWindows')
+        : terminalState.status === 'error'
+            ? terminalState.error
+            : null
+
+    return (
+        <div className="flex h-full min-h-0 flex-col" data-testid="workspace-terminal-tab">
+            <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-divider)] px-3 py-1.5">
+                <ConnectionIndicator status={status} />
+                <span className="min-w-0 flex-1 truncate text-ui-sm text-[var(--app-hint)]">{props.workspacePath ?? sessionId}</span>
+            </div>
+
+            {session && !session.active ? (
+                <div className="shrink-0 bg-[var(--app-subtle-bg)] px-3 py-2 text-ui-sm text-[var(--app-hint)]">
+                    {t('terminal.inactive')}
+                </div>
+            ) : null}
+
+            {errorMessage ? (
+                <div className="shrink-0 px-3 pt-2">
+                    <div className="flex items-center gap-2 rounded-md border border-[var(--app-badge-error-border)] bg-[var(--app-badge-error-bg)] p-2 text-xs text-[var(--app-badge-error-text)]">
+                        <span className="min-w-0 flex-1">{errorMessage}</span>
+                        {session?.active && terminalSupported ? (
+                            <button
+                                type="button"
+                                onClick={handleRetry}
+                                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-current px-2 font-medium transition-opacity hover:opacity-75"
+                            >
+                                <RetryIcon />
+                                {t('terminal.retry')}
+                            </button>
+                        ) : null}
+                    </div>
+                </div>
+            ) : null}
+
+            {exitInfo ? (
+                <div className="shrink-0 px-3 pt-2">
+                    <div className="rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-2 text-xs text-[var(--app-hint)]">
+                        Terminal exited
+                        {exitInfo.code !== null ? ` with code ${exitInfo.code}` : ''}
+                        {exitInfo.signal ? ` (${exitInfo.signal})` : ''}.
+                    </div>
+                </div>
+            ) : null}
+
+            <div className="flex-1 min-h-0 overflow-hidden bg-[var(--app-bg)]">
+                <div ref={wrapperRef} className="h-full w-full p-3">
+                    {terminalSupported && host
+                        ? createPortal(
+                            <TerminalView
+                                onMount={handleTerminalMount}
+                                onResize={handleResize}
+                                disableStdin={compactControls && inputMode === 'command'}
+                                className="h-full w-full"
+                            />,
+                            host,
+                        )
+                        : (
+                            <div className="flex h-full items-center justify-center rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-4 text-sm text-[var(--app-hint)]">
+                                {t('terminal.unsupportedWindows')}
+                            </div>
+                        )}
+                </div>
+            </div>
+
+            <div className="shrink-0 border-t border-[var(--app-border)] bg-[var(--app-bg)] pb-[env(safe-area-inset-bottom)]">
+                <div className="w-full px-2 py-2">
+                    {compactControls ? (
+                        <div className="flex flex-col gap-2">
+                            <button
+                                type="button"
+                                onClick={handleSendToAgent}
+                                disabled={!terminalSupported}
+                                data-testid="terminal-to-agent"
+                                aria-label={hasSelection ? t('terminal.toAgent.selection') : t('terminal.toAgent.buffer')}
+                                className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-3 py-2 text-sm font-medium text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {hasSelection ? t('terminal.toAgent.selection') : t('terminal.toAgent.buffer')}
+                            </button>
+                            <div className="grid grid-cols-2 rounded-md bg-[var(--app-secondary-bg)] p-0.5" role="group" aria-label={t('terminal.inputMode.label')}>
+                                {(['command', 'direct'] as const).map((mode) => {
+                                    const active = inputMode === mode
+                                    return (
+                                        <button
+                                            key={mode}
+                                            type="button"
+                                            onClick={() => handleInputModeChange(mode)}
+                                            aria-pressed={active}
+                                            className={`h-8 rounded-md text-xs font-medium transition-colors ${active ? 'bg-[var(--app-bg)] text-[var(--app-fg)] shadow-sm' : 'text-[var(--app-hint)] hover:text-[var(--app-fg)]'}`}
+                                        >
+                                            {t(`terminal.inputMode.${mode}`)}
+                                        </button>
+                                    )
+                                })}
+                            </div>
+                            {inputMode === 'command' ? (
+                                <div className="flex items-end gap-2">
+                                    <textarea
+                                        ref={commandInputRef}
+                                        value={commandDraft}
+                                        onChange={(event) => setCommandDraft(event.target.value)}
+                                        onKeyDown={handleCommandKeyDown}
+                                        placeholder={t('terminal.command.placeholder')}
+                                        aria-label={t('terminal.command.inputLabel')}
+                                        rows={1}
+                                        enterKeyHint="send"
+                                        autoCapitalize="none"
+                                        autoCorrect="off"
+                                        spellCheck={false}
+                                        disabled={quickInputDisabled}
+                                        className="h-10 min-w-0 flex-1 resize-none rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm leading-5 text-[var(--app-fg)] outline-none placeholder:text-[var(--app-hint)] focus:border-[var(--app-link)] focus:ring-1 focus:ring-[var(--app-link)] disabled:cursor-not-allowed disabled:opacity-50"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={handleCommandSubmit}
+                                        disabled={commandSubmitDisabled}
+                                        aria-label={t('terminal.command.run')}
+                                        title={t('terminal.command.run')}
+                                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--app-button)] text-[var(--app-button-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                        <SendIcon />
+                                    </button>
+                                </div>
+                            ) : null}
+                            {inputMode === 'command' ? (
+                                <>
+                                    <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={t('terminal.command.shortcuts')}>
+                                        {BASIC_COMMANDS.map((item) => (
+                                            <button
+                                                key={item.label}
+                                                type="button"
+                                                onClick={() => handleCommandTemplate(item.command)}
+                                                disabled={quickInputDisabled}
+                                                className="h-9 min-w-0 overflow-hidden rounded-md border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-1 text-[11px] font-medium text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                                            >
+                                                <span className="block truncate font-mono">{item.label}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="grid grid-cols-4 gap-1.5 pb-0.5" data-testid="compact-terminal-quick-keys">
+                                        {COMPACT_COMMAND_INPUTS.map((input) => (
+                                            <QuickKeyButton
+                                                key={input.label}
+                                                input={input}
+                                                disabled={quickInputDisabled}
+                                                isActive={false}
+                                                onPress={handleQuickInput}
+                                                onToggleModifier={handleModifierToggle}
+                                                compact
+                                            />
+                                        ))}
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <div className="grid grid-cols-4 rounded-md bg-[var(--app-secondary-bg)] p-0.5" role="group" aria-label={t('terminal.direct.pages')}>
+                                        {DIRECT_KEY_PAGE_IDS.map((page) => {
+                                            const active = directKeyPage === page
+                                            return (
+                                                <button
+                                                    key={page}
+                                                    type="button"
+                                                    onClick={() => setDirectKeyPage(page)}
+                                                    aria-pressed={active}
+                                                    className={`h-8 min-w-0 rounded-md px-1 text-[11px] font-medium transition-colors ${active ? 'bg-[var(--app-bg)] text-[var(--app-fg)] shadow-sm' : 'text-[var(--app-hint)] hover:text-[var(--app-fg)]'}`}
+                                                >
+                                                    <span className="block truncate">{t(`terminal.direct.page.${page}`)}</span>
+                                                </button>
+                                            )
+                                        })}
+                                    </div>
+                                    <div className="grid grid-cols-4 gap-1.5 pb-0.5" data-testid="compact-terminal-quick-keys">
+                                        {directKeyPage === 'control' ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => { void handlePasteAction() }}
+                                                disabled={quickInputDisabled}
+                                                className="h-9 min-w-0 rounded-md border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-1.5 text-xs font-medium text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                                            >
+                                                {t('button.paste')}
+                                            </button>
+                                        ) : null}
+                                        {COMPACT_DIRECT_INPUTS[directKeyPage].map((input) => {
+                                            const modifier = input.modifier
+                                            const isActive = (modifier === 'ctrl' && ctrlActive) || (modifier === 'alt' && altActive)
+                                            return (
+                                                <QuickKeyButton
+                                                    key={input.label}
+                                                    input={input}
+                                                    disabled={quickInputDisabled}
+                                                    isActive={isActive}
+                                                    onPress={handleQuickInput}
+                                                    onToggleModifier={handleModifierToggle}
+                                                    compact
+                                                />
+                                            )
+                                        })}
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="flex flex-col gap-2">
+                            <div className="grid grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => { void handlePasteAction() }}
+                                    disabled={quickInputDisabled}
+                                    className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-3 py-2 text-sm font-medium text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    {t('button.paste')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleSendToAgent}
+                                    disabled={!terminalSupported}
+                                    data-testid="terminal-to-agent"
+                                    aria-label={hasSelection ? t('terminal.toAgent.selection') : t('terminal.toAgent.buffer')}
+                                    className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-3 py-2 text-sm font-medium text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    {hasSelection ? t('terminal.toAgent.selection') : t('terminal.toAgent.buffer')}
+                                </button>
+                            </div>
+                            <QuickKeyRows
+                                ctrlActive={ctrlActive}
+                                altActive={altActive}
+                                disabled={quickInputDisabled}
+                                onPress={handleQuickInput}
+                                onToggleModifier={handleModifierToggle}
+                            />
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            <Dialog
+                open={pasteDialogOpen}
+                onOpenChange={(open) => {
+                    setPasteDialogOpen(open)
+                    if (!open) setManualPasteText('')
+                }}
+            >
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{t('terminal.paste.fallbackTitle')}</DialogTitle>
+                        <DialogDescription>{t('terminal.paste.fallbackDescription')}</DialogDescription>
+                    </DialogHeader>
+                    <textarea
+                        value={manualPasteText}
+                        onChange={(event) => setManualPasteText(event.target.value)}
+                        placeholder={t('terminal.paste.placeholder')}
+                        className="mt-2 min-h-32 w-full resize-y rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--app-link)]"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                    />
+                    <div className="mt-3 flex justify-end gap-2">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => {
+                                setPasteDialogOpen(false)
+                                setManualPasteText('')
+                            }}
+                        >
+                            {t('button.cancel')}
+                        </Button>
+                        <Button type="button" onClick={handleManualPasteSubmit} disabled={!manualPasteText.trim()}>
+                            {t('button.paste')}
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
+        </div>
+    )
+}

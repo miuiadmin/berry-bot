@@ -70,47 +70,6 @@ export function resolveSessionHeaderMachineLabel(
     return null
 }
 
-function FilesIcon(props: { className?: string }) {
-    return (
-        <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={props.className}
-        >
-            <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-            <path d="M14 2v6h6" />
-        </svg>
-    )
-}
-
-function ConciseViewIcon(props: { className?: string }) {
-    return (
-        <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={props.className}
-        >
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            <path d="M8 9h8" />
-            <path d="M8 13h5" />
-        </svg>
-    )
-}
-
 function headerToggleClass(active: boolean): string {
     return `flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
         active
@@ -119,20 +78,23 @@ function headerToggleClass(active: boolean): string {
     }`
 }
 
-function TerminalIcon(props: { className?: string }) {
+function WorkspacePanelIcon(props: { className?: string }) {
     return (
-        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={props.className}>
-            <polyline points="4 17 10 11 4 5" />
-            <line x1="12" y1="19" x2="20" y2="19" />
-        </svg>
-    )
-}
-
-function LedgerIcon(props: { className?: string }) {
-    return (
-        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={props.className}>
-            <rect x="5" y="3" width="14" height="18" rx="2" />
-            <path d="M9 8h6M9 12h6M9 16h4" />
+        <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={props.className}
+            aria-hidden="true"
+        >
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M15 4v16" />
         </svg>
     )
 }
@@ -170,8 +132,9 @@ export function SessionHeader(props: {
     fileChanges?: FileChangeSummary | null
     serviceTier?: string | null
     onBack: () => void
-    onToggleFiles?: () => void
-    filesActive?: boolean
+    /** Header workspace-panel toggle: shows/hides the side pane. */
+    onToggleWorkspacePanel?: () => void
+    workspacePanelActive?: boolean
     onToggleOutline?: () => void
     outlineActive?: boolean
     /** Only set on a bot's home chat: opens that bot's ledger. */
@@ -181,8 +144,13 @@ export function SessionHeader(props: {
     ledgerBadge?: number
     onToggleConciseView?: () => void
     conciseViewActive?: boolean
-    onToggleTerminal?: () => void
-    terminalActive?: boolean
+    /** ⋯ menu shortcuts that open workspace tabs. */
+    onOpenFiles?: () => void
+    onReviewChanges?: () => void
+    onOpenTerminal?: () => void
+    onNewTab?: () => void
+    /** Only when a session is driven by the local CLI (controlledByUser). */
+    onSwitchToRemote?: () => void
     api: ApiClient | null
     titleSuggestionAvailable?: boolean
     canReopen?: boolean
@@ -633,16 +601,18 @@ export function SessionHeader(props: {
                         <SessionHeaderWorkStatus todos={session.todos} fileChanges={props.fileChanges} />
                     </div>
 
-                    {props.onToggleFiles ? (
+                    {props.onToggleWorkspacePanel ? (
                         <button
                             type="button"
-                            onClick={props.onToggleFiles}
-                            className={headerToggleClass(props.filesActive ?? false)}
-                            title={props.filesActive ? t('session.view.returnToChat') : t('session.title')}
-                            aria-label={props.filesActive ? t('session.view.returnToChat') : t('session.title')}
-                            aria-pressed={props.filesActive ?? false}
+                            onClick={props.onToggleWorkspacePanel}
+                            className={headerToggleClass(props.workspacePanelActive ?? false)}
+                            title={props.workspacePanelActive ? t('session.workspacePanel.hide') : t('session.workspacePanel.show')}
+                            aria-label={props.workspacePanelActive ? t('session.workspacePanel.hide') : t('session.workspacePanel.show')}
+                            aria-pressed={props.workspacePanelActive ?? false}
+                            data-testid="session-workspace-toggle"
+                            data-active={props.workspacePanelActive ? 'true' : undefined}
                         >
-                            <FilesIcon />
+                            <WorkspacePanelIcon />
                         </button>
                     ) : null}
 
@@ -698,8 +668,11 @@ export function SessionHeader(props: {
                 onToggleLedger={props.onToggleLedger}
                 ledgerActive={props.ledgerActive ?? false}
                 ledgerBadge={props.ledgerBadge ?? 0}
-                onToggleTerminal={props.onToggleTerminal}
-                terminalActive={props.terminalActive ?? false}
+                onOpenFiles={props.onOpenFiles}
+                onReviewChanges={props.onReviewChanges}
+                onOpenTerminal={props.onOpenTerminal}
+                onNewTab={props.onNewTab}
+                onSwitchToRemote={props.onSwitchToRemote}
                 onArchive={() => setArchiveOpen(true)}
                 onRestartSession={session.active ? restart.ask : undefined}
                 restartDisabledReason={restart.stage === 'starting' ? t('dialog.sessionRestart.confirming') : undefined}

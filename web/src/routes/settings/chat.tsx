@@ -18,7 +18,6 @@ import {
 } from '@/hooks/useChatSurfaceColors'
 import { SettingsChoiceGroup, SettingsFieldLabel, SettingsPageContent, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
-import { ComposerToolbarLayoutControl } from '@/components/settings/ComposerToolbarLayoutControl'
 import { ToolCardDisplayModePreview } from '@/components/settings/ToolCardDisplayModePreview'
 import { queryKeys } from '@/lib/query-keys'
 import { writeAutoBridgeTransientModelErrors } from '@/lib/modelErrorBridgePrefs'
@@ -116,7 +115,6 @@ export default function SettingsChatPage() {
                     options={getComposerEnterBehaviorOptions().map((option) => ({ value: option.value, label: t(option.labelKey) }))}
                     onChange={setComposerEnterBehavior}
                 />
-                <ComposerToolbarLayoutControl />
             </SettingsSection>
             <SettingsSection title={t('settings.chat.tools')}>
                 <SettingsSwitch

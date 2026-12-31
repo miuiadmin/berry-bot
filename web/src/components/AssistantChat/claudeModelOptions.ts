@@ -15,6 +15,8 @@ export type ClaudeComposerModelOption = {
     isCurrent?: boolean
     /** True for the trailing "Show more models…" row that opens the catalog dialog. */
     isMoreRow?: boolean
+    /** Reserved capability flag; when set, the picker shows a vision pill. */
+    supportsVision?: boolean
 }
 
 function normalizeClaudeComposerModel(model?: string | null): string | null {

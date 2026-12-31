@@ -67,3 +67,11 @@ export function getEffectiveCodexServiceTier(
 export function getDisplayedCodexServiceTier(serviceTier?: string | null): 'standard' | 'fast' {
     return isFastServiceTier(serviceTier) ? 'fast' : 'standard'
 }
+
+/** Codex Fast badge visibility: only an explicit fast service tier on a Codex session. */
+export function shouldShowCodexFastBadge(
+    agentFlavor: string | null | undefined,
+    serviceTier: string | null | undefined
+): boolean {
+    return agentFlavor === 'codex' && isFastServiceTier(serviceTier)
+}

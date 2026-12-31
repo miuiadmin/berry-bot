@@ -43,7 +43,6 @@ import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProj
 import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
 import { getShareTurnReasoningLabel, selectShareTurnMetadata } from '@/lib/shareTurnMetadata'
-import { useTransientScrollbar } from '@/hooks/useTransientScrollbar'
 import { queryKeys } from '@/lib/query-keys'
 import {
     DEFAULT_PAGE_LATENCY_MS,
@@ -855,7 +854,7 @@ export function useHappyThreadView(ctx: any) {
                         ref={viewportRef}
                         data-berry-thread-viewport="true"
                         data-berry-awaiting-tail={showSkeleton ? 'true' : undefined}
-                        className="app-scroll-y chat-scroll-y scrollbar-auto-hide min-h-0 min-w-0 w-full max-w-full flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
+                        className="app-scroll-y chat-scroll-y berry-hide-scrollbar min-h-0 min-w-0 w-full max-w-full flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
                         tabIndex={0}
                     >
                         <div ref={contentRef} className="chat-scroll-content mx-auto w-full max-w-content min-w-0 p-3" style={{ paddingBottom: 'calc(var(--berry-composer-inset, 0px) + 0.75rem)' }}>

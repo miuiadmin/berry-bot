@@ -528,7 +528,7 @@ object BerryIcons {
         /** `SessionHeader` — `components/SessionHeader.tsx`. */
         val SessionBack = spec("SessionBack", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round, shapes = arrayOf(shape("M15 18 L9 12 L15 6")))
 
-        /** `FilesIcon` — `components/SessionHeader.tsx`. */
+        /** `FilesIcon` — `components/SessionHeaderIcons.tsx`. */
         val Files = spec(
             "Files", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -537,7 +537,7 @@ object BerryIcons {
             ),
         )
 
-        /** `ConciseViewIcon` — `components/SessionHeader.tsx`. */
+        /** `ConciseViewIcon` — `components/SessionHeaderIcons.tsx`. */
         val ConciseView = spec(
             "ConciseView", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -560,7 +560,7 @@ object BerryIcons {
             ),
         )
 
-        /** `LedgerIcon` — `components/SessionHeader.tsx`. */
+        /** `LedgerIcon` — `components/SessionHeaderIcons.tsx`. */
         val Ledger = spec(
             "Ledger", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -569,7 +569,7 @@ object BerryIcons {
             ),
         )
 
-        /** `TerminalIcon` — `components/SessionHeader.tsx`. */
+        /** `TerminalIcon` — `components/SessionHeaderIcons.tsx`. */
         val Terminal = spec(
             "Terminal", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -588,10 +588,10 @@ object BerryIcons {
             ),
         )
 
-        /** `AttachmentIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `AttachmentIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val Attachment = spec("Attachment", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round, shapes = arrayOf(shape("M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a1.5 1.5 0 0 1-2.12-2.12l7.78-7.78")))
 
-        /** `SettingsIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `SettingsIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val Settings = spec(
             "Settings", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -600,7 +600,7 @@ object BerryIcons {
             ),
         )
 
-        /** `ComposerExpandIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `ComposerExpandIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val ComposerCollapse = spec(
             "ComposerCollapse", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -615,7 +615,7 @@ object BerryIcons {
             ),
         )
 
-        /** `ComposerExpandIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `ComposerExpandIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val ComposerExpand = spec(
             "ComposerExpand", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -630,7 +630,7 @@ object BerryIcons {
             ),
         )
 
-        /** `AbortIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `AbortIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val AbortSpinner = spec(
             "AbortSpinner", stroke = 2f,
             shapes = arrayOf(
@@ -651,10 +651,10 @@ object BerryIcons {
         /** `AskUserQuestionSelectionControl` — `components/ToolCard/askUserQuestionOptionCard.tsx`. */
         val QuestionCheck = spec("QuestionCheck", viewport = 16f, shapes = arrayOf(shape("M3.5 8.2l2.8 2.8 6.2-6", stroke = true, strokeWidth = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round)))
 
-        /** `AbortIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `AbortIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val Abort = spec("Abort", viewport = 16f, fill = true, shapes = arrayOf(shape("M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4-2.5a.5.5 0 0 1 .5-.5h4a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5h-4a.5.5 0 0 1-.5-.5v-4Z")))
 
-        /** `SendIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `SendIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val Send = spec(
             "Send", stroke = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -663,10 +663,10 @@ object BerryIcons {
             ),
         )
 
-        /** `StopIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `StopIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val Stop = spec("Stop", fill = true, shapes = arrayOf(shape("M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z")))
 
-        /** `ScratchlistToggleIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `ScratchlistToggleIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val ScratchlistToggle = spec(
             "ScratchlistToggle", viewport = 16f, stroke = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -675,7 +675,7 @@ object BerryIcons {
             ),
         )
 
-        /** `VoiceAssistantIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `VoiceAssistantIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val VoiceAssistant = spec(
             "VoiceAssistant", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -687,7 +687,7 @@ object BerryIcons {
             ),
         )
 
-        /** `ChevronIcon` — `components/AssistantChat/ComposerButtons.tsx`. */
+        /** `ChevronIcon` — `components/AssistantChat/composer/ComposerIcons.tsx`. */
         val ComposerChevron = spec("ComposerChevron", viewport = 10f, stroke = 1.5f, cap = StrokeCap.Round, shapes = arrayOf(shape("M2.5 3.75L5 6.25L7.5 3.75")))
 
         /** `PaperclipIcon` — `components/AssistantChat/AttachmentPicker.tsx`. */

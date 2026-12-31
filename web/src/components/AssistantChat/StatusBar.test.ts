@@ -3,9 +3,9 @@ import {
     formatCompactContextUsageLabel,
     formatContextUsageLabel,
     getContextWarning,
-    getContextUsageDetails,
-    shouldShowCodexFastBadge
-} from './StatusBar'
+    getContextUsageDetails
+} from '@/lib/contextUsage'
+import { shouldShowCodexFastBadge } from './codexFastMode'
 
 describe('context warning colors', () => {
     it('keeps usage below 70% muted', () => {

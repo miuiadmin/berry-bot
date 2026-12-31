@@ -81,8 +81,9 @@ export interface IconSource {
 
 const SHARED = 'components/icons.tsx'
 const LIST = 'components/SessionListHelpers.tsx'
-const COMPOSER = 'components/AssistantChat/ComposerButtons.tsx'
+const COMPOSER = 'components/AssistantChat/composer/ComposerIcons.tsx'
 const HEADER = 'components/SessionHeader.tsx'
+const HEADER_ICONS = 'components/SessionHeaderIcons.tsx'
 /** The session's overflow menu: the header's icons that moved into it (the outline, the field picker). */
 const HEADER_MENU = 'components/SessionActionMenu.tsx'
 const PICKER = 'components/AssistantChat/AttachmentPicker.tsx'
@@ -130,12 +131,12 @@ export const ICONS: readonly IconSource[] = [
     { id: 'preview-arrow-down', file: LIST, component: 'SessionPreviewArrowIcon', branch: 1 },
     // The session header: its back chevron (drawn inline in `SessionHeader`), then its toggles.
     { id: 'session-back', file: HEADER, component: 'SessionHeader' },
-    { id: 'files', file: HEADER, component: 'FilesIcon' },
-    { id: 'concise-view', file: HEADER, component: 'ConciseViewIcon' },
+    { id: 'files', file: HEADER_ICONS, component: 'FilesIcon' },
+    { id: 'concise-view', file: HEADER_ICONS, component: 'ConciseViewIcon' },
     // The outline's switch left the header's icon row for the overflow menu; the glyph is the same one, so the id stays.
     { id: 'outline', file: HEADER_MENU, component: 'OutlineIcon' },
-    { id: 'ledger', file: HEADER, component: 'LedgerIcon' },
-    { id: 'terminal', file: HEADER, component: 'TerminalIcon' },
+    { id: 'ledger', file: HEADER_ICONS, component: 'LedgerIcon' },
+    { id: 'terminal', file: HEADER_ICONS, component: 'TerminalIcon' },
     { id: 'more-vertical', file: HEADER, component: 'MoreVerticalIcon' },
     // The composer's toolbar.
     { id: 'attachment', file: COMPOSER, component: 'AttachmentIcon' },

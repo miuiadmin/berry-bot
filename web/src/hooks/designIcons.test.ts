@@ -43,13 +43,13 @@ describe('icons generated from the web client', () => {
                 { d: 'm21 21-4.35-4.35' },
             ],
         })
-        const send = readIcon({ id: 'send', file: 'components/AssistantChat/ComposerButtons.tsx', component: 'SendIcon' })
+        const send = readIcon({ id: 'send', file: 'components/AssistantChat/composer/ComposerIcons.tsx', component: 'SendIcon' })
         expect(send.strokeWidth).toBe(2.5)
         expect(send.shapes.map((shape) => shape.d)).toEqual(['M12 19L12 5', 'M5 12 L12 5 L19 12'])
     })
 
     it('reads a filled icon, and the shapes that opt out of the icon paint', () => {
-        const stop = readIcon({ id: 'stop', file: 'components/AssistantChat/ComposerButtons.tsx', component: 'StopIcon' })
+        const stop = readIcon({ id: 'stop', file: 'components/AssistantChat/composer/ComposerIcons.tsx', component: 'StopIcon' })
         expect(stop).toMatchObject({ fill: true, strokeWidth: null })
         expect(stop.shapes[0]!.d).toContain('a2 2 0 0 1 2 2')
         // Three filled dots in an SVG that strokes: each says so itself.
@@ -75,7 +75,7 @@ describe('icons generated from the web client', () => {
     })
 
     it('picks the nth svg of a function that draws several', () => {
-        const file = 'components/AssistantChat/ComposerButtons.tsx'
+        const file = 'components/AssistantChat/composer/ComposerIcons.tsx'
         const collapse = readIcon({ id: 'composer-collapse', file, component: 'ComposerExpandIcon', nth: 0 })
         const expand = readIcon({ id: 'composer-expand', file, component: 'ComposerExpandIcon', nth: 1 })
         expect(collapse.shapes[0]!.d).toBe('M8 3v5H3')

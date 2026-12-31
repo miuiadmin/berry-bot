@@ -25,6 +25,8 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry.push.disabled',
     'berry.push.vapidKey',
     'berry-sidebar-width',
+    'berry-workspace-tabs.v1:', // session-scoped workspace tab persistence (device-local, not a setting)
+    'berry-files-panel-width', // side-pane width memory (device-local layout, not exported)
     'berry.sessionLastSeen.v1', // stack: device-local per-session read watermark
     'berry-last-opened-session', // device-local row highlight memory (which session the user last opened)
     'berry_core_window_cache_rev', // device-local cache revision marker for the Rust core window cache

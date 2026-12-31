@@ -14,13 +14,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     useNavigate: () => async () => {}
 }))
-// The terminal itself needs a PTY; here only where it is drawn matters.
-vi.mock('@/components/AgentTerminal/AgentTerminalView', () => ({
-    AgentTerminalView: (props: { visible: boolean; className?: string }) => (
-        <div data-testid="agent-terminal" data-visible={String(props.visible)} className={props.className} />
-    )
-}))
-
 class ResizeObserverStub {
     observe() {}
     unobserve() {}
@@ -238,32 +231,6 @@ describe('session tasks in the chat', () => {
         await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Pending' })).toBeNull())
         // The link opened it: the row now offers to close it.
         expect(await outlineToggle()).toContain('Close outline')
-    })
-
-    it('keeps the tab when the terminal replaces the thread, and opens the panel over it', async () => {
-        const api = { listSessionTasks: vi.fn(async () => ({ tasks: [] })) }
-        ingestIncomingMessages('ses-1', [scheduledRow()])
-        render(shell(api, 'default', { startingMode: 'pty' }))
-        const tab = await screen.findByRole('button', { name: /^Pending: 1/ })
-        expect(screen.queryByTestId('agent-terminal')).toBeNull()
-
-        // The overflow menu's terminal switch swaps the thread for the terminal, in place (the composer's own
-        // plus menu opens the terminal page instead).
-        fireEvent.click(screen.getByTitle('More actions'))
-        const headerToggle = screen.getByRole('menuitemcheckbox', { name: 'Terminal' })
-        fireEvent.click(headerToggle)
-        await screen.findByTestId('agent-terminal')
-        expect(screen.getByTestId('agent-terminal')).toHaveAttribute('data-visible', 'true')
-        // The thread made way.
-        const viewport = document.querySelector('[data-berry-thread-viewport]')!
-        expect(viewport).toBeTruthy()
-        expect(viewport.closest('.hidden')).not.toBeNull()
-        // The tab was not hidden with it: it is drawn beside the terminal, as beside the thread.
-        const tabStill = screen.getByTestId('pending-panel-tab')
-        expect(tabStill.closest('.hidden')).toBeNull()
-        expect(tabStill).toBe(tab)
-        fireEvent.click(tabStill)
-        expect(await screen.findByRole('dialog', { name: 'Pending' })).toBeTruthy()
     })
 
     it('closes the panel when a scheduled message is taken back to the composer, though a task is still in it', async () => {

@@ -33,11 +33,6 @@ import { useAppContext } from '@/lib/app-context'
 import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { isTelegramApp } from '@/hooks/useTelegram'
 import { useSidebarResize } from '@/hooks/useSidebarResize'
-import {
-    SESSION_FILES_PANEL_RESIZE,
-    SessionFilesPanelProvider,
-    useSessionFilesPanelAvailable,
-} from '@/components/SessionFilesPanel'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
 import { useSession } from '@/hooks/queries/useSession'
@@ -68,6 +63,7 @@ const WorkspaceBrowser = lazyWithRetry(() => import('@/components/WorkspaceBrows
 const FilesPage = lazyWithRetry(() => import('@/routes/sessions/files'))
 const FilePage = lazyWithRetry(() => import('@/routes/sessions/file'))
 const TerminalPage = lazyWithRetry(() => import('@/routes/sessions/terminal'))
+const SessionWorkspaceLayout = lazyWithRetry(() => import('@/workspace/SidePaneHost').then((m) => ({ default: m.SessionWorkspaceLayout })))
 const SettingsLayout = lazyWithRetry(() => import('@/routes/settings/layout'))
 const SettingsHubPage = lazyWithRetry(() => import('@/routes/settings'))
 const SettingsGeneralPage = lazyWithRetry(() => import('@/routes/settings/general'))
@@ -546,32 +542,10 @@ export function SessionsIndexPage() {
 function SessionDetailRoute() {
     const { api } = useAppContext()
     const { t } = useTranslation()
-    const pathname = useLocation({ select: location => location.pathname })
     const { sessionId } = useParams({ from: '/sessions/$sessionId' })
     const navigate = useNavigate()
     const { session, notFound: sessionNotFound } = useSession(api, sessionId)
     useSessionBrowserTitle(session)
-    const basePath = `/sessions/${sessionId}`
-    const isChat = pathname === basePath || pathname === `${basePath}/`
-    const filesPanelAvailable = useSessionFilesPanelAvailable()
-    const filesPanel = useSidebarResize(SESSION_FILES_PANEL_RESIZE)
-    const closeFilesPanel = useCallback(() => {
-        navigate({
-            to: '/sessions/$sessionId',
-            params: { sessionId },
-            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
-        })
-    }, [navigate, sessionId])
-    const chatFilesPanelState = useMemo(() => ({
-        open: !isChat,
-        inPanel: false,
-        close: closeFilesPanel,
-    }), [closeFilesPanel, isChat])
-    const panelFilesPanelState = useMemo(() => ({
-        open: true,
-        inPanel: true,
-        close: closeFilesPanel,
-    }), [closeFilesPanel])
     const supersedingSessionId = getSupersedingSessionId(sessionId, session?.metadata)
     const observedSessionRef = useRef<{
         sessionId: string
@@ -639,50 +613,19 @@ function SessionDetailRoute() {
         )
     }
 
-    const isFilesPanelRoute = pathname === `${basePath}/files`
-        || pathname === `${basePath}/files/`
-        || pathname === `${basePath}/file`
-        || pathname === `${basePath}/file/`
-    const filesPanelOpen = filesPanelAvailable && isFilesPanelRoute
-
-    // Narrow viewports (and the terminal route) keep the full-pane behavior.
-    if (!isChat && !filesPanelOpen) {
-        return <Outlet />
-    }
-
-    // Keep SessionPage at the same tree position whether or not the files panel
-    // is open so toggling the panel doesn't remount the chat (scroll, composer).
+    // Chat and the side pane are siblings: /files, /file and /terminal resolve
+    // into workspace tabs while SessionPage stays mounted (scroll, composer).
     return (
-        <div className="flex h-full min-h-0 min-w-0 w-full max-w-full overflow-x-hidden">
-            <SessionFilesPanelProvider value={chatFilesPanelState}>
-                <div className="flex min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">
-                    <Suspense fallback={<RouteFallback />}>
-                        <SessionPage />
-                    </Suspense>
-                </div>
-            </SessionFilesPanelProvider>
-            {filesPanelOpen ? (
-                <>
-                    <div
-                        className="sidebar-resize-handle shrink-0"
-                        data-dragging={filesPanel.isDragging || undefined}
-                        {...filesPanel.separatorProps}
-                        aria-label={t('session.files.resize')}
-                        onPointerDown={filesPanel.onPointerDown}
-                        onKeyDown={filesPanel.onKeyDown}
-                    />
-                    <SessionFilesPanelProvider value={panelFilesPanelState}>
-                        <aside
-                            className="flex min-w-0 shrink-0 flex-col bg-[var(--app-bg)]"
-                            style={{ width: `min(${filesPanel.width}px, calc(100% - 424px))` }}
-                            data-session-files-panel="true"
-                        >
-                            <Outlet />
-                        </aside>
-                    </SessionFilesPanelProvider>
-                </>
-            ) : null}
-        </div>
+        <Suspense fallback={<RouteFallback />}>
+            <SessionWorkspaceLayout
+                sessionId={sessionId}
+                workspacePath={typeof session?.metadata?.path === 'string' ? session.metadata.path : null}
+            >
+                <Suspense fallback={<RouteFallback />}>
+                    <SessionPage />
+                </Suspense>
+            </SessionWorkspaceLayout>
+        </Suspense>
     )
 }
 

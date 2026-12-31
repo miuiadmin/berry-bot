@@ -1,7 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTerminalSocket } from '@/hooks/useTerminalSocket'
-import { useAgentTerminalSocket, AGENT_TERMINAL_DISABLED_CORE_MESSAGE } from '@/hooks/useAgentTerminalSocket'
 import { FakeWebSocket } from './__fixtures__/test-doubles'
 import { encodeTerminalInput } from './terminal'
 
@@ -156,49 +155,6 @@ describe('useTerminalSocket — core mode (/ws/v1/terminal)', () => {
         expect(onAuthError).toHaveBeenCalledTimes(1)
         expect(sockets).toHaveLength(2)
         expect(sockets[1]!.url).toContain('token=tok-refreshed')
-        unmount()
-    })
-})
-
-describe('useAgentTerminalSocket — core mode safe degrade', () => {
-    beforeEach(() => {
-        window.history.replaceState(null, '', '/?core=rust')
-        sessionStorage.clear()
-    })
-    afterEach(() => {
-        vi.unstubAllGlobals()
-        window.history.replaceState(null, '', '/')
-        sessionStorage.clear()
-    })
-
-    it('never opens the legacy Socket.IO channel and reports the unsupported state', () => {
-        const created: string[] = []
-        class TrackingWebSocket {
-            constructor(url: string) { created.push(url) }
-        }
-        vi.stubGlobal('WebSocket', TrackingWebSocket)
-        const { result, unmount } = renderHook(() => useAgentTerminalSocket({
-            baseUrl: 'http://hub.test',
-            token: 'tok-1',
-            sessionId: 's1'
-        }))
-        expect(result.current.state).toEqual({ status: 'idle' })
-
-        act(() => result.current.connect())
-        expect(result.current.state).toEqual({ status: 'error', error: AGENT_TERMINAL_DISABLED_CORE_MESSAGE })
-        expect(created).toEqual([])
-
-        // All controls are safe no-ops.
-        act(() => {
-            result.current.sendInput('ls\n')
-            result.current.resize(80, 24)
-            result.current.resubscribe()
-            result.current.unsubscribe()
-        })
-        expect(created).toEqual([])
-
-        act(() => result.current.disconnect())
-        expect(result.current.state).toEqual({ status: 'idle' })
         unmount()
     })
 })

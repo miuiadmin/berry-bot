@@ -40,7 +40,6 @@ import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProj
 import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
 import { getShareTurnReasoningLabel, selectShareTurnMetadata } from '@/lib/shareTurnMetadata'
-import { useTransientScrollbar } from '@/hooks/useTransientScrollbar'
 import { queryKeys } from '@/lib/query-keys'
 import {
     DEFAULT_PAGE_LATENCY_MS,

@@ -1,92 +1,64 @@
-import {
-    getCodexCollaborationModeOptions,
-    getCopilotAgentModeOptions,
-    getPermissionModeOptionsForFlavor,
-    type CopilotAgentMode
-} from '@berry/protocol'
-import { ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react'
-import { flushTapSync } from '@assistant-ui/tap'
-import {
-    type ChangeEvent as ReactChangeEvent,
-    type ClipboardEvent as ReactClipboardEvent,
-    type FormEvent as ReactFormEvent,
-    type KeyboardEvent as ReactKeyboardEvent,
-    type MutableRefObject,
-    type SyntheticEvent as ReactSyntheticEvent,
-    Fragment,
-    useCallback,
-    useEffect,
-    useImperativeHandle,
-    useMemo,
-    useRef,
-    useState, useSyncExternalStore } from 'react'
-import { useNarrowViewport } from '@/hooks/useNarrowViewport'
-import { isDictateHotkeyBlockedTarget, shouldInvokeComposerDictateShortcut } from '@/lib/composerDictateShortcut'
-import { useChatShortcuts } from '@/hooks/useChatShortcuts'
-import { formatChatShortcut, isChatShortcutEvent, isGlobalChatShortcutInScope, matchesChatShortcut } from '@/lib/chatShortcuts'
-import { isRichComposerMentionsEnabled, resolveComposerPlaceholderKey } from '@/lib/composerSegments'
-import { dictationDirectSendEligible, sendVoiceMessage } from '@/lib/dictationSend'
-import { outboxIsFull, subscribeSendOutbox } from '@/lib/sendOutbox'
-import type { SessionMentionResolveResult } from '@/components/AssistantChat/RichComposerInput'
-import {
-    RichComposerInput,
-    type RichComposerInputHandle,
-} from '@/components/AssistantChat/RichComposerInput'
-import { useFue } from '@/lib/use-fue'
-import { FueCallout, FueDot } from '@/components/Fue'
-import type { AgentState, CodexCollaborationMode, PermissionMode, PiModelSummary } from '@/types/api'
-import type { SuggestionHandler, Suggestion } from '@/hooks/useActiveSuggestions'
-import type { ConversationStatus } from '@/realtime/types'
-import { useActiveWord } from '@/hooks/useActiveWord'
-import { useActiveSuggestions } from '@/hooks/useActiveSuggestions'
-import { applySuggestion } from '@/utils/applySuggestion'
-import { usePlatform } from '@/hooks/usePlatform'
-import { usePWAInstall } from '@/hooks/usePWAInstall'
-import { supportsEffort, supportsModelChange, usesModelReasoningEffort, PI_THINKING_LEVEL_LABELS } from '@berry/protocol'
-import type { PiThinkingLevel } from '@berry/protocol'
-import { useComposerDraft } from '@/hooks/useComposerDraft'
-import type { AttachmentDraftInput } from '@/lib/composer-attachment-drafts'
-import { persistInactiveComposerAttachments, setComposerDraftSnapshot, updateComposerDraftTextSnapshot, attachmentDraftRevision, resetInactiveComposerAttachmentVisibility } from '@/lib/composer-draft-transfer'
-import { useComposerEnterBehavior } from '@/hooks/useComposerEnterBehavior'
-import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
-import { Autocomplete } from '@/components/ChatInput/Autocomplete'
-import type { StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
-import {
-    getPendingRequestDetail,
-    getPendingRequestEntries,
-    getPendingRequestStatusText,
-} from '@/lib/pendingRequests'
-import { markSkillUsed } from '@/lib/recent-skills'
-import { addSelectedAttachments } from '@/components/AssistantChat/ComposerButtons'
-import { EMPTY_SESSION_TASK_DRAFTS, ScheduleTimePicker, type PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
-import { ComposerAddMenu } from './composer/ComposerAddMenu'
-import { ComposerSendButton } from './composer/ComposerSendButton'
-import { ContextUsageButton } from './composer/ContextUsagePopover'
-import { ModeMenu } from './composer/ModeMenu'
-import { ModelPickerPopover } from './composer/ModelPickerPopover'
-import { ChevronDownIcon } from '@/components/z/icons'
-import { SortableComposerAttachments } from '@/components/AssistantChat/SortableComposerAttachments'
-import { ComposerParkingContext } from '@/components/AssistantChat/composerParkingContext'
-import type { ScratchlistParkResult } from '@/lib/scratchlistAttachmentFlow'
-import { getCursorReasoningOptions } from '@/lib/cursorModelOptions'
-import { useTranslation } from '@/lib/use-translation'
-import { filterModelOptions, getModelOptionsForFlavor, getNextModelForFlavor, unreachableModelGroups } from './modelOptions'
-import type { ModelOption } from './modelOptions'
-import { getClaudeComposerEffortOptions } from './claudeEffortOptions'
-import { getCodexComposerReasoningEffortOptions } from './codexReasoningEffortOptions'
-import { getDisplayedCodexServiceTier } from './codexFastMode'
-import { getPiThinkingLevelOptions, getHighestThinkingLevel, isThinkingLevelSupported } from './piThinkingLevelOptions'
-import { groupModelsByProvider } from './piModelGroups'
-import type { ApiClient } from '@/api/client'
-import { useVoiceInputPreferences } from '@/hooks/useVoiceInputPreferences'
-import { useDictation } from '@/hooks/useDictation'
-import { resolveMessageDeliveryMode, type ComposerSendIntent } from '@/lib/messageDelivery'
-import type { CreateSessionTaskRequest, MessageDeliveryMode } from '@berry/protocol'
-import { moveAttachmentId, orderItemsById, reconcileAttachmentOrder, replaceAttachmentId, type AttachmentDropPosition } from '@/lib/attachmentOrder'
-import type { AttachmentRetryHandler } from './AttachmentItem'
-import { highestEffortLevel } from '@berry/protocol'
+import {type CopilotAgentMode} from '@berry/protocol'
 
-import { ModelEffortSettingsSection, getNextEffortOption, resolveVisibleModelEffortSelectedValue } from './HappyComposerHelpers'
+import {ComposerPrimitive} from '@assistant-ui/react'
+
+import {type FocusEvent as ReactFocusEvent, type FormEvent as ReactFormEvent, useCallback, useEffect, useId, useMemo, useRef, useState} from 'react'
+
+import {useNarrowViewport} from '@/hooks/useNarrowViewport'
+
+import {isDictateHotkeyBlockedTarget, shouldInvokeComposerDictateShortcut} from '@/lib/composerDictateShortcut'
+
+import {formatChatShortcut, isChatShortcutEvent, isGlobalChatShortcutInScope, matchesChatShortcut} from '@/lib/chatShortcuts'
+
+import {resolveComposerPlaceholderKey} from '@/lib/composerSegments'
+
+import {RichComposerInput} from '@/components/AssistantChat/RichComposerInput'
+
+import {FueCallout, FueDot} from '@/components/Fue'
+
+import type {CodexCollaborationMode, PermissionMode} from '@/types/api'
+
+import type {Suggestion} from '@/hooks/useActiveSuggestions'
+
+import {applySuggestion} from '@/utils/applySuggestion'
+
+import {supportsEffort, supportsModelChange, PI_THINKING_LEVEL_LABELS} from '@berry/protocol'
+
+import type {PiThinkingLevel} from '@berry/protocol'
+
+import {SuggestionMenu, type SuggestionSection} from '@/components/AssistantChat/composer/SuggestionMenu'
+
+import {getPendingRequestDetail, getPendingRequestEntries, getPendingRequestStatusText} from '@/lib/pendingRequests'
+
+import {markSkillUsed} from '@/lib/recent-skills'
+
+import {addSelectedAttachments} from '@/lib/attachmentSelection'
+
+import {EMPTY_SESSION_TASK_DRAFTS, ScheduleTimePicker} from '@/components/AssistantChat/ScheduleTimePicker'
+
+import {ComposerAddMenu} from './composer/ComposerAddMenu'
+
+import {ComposerSendButton} from './composer/ComposerSendButton'
+
+import {ContextUsageButton} from './composer/ContextUsagePopover'
+
+import {ModeMenu} from './composer/ModeMenu'
+
+import {ModelPickerPopover} from './composer/ModelPickerPopover'
+
+import {ChevronDownIcon} from '@/components/z/icons'
+
+import {SortableComposerAttachments} from '@/components/AssistantChat/SortableComposerAttachments'
+
+import {ComposerParkingContext} from '@/components/AssistantChat/composerParkingContext'
+
+import {getCursorReasoningOptions} from '@/lib/cursorModelOptions'
+
+import {getHighestThinkingLevel, isThinkingLevelSupported} from './piThinkingLevelOptions'
+
+import {highestEffortLevel} from '@berry/protocol'
+
+import {getNextEffortOption, resolveVisibleModelEffortSelectedValue} from './HappyComposerHelpers'
 
 export function useHappyComposerView(ctx: any) {
     const {
@@ -120,8 +92,9 @@ export function useHappyComposerView(ctx: any) {
         selectedPiModel, sendError, serviceTier, sessionId, setComposerText, setCursorDrillDownBase,
         setCursorDrillDownDefaultVariant, setGatewaysClosed, setGatewaysOpened, setModelFilter,
         setSettingsSection, setShowContinueHint, setShowSettings, setUnfoldedModelGroups,
-        settingsButtonRef, settingsOverlayRef, settingsSection, shortcuts, showContinueHint,
+        settingsSection, shortcuts, showContinueHint,
         showSettings, showSwitchButton, showTerminalButton, shownModelOptions, suggestions,
+        suggestionStatus, suggestionError, suggestionSections: suggestionSectionsRaw, dismissSuggestions,
         switchDisabled, t, terminalDisabled, terminalLabel, textareaRef, thinking, toggleGateway,
         unfoldedModelGroups, unreachableGroups, visibleModelEffortOptions, voiceLabel,
         voiceMicMuted, voiceStatus
@@ -388,12 +361,11 @@ export function useHappyComposerView(ctx: any) {
                 return
             }
 
-            // Pi requires provider-qualified IDs. Its model picker handles that selection.
-            if (matchesChatShortcut(event, shortcuts.model) && agentFlavor !== 'pi'
-                && onModelChange && supportsModelChange(agentFlavor)) {
+            // Every flavor opens the model popup; provider-qualified models (Pi,
+            // Cursor variants) need the list rather than a blind cycle.
+            if (matchesChatShortcut(event, shortcuts.model) && !modelEffortControlsDisabled) {
                 event.preventDefault()
-                onModelChange(getNextModelForFlavor(agentFlavor, model, availableModelOptions))
-                haptic('light')
+                handleModelPopoverOpenChange(!showSettings)
                 return
             }
             if (modelEffortControlsDisabled) return
@@ -651,8 +623,8 @@ export function useHappyComposerView(ctx: any) {
         [availableSlashCommands]
     )
     const canInsertCommand = useCallback(
-        (name: string) => commandNames.has(name) && composerText.trim().length === 0,
-        [commandNames, composerText]
+        (name: string) => commandNames.has(name) && composerText.trim().length === 0 && (name !== 'goal' || !hasMessages),
+        [commandNames, composerText, hasMessages]
     )
     const insertSlashCommand = useCallback((name: string) => {
         const command = `/${name}`
@@ -842,8 +814,8 @@ export function useHappyComposerView(ctx: any) {
         ? 'relative flex min-h-0 min-w-0 w-full flex-1 flex-col'
         : 'relative min-w-0 w-full'
     const editorClassName = isExpanded
-        ? 'h-full min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto berry-hide-scrollbar whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
-        : 'max-h-[7.5rem] min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto berry-hide-scrollbar whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
+        ? 'h-full min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto berry-hide-scrollbar whitespace-pre-wrap break-words bg-transparent text-mobile-input-safe leading-snug text-[var(--app-fg)] focus:outline-none sm:text-base'
+        : 'max-h-[7.5rem] min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto berry-hide-scrollbar whitespace-pre-wrap break-words bg-transparent text-mobile-input-safe leading-snug text-[var(--app-fg)] focus:outline-none sm:text-base'
 
     const suggestionPrefix = typeof activeWord === 'string' && activeWord.length > 0 ? activeWord[0] : null
     const suggestionFooter = activeWord && activeWord.length <= 1
@@ -880,19 +852,79 @@ export function useHappyComposerView(ctx: any) {
         ].filter(Boolean).join(' · ')
         : ''
 
+    const suggestionStatusResolved = (suggestionStatus ?? 'idle') as 'idle' | 'loading' | 'ready' | 'error'
+    const suggestionSections = useMemo<SuggestionSection[]>(() => {
+        const sections = (suggestionSectionsRaw ?? []) as SuggestionSection[]
+        return sections.map((section) => ({
+            ...section,
+            title: section.title ?? (suggestionPrefix === '/'
+                ? section.id === 'commands'
+                    ? t('composer.suggest.groupCommands')
+                    : section.id === 'skills'
+                        ? t('composer.suggest.groupSkills')
+                        : undefined
+                : undefined),
+        }))
+    }, [suggestionSectionsRaw, suggestionPrefix, t])
+    const suggestionLoading = suggestionStatusResolved === 'loading'
+    const suggestionErrorText = suggestionStatusResolved === 'error'
+        ? (typeof suggestionError === 'string' && suggestionError.length > 0 ? suggestionError : t('composer.suggest.error'))
+        : null
+    const suggestionEmpty = suggestionStatusResolved === 'ready'
+        && suggestions.length === 0
+        && typeof activeWord === 'string'
+        && activeWord.length > 1
+    const showSuggestionPanel = suggestions.length > 0
+        || suggestionLoading
+        || suggestionErrorText !== null
+        || suggestionEmpty
+
+    const suggestionIdBase = useId()
+    const suggestionListId = `composer-suggestions-${suggestionIdBase.replace(/:/g, '')}`
+    const activeSuggestionOptionId = showSuggestionPanel && selectedIndex >= 0
+        ? `${suggestionListId}-option-${selectedIndex}`
+        : undefined
+    const composerRootRef = useRef<HTMLDivElement>(null)
+
+    // Dismiss when clicking outside the composer (panel + input live inside this
+    // root). Row clicks never reach here, and rows preventDefault on mousedown so
+    // selecting a row keeps textarea focus.
+    useEffect(() => {
+        if (!showSuggestionPanel) return
+        const handlePointerDown = (event: PointerEvent) => {
+            const root = composerRootRef.current
+            if (root && event.target instanceof Node && root.contains(event.target)) return
+            dismissSuggestions?.()
+        }
+        document.addEventListener('pointerdown', handlePointerDown, true)
+        return () => document.removeEventListener('pointerdown', handlePointerDown, true)
+    }, [showSuggestionPanel, dismissSuggestions])
+
+    const handleComposerBlur = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
+        const next = event.relatedTarget
+        if (next instanceof Node && composerRootRef.current?.contains(next)) return
+        if (showSuggestionPanel) dismissSuggestions?.()
+    }, [showSuggestionPanel, dismissSuggestions])
+
     return (
         <ComposerParkingContext.Provider value={isParkingScratchlist}>
         <div className={shellClassName} data-testid="composer-shell" data-expanded={isExpanded || undefined}>
-            <div className={innerClassName}>
+            <div className={innerClassName} ref={composerRootRef} onBlurCapture={handleComposerBlur}>
                 <ComposerPrimitive.Root className={rootClassName} onSubmit={handleSubmit}>
-                    {suggestions.length > 0 ? (
+                    {showSuggestionPanel ? (
                         <div className={`absolute z-10 w-full ${isExpanded ? 'bottom-12 mb-2' : 'bottom-[100%] mb-2'}`}>
-                            <Autocomplete
-                                suggestions={suggestions}
+                            <SuggestionMenu
+                                id={suggestionListId}
+                                sections={suggestionSections}
                                 selectedIndex={selectedIndex}
                                 onSelect={(index) => handleSuggestionSelect(index)}
-                                groupLabels={suggestionPrefix === '/' ? suggestionGroupLabels : undefined}
                                 footerHint={suggestionFooter}
+                                ariaLabel={t('composer.suggest.ariaLabel')}
+                                loading={suggestionLoading}
+                                loadingMessage={t('composer.suggest.loading')}
+                                error={suggestionErrorText}
+                                empty={suggestionEmpty}
+                                emptyMessage={t('composer.suggest.empty')}
                             />
                         </div>
                     ) : null}
@@ -965,14 +997,7 @@ export function useHappyComposerView(ctx: any) {
                         </button>
                     ) : null}
 
-                    <div
-                        className={`relative flex min-w-0 w-full max-w-full flex-col overflow-hidden rounded-2xl border-[0.5px] border-[var(--z-input-border)] bg-[var(--z-input)] shadow-[var(--z-shadow-composer)] transition-colors hover:border-[var(--z-input-border-hover)] focus-within:border-[var(--z-input-border-hover)] ${
-                            isExpanded ? 'min-h-0 flex-1' : ''
-                        } ${
-                            sendError ? 'ring-1 ring-red-500' : ''
-                        }`}
-                        data-testid="composer-card"
-                    >
+                    <div className={`relative flex min-w-0 w-full max-w-full flex-col ${isExpanded ? 'min-h-0 flex-1' : ''}`}>
                         {isExpanded ? (
                             <button
                                 type="button"
@@ -985,6 +1010,14 @@ export function useHappyComposerView(ctx: any) {
                                 <ChevronDownIcon className="h-4 w-4" />
                             </button>
                         ) : null}
+                    <div
+                        className={`flex min-w-0 w-full max-w-full flex-col overflow-hidden rounded-2xl border-[0.5px] border-[var(--z-input-border)] bg-[var(--z-input)] shadow-[var(--z-shadow-composer)] transition-colors hover:border-[var(--z-input-border-hover)] focus-within:border-[var(--z-input-border-hover)] ${
+                            isExpanded ? 'min-h-0 flex-1' : ''
+                        } ${
+                            sendError ? 'ring-1 ring-red-500' : ''
+                        }`}
+                        data-testid="composer-card"
+                    >
                         <div className={`flex min-w-0 flex-1 flex-col ${
                             isExpanded ? 'min-h-0' : ''
                         }`}>
@@ -1046,6 +1079,8 @@ export function useHappyComposerView(ctx: any) {
                                     <ComposerPrimitive.Input
                                         asChild
                                         ref={textareaRef}
+                                        aria-activedescendant={activeSuggestionOptionId}
+                                        aria-controls={showSuggestionPanel ? suggestionListId : undefined}
                                         autoFocus={!controlsDisabled && !isTouch}
                                         submitOnEnter={false}
                                         cancelOnEscape={false}
@@ -1064,12 +1099,14 @@ export function useHappyComposerView(ctx: any) {
                                                 compact: isNarrowViewport,
                                             }))}
                                             disabled={controlsDisabled}
-                                            className="berry-hide-scrollbar h-full min-h-0 min-w-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                            className="berry-hide-scrollbar h-full min-h-0 min-w-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-mobile-input-safe leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none sm:text-base disabled:cursor-not-allowed disabled:opacity-50"
                                         />
                                     </ComposerPrimitive.Input>
                                 ) : (
                                     <ComposerPrimitive.Input
                                         ref={textareaRef}
+                                        aria-activedescendant={activeSuggestionOptionId}
+                                        aria-controls={showSuggestionPanel ? suggestionListId : undefined}
                                         autoFocus={!controlsDisabled && !isTouch}
                                         placeholder={t(resolveComposerPlaceholderKey({
                                             richMentionsEnabled: false,
@@ -1087,7 +1124,7 @@ export function useHappyComposerView(ctx: any) {
                                         onSelect={handleSelect}
                                         onKeyDown={handleKeyDown}
                                         onPaste={handlePaste}
-                                        className="min-w-0 w-full flex-1 resize-none bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="min-w-0 w-full flex-1 resize-none bg-transparent text-mobile-input-safe leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none sm:text-base disabled:cursor-not-allowed disabled:opacity-50"
                                     />
                                 )}
                             </div>
@@ -1143,9 +1180,11 @@ export function useHappyComposerView(ctx: any) {
                                     onOpenChange={handleModeMenuOpenChange}
                                     triggerRef={modeButtonRef}
                                     controlsDisabled={controlsDisabled}
+                                    agentFlavor={agentFlavor}
                                     showPermissionSettings={showPermissionSettings}
                                     permissionMode={permissionMode}
                                     permissionModeOptions={permissionModeOptions}
+                                    permissionModes={permissionModes}
                                     onPermissionChange={handlePermissionChange}
                                     showCollaborationSettings={showCollaborationSettings}
                                     collaborationMode={collaborationMode}
@@ -1177,6 +1216,7 @@ export function useHappyComposerView(ctx: any) {
                                         onOpenChange={handleModelPopoverOpenChange}
                                         triggerRef={modelValueButtonRef}
                                         showTrigger={showModelTrigger}
+                                        compact={isNarrowViewport}
                                         disabled={modelEffortControlsDisabled}
                                         hasSelectedModel={Boolean(modelValueLabel)}
                                         modelLabel={modelValueLabel ?? null}
@@ -1261,6 +1301,7 @@ export function useHappyComposerView(ctx: any) {
                                 />
                             ) : null}
                         </div>
+                    </div>
                     </div>
                 </ComposerPrimitive.Root>
             </div>
