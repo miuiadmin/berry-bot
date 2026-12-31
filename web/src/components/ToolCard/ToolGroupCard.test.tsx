@@ -198,9 +198,9 @@ describe('ToolGroupCard', () => {
         expect(screen.getByText('bun test')).toBeInTheDocument()
         expect(view.container.querySelector('[data-testid="tool-group-collapse"]')).toHaveClass('zcode-collapse-panel')
 
-        const scrollArea = view.container.querySelector('[data-berry-nested-scroll="true"]') as HTMLElement
-        expect(scrollArea).toHaveClass('berry-inner-scroll', 'overflow-y-auto')
-        expect(scrollArea.className).toContain('max-h-[min(60dvh,calc(16lh+30*var(--spacing)))]')
+        // The opened group flows with the page: only an expanded tool row may own
+        // a bounded scroll area.
+        expect(view.container.querySelector('[data-berry-nested-scroll="true"]')).toBeNull()
         const row = screen.getByTestId('tool-row-read-1')
         expect(row).toHaveTextContent('Read')
         expect(row).toHaveTextContent('src/a.ts')
@@ -208,6 +208,9 @@ describe('ToolGroupCard', () => {
         fireEvent.click(row)
         expect(row).toHaveAttribute('aria-expanded', 'true')
         const detail = screen.getByTestId('tool-inline-detail')
+        const scrollArea = detail.querySelector('[data-berry-nested-scroll="true"]')
+        expect(scrollArea).not.toBeNull()
+        expect(scrollArea).toHaveClass('berry-inner-scroll', 'overflow-y-auto')
         expect(within(detail).getAllByText('Input').length).toBeGreaterThan(0)
         expect(within(detail).getAllByText('Result').length).toBeGreaterThan(0)
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

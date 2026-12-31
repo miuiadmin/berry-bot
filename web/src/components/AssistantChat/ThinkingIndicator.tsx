@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { I18nContext } from '@/lib/i18n-context'
 import { formatRunningWorkDuration } from '@/lib/workDuration'
 import { BerryOrbs } from './BerryOrbs'
-import { CompactCard } from '@/components/NoticeCard'
 import { useOptionalHappyChatContext } from './context'
 
 // The outgoing row owns the light until its prompt enters the runtime. A busy
@@ -72,39 +71,31 @@ export function ThinkingIndicator({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [startMs])
 
+    // A bare inline working row: the orbs logo and its clock are not a notice
+    // and must not be boxed into a bordered card.
     return (
-        <CompactCard
-            density="pill"
-            testId="thinking-indicator"
+        <div
+            data-testid="thinking-indicator"
             role="status"
-            tone="info"
-            icon={(
-                <span data-working-orbs-slot="true" className="flex size-4 shrink-0 items-center justify-center">
-                    <BerryOrbs />
-                </span>
-            )}
-            titleClassName="font-normal"
-            title={(
-                <span className="animated-gradient-text animated-gradient-text-foreground font-sans text-ui-base font-normal text-[var(--app-fg-subtle)]">
-                    {t('chat.loading.working')}
-                </span>
-            )}
-            subtitle={(
-                <span
-                    aria-hidden="true"
-                    data-testid="working-elapsed"
-                    className="font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]"
-                >
-                    {formatRunningWorkDuration(elapsedMs, t, locale)}
-                </span>
-            )}
-            subtitleClassName="text-ui-caption text-[var(--app-fg-subtlest)]"
-            className={className}
-            dataAttrs={{
-                'data-berry-working-indicator': 'true',
-                'data-berry-share-action': 'true',
-                'data-zcode-stream-animate': 'true',
-            }}
-        />
+            aria-live="polite"
+            data-berry-working-indicator="true"
+            data-berry-share-action="true"
+            data-zcode-stream-animate="true"
+            className={`inline-flex min-w-0 items-center gap-1.5 text-ui-base text-[var(--app-fg)]${className ? ` ${className}` : ''}`}
+        >
+            <span data-working-orbs-slot="true" className="flex size-4 shrink-0 items-center justify-center">
+                <BerryOrbs />
+            </span>
+            <span className="animated-gradient-text animated-gradient-text-foreground min-w-0 truncate font-sans text-ui-base font-normal text-[var(--app-fg-subtle)]">
+                {t('chat.loading.working')}
+            </span>
+            <span
+                aria-hidden="true"
+                data-testid="working-elapsed"
+                className="shrink-0 font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]"
+            >
+                {formatRunningWorkDuration(elapsedMs, t, locale)}
+            </span>
+        </div>
     )
 }

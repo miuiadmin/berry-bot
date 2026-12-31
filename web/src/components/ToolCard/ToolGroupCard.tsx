@@ -170,6 +170,7 @@ function ToolRow({
                         metadata={metadata}
                         loadingFullContent={loadingFullContent}
                         inline
+                        scrollable
                     />
                 </div>
             ) : null}
@@ -417,7 +418,7 @@ export function ToolGroupCard(props: {
                     aria-hidden={!open}
                 >
                     <div className="zcode-collapse-inner">
-                        <div data-berry-nested-scroll="true" className="berry-inner-scroll mt-2 max-h-[min(60dvh,calc(16lh+30*var(--spacing)))] overflow-y-auto pr-1 text-ui-base">
+                        <div className="mt-2 text-ui-base">
                             <div className="relative ml-2 flex flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
                                 {isCodexExploration ? (
                                     <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />

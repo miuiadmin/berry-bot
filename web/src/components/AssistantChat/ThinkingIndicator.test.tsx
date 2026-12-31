@@ -36,6 +36,10 @@ describe('ThinkingIndicator', () => {
         expect(label.className).toContain('animated-gradient-text')
         expect(screen.getByTestId('working-elapsed')).toHaveTextContent('20s')
         expect(indicator.textContent).not.toContain('…')
+        // The working logo is a bare inline row, never wrapped in a card.
+        expect(indicator.getAttribute('data-notice-card')).toBeNull()
+        expect(indicator.className).not.toMatch(/\bborder\b|\bbg-\[/)
+        expect(indicator.querySelector('[data-notice-card]')).toBeNull()
     })
 
     it('gathers into a 20-dot letter B in the reduced-motion static fallback', () => {

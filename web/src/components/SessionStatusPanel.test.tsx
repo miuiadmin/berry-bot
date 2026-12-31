@@ -35,18 +35,22 @@ describe('SessionStatusPanel trigger visibility', () => {
         expect(container.textContent).toBe('')
     })
 
-    it('shows the strip when a background task is alive', () => {
-        render(
+    it('hides the strip while background tasks, subagents or workflows are alive', () => {
+        const { container } = render(
             <I18nProvider>
                 <SessionStatusPanel
                     status={{
                         summary: { activity: 'foreground' },
-                        items: [{ id: 'bg-1', kind: 'background_task', title: 'Build', phase: 'active', status: 'running' }],
+                        items: [
+                            { id: 'bg-1', kind: 'background_task', title: 'Build', phase: 'active', status: 'running' },
+                            { id: 'wf-1', kind: 'workflow', title: 'Workflow', phase: 'active', status: 'running' },
+                        ],
                     }}
                 />
             </I18nProvider>,
         )
-        expect(screen.getByTestId('session-status-trigger')).toBeTruthy()
+        expect(screen.queryByTestId('session-status-trigger')).toBeNull()
+        expect(container.textContent).toBe('')
     })
 
     it('shows the strip while a prompt wait is pending', () => {

@@ -233,16 +233,13 @@ export function SessionStatusPanel({
             || (waiting.questions?.length ?? 0) > 0
             || waiting.promptWait?.waiting)
     )
-    const hasLiveBackgroundWork = liveBackground.length > 0 || liveSubagents.length > 0 || liveWorkflows.length > 0
     // The trigger is a notice strip, not a live activity readout. Routine
-    // "running · thinking · task 4/4 · context 14%" summaries are already in
-    // the session header / working row; keeping a second bar for them reads
-    // as a permanent loading banner. Only surface the strip when something
-    // needs the user (a notice or waiting request) or a background task /
-    // subagent / workflow is actually alive. Plan and goal details stay in
-    // the conversation cards; the summary popover is reachable in these
-    // exceptional cases.
-    const wantsAttention = activeNotices.length > 0 || hasPendingWait || hasLiveBackgroundWork
+    // "running · thinking · task 4/4 · context 14%" summaries — and live
+    // background tasks, subagents or workflows — are already visible in the
+    // working rows; keeping a second bar for them reads as a permanent
+    // loading banner. Only surface the strip when something needs the user
+    // (an unread notice or a waiting request).
+    const wantsAttention = activeNotices.length > 0 || hasPendingWait
     if (!wantsAttention) return null
     const handleAckNotice = (noticeId: string) => {
         setAckedNoticeIds((prev) => {

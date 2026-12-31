@@ -95,13 +95,13 @@ describe('common compaction information presentation', () => {
     })
     it('shows an after-only estimate without a before value or disclosure', () => {
         compact('', { estimatedTokensAfter: 18335 })
-        expect(screen.getByText('· ~18,335 tokens after (estimated)')).toBeInTheDocument()
+        expect(screen.getByText('~18,335 tokens after (estimated)')).toBeInTheDocument()
         expect(screen.queryByRole('button')).toBeNull()
         expect(screen.queryByText(/→/)).toBeNull()
     })
     it('discloses a genuine summary while labeling exact facts without an estimate marker', () => {
         compact('Checkpoint body', { tokensAfter: 18396 })
-        expect(screen.getByText('· 18,396 tokens after')).toBeInTheDocument()
+        expect(screen.getByText('18,396 tokens after')).toBeInTheDocument()
         const toggle = screen.getByRole('button')
         expect(toggle).toHaveAttribute('aria-expanded', 'false')
         fireEvent.click(toggle)
