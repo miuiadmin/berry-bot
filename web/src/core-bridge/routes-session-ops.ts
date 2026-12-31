@@ -281,6 +281,18 @@ export const sessionOpsRoutes: RouteDef[] = [
                 ? body.messageId
                 : (typeof body.messageLocalId === 'string' && body.messageLocalId ? body.messageLocalId : null)
             const forked = await forkAt(ctx, sessionId, at)
+            let warning: string | undefined
+            if (body.workspace === 'worktree') {
+                try {
+                    await coreRequest(ctx, 'POST', `/api/v1/sessions/${enc(forked)}/worktree`, {
+                        body: typeof body.worktreeName === 'string' && body.worktreeName.trim()
+                            ? { name: body.worktreeName.trim() }
+                            : {}
+                    })
+                } catch (err) {
+                    warning = `The branch was made in the same directory: ${message(err)}`
+                }
+            }
             // The branch's first turn is the instruction; the hub's prompt path as for any other.
             await coreRequest(ctx, 'POST', `/api/v1/sessions/${enc(forked)}/prompt`, {
                 body: { prompt: instruction },
@@ -289,9 +301,7 @@ export const sessionOpsRoutes: RouteDef[] = [
             return {
                 body: {
                     sessionId: forked,
-                    ...(body.workspace === 'worktree'
-                        ? { warning: 'The branch was made in the same directory: a separate worktree is not available on the Rust hub yet.' }
-                        : {})
+                    ...(warning ? { warning } : {})
                 }
             }
         }

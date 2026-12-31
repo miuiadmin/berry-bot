@@ -531,6 +531,31 @@ impl Store {
         Ok(())
     }
 
+    /// Update a session's working directory and attach `metadata.worktree`
+    /// after creating a sibling Git worktree (Berry 2.1 `RC-M7`).
+    pub async fn set_session_worktree(
+        &self,
+        id: &str,
+        cwd: &str,
+        worktree_meta: &Value,
+    ) -> Result<()> {
+        let patch = serde_json::to_string(&serde_json::json!({
+            "path": cwd,
+            "worktree": worktree_meta,
+        }))?;
+        sqlx::query(
+            "UPDATE sessions SET cwd = ?, \
+             metadata = JSON_MERGE_PATCH(CAST(COALESCE(NULLIF(metadata, ''), '{}') AS JSON), CAST(? AS JSON)) \
+             WHERE id = ?",
+        )
+        .bind(cwd)
+        .bind(patch)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Keep the agent's own session id (the column and its metadata key for
     /// `agent`); `None` clears both. Returns the metadata as it is now.
     pub async fn set_session_native_id(

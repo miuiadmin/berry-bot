@@ -27,6 +27,91 @@ pub fn router() -> Router<AppState> {
             "/api/v1/sessions/{id}/rewind",
             axum::routing::post(rewind_session),
         )
+        .route(
+            "/api/v1/sessions/{id}/worktree",
+            axum::routing::post(session_create_worktree),
+        )
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionWorktreeRequest {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/worktree` body `{name?}` ->
+/// `{worktreePath, branch, basePath}` (Berry 2.1 `RC-M7`): creates a sibling
+/// Git worktree from `HEAD` of the session's current `cwd` on its machine and
+/// moves the session's `cwd` + `metadata.worktree` onto the new worktree.
+async fn session_create_worktree(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<SessionWorktreeRequest>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let req = body
+        .map(|Json(r)| r)
+        .unwrap_or(SessionWorktreeRequest { name: None });
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let cwd = session
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad_request("invalid_request", "session has no cwd"))?;
+    let (_, handle) = crate::http::runner_for_session(&state, &session).await?;
+    let answer = crate::state::runner_request(
+        &state,
+        &handle,
+        berry_protocol::methods::HUB_LOCAL,
+        serde_json::json!({
+            "op": "gitWorktreeCreate",
+            "cwd": cwd,
+            "query": req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        }),
+        std::time::Duration::from_secs(20),
+    )
+    .await
+    .map_err(|err| {
+        ApiError::new(
+            axum::http::StatusCode::BAD_GATEWAY,
+            "worktree_failed",
+            format!("worktree creation failed: {}", err.message),
+        )
+    })?;
+    let worktree_path = answer
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| ApiError::internal("runner returned no worktree path"))?;
+    let branch = answer
+        .get("git")
+        .and_then(|g| g.get("branch"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let base_path = answer
+        .get("git")
+        .and_then(|g| g.get("output"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(cwd);
+    let worktree_meta = serde_json::json!({
+        "basePath": base_path,
+        "branch": branch,
+        "name": req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(branch),
+        "worktreePath": worktree_path,
+        "createdAt": crate::state::now_ms(),
+    });
+    state
+        .store
+        .set_session_worktree(&id, worktree_path, &worktree_meta)
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(Json(serde_json::json!({
+        "worktreePath": worktree_path,
+        "branch": branch,
+        "basePath": base_path,
+    })))
 }
 
 // ---------------------------------------------------------------------------
