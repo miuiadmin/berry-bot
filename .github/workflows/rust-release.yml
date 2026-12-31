@@ -108,7 +108,7 @@ jobs:
                   set -euo pipefail
                   mkdir -p release-assets
                   gh run download "${GITHUB_RUN_ID}" --dir release-assets
-                  find release-assets -type f -maxdepth 2 -exec mv {} release-assets/ \;
+                  find release-assets -mindepth 2 -maxdepth 2 -type f -exec mv {} release-assets/ \;
                   cat release-assets/SHA256SUMS-*.txt > release-assets/SHA256SUMS.txt
                   gh release create "$TAG" release-assets/berry-* release-assets/SHA256SUMS*.txt release-assets/sbom-*.spdx.json \
                     --title "Berry $TAG" \
