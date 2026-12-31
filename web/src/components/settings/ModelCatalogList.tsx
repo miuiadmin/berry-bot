@@ -65,9 +65,14 @@ function chipForMachine(
     }
     const agents = agentsOf(model, agentFilter)
     // An agent the hub does not provision on this machine says so; the others decide.
-    const deciding = agents.filter((agent) => machine[agent].status !== 'legacy' && machine[agent].status !== 'unsupported')
+    // (codex has no machine-side status in older hub answers — absent = neutral.)
+    const statusOf = (agent: ModelCatalogAgent) => machine[agent]?.status
+    const deciding = agents.filter((agent) => {
+        const status = statusOf(agent)
+        return status !== 'legacy' && status !== 'unsupported'
+    })
     if (deciding.length === 0) {
-        const status = machine[agents[0] ?? 'claude'].status
+        const status = statusOf(agents[0] ?? 'claude')
         return {
             machineId: machine.machineId,
             label: `${name} · ${t(status === 'unsupported' ? 'modelCatalog.chip.unsupported' : 'modelCatalog.chip.ownSetup')}`,
@@ -78,9 +83,19 @@ function chipForMachine(
     if (!reachability || reachability.checkedAt === null) {
         return { machineId: machine.machineId, label: `${name} · ${t('modelCatalog.chip.notChecked')}`, kind: 'muted' }
     }
-    const results = deciding.map((agent) => reachability[agent])
+    const results = deciding
+        .map((agent) => reachability[agent])
+        .filter((result): result is NonNullable<typeof result> => result !== undefined)
+    if (results.length === 0) {
+        return { machineId: machine.machineId, label: `${name} · ${t('modelCatalog.chip.notChecked')}`, kind: 'muted' }
+    }
     if (results.some((result) => result.state === 'reachable')) {
         return { machineId: machine.machineId, label: `${name} ✓`, kind: 'ok' }
+    }
+    // A pinned source is probed by its pinned machine, not the hub: its
+    // skipped result is neutral, not a failure.
+    if (results.every((result) => result.state === 'skipped' && result.reasonCode === 'pinned-machine')) {
+        return { machineId: machine.machineId, label: `${name} · ${t('modelCatalog.chip.notChecked')}`, kind: 'muted' }
     }
     // A wrong key is the thing to fix first; then a machine that cannot connect.
     const worst = results.find((result) => result.state === 'unauthorized')

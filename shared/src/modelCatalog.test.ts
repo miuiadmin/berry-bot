@@ -32,6 +32,7 @@ import {
     ModelCallAuditResponseSchema,
     ModelCallAuditRowSchema,
     ModelCatalogMachineStatusSchema,
+    ModelCatalogModelSchema,
     ModelCatalogStatusResponseSchema,
     ModelCatalogSchema,
     ModelCatalogSourceSchema,
@@ -484,5 +485,59 @@ describe('dshRouteAddress', () => {
             expect(dshRouteAddress('https://gw.example.com/v1', protocol)).toBe('https://gw.example.com/v1')
             expect(dshRouteAddress('https://gw.example.com/v1beta', protocol)).toBe('https://gw.example.com/v1beta')
         }
+    })
+})
+
+
+describe('three-agent catalog rows (codex facet, relayMachineId)', () => {
+    it('parses a source shared by claude, dsh and codex with its relay machine', () => {
+        const source = {
+            id: 'src_1234abcd',
+            name: 'Agent Runtime 引擎（公司）',
+            baseUrl: 'http://127.0.0.1:18790',
+            relayMachineId: 'machine-company',
+            claude: { authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: false },
+            dsh: { protocol: 'anthropic-messages' },
+            codex: { protocol: 'openai-responses' },
+            discoveredAt: 1,
+        }
+        expect(ModelCatalogSourceSchema.parse(source)).toMatchObject({
+            relayMachineId: 'machine-company',
+            codex: { protocol: 'openai-responses' },
+        })
+        const model = {
+            id: 'm_1234abcd',
+            sourceId: 'src_1234abcd',
+            model: 'gemini-4-neon',
+            agents: ['claude', 'dsh', 'codex'],
+            shownInPicker: true,
+            origin: 'manual',
+        }
+        expect(ModelCatalogModelSchema.parse(model).agents).toEqual(['claude', 'dsh', 'codex'])
+        expect(ModelCatalogModelSchema.safeParse({ ...model, agents: ['claude', 'dsh', 'codex', 'nope'] }).success).toBe(false)
+    })
+
+    it('accepts a machine answer whose codex view is absent or present', () => {
+        const base = {
+            machineId: 'm1', name: 'Home', online: true, capable: true, collectedAt: 1,
+            lastReadError: null, relayConnected: true,
+            claude: { status: 'managed' }, dsh: { status: 'managed' },
+            reachability: { src_1234abcd: { claude: { state: 'reachable', reasonCode: 'ok' }, dsh: { state: 'reachable', reasonCode: 'ok' }, checkedAt: 1 } },
+            holds: { claude: null, dsh: [] },
+        }
+        expect(ModelCatalogMachineStatusSchema.safeParse(base).success).toBe(true)
+        const withCodex = {
+            ...base,
+            codex: { status: 'managed' },
+            reachability: {
+                src_1234abcd: {
+                    claude: { state: 'reachable', reasonCode: 'ok' },
+                    dsh: { state: 'reachable', reasonCode: 'ok' },
+                    codex: { state: 'reachable', reasonCode: 'ok' },
+                    checkedAt: 1,
+                },
+            },
+        }
+        expect(ModelCatalogMachineStatusSchema.safeParse(withCodex).success).toBe(true)
     })
 })

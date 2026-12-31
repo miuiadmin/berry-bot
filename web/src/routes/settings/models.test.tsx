@@ -1609,3 +1609,46 @@ describe('SettingsModelsPage (what the notes are true against)', () => {
         await waitFor(() => expect(within(machineBlock('Company Mac')).queryByText(MACHINE_NOTE)).toBeNull())
     })
 })
+
+describe('SettingsModelsPage with a three-agent pinned source', () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        getModelCatalogCalls.mockResolvedValue(WORK_CALLS)
+    })
+
+    it('renders a claude+dsh+codex model on a pinned machine without crashing', async () => {
+        const source: ModelCatalogSourceView = {
+            id: 'src_engine01',
+            name: 'Agent Runtime 引擎（公司）',
+            baseUrl: 'http://127.0.0.1:18790',
+            relayMachineId: 'home-mac',
+            claude: { authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: false },
+            dsh: { protocol: 'anthropic-messages' },
+            codex: { protocol: 'openai-responses' },
+            discoveredAt: 1000,
+        }
+        const engineModel = model({
+            id: 'm_gemini001',
+            sourceId: 'src_engine01',
+            model: 'gemini-4-neon',
+            agents: ['claude', 'dsh', 'codex'],
+        })
+        getModelCatalog.mockResolvedValue(status({
+            catalog: { revision: 3, updatedAt: 1000, sources: [source], models: [engineModel] },
+            machines: [{
+                ...HOME_MAC,
+                reachability: {
+                    src_engine01: {
+                        claude: { state: 'skipped', reasonCode: 'pinned-machine' },
+                        dsh: { state: 'skipped', reasonCode: 'pinned-machine' },
+                        codex: { state: 'skipped', reasonCode: 'pinned-machine' },
+                        checkedAt: 1000,
+                    },
+                },
+            }],
+        }))
+        renderPage()
+        expect(await screen.findByText('gemini-4-neon')).toBeInTheDocument()
+        expect(screen.getAllByText('Agent Runtime 引擎（公司）').length).toBeGreaterThan(0)
+    })
+})

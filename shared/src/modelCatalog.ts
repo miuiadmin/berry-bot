@@ -47,8 +47,8 @@ export function dshRouteAddress(baseUrl: string, protocol: string | undefined): 
 export const CATALOG_DSH_KEY_ENV_PREFIX = 'BERRY_DSH_KEY_'
 export const CATALOG_DSH_KEY_ENV_PATTERN = /^BERRY_DSH_KEY_[a-z0-9]{8}$/
 
-export type ModelCatalogAgent = 'claude' | 'dsh'
-export const MODEL_CATALOG_AGENTS: readonly ModelCatalogAgent[] = ['claude', 'dsh']
+export type ModelCatalogAgent = 'claude' | 'dsh' | 'codex'
+export const MODEL_CATALOG_AGENTS: readonly ModelCatalogAgent[] = ['claude', 'dsh', 'codex']
 
 /** The wire protocols dsh's `llm-pi-ai` plugin speaks: a route's `api`. */
 export const DSH_PROTOCOLS = ['anthropic-messages', 'openai-responses', 'openai-completions', 'google-generative-ai'] as const
@@ -56,7 +56,7 @@ export const DshProtocolSchema = z.enum(DSH_PROTOCOLS)
 export type DshProtocol = z.infer<typeof DshProtocolSchema>
 export const DSH_DEFAULT_PROTOCOL: DshProtocol = 'anthropic-messages'
 
-export const ModelCatalogAgentSchema = z.enum(['claude', 'dsh'])
+export const ModelCatalogAgentSchema = z.enum(['claude', 'dsh', 'codex'])
 
 /**
  * What a runner's answer about its machine can hold. A machine record read
@@ -205,6 +205,12 @@ export const ModelCatalogSourceSchema = z.object({
      */
     machineId: z.string().min(1).max(128).optional(),
     /**
+     * The machine whose runner relays this source for every caller (a shared
+     * model gateway on that machine's loopback). Unlike `machineId`, the hub
+     * relays calls through this machine from every other machine too.
+     */
+    relayMachineId: z.string().min(1).max(128).optional(),
+    /**
      * Ids of gateways that were merged into this one when the catalog was
      * read (the same address, spelled another way): their models, sessions
      * and tokens are this gateway's. A session or a token that names one of
@@ -260,6 +266,10 @@ export const ModelCatalogSourceSchema = z.object({
         /** What the route that filed this gateway said besides its address, key and models (for example `reasoning`), kept as it was. */
         provider: z.record(z.string(), z.unknown()).optional(),
     }).optional(),
+    /** Track 3-A: Codex CLI side of a gateway (Responses wire protocol by default). */
+    codex: z.object({
+        protocol: z.enum(['openai-responses']).optional(),
+    }).optional(),
     discoveredAt: z.number().int().nullable(),
 })
 
@@ -276,7 +286,7 @@ export const ModelCatalogModelSchema = z.object({
     /** The model as a dsh route of its gateway defines it (limits, efforts, compat…), kept as it was and written as it is. */
     dshModel: z.record(z.string(), z.unknown()).optional(),
     /** Which agents' keys can reach this model on this gateway. */
-    agents: z.array(ModelCatalogAgentSchema).min(1).max(2),
+    agents: z.array(ModelCatalogAgentSchema).min(1).max(3),
     /**
      * Ticked by the owner: appears in the pickers. A model in use on a machine is ticked by
      * the read that first finds it (and, while the owner has not decided about it, by any
@@ -804,6 +814,7 @@ export const ModelCatalogMachineAgentViewSchema = z.object({
 export const ModelCatalogReachabilityViewSchema = z.object({
     claude: ProbeModelSourceResultSchema,
     dsh: ProbeModelSourceResultSchema,
+    codex: ProbeModelSourceResultSchema.optional(),
     checkedAt: z.number().int().nullable(),
 })
 
@@ -822,6 +833,8 @@ export const ModelCatalogMachineStatusSchema = z.object({
     relayConnected: z.boolean(),
     claude: ModelCatalogMachineAgentViewSchema,
     dsh: ModelCatalogMachineAgentViewSchema,
+    /** Codex has no machine-side setup collection yet; absent in older hub answers. */
+    codex: ModelCatalogMachineAgentViewSchema.optional(),
     /** Per catalog source, as probed from this machine. Absent = never probed. */
     reachability: z.record(z.string().regex(MODEL_SOURCE_ID_PATTERN), ModelCatalogReachabilityViewSchema),
     /** The gateways this machine holds a key for, as it was read: the one Claude Code uses, and those its dsh routes were filed under. */
@@ -844,7 +857,7 @@ export const ModelCatalogMachineStatusSchema = z.object({
         /** What the machine calls it: the dsh route's own name, else the gateway's name. */
         name: z.string().max(128),
         /** The agents this machine uses this group for. */
-        agents: z.array(ModelCatalogAgentSchema).min(1).max(2),
+        agents: z.array(ModelCatalogAgentSchema).min(1).max(3),
         /** How dsh reaches it on this machine: its default route (`fixed`), and the ids of its own routes that lead here (`routes`). */
         dsh: z.object({
             fixed: z.literal(true).optional(),

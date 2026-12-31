@@ -23,6 +23,7 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 export const MODEL_UNAVAILABLE_REASON_CODES = [
     'machine-offline',
     'machine-old-runner',
+    'pinned-machine-offline',
     'no-key',
     'not-mounted',
     'unreachable',
@@ -49,6 +50,8 @@ export const MODEL_UNAVAILABLE_WORDS: {
     'machine-offline': { own: 'modelCatalog.reason.machineOffline' },
     // A machine that holds the key is connected, but its Berry Bot is of a build that cannot make the call.
     'machine-old-runner': { own: 'modelCatalog.reason.machineOldRunner' },
+    // A source pinned to one machine: that machine's runner is not online / cannot relay.
+    'pinned-machine-offline': { generic: true },
     // No machine holds the gateway's key: for the picker, a model this machine cannot use (the settings page's chip has its own words for it).
     'no-key': { generic: true },
     // dsh: the gateway's route is not mounted on this machine.
