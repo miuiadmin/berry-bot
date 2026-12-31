@@ -511,7 +511,8 @@ impl PiAdapter {
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
-        let _tool_transport = crate::tool_transport::maybe_spawn_for_turn(&ctx);
+        let _tool_transport =
+            crate::tool_transport::maybe_spawn_for_turn_with_events(&ctx, Some(events.clone()));
         crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
         let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,

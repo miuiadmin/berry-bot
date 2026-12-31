@@ -22,12 +22,15 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::task::JoinHandle;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ToolTransportConfig {
     pub session_id: String,
     pub hub_origin: String,
     pub session_token: String,
     pub cwd: Option<PathBuf>,
+    pub turn_id: Option<String>,
+    pub questions: Option<Arc<crate::question::QuestionBroker>>,
+    pub events: Option<crate::adapter::EventSink>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +71,16 @@ impl ToolTransportHandle {
 /// carries a Hub session/bot token and `BERRY_HUB_URL` is configured.
 /// Dropping the returned handle cleans up the listener and socket file.
 pub fn maybe_spawn_for_turn(ctx: &crate::adapter::TurnContext) -> Option<ToolTransportHandle> {
+    maybe_spawn_for_turn_with_events(ctx, None)
+}
+
+/// Same as [`maybe_spawn_for_turn`] while also attaching the turn's live
+/// [`EventSink`] so `berry ask` (`ask_user_question`) over `BERRY_TOOL_SOCK`
+/// can emit `question.requested` and await the human user's real answer (`RC-L1`).
+pub fn maybe_spawn_for_turn_with_events(
+    ctx: &crate::adapter::TurnContext,
+    events: Option<crate::adapter::EventSink>,
+) -> Option<ToolTransportHandle> {
     #[cfg(unix)]
     {
         let hub_origin = crate::bot_launch::hub_url().filter(|h| !h.is_empty())?;
@@ -83,6 +96,9 @@ pub fn maybe_spawn_for_turn(ctx: &crate::adapter::TurnContext) -> Option<ToolTra
             hub_origin: hub_origin.to_string(),
             session_token,
             cwd: ctx.cwd.clone(),
+            turn_id: Some(ctx.turn_id.clone()),
+            questions: ctx.questions.clone(),
+            events,
         };
         match spawn_unix_tool_transport(cfg) {
             Ok(handle) => Some(handle),
@@ -98,7 +114,7 @@ pub fn maybe_spawn_for_turn(ctx: &crate::adapter::TurnContext) -> Option<ToolTra
     }
     #[cfg(not(unix))]
     {
-        let _ = ctx;
+        let _ = (ctx, events);
         None
     }
 }
@@ -346,6 +362,9 @@ async fn dispatch_request(
                     }),
                 };
             }
+            if tool == "local/ask_user_question" || tool == "ask_user_question" {
+                return handle_local_ask_user_question(&req.args, cfg).await;
+            }
             if tool == "local/search_files" {
                 let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
                 let limit = req
@@ -405,6 +424,131 @@ async fn dispatch_request(
     }
 }
 
+#[cfg(unix)]
+async fn handle_local_ask_user_question(args: &Value, cfg: &ToolTransportConfig) -> SocketResponse {
+    let Some(broker) = cfg.questions.as_ref() else {
+        return SocketResponse {
+            http_status: 503,
+            body: json!({
+                "status": "error",
+                "code": "question_broker_unavailable",
+                "message": "interactive question broker is not attached to this turn",
+            }),
+        };
+    };
+    let Some(events) = cfg.events.as_ref() else {
+        return SocketResponse {
+            http_status: 503,
+            body: json!({
+                "status": "error",
+                "code": "event_sink_unavailable",
+                "message": "turn event sink is not attached to this transport",
+            }),
+        };
+    };
+    let prompt = args
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Please confirm")
+        .to_string();
+    let title = args
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let multi_select = args
+        .get("multiSelect")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let options: Vec<String> = args
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let request_id = format!("cli-ask-{nanos:x}");
+    let fields = Some(json!({
+        "title": title,
+        "options": options,
+        "multiSelect": multi_select,
+    }));
+    let record = berry_protocol::QuestionRecord {
+        request_id: request_id.clone(),
+        session_id: Some(cfg.session_id.clone()),
+        turn_id: cfg.turn_id.clone(),
+        prompt: Some(prompt),
+        fields,
+        ..Default::default()
+    };
+    let reg = broker
+        .register(cfg.session_id.clone(), request_id.clone())
+        .await;
+    let _ = events.send(
+        crate::adapter::AdapterEvent::new(berry_protocol::BerryEventPayload::QuestionRequested {
+            question: record,
+        })
+        .with_item(request_id.clone())
+        .with_channel(berry_protocol::Channel::Control),
+    );
+    match tokio::time::timeout(std::time::Duration::from_secs(300), reg.receiver).await {
+        Ok(Ok(decision)) => {
+            let _ = events.send(
+                crate::adapter::AdapterEvent::new(
+                    berry_protocol::BerryEventPayload::QuestionResolved {
+                        request_id: request_id.clone(),
+                        answers: decision.answers.clone(),
+                    },
+                )
+                .with_channel(berry_protocol::Channel::Control),
+            );
+            SocketResponse {
+                http_status: 200,
+                body: json!({
+                    "status": "ok",
+                    "site": "local",
+                    "requestId": request_id,
+                    "answers": decision.answers,
+                }),
+            }
+        }
+        _ => {
+            broker
+                .cancel_registration(&cfg.session_id, &request_id, reg.generation)
+                .await;
+            let _ = events.send(
+                crate::adapter::AdapterEvent::new(
+                    berry_protocol::BerryEventPayload::QuestionCancelled {
+                        request_id: request_id.clone(),
+                        reason: Some("timeout_or_cancelled".into()),
+                    },
+                )
+                .with_channel(berry_protocol::Channel::Control),
+            );
+            SocketResponse {
+                http_status: 408,
+                body: json!({
+                    "status": "error",
+                    "code": "question_timeout",
+                    "requestId": request_id,
+                    "message": "timed out waiting for user answer",
+                }),
+            }
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -416,6 +560,9 @@ mod tests {
             hub_origin: "http://127.0.0.1:9".into(),
             session_token: "secret-stays-inside-runner".into(),
             cwd: Some(PathBuf::from("/tmp")),
+            turn_id: None,
+            questions: None,
+            events: None,
         })
         .unwrap();
 
@@ -443,6 +590,54 @@ mod tests {
 
         drop(handle);
         assert!(!path.exists(), "socket must be unlinked on Drop");
+    }
+
+    #[tokio::test]
+    async fn local_ask_user_question_bridges_question_broker_over_unix_socket() {
+        let broker = Arc::new(crate::question::QuestionBroker::new());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = spawn_unix_tool_transport(ToolTransportConfig {
+            session_id: "sess_ask".into(),
+            hub_origin: "http://127.0.0.1:1".into(),
+            session_token: "tok".into(),
+            cwd: None,
+            turn_id: Some("turn_1".into()),
+            questions: Some(broker.clone()),
+            events: Some(crate::adapter::EventSink::new(tx)),
+        })
+        .expect("spawn transport");
+        let sock = handle.socket_path().to_path_buf();
+        let client_task = tokio::spawn(async move {
+            let mut stream = tokio::net::UnixStream::connect(&sock).await.unwrap();
+            stream
+                .write_all(
+                    b"{\"method\":\"call\",\"tool\":\"ask_user_question\",\"args\":{\"prompt\":\"Ship now?\",\"options\":[\"Yes\",\"No\"]}}\n",
+                )
+                .await
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).await.unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        });
+        let ev = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let req_id = match ev.payload {
+            berry_protocol::BerryEventPayload::QuestionRequested { question } => {
+                question.request_id
+            }
+            other => panic!("expected QuestionRequested, got {other:?}"),
+        };
+        assert!(
+            broker
+                .resolve("sess_ask", &req_id, Some(json!({"answer": "Yes"})))
+                .await
+        );
+        let resp = client_task.await.unwrap();
+        assert_eq!(resp["httpStatus"], 200);
+        assert_eq!(resp["body"]["site"], "local");
+        assert_eq!(resp["body"]["answers"]["answer"], "Yes");
     }
 
     #[test]
