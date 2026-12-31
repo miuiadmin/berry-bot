@@ -228,6 +228,14 @@ function renderSearchThread(options: {
 }
 
 describe('mobile initial scroll settling', () => {
+    it('paints no scrollbar or transient fallback on the conversation viewport', () => {
+        const { viewport } = renderThread()
+        const classes = viewport.className.split(/\s+/)
+        expect(classes).toContain('berry-hide-scrollbar')
+        expect(classes).not.toContain('scrollbar-auto-hide')
+        expect(viewport.parentElement?.querySelector('.transient-scrollbar-fallback')).toBeNull()
+    })
+
     it('shows the jump control during continuous upward scrolling and hides it at the bottom', () => {
         const { viewport, queryByRole } = renderThread()
         act(() => { vi.advanceTimersByTime(3_000) })

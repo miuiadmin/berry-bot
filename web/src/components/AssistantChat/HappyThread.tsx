@@ -40,7 +40,6 @@ import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProj
 import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
 import { getShareTurnReasoningLabel, selectShareTurnMetadata } from '@/lib/shareTurnMetadata'
-import { useTransientScrollbar } from '@/hooks/useTransientScrollbar'
 import { queryKeys } from '@/lib/query-keys'
 import {
     DEFAULT_PAGE_LATENCY_MS,
@@ -283,7 +282,6 @@ export const HappyThread = memo(function HappyThread(props: {
     const appliedMessagesVersion = runtimeExtras?.messagesVersion ?? props.messagesVersion
     const appliedHistoryVersion = runtimeExtras?.historyVersion ?? props.historyVersion
     const viewportRef = useRef<HTMLDivElement | null>(null)
-    useTransientScrollbar(viewportRef, 'right')
     const contentRef = useRef<HTMLDivElement | null>(null)
     const messageListRef = useRef<HTMLDivElement | null>(null)
     /** Rows whose arrival was already played, so it plays once. */

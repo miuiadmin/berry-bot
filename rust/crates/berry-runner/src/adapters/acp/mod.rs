@@ -460,6 +460,16 @@ impl AcpTurnState {
                     }
                     return;
                 }
+                // A long-running tool already has a live work row with its own
+                // elapsed spinner. These once-a-30s heartbeats are progress, not
+                // warnings, and toasting them every half minute buries the turn.
+                if matches!(
+                    notice,
+                    crate::dsh_bridges::Notice::ToolRunning { .. }
+                        | crate::dsh_bridges::Notice::ToolCallPreparing { .. }
+                ) {
+                    return;
+                }
                 let (kind, least) = notice_pacing(&notice);
                 if !crate::dsh_bridges::notice_worth_saying_yet(&notice)
                     || self
@@ -2508,5 +2518,35 @@ mod tests {
                 ..
             } if id == "c1" && trigger == "auto_pressure"
         )));
+    }
+    #[test]
+    fn dsh_long_tool_heartbeats_stay_off_the_notice_stream() {
+        use crate::dsh_bridges::{Notice, StreamEvent};
+        let mut state = AcpTurnState::new("s".into(), "turn_1".into(), true);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = crate::adapter::EventSink::new(tx);
+        for notice in [
+            Notice::ToolRunning {
+                name: Some("bash".into()),
+                elapsed_ms: 305_000.0,
+            },
+            Notice::ToolCallPreparing {
+                name: Some("apply_patch".into()),
+                chars: 42_000.0,
+                elapsed_ms: 90_000.0,
+            },
+        ] {
+            state.apply_stream(
+                StreamEvent::Notice {
+                    session_id: "s".into(),
+                    notice,
+                },
+                &sink,
+            );
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "tool-running heartbeats must not emit user-facing notices"
+        );
     }
 }

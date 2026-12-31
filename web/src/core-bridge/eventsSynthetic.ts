@@ -299,6 +299,12 @@ export function handleArtifactEvent(hub: any, sessionId: string, payload: Record
         }
     }
 
+/** True for DSH's internal 30s long-tool heartbeats (English runner text). */
+export function isDshToolHeartbeatNotice(body: string): boolean {
+    return body.startsWith('DSH is still running a tool')
+        || body.startsWith('DSH is still composing a tool call')
+}
+
 export function handleNoticeEvent(hub: any, 
         sessionId: string,
         payload: Record<string, unknown>,
@@ -310,6 +316,14 @@ export function handleNoticeEvent(hub: any,
         const title = nonEmptyString(payload.title)
             ?? (severity ? `${severity.charAt(0).toUpperCase()}${severity.slice(1)} notice` : 'Notice')
         const body = nonEmptyString(payload.message) ?? nonEmptyString(payload.description) ?? ''
+        // DSH stream heartbeats for a long-running tool ("still running tool X",
+        // "still composing tool call") are progress already shown by the live
+        // work row; current runners no longer emit them, and older runners'
+        // warnings are dropped here so they do not pop up every 30 seconds.
+        if (isDshToolHeartbeatNotice(body)) {
+            hub.countNoop('notice-heartbeat')
+            return
+        }
         // A line the runner keeps in the conversation (a turn still open and silent, a turn that ended
         // without a text reply) is a row of the page, as the old launchers' own lines were — not a
         // toast that is gone with the next one. The hub's timeline serves the same row by the same id.

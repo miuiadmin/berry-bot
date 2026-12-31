@@ -619,7 +619,9 @@ html:has(.chat-scroll-y) #root {
     .chat-scroll-y {
         width: 100%;
         max-width: 100%;
-        scrollbar-gutter: stable both-edges;
+        /* The chat viewport paints no scrollbar (touch swipe still scrolls);
+         * reserving a gutter would only steal width from the message column. */
+        scrollbar-gutter: auto;
     }
 
     .chat-scroll-content {

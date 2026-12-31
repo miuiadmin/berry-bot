@@ -1724,6 +1724,22 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         expect(received(h)).toHaveLength(1)
     })
 
+    it('drops DSH long-tool heartbeat notices instead of toasting them every 30s', () => {
+        const h = createHubHarness()
+        h.setView(rawView({ lastSeq: 1, title: 'T' }))
+        for (const message of [
+            'DSH is still running a tool (bash): 305s so far without returning.',
+            'DSH is still composing a tool call (apply_patch): 42,000 characters of arguments streamed over 90s without committing yet.',
+        ]) {
+            h.hub.handleBerryEvent('s1', fixtureBerryEvent(
+                { type: 'notice', severity: 'warning', message },
+                { seq: 8, timestamp: 1_300 }
+            ))
+        }
+        expect(emitted(h).some((event) => event.type === 'toast')).toBe(false)
+        expect(received(h)).toHaveLength(0)
+    })
+
     it('tool.failed projects an error tool_result row', () => {
         const h = createHubHarness()
         h.setView(rawView({ lastSeq: 2, tools: [{ callId: 'call-2', name: 'Read', kind: 'read', status: 'failed', input: { file_path: '/nope' }, error: 'ENOENT: no such file' }] }))
