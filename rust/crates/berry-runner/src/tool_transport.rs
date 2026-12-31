@@ -420,7 +420,7 @@ async fn dispatch_request(
             if tool == "local/ask_user_question" || tool == "ask_user_question" {
                 return handle_local_ask_user_question(&req.args, cfg).await;
             }
-            if tool == "local/search_files" {
+            if tool == "local/search_files" || tool == "search_files" {
                 let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
                 let limit = req
                     .args

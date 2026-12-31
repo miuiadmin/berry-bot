@@ -487,6 +487,30 @@ static CATALOG: &[ToolSpec] = &[
         worker_approval: ApprovalPolicy::Auto,
         schema_fn: schema_ask_user_question,
     },
+    ToolSpec {
+        name: "search_files",
+        description: "Search workspace file paths locally on the Runner with zero Hub round-trip (`berry find`).",
+        site: ExecutionSite::Local,
+        capability: Capability::LocalFilesRead,
+        scoped_route: None,
+        annotations: READ_ONLY,
+        ordinary_approval: ApprovalPolicy::Auto,
+        bot_home_approval: ApprovalPolicy::Auto,
+        worker_approval: ApprovalPolicy::Auto,
+        schema_fn: schema_search,
+    },
+    ToolSpec {
+        name: "search_content",
+        description: "Bounded local workspace content search on the Runner (`berry grep`, <=200 files, <=1 MiB/file, <=50 hits).",
+        site: ExecutionSite::Local,
+        capability: Capability::LocalFilesRead,
+        scoped_route: None,
+        annotations: READ_ONLY,
+        ordinary_approval: ApprovalPolicy::Auto,
+        bot_home_approval: ApprovalPolicy::Auto,
+        worker_approval: ApprovalPolicy::Auto,
+        schema_fn: schema_search,
+    },
 ];
 
 pub fn catalog() -> &'static [ToolSpec] {

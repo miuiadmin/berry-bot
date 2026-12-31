@@ -124,6 +124,18 @@ enum Commands {
         #[arg(long)]
         title: Option<String>,
     },
+    /// Search workspace file paths locally via Runner (`local/search_files`).
+    Find {
+        query: String,
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Bounded local workspace content search via Runner (`local/search_content`).
+    Grep {
+        query: String,
+        #[arg(long)]
+        limit: Option<u64>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -616,6 +628,24 @@ async fn main() -> ExitCode {
             }
             invoke_tool(&cli, "display_image", args, None).await
         }
+        Commands::Find { query, limit } => {
+            invoke_tool(
+                &cli,
+                "local/search_files",
+                json!({"query": query, "limit": limit}),
+                None,
+            )
+            .await
+        }
+        Commands::Grep { query, limit } => {
+            invoke_tool(
+                &cli,
+                "local/search_content",
+                json!({"query": query, "limit": limit}),
+                None,
+            )
+            .await
+        }
     };
     ExitCode::from(code)
 }
@@ -721,6 +751,24 @@ mod tests {
             .unwrap()
             .command,
             Commands::DisplayImage { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "find", "Cargo.toml", "--limit", "10"])
+                .unwrap()
+                .command,
+            Commands::Find {
+                limit: Some(10),
+                ..
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["berry", "grep", "BERRY_TOOL_SOCK", "--limit", "20"])
+                .unwrap()
+                .command,
+            Commands::Grep {
+                limit: Some(20),
+                ..
+            }
         ));
     }
 }
