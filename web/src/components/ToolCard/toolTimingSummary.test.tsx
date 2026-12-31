@@ -81,7 +81,7 @@ describe('ToolCard collapsed header timing placement', () => {
         }
     }
 
-    it('sits in the status row next to the icons instead of taking a header row', () => {
+    it('keeps duration out of the collapsed ZCode summary row (it lives in the expanded detail)', () => {
         render(
             <I18nProvider>
                 <ToolCard
@@ -96,9 +96,6 @@ describe('ToolCard collapsed header timing placement', () => {
             </I18nProvider>
         )
 
-        const duration = screen.getByText('2.5s')
-        expect(duration.parentElement).toHaveClass('items-center')
-        expect(duration.parentElement).toHaveClass('shrink-0')
-        expect(duration.parentElement!.querySelector('svg')).not.toBeNull()
+        expect(screen.queryByText('2.5s')).not.toBeInTheDocument()
     })
 })

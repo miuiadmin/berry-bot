@@ -4,14 +4,13 @@ import type { ToolCallBlock } from '@/chat/types'
 import { getCodexCommandActions, type CodexCommandAction } from '@/chat/codexCommandPresentation'
 import type { SessionMetadataSummary } from '@/types/api'
 import { useHappyChatContext, useHappyChatStatus } from '@/components/AssistantChat/context'
-import { getToolTimingDetails, ToolDetailDialogContent, ToolStatusIcon, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
+import { ToolDetailDialogContent, ToolStatusIcon, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
 import { useToolSemantic } from './ToolSemanticsProvider'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { formatGroupedHeaderTitle, safeGroupedLabelValue } from '@/components/ToolCard/groupedPresentation'
 import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
-import { formatDuration } from '@/chat/presentation'
 import { useExpandTruncatedMessages } from '@/hooks/useExpandTruncatedMessages'
 import { formatZCodeGroupSummary, toolChangeStats, zcodeToolActionLabel } from './zcodeToolPresentation'
 
@@ -89,14 +88,12 @@ function GroupSummaryIcon({ block, metadata }: { block: ToolGroupBlock; metadata
 function ToolRow({
     tool,
     metadata,
-    now,
     expanded,
     onToggle,
     loadingFullContent,
 }: {
     tool: ToolCallBlock
     metadata: SessionMetadataSummary | null
-    now: number
     expanded: boolean
     onToggle: () => void
     loadingFullContent: boolean
@@ -115,7 +112,6 @@ function ToolRow({
     const actionLabel = zcodeToolActionLabel(tool, t)
     const headline = presentation.subtitle ?? presentation.title
     const stats = toolChangeStats(tool)
-    const timing = getToolTimingDetails(tool.tool, now)
     const running = tool.tool.state === 'running'
     const stateTone = tool.tool.state === 'error'
         ? 'text-[var(--app-badge-error-text)]'
@@ -143,18 +139,13 @@ function ToolRow({
                 >
                     {actionLabel}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--app-fg)]" title={headline}>
+                <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--app-fg-subtle)] transition-colors group-hover/tool-row:text-[var(--app-fg)]" title={headline}>
                     {headline}
                 </span>
                 {stats.added > 0 || stats.removed > 0 ? (
-                    <span className="shrink-0 inline-flex items-center gap-1 whitespace-nowrap font-mono text-ui-sm leading-none tabular-nums">
+                    <span className="shrink-0 inline-flex items-center gap-2 whitespace-nowrap text-ui-base leading-none tabular-nums">
                         {stats.added > 0 ? <span className="text-[var(--app-diff-added-stat)]" data-summary-preserve-color="true">+{stats.added}</span> : null}
                         {stats.removed > 0 ? <span className="text-[var(--app-diff-removed-stat)]" data-summary-preserve-color="true">-{stats.removed}</span> : null}
-                    </span>
-                ) : null}
-                {timing.durationMs != null ? (
-                    <span className="shrink-0 font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]" data-summary-preserve-color="true">
-                        {formatDuration(timing.durationMs)}
                     </span>
                 ) : null}
                 {tool.tool.state === 'error' || tool.tool.state === 'pending' ? (
@@ -407,7 +398,6 @@ export function ToolGroupCard(props: {
                                         key={tool.id}
                                         tool={tool}
                                         metadata={props.metadata}
-                                        now={now}
                                         expanded={expandedToolId === tool.id}
                                         onToggle={() => setExpandedToolId((current) => current === tool.id ? null : tool.id)}
                                         loadingFullContent={expandedToolId === tool.id && isLoadingDetail}

@@ -244,14 +244,18 @@ function summaryKey(category: 'explore' | 'run' | 'change' | 'unresolved', count
     return `chat.summaryGroup.${category}.${completed ? 'completed.' : ''}${count === 1 ? 'one' : 'other'}`
 }
 
-/** ZCode-style group summary: past tense once closed, present tense while open-ended. */
-export function formatZCodeGroupSummary(block: ToolGroupBlock, completed: boolean, t: Translator): string {
+/** ZCode-style work summary: past tense once closed, present tense while open-ended. */
+export function formatZCodeToolsSummary(
+    tools: readonly ToolCallBlock[],
+    completed: boolean,
+    t: Translator
+): string {
     let explore = 0
     let run = 0
     let other = 0
     let unresolved = 0
     const files: string[] = []
-    for (const tool of block.tools) {
+    for (const tool of tools) {
         const kind = getToolGroupActionKind(tool)
         if (kind === 'read' || kind === 'search' || kind === 'web') {
             explore += 1
@@ -273,6 +277,11 @@ export function formatZCodeGroupSummary(block: ToolGroupBlock, completed: boolea
     if (unresolved > 0) parts.push(t(summaryKey('unresolved', unresolved, completed), { count: unresolved }))
     if (other > 0) parts.push(t('toolGroup.summary.other', { n: other }))
     return parts.join(t('chat.summaryGroup.separator')) || t('chat.summaryGroup.reasoning')
+}
+
+/** ZCode-style group summary over a ToolGroupBlock. */
+export function formatZCodeGroupSummary(block: ToolGroupBlock, completed: boolean, t: Translator): string {
+    return formatZCodeToolsSummary(block.tools, completed, t)
 }
 
 /** The leading verb on one tool row: 已执行 / 已读取 / 已编辑 / 正在执行... */

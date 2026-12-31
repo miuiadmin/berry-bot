@@ -7,9 +7,11 @@ import { useTranslation } from '@/lib/use-translation'
 
 function splitPath(path: string): { name: string; dir: string } {
     const normalized = path.replace(/\\/g, '/')
+    const absolute = normalized.startsWith('/')
     const parts = normalized.split('/').filter(Boolean)
     const name = parts.at(-1) ?? path
-    return { name, dir: parts.slice(0, -1).join('/') }
+    const dir = parts.slice(0, -1).join('/')
+    return { name, dir: absolute && dir ? `/${dir}` : dir }
 }
 
 function fileRouteHref(sessionId: string | undefined, path: string, mode: 'diff' | 'file'): string {
@@ -54,31 +56,38 @@ export function MessageChangeSummaryPanel({
         onOpenFile(path, mode)
     }
 
+    const openRowDiff = (path: string) => (event: MouseEvent<HTMLDivElement>) => {
+        if (!onOpenFile) return
+        const target = event.target as HTMLElement | null
+        if (target?.closest('a,button')) return
+        onOpenFile(path, 'diff')
+    }
+
     return (
         <div
             data-testid="message-change-summary"
             data-zcode-stream-animate="true"
             className="my-2 overflow-hidden rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)]"
         >
-            <div className="flex min-h-10 items-center px-2.5 transition-colors hover:bg-[var(--app-subtle-bg)]">
+            <div className="flex h-10 items-center justify-between gap-3 px-2 transition-colors hover:bg-[var(--app-subtle-bg)]">
                 <button
                     type="button"
                     data-testid="message-change-summary-toggle"
                     aria-expanded={open}
                     aria-label={t(open ? 'chat.changeSummary.collapse' : 'chat.changeSummary.expand')}
                     onClick={() => setOpen((value) => !value)}
-                    className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left text-ui-base text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-left text-ui-base text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                 >
-                    <ChevronRightIcon open={open} className="text-[var(--app-fg-subtlest)]" />
-                    <span className="min-w-0 truncate font-medium">{label}</span>
-                    <span className="shrink-0 inline-flex items-center gap-1 font-mono text-ui-sm leading-none tabular-nums">
+                    <ChevronRightIcon open={open} className="h-3.5 w-3.5 shrink-0 text-[var(--app-fg-subtlest)]" />
+                    <span className="min-w-0 truncate text-ui-base font-medium text-[var(--app-fg)]">{label}</span>
+                    <span className="shrink-0 inline-flex items-center gap-1.5 text-ui-base leading-none tabular-nums">
                         {summary.added > 0 ? <span className="text-[var(--app-diff-added-stat)]">+{summary.added}</span> : null}
                         {summary.removed > 0 ? <span className="text-[var(--app-diff-removed-stat)]">-{summary.removed}</span> : null}
                     </span>
                 </button>
             </div>
             {open ? (
-                <div className="border-t border-[var(--app-border)]">
+                <div className="grid w-full border-t border-[var(--app-border)]">
                     {entries.map((entry) => {
                         const { name, dir } = splitPath(entry.path)
                         const reviewHref = fileRouteHref(sessionId, entry.path, 'diff')
@@ -87,39 +96,41 @@ export function MessageChangeSummaryPanel({
                             <div
                                 key={entry.path}
                                 data-testid="message-change-file"
-                                className="flex min-w-0 items-center gap-2 border-b border-[var(--app-border)]/50 px-2.5 py-2 last:border-b-0"
+                                title={entry.path}
+                                onClick={openRowDiff(entry.path)}
+                                className={`flex min-w-0 items-center gap-1 px-2 py-2 text-left transition-colors hover:bg-[var(--app-subtle-bg)]/40${onOpenFile ? ' cursor-pointer' : ''}`}
                             >
-                                <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-                                    <FileIcon fileName={name} size={16} />
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex min-w-0 items-baseline gap-1.5">
-                                        <span className="min-w-0 max-w-[55%] truncate text-ui-base font-medium text-[var(--app-fg)]" title={entry.path}>
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                                        <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                                            <FileIcon fileName={name} size={16} />
+                                        </span>
+                                        <span className="min-w-0 truncate text-ui-base font-medium text-[var(--app-fg)]">
                                             {name}
                                         </span>
                                         {dir ? (
-                                            <span className="min-w-0 flex-1 truncate text-ui-sm text-[var(--app-fg-subtle)]" title={entry.path}>
+                                            <span className="min-w-0 truncate text-ui-base text-[var(--app-fg-subtlest)]">
                                                 {dir}
                                             </span>
                                         ) : null}
-                                    </div>
+                                    </span>
+                                    <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
+                                        {entry.added > 0 ? <span className="text-[var(--app-diff-added-stat)]">+{entry.added}</span> : null}
+                                        {entry.removed > 0 ? <span className="text-[var(--app-diff-removed-stat)]">-{entry.removed}</span> : null}
+                                    </span>
                                 </div>
-                                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-ui-sm leading-none tabular-nums">
-                                    {entry.added > 0 ? <span className="text-[var(--app-diff-added-stat)]">+{entry.added}</span> : null}
-                                    {entry.removed > 0 ? <span className="text-[var(--app-diff-removed-stat)]">-{entry.removed}</span> : null}
-                                </span>
-                                <div className="flex shrink-0 items-center gap-1.5">
+                                <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
                                     <a
                                         href={reviewHref}
                                         onClick={openFile(entry.path, 'diff')}
-                                        className="inline-flex h-7 items-center rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-ui-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                                        className="inline-flex h-7 items-center rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-ui-base text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                                     >
                                         {t('chat.changeSummary.review')}
                                     </a>
                                     <a
                                         href={openHref}
                                         onClick={openFile(entry.path, 'file')}
-                                        className="inline-flex h-7 items-center rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-ui-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+                                        className="inline-flex h-7 items-center rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-ui-base text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
                                     >
                                         {t('chat.changeSummary.open')}
                                     </a>

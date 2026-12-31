@@ -39,6 +39,10 @@ export type TurnWorkHeader = {
     endedAt: number | null
     durationMs?: number
     running: boolean
+    /** Tool calls in this response group's work portion (flat, in order). */
+    tools?: ToolCallBlock[]
+    /** True when the group's work arrives as grouped tool blocks rather than standalone rows. */
+    hasGroupedTools?: boolean
 }
 
 export type HappyChatMessageMetadata = {
@@ -398,6 +402,10 @@ export function computeTurnWorkHeaders(
         endedAt: number | null
         hasWork: boolean
         durationMs?: number
+        tools: ToolCallBlock[]
+        toolsAtLastText: ToolCallBlock[] | null
+        hasGroupedTools: boolean
+        hasGroupedToolsAtLastText: boolean
     }
     const groups: Group[] = []
     let current: Group | null = null
@@ -419,10 +427,23 @@ export function computeTurnWorkHeaders(
                 startedAt: latestUserInvokedAt ?? block.invokedAt ?? block.createdAt,
                 endedAt: timestamp,
                 hasWork: false,
+                tools: [],
+                toolsAtLastText: null,
+                hasGroupedTools: false,
+                hasGroupedToolsAtLastText: false,
             }
         }
         current.endedAt = Math.max(current.endedAt ?? 0, timestamp)
         if (blockHasWork(block)) current.hasWork = true
+        if (block.kind === 'agent-text') {
+            current.toolsAtLastText = current.tools.slice()
+            current.hasGroupedToolsAtLastText = current.hasGroupedTools
+        } else if (block.kind === 'tool-group') {
+            current.tools.push(...block.tools)
+            current.hasGroupedTools = true
+        } else if (block.kind === 'tool-call') {
+            current.tools.push(block)
+        }
         const durationCandidate = block.kind === 'tool-group'
             ? block.roundSummary?.durationMs
             : (block as { durationMs?: number; roundSummary?: RoundSummary }).roundSummary?.durationMs
@@ -456,6 +477,8 @@ export function computeTurnWorkHeaders(
             endedAt: group.endedAt,
             durationMs,
             running,
+            tools: group.toolsAtLastText ?? group.tools,
+            hasGroupedTools: group.toolsAtLastText !== null ? group.hasGroupedToolsAtLastText : group.hasGroupedTools,
         })
     }
     return headers

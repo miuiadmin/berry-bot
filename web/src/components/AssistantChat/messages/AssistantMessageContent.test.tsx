@@ -184,6 +184,18 @@ describe('turn file change summary', () => {
         ]
     }
 
+    it('wraps standalone work rows in a collapsible ZCode summary group with stats', () => {
+        render(<Harness blocks={editBlocks()} />)
+        fireEvent.click(screen.getByTestId('turn-work-header'))
+        const toggle = screen.getByTestId('work-summary-toggle')
+        expect(toggle).toHaveTextContent('Changed 1 file')
+        expect(toggle).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByTestId('work-summary-collapse')).toHaveAttribute('data-open', 'true')
+        fireEvent.click(toggle)
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getByTestId('work-summary-collapse')).not.toHaveAttribute('data-open')
+    })
+
     it('shows the changed-files card at the end of a completed turn and hides it while running', () => {
         const view = render(<Harness blocks={editBlocks()} />)
         const card = screen.getByTestId('message-change-summary')

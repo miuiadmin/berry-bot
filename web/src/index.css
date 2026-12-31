@@ -1243,6 +1243,16 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
   }
 }
 
+.zcode-work-rows > * {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.zcode-work-rows > .aui-reasoning-group {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
 .zcode-collapse-panel {
   display: grid;
   grid-template-rows: 0fr;

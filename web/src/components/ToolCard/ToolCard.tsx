@@ -137,15 +137,6 @@ export function ToolTimingSummary(props: {
 function ToolCardTimingSummary(props: { tool: ChatToolCall }) {
     const tool = props.tool
     const [now, setNow] = useState(() => Date.now())
-
-    // A pending question card counts its elapsed waiting time live, the same
-    // treatment as any running tool. When the transcript tool-call has not
-    // loaded, the card is synthesized from the permission alone: it keeps the
-    // 'pending' state with no startedAt, so the wait counts from the
-    // permission request's own createdAt — the moment the question was asked.
-    // With neither, show no time rather than a misleading 0s. The waiting
-    // sentence itself lives in the open answer area (the question footers),
-    // not in the header.
     const isPendingQuestion = tool.state === 'pending'
         && tool.permission?.status === 'pending'
         && (isAskUserQuestionToolName(tool.name) || isRequestUserInputToolName(tool.name))
@@ -587,12 +578,12 @@ function ToolCardInner(props: ToolCardProps) {
                     {actionLabel}
                 </span>
                 {headline ? (
-                    <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--app-fg)]">
+                    <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--app-fg-subtle)] transition-colors group-hover/tool-row:text-[var(--app-fg)]">
                         {headline}
                     </span>
                 ) : <span className="min-w-0 flex-1" />}
                 {stats.added > 0 || stats.removed > 0 ? (
-                    <span className="shrink-0 inline-flex items-center gap-1 whitespace-nowrap font-mono text-ui-sm leading-none tabular-nums">
+                    <span className="shrink-0 inline-flex items-center gap-2 whitespace-nowrap text-ui-base leading-none tabular-nums">
                         {stats.added > 0 ? <span className="text-[var(--app-diff-added-stat)]" data-summary-preserve-color="true">+{stats.added}</span> : null}
                         {stats.removed > 0 ? <span className="text-[var(--app-diff-removed-stat)]" data-summary-preserve-color="true">-{stats.removed}</span> : null}
                     </span>
@@ -607,7 +598,10 @@ function ToolCardInner(props: ToolCardProps) {
                     </span>
                 ) : null}
                 <span className="ml-auto inline-flex shrink-0 items-center gap-2">
-                    <ToolCardTimingSummary tool={props.block.tool} />
+                    {props.block.tool.state === 'pending'
+                        || (isQuestionTool && permission?.status === 'pending') ? (
+                            <ToolCardTimingSummary tool={props.block.tool} />
+                        ) : null}
                     {props.block.tool.state !== 'completed' ? (
                         <span className={cn('inline-flex shrink-0 items-center', stateColor)}>
                             <ToolStatusIcon state={props.block.tool.state} />

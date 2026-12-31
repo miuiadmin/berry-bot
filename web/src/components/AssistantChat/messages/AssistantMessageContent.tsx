@@ -5,7 +5,13 @@ import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
 import { formatRunningWorkDuration, formatWorkDuration } from '@/lib/workDuration'
 import type { TurnWorkHeader } from '@/lib/assistant-runtime'
-import { ChevronRightIcon } from '@/components/ToolCard/icons'
+import type { ToolCallBlock } from '@/chat/types'
+import type { SessionMetadataSummary } from '@/types/api'
+import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
+import { getToolPresentation } from '@/components/ToolCard/knownTools'
+import { useToolSemantic } from '@/components/ToolCard/ToolSemanticsProvider'
+import { formatZCodeToolsSummary } from '@/components/ToolCard/zcodeToolPresentation'
+import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
 
 /**
  * Assistant-ui joins consecutive assistant blocks into one rendered card, so a
@@ -24,6 +30,91 @@ const TURN_WORK_COLLAPSE_MS = 300
 
 type PartComponents = NonNullable<ComponentProps<typeof MessagePrimitive.Content>['components']>
 
+function WorkSummaryIcon({ tool, metadata }: { tool?: ToolCallBlock; metadata: SessionMetadataSummary | null }) {
+    const { t } = useTranslation()
+    const semantic = useToolSemantic(tool?.tool)
+    const displayName = semantic?.canonicalName ?? tool?.tool.name
+    const presentation = useMemo(() => {
+        if (!tool || !displayName) return null
+        return getToolPresentation({
+            toolName: displayName,
+            input: tool.tool.input,
+            result: tool.tool.result,
+            childrenCount: tool.children.length,
+            description: tool.tool.nativeTitle ?? tool.tool.description,
+            metadata,
+        }, t)
+    }, [displayName, metadata, t, tool])
+    return <>{presentation?.icon ?? <WrenchIcon />}</>
+}
+
+/**
+ * ZCode-style work summary group for standalone (non-grouped) work rows:
+ * one summary line ("已查阅 N 项，已执行 N 命令，已修改 N 文件") above the
+ * rows, with a guide line and a collapsible body. It is open by default so
+ * existing replies keep showing their work, and only folds when the reader
+ * clicks the summary.
+ */
+function WorkSummaryGroup({
+    tools,
+    metadata,
+    children,
+}: {
+    tools: readonly ToolCallBlock[]
+    metadata: SessionMetadataSummary | null
+    children: ReactNode
+}) {
+    const { t } = useTranslation()
+    const [open, setOpen] = useState(true)
+    const anyRunning = tools.some((tool) => tool.tool.state === 'running' || tool.tool.state === 'pending')
+    const summaryText = formatZCodeToolsSummary(tools, !anyRunning, t)
+    return (
+        <div data-testid="work-summary-group" className="min-w-0">
+            <button
+                type="button"
+                data-testid="work-summary-toggle"
+                aria-expanded={open}
+                aria-label={summaryText}
+                title={summaryText}
+                onClick={() => setOpen((value) => !value)}
+                className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+            >
+                <span
+                    data-summary-group-icon="true"
+                    className="flex size-4 shrink-0 items-center justify-center text-[var(--app-fg-subtle)] group-hover/tool-summary:text-[var(--app-fg)] leading-none [&_svg]:size-4 [&_svg]:text-current"
+                >
+                    <WorkSummaryIcon tool={tools[0]} metadata={metadata} />
+                </span>
+                <span
+                    data-summary-group-statistics="true"
+                    className={cn(
+                        'min-w-0 truncate text-[var(--app-fg-subtle)]',
+                        anyRunning && 'animated-gradient-text animated-gradient-text-foreground'
+                    )}
+                >
+                    {summaryText}
+                </span>
+                <ChevronRightIcon
+                    open={open}
+                    className="text-[var(--app-fg-subtlest)] opacity-0 group-hover/tool-summary:opacity-100 group-focus-visible/tool-summary:opacity-100"
+                />
+            </button>
+            <div
+                data-testid="work-summary-collapse"
+                data-open={open ? 'true' : undefined}
+                aria-hidden={!open}
+                className="zcode-collapse-panel"
+            >
+                <div className="zcode-collapse-inner">
+                    <div className="zcode-work-rows relative ml-2 mt-2 flex min-w-0 flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
+                        {children}
+                    </div>
+                </div>
+            </div>
+        </div>
+    )
+}
+
 export function AssistantMessageContent(props: {
     components: PartComponents
     rootRef?: RefObject<HTMLElement | null>
@@ -31,6 +122,7 @@ export function AssistantMessageContent(props: {
     workHeader?: TurnWorkHeader | null
 }) {
     const { t, locale } = useTranslation()
+    const chatContext = useOptionalHappyChatContext()
     const partTypesKey = useAuiState((state) => state.message.parts.map((part) => part.type).join('\u0000'))
     const types = useMemo(() => (partTypesKey ? partTypesKey.split('\u0000') : []), [partTypesKey])
     const total = types.length
@@ -176,6 +268,12 @@ export function AssistantMessageContent(props: {
     const hiddenWorkCount = workStart
     const hiddenTailCount = start > workEnd ? start - workEnd : 0
 
+    const workTools = props.workHeader?.tools ?? []
+    const workSliceIsPureWork = !types.slice(0, workEnd).some((type) => type !== 'reasoning' && type !== 'tool-call')
+    const showWorkSummary = workTools.length > 0
+        && props.workHeader?.hasGroupedTools !== true
+        && workSliceIsPureWork
+
     const workStartedAt = props.workHeader?.startedAt ?? null
     const runningDuration = formatRunningWorkDuration(
         workStartedAt !== null ? Math.max(0, now - workStartedAt) : 0,
@@ -224,7 +322,11 @@ export function AssistantMessageContent(props: {
                     <div className="zcode-collapse-inner">
                         <div className="flex min-w-0 flex-col gap-1 pt-2">
                             {renderEarlierButton(hiddenWorkCount, 'earlier-work-parts')}
-                            {renderRange(workStart, workEnd)}
+                            {showWorkSummary ? (
+                                <WorkSummaryGroup tools={workTools} metadata={chatContext?.metadata ?? null}>
+                                    {renderRange(workStart, workEnd)}
+                                </WorkSummaryGroup>
+                            ) : renderRange(workStart, workEnd)}
                         </div>
                     </div>
                 </div>
