@@ -188,6 +188,28 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(screen.getByTestId('composer-model-popup')).toBeInTheDocument()
     })
 
+    it('shows a pending indicator and disables model rows while a switch is in flight', () => {
+        const onModelChange = vi.fn()
+        renderComposer('claude', {
+            modelChangePending: true,
+            onModelChange,
+            model: 'claude-sonnet-4',
+            effort: 'high',
+            availableModelOptions: [
+                { value: 'claude-sonnet-4', label: 'Sonnet 4' },
+                { value: 'claude-opus-5-5', label: 'Opus 5.5' },
+            ],
+        })
+        const trigger = screen.getByTestId('composer-model-trigger')
+        expect(trigger).toHaveAttribute('aria-busy', 'true')
+        fireEvent.click(trigger)
+        const option = screen.getByRole('option', { name: 'Opus 5.5' })
+        expect(option).toBeDisabled()
+        fireEvent.click(option)
+        expect(onModelChange).not.toHaveBeenCalled()
+        expect(screen.getByRole('slider', { name: 'Thinking strength' })).toBeDisabled()
+    })
+
     it('shows the combined trigger on narrow viewports too', () => {
         runtime.narrowViewport = true
         renderComposer('claude')

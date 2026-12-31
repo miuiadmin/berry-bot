@@ -138,7 +138,7 @@ import { InfoIcon } from '@/components/icons'
 import { usePlatform } from '@/hooks/usePlatform'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
 import { useConciseChatMode } from '@/hooks/useConciseChatMode'
-import { sessionReopenMutationKey, useSessionActions } from '@/hooks/mutations/useSessionActions'
+import { sessionModelMutationKey, sessionReopenMutationKey, useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { useAgentProfile } from '@/hooks/queries/useAgentProfile'
 import { useCodexModels } from '@/hooks/queries/useCodexModels'
 import { useCursorModels } from '@/hooks/queries/useCursorModels'
@@ -228,6 +228,7 @@ export function useSessionChatView(ctx: any) {
     } = ctx
 
     const chatFlowRef = useRef<HTMLDivElement>(null)
+    const modelChangePending = useIsMutating({ mutationKey: sessionModelMutationKey(props.session.id), exact: true }) > 0
 
     const handlePermissionModeChange = useCallback(async (mode: PermissionMode) => {
         try {
@@ -1279,6 +1280,7 @@ export function useSessionChatView(ctx: any) {
                                 : undefined
                         }
                         onSwitchToRemote={handleSwitchToRemote}
+                        modelChangePending={modelChangePending}
                         onTerminal={props.session.active && terminalSupported ? handleViewTerminal : undefined}
                         terminalUnsupported={props.session.active && !terminalSupported}
                         autocompleteSuggestions={props.autocompleteSuggestions}

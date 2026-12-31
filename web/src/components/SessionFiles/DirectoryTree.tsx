@@ -34,8 +34,8 @@ function FolderIcon(props: { className?: string }) {
     return (
         <svg
             xmlns="http://www.w3.org/2000/svg"
-            width="22"
-            height="22"
+            width="16"
+            height="16"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -68,10 +68,10 @@ function DirectorySkeleton(props: { depth: number; rows?: number }) {
             {Array.from({ length: rows }).map((_, index) => (
                 <div
                     key={`dir-skel-${props.depth}-${index}`}
-                    className="flex items-center gap-3 px-3 py-2"
+                    className="flex h-7 items-center gap-2 px-3"
                     style={{ paddingLeft: indent }}
                 >
-                    <div className="h-5 w-5 rounded bg-[var(--app-subtle-bg)]" />
+                    <div className="h-4 w-4 rounded bg-[var(--app-subtle-bg)]" />
                     <div className="h-3 w-40 rounded bg-[var(--app-subtle-bg)]" />
                 </div>
             ))}
@@ -83,7 +83,7 @@ function DirectoryErrorRow(props: { depth: number; message: string }) {
     const indent = 12 + props.depth * 14
     return (
         <div
-            className="px-3 py-2 text-xs text-[var(--app-hint)] bg-amber-500/10"
+            className="flex h-7 items-center px-3 text-xs text-[var(--app-hint)] bg-amber-500/10"
             style={{ paddingLeft: indent }}
         >
             {props.message}
@@ -93,12 +93,27 @@ function DirectoryErrorRow(props: { depth: number; message: string }) {
 
 type FileMenuRequestHandler = (path: string, point: AnchoredMenuPoint) => void
 
+export type GitTreeMarker = {
+    letter: string
+    tone: 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
+}
+
+const GIT_TONE_CLASS: Record<GitTreeMarker['tone'], string> = {
+    added: 'text-[var(--z-git-staged)]',
+    modified: 'text-[var(--z-git-unstaged)]',
+    deleted: 'text-[var(--z-git-deleted)]',
+    renamed: 'text-[var(--z-git-renamed)]',
+    untracked: 'text-[var(--z-git-untracked)]',
+    conflicted: 'text-[var(--z-destructive)]',
+}
+
 function DirectoryFileRow(props: {
     fileName: string
     metadata: string | null
     indent: number
     isDownloading: boolean
     downloadDisabled: boolean
+    gitMarker?: GitTreeMarker
     onOpen: () => void
     onDownload: () => void
     onOpenMenu?: (point: AnchoredMenuPoint) => void
@@ -111,28 +126,37 @@ function DirectoryFileRow(props: {
 
     return (
         <div
-            className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-[var(--app-subtle-bg)] transition-colors"
+            className="flex h-7 w-full items-center gap-2 px-3 text-left hover:bg-[var(--app-subtle-bg)] transition-colors"
             style={{ paddingLeft: props.indent }}
         >
-            <span className="h-4 w-4" />
-            <FileIcon fileName={props.fileName} size={22} />
+            <span className="h-4 w-4 shrink-0" />
+            <FileIcon fileName={props.fileName} size={16} />
             <button
                 type="button"
                 {...rowHandlers}
-                className="min-w-0 flex-1 text-left"
+                title={props.metadata ? `${props.fileName} · ${props.metadata}` : props.fileName}
+                className="min-w-0 flex-1 truncate text-left text-ui-base"
             >
-                <div className="truncate font-medium">{props.fileName}</div>
-                {props.metadata ? <div className="truncate text-xs text-[var(--app-hint)]">{props.metadata}</div> : null}
+                {props.fileName}
             </button>
+            {props.gitMarker ? (
+                <span
+                    data-testid="directory-git-marker"
+                    className={`w-3 shrink-0 text-center font-mono text-ui-xs font-semibold ${GIT_TONE_CLASS[props.gitMarker.tone]}`}
+                    aria-label={props.gitMarker.letter}
+                >
+                    {props.gitMarker.letter}
+                </span>
+            ) : null}
             <button
                 type="button"
                 onClick={props.onDownload}
                 disabled={props.downloadDisabled}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--app-hint)] transition-colors hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)] disabled:cursor-wait disabled:opacity-50"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--app-hint)] transition-colors hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)] disabled:cursor-wait disabled:opacity-50"
                 title={t('files.directories.download')}
                 aria-label={t('files.directories.downloadNamed', { name: props.fileName })}
             >
-                <DownloadIcon className={`h-4 w-4 ${props.isDownloading ? 'animate-pulse' : ''}`} />
+                <DownloadIcon className={`h-3.5 w-3.5 ${props.isDownloading ? 'animate-pulse' : ''}`} />
             </button>
         </div>
     )
@@ -149,6 +173,8 @@ function DirectoryNode(props: {
     expanded: Set<string>
     onToggle: (path: string) => void
     sort: DirectorySort
+    gitMarkers?: ReadonlyMap<string, GitTreeMarker>
+    changedOnly?: boolean
 }) {
     const { t, locale } = useTranslation()
     const toast = useToast()
@@ -164,10 +190,25 @@ function DirectoryNode(props: {
     )
     const directories = useMemo(() => sortedEntries.filter((entry) => entry.type === 'directory'), [sortedEntries])
     const files = useMemo(() => sortedEntries.filter((entry) => entry.type === 'file'), [sortedEntries])
+    const visibleDirectories = useMemo(() => {
+        if (!props.changedOnly || !props.gitMarkers) return directories
+        const keys = [...props.gitMarkers.keys()]
+        return directories.filter((entry) => {
+            const entryPath = props.path ? `${props.path}/${entry.name}` : entry.name
+            return keys.some((key) => key === entryPath || key.startsWith(`${entryPath}/`))
+        })
+    }, [directories, props.changedOnly, props.gitMarkers, props.path])
+    const visibleFiles = useMemo(() => {
+        if (!props.changedOnly || !props.gitMarkers) return files
+        return files.filter((entry) => {
+            const entryPath = props.path ? `${props.path}/${entry.name}` : entry.name
+            return props.gitMarkers!.has(entryPath)
+        })
+    }, [files, props.changedOnly, props.gitMarkers, props.path])
     const childDepth = props.depth + 1
 
-    const indent = 12 + props.depth * 14
-    const childIndent = 12 + childDepth * 14
+    const indent = 12 + props.depth * 12
+    const childIndent = 12 + childDepth * 12
 
     const handleDownload = async (filePath: string, fileName: string) => {
         if (!props.api || downloadingPath) return
@@ -195,13 +236,13 @@ function DirectoryNode(props: {
             <button
                 type="button"
                 onClick={() => props.onToggle(props.path)}
-                className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-[var(--app-subtle-bg)] transition-colors"
+                className="flex h-7 w-full items-center gap-2 px-3 text-left hover:bg-[var(--app-subtle-bg)] transition-colors"
                 style={{ paddingLeft: indent }}
             >
                 <ChevronIcon collapsed={!isExpanded} className="text-[var(--app-hint)]" />
                 <FolderIcon className="text-[var(--app-link)]" />
                 <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{props.label}</div>
+                    <div className="truncate text-ui-base">{props.label}</div>
                 </div>
             </button>
 
@@ -212,7 +253,7 @@ function DirectoryNode(props: {
                     <DirectoryErrorRow depth={childDepth} message={formatDirectoryError(error, t)} />
                 ) : (
                     <div>
-                        {directories.map((entry) => {
+                        {visibleDirectories.map((entry) => {
                             const childPath = props.path ? `${props.path}/${entry.name}` : entry.name
                             return (
                                 <DirectoryNode
@@ -227,11 +268,13 @@ function DirectoryNode(props: {
                                     expanded={props.expanded}
                                     onToggle={props.onToggle}
                                     sort={props.sort}
+                                    gitMarkers={props.gitMarkers}
+                                    changedOnly={props.changedOnly}
                                 />
                             )
                         })}
 
-                        {files.map((entry) => {
+                        {visibleFiles.map((entry) => {
                             const filePath = props.path ? `${props.path}/${entry.name}` : entry.name
                             const metadata = formatFileMetadata(entry.size, entry.modified, locale)
                             const isDownloading = downloadingPath === filePath
@@ -243,6 +286,7 @@ function DirectoryNode(props: {
                                     indent={childIndent}
                                     isDownloading={isDownloading}
                                     downloadDisabled={Boolean(downloadingPath)}
+                                    gitMarker={props.gitMarkers?.get(filePath)}
                                     onOpen={() => props.onOpenFile(filePath)}
                                     onDownload={() => void handleDownload(filePath, entry.name)}
                                     onOpenMenu={props.onRequestFileMenu
@@ -252,12 +296,14 @@ function DirectoryNode(props: {
                             )
                         })}
 
-                        {directories.length === 0 && files.length === 0 ? (
+                        {visibleDirectories.length === 0 && visibleFiles.length === 0 ? (
                             <div
-                                className="px-3 py-2 text-sm text-[var(--app-hint)]"
+                                className="flex h-7 items-center px-3 text-ui-sm text-[var(--app-hint)]"
                                 style={{ paddingLeft: childIndent }}
                             >
-                                {t('files.directories.empty')}
+                                {props.changedOnly && props.gitMarkers
+                                    ? t('workspace.files.noChangedFiles')
+                                    : t('files.directories.empty')}
                             </div>
                         ) : null}
                     </div>
@@ -297,6 +343,8 @@ export function DirectoryTree(props: {
     onOpenFile: (path: string) => void
     onRequestFileMenu?: FileMenuRequestHandler
     sort: DirectorySort
+    gitMarkers?: ReadonlyMap<string, GitTreeMarker>
+    changedOnly?: boolean
 }) {
     const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded(props.sessionId))
 
@@ -329,6 +377,8 @@ export function DirectoryTree(props: {
                 expanded={expanded}
                 onToggle={handleToggle}
                 sort={props.sort}
+                gitMarkers={props.gitMarkers}
+                changedOnly={props.changedOnly}
             />
         </div>
     )

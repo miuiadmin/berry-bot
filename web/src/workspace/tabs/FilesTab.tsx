@@ -3,8 +3,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useAppContext } from '@/lib/app-context'
 import { useTranslation } from '@/lib/use-translation'
 import { useSessionFileSearch } from '@/hooks/queries/useSessionFileSearch'
+import { useGitStatusFiles } from '@/hooks/queries/useGitStatusFiles'
 import { useSession } from '@/hooks/queries/useSession'
-import { DirectoryTree } from '@/components/SessionFiles/DirectoryTree'
+import { DirectoryTree, type GitTreeMarker } from '@/components/SessionFiles/DirectoryTree'
 import { FileActionMenu } from '@/components/FileActionMenu'
 import { FileIcon } from '@/components/FileIcon'
 import { useFileMenuTrigger } from '@/hooks/useFileMenuTrigger'
@@ -67,6 +68,17 @@ function RefreshIcon(props: { className?: string }) {
     )
 }
 
+function GitFilterIcon(props: { className?: string }) {
+    return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={props.className} aria-hidden="true">
+            <circle cx="6" cy="6" r="2.5" />
+            <circle cx="6" cy="18" r="2.5" />
+            <circle cx="18" cy="8" r="2.5" />
+            <path d="M6 8.5v7M18 10.5c0 4-6 3-11 5" />
+        </svg>
+    )
+}
+
 function DirectoryVisibilityIcon(props: { hidden: boolean; className?: string }) {
     return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={props.className} aria-hidden="true">
@@ -93,6 +105,23 @@ function MoreIcon(props: { className?: string }) {
             <circle cx="19" cy="12" r="1.8" />
         </svg>
     )
+}
+
+function gitMarkerForStatus(status: string): GitTreeMarker {
+    switch (status) {
+        case 'added':
+            return { letter: 'A', tone: 'added' }
+        case 'deleted':
+            return { letter: 'D', tone: 'deleted' }
+        case 'renamed':
+            return { letter: 'R', tone: 'renamed' }
+        case 'untracked':
+            return { letter: 'U', tone: 'untracked' }
+        case 'conflicted':
+            return { letter: '!', tone: 'conflicted' }
+        default:
+            return { letter: 'M', tone: 'modified' }
+    }
 }
 
 function SearchResultRow(props: {
@@ -152,6 +181,7 @@ export function FilesTab(props: {
     const [query, setQuery] = useState(tab.query ?? '')
     const [directorySort, setDirectorySort] = useState<DirectorySort>(readDirectorySort)
     const [showDirectories, setShowDirectories] = useState(true)
+    const [changedOnly, setChangedOnly] = useState(false)
     const [sortPopoverOpen, setSortPopoverOpen] = useState(false)
     const [fileMenu, setFileMenu] = useState<{ path: string; point: AnchoredMenuPoint } | null>(null)
     const [moreMenuOpen, setMoreMenuOpen] = useState(false)
@@ -163,6 +193,19 @@ export function FilesTab(props: {
     const searchResults = useSessionFileSearch(api, sessionId, trimmedQuery, {
         enabled: Boolean(api && trimmedQuery),
     })
+    const git = useGitStatusFiles(api, sessionId)
+    const gitMarkers = useMemo(() => {
+        const markers = new Map<string, GitTreeMarker>()
+        const status = git.status
+        if (!status) return markers
+        for (const file of status.unstagedFiles) {
+            markers.set(file.fullPath, gitMarkerForStatus(file.status))
+        }
+        for (const file of status.stagedFiles) {
+            if (!markers.has(file.fullPath)) markers.set(file.fullPath, gitMarkerForStatus(file.status))
+        }
+        return markers
+    }, [git.status])
     const sortedResults = useMemo(
         () => sortFileSearchItems(searchResults.files, directorySort, locale),
         [directorySort, locale, searchResults.files],
@@ -217,6 +260,7 @@ export function FilesTab(props: {
             return
         }
         void queryClient.invalidateQueries({ queryKey: ['session-directory', sessionId] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.gitStatus(sessionId) })
     }, [queryClient, sessionId, trimmedQuery])
 
     const openFile = useCallback((path: string) => {
@@ -251,6 +295,23 @@ export function FilesTab(props: {
                 <span className="min-w-0 flex-1 truncate text-ui-caption font-medium text-[var(--app-fg)]" title={workspacePath ?? rootLabel}>
                     {rootLabel}
                 </span>
+                <button
+                    type="button"
+                    aria-pressed={changedOnly}
+                    data-testid="workspace-files-toggle-changed"
+                    aria-label={t('workspace.files.changedOnly')}
+                    title={t('workspace.files.changedOnly')}
+                    disabled={!git.status && !git.isLoading}
+                    onClick={() => setChangedOnly((value) => !value)}
+                    className={`flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        changedOnly
+                            ? 'bg-[var(--z-selected)] text-[var(--z-fg)]'
+                            : 'text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)]'
+                    }`}
+                >
+                    <GitFilterIcon className="h-4 w-4" />
+                    {gitMarkers.size > 0 ? <span className="tabular-nums">{gitMarkers.size}</span> : null}
+                </button>
                 <button
                     type="button"
                     aria-label={showDirectories ? t('workspace.files.hideDirectories') : t('workspace.files.showDirectories')}
@@ -383,15 +444,23 @@ export function FilesTab(props: {
                         </div>
                     )
                 ) : showDirectories ? (
-                    <DirectoryTree
-                        key={sessionId}
-                        api={api}
-                        sessionId={sessionId}
-                        rootLabel={rootLabel}
-                        onOpenFile={(path) => openFile(path)}
-                        onRequestFileMenu={openFileMenu}
-                        sort={directorySort}
-                    />
+                    changedOnly && gitMarkers.size === 0 ? (
+                        <div className="p-4 text-ui-sm text-[var(--app-hint)]" data-testid="workspace-files-no-changed">
+                            {t('workspace.files.noChangedFiles')}
+                        </div>
+                    ) : (
+                        <DirectoryTree
+                            key={sessionId}
+                            api={api}
+                            sessionId={sessionId}
+                            rootLabel={rootLabel}
+                            onOpenFile={(path) => openFile(path)}
+                            onRequestFileMenu={openFileMenu}
+                            sort={directorySort}
+                            gitMarkers={gitMarkers}
+                            changedOnly={changedOnly}
+                        />
+                    )
                 ) : (
                     <div className="p-4 text-ui-sm text-[var(--app-hint)]">{t('workspace.files.directoriesHidden')}</div>
                 )}
@@ -410,6 +479,10 @@ export function FilesTab(props: {
                     <button type="button" role="menuitemcheckbox" aria-checked={showDirectories} className={menuItemClass} onClick={() => { setMoreMenuOpen(false); setShowDirectories((value) => !value) }}>
                         <span className="flex h-4 w-4 items-center justify-center">{showDirectories ? <CheckIcon className="h-3.5 w-3.5" /> : null}</span>
                         {showDirectories ? t('workspace.files.hideDirectories') : t('workspace.files.showDirectories')}
+                    </button>
+                    <button type="button" role="menuitemcheckbox" aria-checked={changedOnly} className={menuItemClass} disabled={!git.status && !git.isLoading} onClick={() => { setMoreMenuOpen(false); setChangedOnly((value) => !value) }}>
+                        <span className="flex h-4 w-4 items-center justify-center">{changedOnly ? <CheckIcon className="h-3.5 w-3.5" /> : null}</span>
+                        {t('workspace.files.changedOnly')}
                     </button>
                     <div className="my-1 border-t border-[var(--app-divider)]" />
                     <button type="button" role="menuitem" className={menuItemClass} onClick={() => { setMoreMenuOpen(false); setSortPopoverOpen(true) }}>

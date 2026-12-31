@@ -97,6 +97,8 @@ export type HappyComposerProps = {
     onSwitchToRemote?: () => void
     onTerminal?: () => void
     terminalUnsupported?: boolean
+    /** A model switch request for this session is in flight (header + picker share the mutation key). */
+    modelChangePending?: boolean
     autocompletePrefixes?: string[]
     autocompleteSuggestions?: SuggestionHandler
     availableSlashCommands?: readonly SlashCommand[]

@@ -472,6 +472,8 @@ export default {
   'workspace.newTab.entry.terminal.title': "ターミナル",
   'workspace.newTab.entry.terminal.description': "ワークスペースでコマンドを実行",
   'workspace.files.showDirectories': "ディレクトリを表示",
+  'workspace.files.changedOnly': "変更ファイルのみ",
+  'workspace.files.noChangedFiles': "変更されたファイルはありません",
   'workspace.files.hideDirectories': "ディレクトリを非表示",
   'workspace.files.directoriesHidden': "ディレクトリは非表示です。検索するか、ディレクトリを再表示してください。",
   'workspace.files.more': "その他のファイル操作",

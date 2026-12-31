@@ -1217,6 +1217,7 @@ export function useHappyComposerView(ctx: any) {
                                         triggerRef={modelValueButtonRef}
                                         showTrigger={showModelTrigger}
                                         compact={isNarrowViewport}
+                                        pending={props.modelChangePending === true}
                                         disabled={modelEffortControlsDisabled}
                                         hasSelectedModel={Boolean(modelValueLabel)}
                                         modelLabel={modelValueLabel ?? null}

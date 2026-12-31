@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { PiModelSummary } from '@/types/api'
 import { useTranslation } from '@/lib/use-translation'
-import { CheckIcon } from '@/components/icons'
+import { CheckIcon, LoaderIcon } from '@/components/icons'
 import { ChevronDownIcon } from '@/components/z/icons'
 import { ChevronRightIcon, PackageIcon, SearchIcon } from '@/components/ToolCard/icons'
 import { RollingToolbarLabel } from '@/components/ui/z/RollingToolbarLabel'
@@ -52,6 +52,8 @@ export function ModelPickerPopover(props: {
     showTrigger: boolean
     /** Narrow-viewport compact trigger: icon + effort bar instead of the model name. */
     compact?: boolean
+    /** A model switch is in flight: spinner after the label, rows stay disabled. */
+    pending?: boolean
     disabled: boolean
     hasSelectedModel: boolean
     modelLabel?: string | null
@@ -215,6 +217,7 @@ export function ModelPickerPopover(props: {
                 data-testid="composer-model-trigger"
                 data-composer-model-trigger="true"
                 data-open={props.open || undefined}
+                aria-busy={props.pending || undefined}
                 aria-label={triggerAriaLabel}
                 title={triggerAriaLabel}
                 aria-haspopup="dialog"
@@ -259,6 +262,9 @@ export function ModelPickerPopover(props: {
                 ) : (
                     <RollingToolbarLabel text={t('composer.model.select')} className="min-w-0 font-medium" />
                 )}
+                {props.pending ? (
+                    <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+                ) : null}
                 {!props.open ? (
                     <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" />
                 ) : null}
@@ -410,9 +416,9 @@ export function ModelPickerPopover(props: {
                                                                 type="button"
                                                                 role="option"
                                                                 aria-selected={active}
-                                                                disabled={props.disabled || props.effort?.disabled}
+                                                                disabled={props.disabled || props.pending === true || props.effort?.disabled}
                                                                 onClick={() => {
-                                                                    if (props.disabled) return
+                                                                    if (props.disabled || props.pending === true) return
                                                                     props.onSelectPiModel(model.provider, model.modelId)
                                                                 }}
                                                                 className={rowClass}
@@ -457,7 +463,7 @@ export function ModelPickerPopover(props: {
                                                     || (props.foldGatewaysByDefault && groupName !== props.currentModelGateway && !props.gatewaysOpened.has(groupName)))
                                             const hiddenByFold = (groupName !== undefined && folded !== undefined && !props.unfoldedModelGroups.has(groupName))
                                                 || (folded === undefined && gatewayFolded)
-                                            const rowDisabled = props.disabled || option.disabled === true
+                                            const rowDisabled = props.disabled || props.pending === true || option.disabled === true
                                             return (
                                                 <div key={isMoreRow ? '__more__' : `${option.group ?? ''}:${option.value ?? 'auto'}`}>
                                                     {startsGroup && folded ? (
@@ -519,7 +525,7 @@ export function ModelPickerPopover(props: {
                                                                     }
                                                                     return
                                                                 }
-                                                                if (props.disabled) return
+                                                                if (props.disabled || props.pending === true) return
                                                                 props.onSelectModel(option.value)
                                                             }}
                                                             onMouseDown={(event) => event.preventDefault()}
@@ -562,7 +568,7 @@ export function ModelPickerPopover(props: {
                                     <ThoughtSlider
                                         options={props.effort.options}
                                         value={props.effort.value}
-                                        disabled={props.effort.disabled || props.disabled}
+                                        disabled={props.effort.disabled || props.disabled || props.pending === true}
                                         ariaLabel={t('composer.model.thinkingStrength')}
                                         shortcutHint={props.shortcutHint}
                                         onChange={(value) => props.effort?.onChange(value)}
@@ -590,7 +596,7 @@ export function ModelPickerPopover(props: {
                                                 key={option.value}
                                                 type="button"
                                                 aria-pressed={active}
-                                                disabled={props.disabled}
+                                                disabled={props.disabled || props.pending === true}
                                                 onClick={() => props.fast?.onChange(option.value)}
                                                 className={`inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 text-ui-sm transition-colors ${
                                                     active

@@ -511,6 +511,8 @@ export default {
   'workspace.newTab.entry.terminal.title': "Терминал",
   'workspace.newTab.entry.terminal.description': "Запуск команд в рабочей области",
   'workspace.files.showDirectories': "Показать каталоги",
+  'workspace.files.changedOnly': "Только изменённые",
+  'workspace.files.noChangedFiles': "Нет изменённых файлов",
   'workspace.files.hideDirectories': "Скрыть каталоги",
   'workspace.files.directoriesHidden': "Каталоги скрыты. Используйте поиск или снова покажите каталоги.",
   'workspace.files.more': "Дополнительные действия с файлами",

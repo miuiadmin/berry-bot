@@ -516,6 +516,8 @@ export default {
   'workspace.newTab.entry.terminal.title': "终端",
   'workspace.newTab.entry.terminal.description': "在工作区中运行命令",
   'workspace.files.showDirectories': "显示目录",
+  'workspace.files.changedOnly': "仅显示变更",
+  'workspace.files.noChangedFiles': "没有变更文件",
   'workspace.files.hideDirectories': "隐藏目录",
   'workspace.files.directoriesHidden': "目录已隐藏。使用搜索或重新显示目录。",
   'workspace.files.more': "更多文件操作",

@@ -516,6 +516,8 @@ export default {
   'workspace.newTab.entry.terminal.title': "Terminal",
   'workspace.newTab.entry.terminal.description': "Run commands in the workspace",
   'workspace.files.showDirectories': "Show directories",
+  'workspace.files.changedOnly': "Changed files only",
+  'workspace.files.noChangedFiles': "No changed files",
   'workspace.files.hideDirectories': "Hide directories",
   'workspace.files.directoriesHidden': "Directories are hidden. Use search or show directories again.",
   'workspace.files.more': "More file actions",

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@/lib/i18n-context'
+import { ToastProvider } from '@/lib/toast-context'
 import { encodeBase64 } from '@/lib/utils'
 import type { GitStatusFiles } from '@/types/api'
 import type { WorkspaceChangesTab, WorkspaceFileTab } from '../types'
@@ -48,12 +49,13 @@ vi.mock('@/components/MarkdownRenderer', () => ({
 import { __resetWorkspaceStoresForTests, getWorkspaceStore, registerSessionWorkspacePath } from '../store'
 import { ChangesTab } from './ChangesTab'
 import { FileTab } from './FileTab'
+import { FilesTab } from './FilesTab'
 
 function renderWithQuery(ui: React.ReactNode) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return render(
         <QueryClientProvider client={queryClient}>
-            <I18nProvider>{ui}</I18nProvider>
+            <I18nProvider><ToastProvider>{ui}</ToastProvider></I18nProvider>
         </QueryClientProvider>,
     )
 }
@@ -203,5 +205,18 @@ describe('FileTab', () => {
         )
         await waitFor(() => expect(getDiffMock).toHaveBeenCalled())
         await waitFor(() => expect(screen.getByText('+new')).toBeTruthy())
+    })
+})
+
+describe('FilesTab git filter', () => {
+    it('toggles changed-only view and reports when the working tree has no changes', () => {
+        gitState.status = { stagedFiles: [], unstagedFiles: [], branch: 'main', totalStaged: 0, totalUnstaged: 0 }
+        const tab = { kind: 'files' as const, id: 'tab-files', title: '', openedAt: 1, sessionId: 's1' }
+        renderWithQuery(<FilesTab sessionId="s1" tab={tab} active />)
+        const toggle = screen.getByTestId('workspace-files-toggle-changed')
+        expect(toggle).toHaveAttribute('aria-pressed', 'false')
+        fireEvent.click(toggle)
+        expect(toggle).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByTestId('workspace-files-no-changed')).toBeInTheDocument()
     })
 })
