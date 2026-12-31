@@ -29,6 +29,10 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry-last-opened-session', // device-local row highlight memory (which session the user last opened)
     'berry_core_window_cache_rev', // device-local cache revision marker for the Rust core window cache
     'berry_client_v1:', // BerryClient wasm localStorage prefix (device-local cached state + outbox)
+    'berry_client_v2', // IndexedDB database name for the async cursor/state cache (device-local, not a setting)
+    'berry-client-tab-sync-v1', // BroadcastChannel name for multi-tab leader sync (not a storage key)
+    'berry-client-ws-leader-v1', // Web Locks name electing the multi-tab WS leader (not a storage key)
+    'berry-hide-scrollbar', // CSS utility class name in ScratchlistPanel, picked up by the berry-* scanner
     'berry_core_served_schedules:', // device-local record of the scheduled rows each session's pages were served
     'berry:shell-idle-reload-at', // device-local throttle timestamp for the shell's idle reload
     'berry_client_core::BerryClient', // doc reference (Rust type name), not a storage key
