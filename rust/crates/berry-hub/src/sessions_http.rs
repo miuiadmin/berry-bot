@@ -41,6 +41,10 @@ pub fn router() -> Router<AppState> {
                 .patch(patch_session)
                 .delete(delete_session),
         )
+        .route(
+            "/api/v1/sessions/{id}/title-suggestion",
+            axum::routing::post(suggest_session_title),
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -546,6 +550,161 @@ pub(crate) async fn maybe_auto_title(state: &AppState, session: &SessionRow, pro
             tracing::warn!(error = %err, session_id = %session.id, "failed to set automatic session title");
         }
     }
+    // Berry 2.1 (`HB-P5`): when `BERRY_TITLE_LLM_URL` is configured, asynchronously
+    // refine the initial substring title using the low-cost LLM channel while
+    // strictly obeying `title_locked`.
+    if std::env::var("BERRY_TITLE_LLM_URL")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        let state = state.clone();
+        let session_id = session.id.clone();
+        let snippet = prompt.chars().take(600).collect::<String>();
+        tokio::spawn(async move {
+            let Some(suggested) = request_llm_title(&snippet).await else {
+                return;
+            };
+            let Ok(Some(current)) = state.store.get_session(&session_id).await else {
+                return;
+            };
+            if current.title_locked {
+                return;
+            }
+            let Ok(res) = sqlx::query(
+                "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ? AND title_locked = 0",
+            )
+            .bind(&suggested)
+            .bind(crate::state::now_ms())
+            .bind(&session_id)
+            .execute(state.store.pool())
+            .await
+            else {
+                return;
+            };
+            if res.rows_affected() > 0 {
+                let _ = append_title_changed_event(&state, &session_id, &suggested).await;
+            }
+        });
+    }
+}
+
+/// `POST /api/v1/sessions/{id}/title-suggestion` (`HB-P5`): synthesize a concise
+/// session title via the configured low-cost LLM channel (`BERRY_TITLE_LLM_URL`)
+/// or fall back cleanly to `derive_prompt_title` on recent session messages.
+async fn suggest_session_title(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = crate::http::require_client(&state, &headers).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let messages = state
+        .store
+        .list_messages(&id, 6, None)
+        .await
+        .map_err(ApiError::from_store)?;
+    let mut transcript = String::new();
+    let mut first_user = String::new();
+    for msg in &messages {
+        let role = msg.role.as_deref().unwrap_or("user");
+        let text = msg
+            .content
+            .get("text")
+            .and_then(Value::as_str)
+            .or_else(|| msg.content.as_str())
+            .unwrap_or("")
+            .trim();
+        if text.is_empty() {
+            continue;
+        }
+        if first_user.is_empty() && role == "user" {
+            first_user = text.to_string();
+        }
+        transcript.push_str(role);
+        transcript.push_str(": ");
+        transcript.extend(text.chars().take(240));
+        transcript.push('\n');
+    }
+    let suggested = if !transcript.trim().is_empty() {
+        request_llm_title(&transcript).await
+    } else {
+        None
+    };
+    let title = suggested
+        .or_else(|| derive_prompt_title(&first_user))
+        .or_else(|| {
+            session
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "New session".to_string());
+    Ok(Json(json!({ "title": title })))
+}
+
+async fn request_llm_title(snippet: &str) -> Option<String> {
+    let base_url = std::env::var("BERRY_TITLE_LLM_URL").ok()?;
+    let base_url = base_url.trim().trim_end_matches('/');
+    if base_url.is_empty() {
+        return None;
+    }
+    let model = std::env::var("BERRY_TITLE_LLM_MODEL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "glm-5.3-flash".to_string());
+    let api_key = std::env::var("BERRY_TITLE_LLM_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let endpoint = if base_url.ends_with("/chat/completions") {
+        base_url.to_string()
+    } else {
+        format!("{base_url}/chat/completions")
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .ok()?;
+    let mut req = client.post(endpoint).json(&json!({
+        "model": model,
+        "max_tokens": 32,
+        "temperature": 0.2,
+        "messages": [
+            {
+                "role": "system",
+                "content": "Generate a concise chat title (<= 36 chars, same language as user, no quotes, no trailing punctuation)."
+            },
+            {
+                "role": "user",
+                "content": snippet.chars().take(800).collect::<String>()
+            }
+        ]
+    }));
+    if let Some(key) = api_key {
+        req = req.bearer_auth(key);
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let payload: Value = resp.json().await.ok()?;
+    let raw = payload
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)?;
+    let cleaned = raw
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '`' | '“' | '”' | '《' | '》'))
+        .trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    Some(cleaned.chars().take(48).collect())
 }
 
 async fn patch_session(

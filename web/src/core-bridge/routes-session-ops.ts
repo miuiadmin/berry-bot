@@ -414,6 +414,22 @@ export const sessionOpsRoutes: RouteDef[] = [
         name: 'getSessionExport',
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
+            // Berry 2.1 (`HB-P5`): prefer Hub's LLM-backed title-suggestion route
+            // and fall back locally only on 404/405 for older Hubs.
+            try {
+                const raw = await coreRequest(
+                    ctx,
+                    'POST',
+                    `/api/v1/sessions/${encodeURIComponent(sessionId)}/title-suggestion`
+                )
+                if (isRecord(raw) && typeof raw.title === 'string' && raw.title.trim().length > 0) {
+                    return { body: { title: raw.title.trim() } }
+                }
+            } catch (error) {
+                if (!isCoreBridgeError(error) || (error.status !== 404 && error.status !== 405 && error.status !== 501)) {
+                    // Non-404 errors still fall back gracefully to local prompt derivation.
+                }
+            }
             const bridge = ctx.facade.ensureBridge(ctx.token)
             const dto = bridge.getSessionDto(sessionId) ?? (await sessionDto(ctx, sessionId))
             // The drafts the composer parked for this session are the hub's
