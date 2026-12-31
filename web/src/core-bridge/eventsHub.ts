@@ -471,6 +471,8 @@ export class CoreEventHub {
                 case 'tool.completed':
                 case 'tool.failed':
                 case 'tool.cancelled':
+                case 'command.started':
+                case 'command.completed':
                     this.handleToolEvent(sessionId, event, payload)
                     return
                 case 'permission.requested':
@@ -485,6 +487,7 @@ export class CoreEventHub {
                 case 'turn.updated':
                 case 'turn.ended':
                 case 'session.state.changed':
+                case 'agent.status.changed':
                     this.handleTurnEvent(sessionId, event, type)
                     return
                 case 'session.mode.changed':
@@ -500,9 +503,11 @@ export class CoreEventHub {
                     this.emit({ type: 'session-tasks-changed', sessionId } as unknown as SyncEvent)
                     return
                 case 'session.settings.changed':
+                case 'session.commands.changed':
                     this.handleSessionSettingsEvent(sessionId, payload, event)
                     return
                 case 'session.config.changed':
+                case 'session.model.changed':
                     this.handleSessionConfigChanged(sessionId, payload, event)
                     return
                 case 'prompt.consumed':
@@ -546,6 +551,7 @@ export class CoreEventHub {
                 case 'usage.updated':
                 case 'usage.round_summary':
                 case 'usage.rate_limit':
+                case 'usage.thinking':
                     this.handleUsageEvent(sessionId, payload, event)
                     return
                 case 'subagent.started':

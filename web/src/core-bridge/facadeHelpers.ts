@@ -249,6 +249,19 @@ export function projectMachine(raw: unknown): Machine {
         ...(buildLabel ? { runnerBuild: buildLabel } : {})
     }
     if (name) metadata.displayName = name
+    // Berry 2.1 (`WB-P13` & `RC-M8`): surface Runner-reported workspaceRoots
+    // (unlocking WorkspaceBrowser) and hostHealth snapshot in Machine metadata.
+    if (Array.isArray(capabilities.workspaceRoots)) {
+        const roots = capabilities.workspaceRoots.filter(
+            (r): r is string => typeof r === 'string' && r.trim().length > 0
+        )
+        if (roots.length > 0) {
+            (metadata as Record<string, unknown>).workspaceRoots = roots
+        }
+    }
+    if (isRecord(capabilities.hostHealth)) {
+        (metadata as Record<string, unknown>).hostHealth = capabilities.hostHealth
+    }
     if (Array.isArray(record.capabilities)) {
         const capabilities = record.capabilities.filter((item): item is string => typeof item === 'string')
         if (capabilities.length > 0) metadata.capabilities = capabilities
@@ -265,6 +278,14 @@ export function projectMachine(raw: unknown): Machine {
             metadata.capabilities = ['agent-availability', 'cursor-chat-store-status', 'upgrade-runner']
         }
     }
+    const runnerState = online
+        ? {
+            status: 'running',
+            ...(typeof capabilities.pid === 'number' ? { pid: capabilities.pid } : {}),
+            ...(typeof capabilities.startedAt === 'number' ? { startedAt: capabilities.startedAt } : {}),
+            ...(isRecord(capabilities.upgrade) ? { upgrade: capabilities.upgrade } : {})
+        }
+        : null
     return {
         id,
         namespace,
@@ -275,7 +296,7 @@ export function projectMachine(raw: unknown): Machine {
         activeAt: lastSeenAt ?? updatedAt,
         metadata,
         metadataVersion: updatedAt,
-        runnerState: online ? { status: 'running' } : null,
+        runnerState,
         runnerStateVersion: updatedAt
     } as Machine
 }
@@ -453,5 +474,4 @@ export async function getFeaturesPayload(ctx: RouteContext): Promise<LegacyFeatu
     const raw = await coreRequest(ctx, 'GET', '/api/v1/features')
     return projectFeatures(raw)
 }
-
 

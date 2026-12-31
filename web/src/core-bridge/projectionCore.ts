@@ -1105,6 +1105,7 @@ export function projectSummaryMetadata(dto: NormalizedSessionDto, view: Normaliz
     if (metadata.worktree !== undefined) out.worktree = metadata.worktree
     if (agentSessionId) out.agentSessionId = agentSessionId
     if (typeof metadata.codexImportedAt === 'number' || metadata.codexImportedAt === null) out.codexImportedAt = metadata.codexImportedAt as number | null
+    else if (typeof metadata.importedAt === 'number') out.codexImportedAt = metadata.importedAt
     if (typeof metadata.lifecycleState === 'string') out.lifecycleState = metadata.lifecycleState
     if (metadata.externalRefs !== undefined) out.externalRefs = metadata.externalRefs
     if (conversationHistory) out.conversationHistory = conversationHistory

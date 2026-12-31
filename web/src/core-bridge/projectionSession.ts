@@ -577,7 +577,23 @@ function agentStateVersionOf(dto: NormalizedSessionDto, view: NormalizedSessionV
 
 function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: NormalizedSessionView | null, ctx?: ProjectionContext): LegacySessionSummary {
     const pending = buildPendingProjection(dto, view, ctx)
-    const pendingRequestsCount = pending.pendingRequestsCount
+    const statusSummary = dto.statusSummary ?? view?.status?.summary ?? null
+    // Berry 2.1 (`WB-P4`): for unopened sessions (`view === null`), fall back
+    // to Hub's persisted `statusSummary` counters so pending approval/question
+    // badges show in the session list before the user opens the session.
+    const summaryPermCount = typeof statusSummary?.permissionsPending === 'number' ? statusSummary.permissionsPending : 0
+    const summaryQuestionCount = typeof statusSummary?.questionsPending === 'number' ? statusSummary.questionsPending : 0
+    const pendingRequestsCount = pending.pendingRequestsCount > 0
+        ? pending.pendingRequestsCount
+        : (view === null ? summaryPermCount + summaryQuestionCount : 0)
+    const pendingRequestKinds = pending.pendingRequestKinds.length > 0
+        ? pending.pendingRequestKinds
+        : (view === null
+            ? [
+                ...(summaryPermCount > 0 ? ['permission' as const] : []),
+                ...(summaryQuestionCount > 0 ? ['input' as const] : [])
+            ]
+            : [])
     const activeTurn = resolveActiveTurn(dto, view)
     const activeTurnStartedAt = activeTurn ? asNumber(activeTurn.startedAt) : null
     const thinking = activeTurn !== null
@@ -588,7 +604,6 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
     const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pendingRequestsCount, ctx)
     const updatedAt = dto.lastEventAt ?? dto.updatedAt
     const metadata = projectSummaryMetadata(dto, view)
-    const statusSummary = dto.statusSummary ?? view?.status?.summary ?? null
     const promptWait = computePromptWait(dto, view)
     const readState = readStateOf(dto)
     const metadataRecord = dto.metadata ?? {}
@@ -612,7 +627,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         todosUpdatedAt: 0,
         todoProgress: computeTodoProgressFromView(view),
         pendingRequestsCount,
-        pendingRequestKinds: pending.pendingRequestKinds,
+        pendingRequestKinds,
         pendingRequests: pending.pendingRequests,
         backgroundTaskCount: statusSummary?.backgroundRunning ?? activeBackgroundCount(view),
         derivedToolWork: derivedToolWork(view),
