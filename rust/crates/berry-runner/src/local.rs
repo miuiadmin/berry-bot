@@ -379,6 +379,11 @@ fn agent_config_dir(agent: &str) -> Option<PathBuf> {
         "hermes" => from_env("HERMES_HOME", home.join(".hermes")),
         "pi" => from_env("PI_CODING_AGENT_DIR", home.join(".pi").join("agent")),
         "berry" => from_env("BERRY_AGENT_DATA_DIR", home.join(".berry-agent")),
+        "opencode" => from_env(
+            "OPENCODE_HOME",
+            home.join(".local").join("share").join("opencode"),
+        ),
+        "cursor" => from_env("CURSOR_CONFIG_DIR", home.join(".cursor")),
         "copilot" => home.join(".copilot"),
         "agy" => home.join(".gemini").join("config"),
         other => home.join(format!(".{other}")),

@@ -60,6 +60,8 @@ pub fn list(
         "dsh" => dsh_logs(config),
         "codex" => codex_logs(config),
         "pi" => pi_logs(config),
+        "opencode" => return Ok(crate::agent_sessions_extra::list_opencode(config, cwd)),
+        "cursor" => return Ok(crate::agent_sessions_extra::list_cursor(config, cwd)),
         other => return Err(unsupported(other)),
     };
     logs.sort_by_key(|log| std::cmp::Reverse(log.modified_at));
@@ -98,6 +100,8 @@ pub fn read_session(
         "dsh" => find_dsh(config, id),
         "codex" => find_by_header(codex_logs(config), id),
         "pi" => find_by_header(pi_logs(config), id),
+        "opencode" => return crate::agent_sessions_extra::read_opencode(config, id),
+        "cursor" => return crate::agent_sessions_extra::read_cursor(config, id),
         other => return Err(unsupported(other)),
     }
     .ok_or_else(|| {
