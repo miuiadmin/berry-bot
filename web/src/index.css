@@ -493,6 +493,58 @@ html:has(.chat-scroll-y) #root {
     height: 0;
 }
 
+/* The conversation viewport and everything inside it paint no scrollbar at
+ * rest: mobile WebViews otherwise show/keep a draggable native thumb over the
+ * message column. Only an expanded tool's own scroll box keeps a visible
+ * scrollbar (`.berry-inner-scroll`). Rules use !important because Android
+ * WebView can place its own scrollbar rules after ours. */
+.chat-scroll-y {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+    scrollbar-color: transparent transparent !important;
+}
+
+.chat-scroll-y::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
+}
+
+.chat-scroll-y * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.chat-scroll-y *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+    background: transparent;
+}
+
+.chat-scroll-y .berry-inner-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--app-scrollbar-thumb) transparent;
+}
+
+.chat-scroll-y .berry-inner-scroll::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+    height: 6px;
+}
+
+.chat-scroll-y .berry-inner-scroll::-webkit-scrollbar-thumb {
+    background-color: var(--app-scrollbar-thumb);
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+}
+
+.chat-scroll-y .berry-inner-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: var(--app-scrollbar-thumb-hover);
+}
+
 /* Until the first tail rows land there is nothing to scroll. Keeping the
  * loading viewport out of the scroll chain stops an impatient wheel or touch
  * gesture from latching to it and dumping its deltas on the rows the moment
