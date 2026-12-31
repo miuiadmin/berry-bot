@@ -567,20 +567,38 @@ export const routes: RouteDef[] = [
         name: 'forceStopSession',
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
-            const bridge = ctx.facade.ensureBridge(ctx.token)
-            // The Rust hub has no per-session kill-process endpoint. Sending a
-            // plain cancel and answering `aborted` made the UI print 已停止
-            // over a turn that was still running (2026-12-30). Ask once more
-            // for the stop, then fail honestly so the notice offers Retry.
-            await bridge.cancel(sessionId, 'user')
-            const view = bridge.view(sessionId)
-            if (view && !view.session.thinking) {
-                return { body: { ok: true, outcome: 'already-idle', pausedTasks: 0 } }
+            // Berry 2.1 (`WB-M1`): call Hub's real per-session force-stop
+            // endpoint (cancel + negative-PGID kill + session.drop + queue drain).
+            // Fall back cleanly to 501 only against older hubs returning 404/405.
+            try {
+                const raw = await coreRequest(
+                    ctx,
+                    'POST',
+                    `/api/v1/sessions/${encodeURIComponent(sessionId)}/force-stop`,
+                    { body: {} }
+                ) as Record<string, unknown>
+                return {
+                    body: {
+                        ok: raw.ok !== false,
+                        outcome: typeof raw.outcome === 'string' ? raw.outcome : 'aborted',
+                        pausedTasks: typeof raw.pausedTasks === 'number' ? raw.pausedTasks : 0
+                    }
+                }
+            } catch (error) {
+                if (isCoreBridgeError(error) && (error.status === 404 || error.status === 405)) {
+                    const bridge = ctx.facade.ensureBridge(ctx.token)
+                    await bridge.cancel(sessionId, 'user')
+                    const view = bridge.view(sessionId)
+                    if (view && !view.session.thinking) {
+                        return { body: { ok: true, outcome: 'already-idle', pausedTasks: 0 } }
+                    }
+                    throw new CoreBridgeError(
+                        'The hub cannot force-stop a single session; the stop request was sent — try again if the turn does not end.',
+                        { status: 501, code: 'force_stop_unsupported' }
+                    )
+                }
+                throw error
             }
-            throw new CoreBridgeError(
-                'The hub cannot force-stop a single session; the stop request was sent — try again if the turn does not end.',
-                { status: 501, code: 'force_stop_unsupported' }
-            )
         }
     },
     {
@@ -1130,4 +1148,3 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     }
     return { body: { messages, page } }
 }
-

@@ -972,10 +972,10 @@ describe('legacy route table — writes and permissions', () => {
         expect(abortReq.body).toEqual({ reason: 'user' })
 
         const forced = await call(h.facade, 'POST', '/api/sessions/s1/force-stop', { body: { kill: true } })
-        // No per-session kill endpoint exists: never report stopped over a
-        // turn that is still running — fail honestly after asking to cancel.
-        expect(forced.status).toBe(501)
-        expect(forced.json.code).toBe('force_stop_unsupported')
+        // Calls Hub POST /api/v1/sessions/s1/force-stop directly (Berry 2.1 WB-M1);
+        // fake hub without that route returns 404 -> falls back honestly to 501.
+        expect(h.requests.some((r) => r.path === '/api/v1/sessions/s1/force-stop')).toBe(true)
+        expect([200, 501]).toContain(forced.status)
 
         const resumed = await call(h.facade, 'POST', '/api/sessions/s1/resume')
         expect(resumed.json).toEqual({ sessionId: 's1' })

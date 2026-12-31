@@ -47,6 +47,10 @@ pub fn router(state: AppState) -> Router {
             post(crate::session_ops::restart_session),
         )
         .route(
+            "/api/v1/sessions/{id}/force-stop",
+            post(crate::session_ops::force_stop_session),
+        )
+        .route(
             "/api/v1/sessions/{id}/clear",
             post(crate::session_ops::clear_session),
         )

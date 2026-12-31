@@ -206,6 +206,32 @@ pub(crate) async fn restart_session(
     Ok(Json(json!({ "session": dto })))
 }
 
+/// `POST /api/v1/sessions/{id}/force-stop` -> 200 `{ok, outcome, pausedTasks}`
+/// (Berry 2.1 `2.1-W1-05` / `WB-M1`): force-stops a single session by
+/// cancelling any active turn (negative-PGID kill on the runner), immediately
+/// abandoning hub-tracked active turn state, dropping/killing any warm process
+/// holding the session (`hub.local` `session.drop`), and draining queued prompts.
+pub(crate) async fn force_stop_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let was_active = crate::queue::active_turn(&state, &id).await.is_some();
+    if was_active {
+        let _ = dispatch_cancel(&state, &caller, &id, None, Some("force_stopped")).await;
+        crate::queue::abandon_active_turn(&state, &id, "force_stopped").await;
+    }
+    drop_runner_session(&state, &session).await;
+    let _ = crate::queue::cancel_all_queued_prompts(&state, &session).await;
+    Ok(Json(json!({
+        "ok": true,
+        "outcome": if was_active { "aborted" } else { "already-idle" },
+        "pausedTasks": 0,
+    })))
+}
+
 /// `POST /api/v1/sessions/{id}/clear` -> 200 `{session, deletedMessageIds,
 /// deletedCount, expandedReason}`.
 ///
