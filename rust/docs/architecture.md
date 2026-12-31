@@ -275,6 +275,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_DISABLE_PEER_TOOLS` | `0` | 设为 `1`/`true` 时在 Hub 工具网关强制禁用普通会话的 peer 协同工具（`list_peers`/`inspect_peer`/`ping_peer`/`spawn_peer`，Bot Home 豁免，`HB-P2`）。 |
 | `BERRY_SERVERCHAN_BACKGROUND_ONLY` | `0` | 设为 `1`/`true` 时，若当前 namespace 有前台可见网页客户端在线，则跳过 ServerChan 推送以节省每日 5 条免费额度（`2.1-W2-03`/`PS-P4`）。 |
 | `BERRY_HUB_URLS` | （空） | 逗号分隔的 Runner 多 Hub 备选入口列表（如 `https://berry.ucyy.cn,https://agent.supertoken.lol:8443`）；主入口建连失败时自动轮转故障切换（`2.1-W3-05`/`RC-M10`）。 |
+| `BERRY_WORKSPACE_ROOTS` | （默认回退 `cwd`） | 逗号/分号分隔的 Runner 工作区根目录列表；经 `runner.hello` 的 `capabilities.workspaceRoots` 上报 Hub 供前端工作区浏览（`2.1-W1-06`/`RC-M8`）。 |
 | `BERRY_HUB_TOKEN` | — | 共用回退 token；下列具体 token 未设时使用。 |
 | `BERRY_RUNNER_TOKEN` | 回退 `BERRY_HUB_TOKEN` | runner 端点 Bearer token（缺省则一律 401）。 |
 | `BERRY_CLIENT_TOKEN` | 回退 `BERRY_HUB_TOKEN` | 静态管理员（Admin）token。 |

@@ -152,8 +152,43 @@ def check_web_guards():
             errors.append(
                 f"[A2 前端防回退] {rel} 禁止重新引入已废弃的 `BEFORE_ANY_SEQ`（见宪法 G10）"
             )
+        if "socket.io-client" in text:
+            errors.append(
+                f"[A2 前端防回退] {rel} 禁止重新引入已下线的 `socket.io-client`（Berry 2.1 `2.1-W2-04`）"
+            )
+
+    web_pkg = "web/package.json"
+    if (root / web_pkg).exists() and (staged_set is None or web_pkg in staged_set):
+        if "socket.io-client" in read_text(web_pkg):
+            errors.append(
+                f"[A2 前端防回退] {web_pkg} 禁止重新引入已下线的 `socket.io-client`（Berry 2.1 `2.1-W2-04`）"
+            )
 
 check_web_guards()
+
+# ---------------------------------------------------------------------------
+# A7. CI 供应链 40 位 SHA 锁守卫（Berry 2.1 `2.1-W3-03`）
+# ---------------------------------------------------------------------------
+def check_ci_sha_pins():
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return
+    pin_re = re.compile(r"uses:\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s#]+)")
+    sha40_re = re.compile(r"^[0-9a-f]{40}$")
+    for wf in sorted(wf_dir.glob("*.yml")):
+        rel = str(wf.relative_to(root))
+        if staged_set is not None and rel not in staged_set:
+            continue
+        for lineno, line in enumerate(read_text(rel).splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            m = pin_re.search(line)
+            if m and not sha40_re.match(m.group(2)):
+                errors.append(
+                    f"[A7 CI SHA 锁] {rel}:{lineno} 外部 Action `{m.group(1)}@{m.group(2)}` 必须锁定 40 位 commit SHA"
+                )
+
+check_ci_sha_pins()
 
 # ---------------------------------------------------------------------------
 # A5. Berry 2.0 单一真源补强（dev-only testkit / 工具终态谓词）

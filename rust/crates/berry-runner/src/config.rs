@@ -289,6 +289,27 @@ pub fn resolve_hub_urls(primary: &str, raw_fallbacks: Option<&str>) -> Vec<Strin
     out
 }
 
+/// Resolve the ordered, deduplicated list of workspace root directories
+/// reported in `runner.hello` (`BERRY_WORKSPACE_ROOTS`, Berry 2.1 `RC-M8`).
+pub fn resolve_workspace_roots(raw: Option<&str>, cwd: Option<&std::path::Path>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(raw) = raw {
+        for part in raw.split([',', ';', '\n']) {
+            let p = part.trim();
+            if !p.is_empty() && !out.iter().any(|existing| existing == p) {
+                out.push(p.to_string());
+            }
+        }
+    }
+    if out.is_empty()
+        && let Some(dir) = cwd.and_then(|p| p.to_str()).map(str::trim)
+        && !dir.is_empty()
+    {
+        out.push(dir.to_string());
+    }
+    out
+}
+
 #[derive(Debug, Clone)]
 pub struct RunnerConfig {
     pub hub_url: String,
@@ -647,6 +668,21 @@ mod tests {
         assert_eq!(
             resolve_hub_urls("https://only.example", None),
             vec!["https://only.example".to_string()]
+        );
+    }
+
+    #[test]
+    fn resolve_workspace_roots_deduplicates_env_and_falls_back_to_cwd() {
+        assert_eq!(
+            resolve_workspace_roots(
+                Some(" /code/a , /code/b ; /code/a "),
+                Some(std::path::Path::new("/fallback"))
+            ),
+            vec!["/code/a".to_string(), "/code/b".to_string()]
+        );
+        assert_eq!(
+            resolve_workspace_roots(None, Some(std::path::Path::new("/workspace"))),
+            vec!["/workspace".to_string()]
         );
     }
 }

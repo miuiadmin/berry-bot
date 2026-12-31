@@ -755,7 +755,17 @@ async fn run_once_inner(
                         }
                         .to_string(),
                     ),
-                    extra: serde_json::Map::new(),
+                    extra: {
+                        let mut map = serde_json::Map::new();
+                        let roots = crate::config::resolve_workspace_roots(
+                            std::env::var("BERRY_WORKSPACE_ROOTS").ok().as_deref(),
+                            config.cwd.as_deref(),
+                        );
+                        if !roots.is_empty() {
+                            map.insert("workspaceRoots".to_string(), serde_json::json!(roots));
+                        }
+                        map
+                    },
                 }),
                 namespace: config.namespace.clone(),
                 // Always present: this runner keeps its turns across a
