@@ -493,6 +493,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -518,6 +534,30 @@ fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
     }
 
     public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
         writeInt(&buf, lower(value))
     }
 }
@@ -585,6 +625,12 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func applyEventJson(eventJson: String) throws  -> String
     
     /**
+     * Replace a session with an authoritative `SessionSnapshot` JSON
+     * (clears `needsResync`) → `StateChange[]` JSON.
+     */
+    func applySnapshotJson(snapshotJson: String) throws  -> String
+    
+    /**
      * Overlay a hub snapshot `state` projection JSON (the `state` field of
      * `GET /api/v1/sessions/{id}/snapshot`) onto a session's local state.
      * Timeline state (`messages`, `streams`) already derived from
@@ -615,6 +661,11 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func clearListener() 
     
     /**
+     * Drop every outbox entry. Returns the number of entries removed.
+     */
+    func clearOutbox()  -> UInt32
+    
+    /**
      * Open the SSE fallback stream for a session and consume it in the
      * background (events applied to state, `snapshot-required` flags
      * `needsResync`). `after_epoch`/`after_seq` must be given together (or
@@ -642,6 +693,14 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func connectWs() async throws 
     
     /**
+     * Like [`Self::connect_ws_with_reconnect`] but tolerates a failed first
+     * attempt: the supervisor keeps retrying with backoff and reports
+     * `disconnected` / `connected` notifications. Use when the process
+     * starts before the network is up.
+     */
+    func connectWsPersistent() async throws 
+    
+    /**
      * Like [`Self::connect_ws`] but keeps the connection alive: after a
      * drop, reconnects with exponential backoff, re-sends `client.hello` and
      * re-subscribes remembered sessions from their local cursors.
@@ -662,6 +721,12 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func createSessionJson(machineId: String, agent: String, cwd: String?, tag: String?, model: String?) async throws  -> String
     
     /**
+     * `POST /api/v1/sessions` with a full `CreateSessionRequest` JSON body
+     * → `CreateSessionResponse` JSON (`{session, ...}`).
+     */
+    func createSessionRequestJson(requestJson: String) async throws  -> String
+    
+    /**
      * `DELETE /api/v1/devices/{id}` — 204 No Content; 404 `device_not_found`
      * maps to a client error.
      */
@@ -676,6 +741,12 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
      * Close the WebSocket and stop the read loop (and any reconnect loop).
      */
     func disconnectWs() async 
+    
+    /**
+     * `GET .../snapshot?limit=` → `RemoteSnapshot` JSON without touching
+     * local state.
+     */
+    func fetchSnapshotJson(sessionId: String, limit: UInt32?) async throws  -> String
     
     /**
      * Fork a session (`POST /api/v1/sessions/{id}/fork`): returns the new
@@ -695,6 +766,11 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func getQueueJson(sessionId: String) async throws  -> String
     
     /**
+     * `GET /api/v1/sessions/{id}` → `SessionDto` JSON.
+     */
+    func getSessionJson(id: String) async throws  -> String
+    
+    /**
      * Issue a goal command (`POST /api/v1/sessions/{id}/goal`). `command` is
      * `set` | `show` | `clear` | `pause` | `resume`; `objective` is required
      * for `set`, `token_budget` optional. Returns `GoalCommandResponse` JSON
@@ -705,10 +781,28 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func goalCommand(sessionId: String, command: String, objective: String?, tokenBudget: Int64?, commandId: String?) async throws  -> String
     
     /**
+     * Flag a session as needing a resync snapshot (e.g. from
+     * `hub.snapshot-required`) → `StateChange[]` JSON.
+     */
+    func handleSnapshotRequiredJson(sessionId: String, reason: String) throws  -> String
+    
+    /**
+     * `GET /health` → `HealthResponse` JSON (`{status, version, build, ...}`).
+     */
+    func healthJson() async throws  -> String
+    
+    /**
      * `GET /api/v1/devices` — registered push devices
      * (`DeviceListResponse` JSON: `{devices: [DeviceDto]}`).
      */
     func listDevicesJson() async throws  -> String
+    
+    /**
+     * `GET /api/v1/sessions/{id}/events?after=&limit=` → `EventBatchResponse`
+     * JSON. `after_epoch`/`after_seq` must be given together (or both
+     * omitted).
+     */
+    func listEventsJson(id: String, afterEpoch: Int64?, afterSeq: Int64?, limit: UInt32?) async throws  -> String
     
     /**
      * `GET /api/v1/machines` — runner machines visible to the caller, as
@@ -726,9 +820,23 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func listModelsJson(agent: String?) async throws  -> String
     
     /**
+     * `GET /api/v1/sessions` with filters and conditional ETag read. Takes a
+     * `SessionListQuery` JSON (`{namespace?, limit?, archived?, pinned?,
+     * ifNoneMatch?}`) → `SessionListPage` JSON (`{notModified, etag?, data?}`).
+     */
+    func listSessionsFilteredJson(queryJson: String) async throws  -> String
+    
+    /**
      * `GET /api/v1/sessions` — returns `SessionListResponse` JSON.
      */
     func listSessionsJson(limit: UInt32?) async throws  -> String
+    
+    /**
+     * Load persisted state from the configured storage (when the client was
+     * created with [`Self::open`]). Returns `true` when stored state existed;
+     * connection status is reset to `disconnected`. Without storage: `false`.
+     */
+    func loadPersistedState() async throws  -> Bool
     
     /**
      * Open (subscribe to) a session over the WebSocket.
@@ -745,10 +853,23 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func outboxJson()  -> String
     
     /**
+     * `PATCH /api/v1/sessions/{id}` with a `PatchSessionRequest` JSON body
+     * (`{title?, titleLocked?, model?, agent?, status?, pinned?, archived?,
+     * metadata?}`) → updated `SessionDto` JSON.
+     */
+    func patchSessionJson(id: String, patchJson: String) async throws  -> String
+    
+    /**
      * `POST /api/v1/devices` — register (upsert) a push device; returns
      * `DeviceDto` JSON. 400 `invalid_device` maps to a client error.
      */
     func registerDevice(platform: String, pushToken: String, deviceId: String?) async throws  -> String
+    
+    /**
+     * Drop one outbox entry without sending it. Returns `true` when an entry
+     * with that `clientMessageId` existed.
+     */
+    func removeOutboxEntry(clientMessageId: String)  -> Bool
     
     /**
      * Optional REST catch-up pass (`GET /api/v1/sessions/:id/events`).
@@ -809,11 +930,23 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func rewindSession(sessionId: String, toSeq: Int64) async throws  -> String
     
     /**
+     * Persist the whole client state to the configured storage (no-op
+     * without one).
+     */
+    func savePersistedState() async throws 
+    
+    /**
      * `GET /api/v1/search?q=&limit=&sessionId=` — full-text search over
      * sessions and messages; returns `SearchResponse` JSON (`{sessions,
      * messages}`). Pass `session_id` to scope hits to one session.
      */
     func searchJson(q: String, limit: UInt32?, sessionId: String?) async throws  -> String
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/search?q=&limit=` →
+     * `SearchResponse` JSON (hits scoped to one session).
+     */
+    func searchSessionMessagesJson(sessionId: String, q: String, limit: UInt32?) async throws  -> String
     
     /**
      * Send a prompt via REST; returns `PromptAck` JSON. A failed prompt is
@@ -823,8 +956,17 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func sendPrompt(sessionId: String, prompt: String, clientMessageId: String?) async throws  -> String
     
     /**
+     * Like [`Self::send_prompt`] with an optional `command_id` (idempotency
+     * key) and `attachments_json` (an `AttachmentRef[]` JSON array:
+     * `[{fileId, filename?, mime?, size?}]`). A failed send is kept in the
+     * outbox with its attachments so a retry re-sends them too.
+     */
+    func sendPromptWith(sessionId: String, prompt: String, clientMessageId: String?, commandId: String?, attachmentsJson: String?) async throws  -> String
+    
+    /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown.
+     * unknown. Lock-free on the common path (non-blocking read, same
+     * fallback as [`Self::snapshot_json`]).
      */
     func sessionViewJson(sessionId: String)  -> String?
     
@@ -845,6 +987,13 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func setSessionMode(sessionId: String, permissionMode: String?, interactionMode: String?, commandId: String?) async throws  -> String
     
     /**
+     * Tell the hub whether the app is on screen (`client.visibility`); a
+     * visible client gets its events itself, a hidden one is woken by push.
+     * Remembered and re-sent after every reconnect.
+     */
+    func setVisibility(visible: Bool) async throws 
+    
+    /**
      * Stop all background activity: WebSocket + reconnect loop and every
      * background SSE task.
      */
@@ -853,7 +1002,9 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous: reads the in-memory state.
+     * Synchronous and lock-free on the common path: reads the in-memory
+     * state through the non-blocking snapshot read (no thread parking); only
+     * when a writer holds the state lock at that instant does it wait.
      */
     func snapshotJson()  -> String
     
@@ -865,12 +1016,68 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func steerQueued(sessionId: String, clientMessageId: String) async throws  -> String
     
     /**
+     * Subscribe to the list-change scope (`scope: "namespace"`): the hub
+     * then pushes `sessions_changed` / `bots_changed` notifications.
+     * Remembered across reconnects.
+     */
+    func subscribeNamespace(namespace: String?) async throws 
+    
+    /**
      * Re-sync a session from `GET /api/v1/sessions/{id}/snapshot`: reset the
      * session's derived state, apply `recentEvents`, overlay the snapshot's
      * `state` projection (B6h, when present), and seat the cursor at the
      * snapshot cursor. Returns the number of recent events applied.
      */
     func syncFromSnapshot(sessionId: String) async throws  -> UInt32
+    
+    /**
+     * Light snapshot sync (`GET .../snapshot?light=1`, < 50 KB state header;
+     * transcript history comes from `/timeline`) → `SnapshotSyncOutcome`
+     * JSON (`{session, cursor, recentEvents, state?, changes, applied}`).
+     */
+    func syncFromSnapshotLightJson(sessionId: String) async throws  -> String
+    
+    /**
+     * Like [`Self::sync_from_snapshot`] with an explicit recent-events
+     * `limit` (clamped 1..=500) → `SnapshotSyncOutcome` JSON.
+     */
+    func syncFromSnapshotWithLimitJson(sessionId: String, limit: UInt32?) async throws  -> String
+    
+    /**
+     * Leave the list-change scope subscription.
+     */
+    func unsubscribeNamespace() async throws 
+    
+    /**
+     * `GET /api/v1/usage?sessionId=&from=&to=&namespace=` →
+     * `UsageSummaryResponse` JSON.
+     */
+    func usageSummaryJson(sessionId: String?, fromMs: Int64?, toMs: Int64?, namespace: String?) async throws  -> String
+    
+    /**
+     * Send `client.ping` → `{"requestId": "..."}` JSON.
+     */
+    func wsPing() async throws  -> String
+    
+    /**
+     * Send an arbitrary notification frame over the WebSocket. `params_json`
+     * is the `params` value (blank = `{}`).
+     */
+    func wsSendNotification(method: String, paramsJson: String) async throws 
+    
+    /**
+     * Send `client.subscribe` (`{sessionId, after?}`) over the WebSocket and
+     * remember the session so reconnects re-subscribe it. Returns
+     * `{"requestId": "..."}` JSON. `after_epoch`/`after_seq` must be given
+     * together (or both omitted to replay from the epoch start).
+     */
+    func wsSubscribe(sessionId: String, afterEpoch: Int64?, afterSeq: Int64?) async throws  -> String
+    
+    /**
+     * Send `client.unsubscribe` (`{sessionId}`) and forget the remembered
+     * subscription → `{"requestId": "..."}` JSON.
+     */
+    func wsUnsubscribe(sessionId: String) async throws  -> String
     
 }
 /**
@@ -940,6 +1147,24 @@ public convenience init(config: BerryClientConfigFfi)throws  {
     }
 
     
+    /**
+     * Create a client backed by the bundled SQLite store at `db_path`
+     * (creating the file/schema when missing): the whole client state,
+     * per-session rows and the outbox (attachments included) survive a
+     * process restart. Call [`Self::load_persisted_state`] after creating to
+     * restore what the previous process left; state changes are persisted
+     * as they are applied.
+     */
+public static func `open`(config: BerryClientConfigFfi, dbPath: String)throws  -> BerryClientFfi  {
+    return try  FfiConverterTypeBerryClientFfi_lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_constructor_berryclientffi_open(
+        FfiConverterTypeBerryClientConfigFfi_lower(config),
+        FfiConverterString.lower(dbPath),uniffiCallStatus
+    )
+})
+}
+    
 
     
     /**
@@ -954,6 +1179,20 @@ open func applyEventJson(eventJson: String)throws  -> String  {
     uniffi_berry_client_uniffi_fn_method_berryclientffi_apply_event_json(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(eventJson),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Replace a session with an authoritative `SessionSnapshot` JSON
+     * (clears `needsResync`) → `StateChange[]` JSON.
+     */
+open func applySnapshotJson(snapshotJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_berryclientffi_apply_snapshot_json(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(snapshotJson),uniffiCallStatus
     )
 })
 }
@@ -1032,6 +1271,18 @@ open func clearListener()  {try! rustCall() {
 }
     
     /**
+     * Drop every outbox entry. Returns the number of entries removed.
+     */
+open func clearOutbox() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_berryclientffi_clear_outbox(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Open the SSE fallback stream for a session and consume it in the
      * background (events applied to state, `snapshot-required` flags
      * `needsResync`). `after_epoch`/`after_seq` must be given together (or
@@ -1101,6 +1352,28 @@ open func connectWs()async throws   {
 }
     
     /**
+     * Like [`Self::connect_ws_with_reconnect`] but tolerates a failed first
+     * attempt: the supervisor keeps retrying with backoff and reports
+     * `disconnected` / `connected` notifications. Use when the process
+     * starts before the network is up.
+     */
+open func connectWsPersistent()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_connect_ws_persistent(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * Like [`Self::connect_ws`] but keeps the connection alive: after a
      * drop, reconnects with exponential backoff, re-sends `client.hello` and
      * re-subscribes remembered sessions from their local cursors.
@@ -1138,6 +1411,26 @@ open func createSessionJson(machineId: String, agent: String, cwd: String?, tag:
             rustFutureFunc: {
                 uniffi_berry_client_uniffi_fn_method_berryclientffi_create_session_json(
                         self.uniffiCloneHandle(),FfiConverterString.lower(machineId),FfiConverterString.lower(agent),FfiConverterOptionString.lower(cwd),FfiConverterOptionString.lower(tag),FfiConverterOptionString.lower(model)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `POST /api/v1/sessions` with a full `CreateSessionRequest` JSON body
+     * → `CreateSessionResponse` JSON (`{session, ...}`).
+     */
+open func createSessionRequestJson(requestJson: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_create_session_request_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(requestJson)
                 )
             },
             pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
@@ -1209,6 +1502,26 @@ open func disconnectWs()async   {
 }
     
     /**
+     * `GET .../snapshot?limit=` → `RemoteSnapshot` JSON without touching
+     * local state.
+     */
+open func fetchSnapshotJson(sessionId: String, limit: UInt32?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_fetch_snapshot_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterOptionUInt32.lower(limit)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * Fork a session (`POST /api/v1/sessions/{id}/fork`): returns the new
      * forked `SessionDto` JSON (same namespace as the source, epoch 0,
      * events/messages copied up to `upto_seq`). `upto_seq = None` forks the
@@ -1254,6 +1567,25 @@ open func getQueueJson(sessionId: String)async throws  -> String  {
 }
     
     /**
+     * `GET /api/v1/sessions/{id}` → `SessionDto` JSON.
+     */
+open func getSessionJson(id: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_get_session_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * Issue a goal command (`POST /api/v1/sessions/{id}/goal`). `command` is
      * `set` | `show` | `clear` | `pause` | `resume`; `objective` is required
      * for `set`, `token_budget` optional. Returns `GoalCommandResponse` JSON
@@ -1278,6 +1610,40 @@ open func goalCommand(sessionId: String, command: String, objective: String?, to
 }
     
     /**
+     * Flag a session as needing a resync snapshot (e.g. from
+     * `hub.snapshot-required`) → `StateChange[]` JSON.
+     */
+open func handleSnapshotRequiredJson(sessionId: String, reason: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_berryclientffi_handle_snapshot_required_json(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(sessionId),
+        FfiConverterString.lower(reason),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * `GET /health` → `HealthResponse` JSON (`{status, version, build, ...}`).
+     */
+open func healthJson()async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_health_json(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * `GET /api/v1/devices` — registered push devices
      * (`DeviceListResponse` JSON: `{devices: [DeviceDto]}`).
      */
@@ -1287,6 +1653,27 @@ open func listDevicesJson()async throws  -> String  {
             rustFutureFunc: {
                 uniffi_berry_client_uniffi_fn_method_berryclientffi_list_devices_json(
                         self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `GET /api/v1/sessions/{id}/events?after=&limit=` → `EventBatchResponse`
+     * JSON. `after_epoch`/`after_seq` must be given together (or both
+     * omitted).
+     */
+open func listEventsJson(id: String, afterEpoch: Int64?, afterSeq: Int64?, limit: UInt32?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_list_events_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterOptionInt64.lower(afterEpoch),FfiConverterOptionInt64.lower(afterSeq),FfiConverterOptionUInt32.lower(limit)
                 )
             },
             pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
@@ -1341,6 +1728,27 @@ open func listModelsJson(agent: String?)async throws  -> String  {
 }
     
     /**
+     * `GET /api/v1/sessions` with filters and conditional ETag read. Takes a
+     * `SessionListQuery` JSON (`{namespace?, limit?, archived?, pinned?,
+     * ifNoneMatch?}`) → `SessionListPage` JSON (`{notModified, etag?, data?}`).
+     */
+open func listSessionsFilteredJson(queryJson: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_list_sessions_filtered_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(queryJson)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * `GET /api/v1/sessions` — returns `SessionListResponse` JSON.
      */
 open func listSessionsJson(limit: UInt32?)async throws  -> String  {
@@ -1355,6 +1763,27 @@ open func listSessionsJson(limit: UInt32?)async throws  -> String  {
             completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Load persisted state from the configured storage (when the client was
+     * created with [`Self::open`]). Returns `true` when stored state existed;
+     * connection status is reset to `disconnected`. Without storage: `false`.
+     */
+open func loadPersistedState()async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_load_persisted_state(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_i8,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_i8,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
             errorHandler: FfiConverterTypeClientFfiError_lift
         )
 }
@@ -1395,6 +1824,27 @@ open func outboxJson() -> String  {
 }
     
     /**
+     * `PATCH /api/v1/sessions/{id}` with a `PatchSessionRequest` JSON body
+     * (`{title?, titleLocked?, model?, agent?, status?, pinned?, archived?,
+     * metadata?}`) → updated `SessionDto` JSON.
+     */
+open func patchSessionJson(id: String, patchJson: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_patch_session_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterString.lower(patchJson)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * `POST /api/v1/devices` — register (upsert) a push device; returns
      * `DeviceDto` JSON. 400 `invalid_device` maps to a client error.
      */
@@ -1412,6 +1862,20 @@ open func registerDevice(platform: String, pushToken: String, deviceId: String?)
             liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeClientFfiError_lift
         )
+}
+    
+    /**
+     * Drop one outbox entry without sending it. Returns `true` when an entry
+     * with that `clientMessageId` existed.
+     */
+open func removeOutboxEntry(clientMessageId: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_berryclientffi_remove_outbox_entry(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(clientMessageId),uniffiCallStatus
+    )
+})
 }
     
     /**
@@ -1571,6 +2035,26 @@ open func rewindSession(sessionId: String, toSeq: Int64)async throws  -> String 
 }
     
     /**
+     * Persist the whole client state to the configured storage (no-op
+     * without one).
+     */
+open func savePersistedState()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_save_persisted_state(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * `GET /api/v1/search?q=&limit=&sessionId=` — full-text search over
      * sessions and messages; returns `SearchResponse` JSON (`{sessions,
      * messages}`). Pass `session_id` to scope hits to one session.
@@ -1581,6 +2065,26 @@ open func searchJson(q: String, limit: UInt32?, sessionId: String?)async throws 
             rustFutureFunc: {
                 uniffi_berry_client_uniffi_fn_method_berryclientffi_search_json(
                         self.uniffiCloneHandle(),FfiConverterString.lower(q),FfiConverterOptionUInt32.lower(limit),FfiConverterOptionString.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/search?q=&limit=` →
+     * `SearchResponse` JSON (hits scoped to one session).
+     */
+open func searchSessionMessagesJson(sessionId: String, q: String, limit: UInt32?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_search_session_messages_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterString.lower(q),FfiConverterOptionUInt32.lower(limit)
                 )
             },
             pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
@@ -1613,8 +2117,31 @@ open func sendPrompt(sessionId: String, prompt: String, clientMessageId: String?
 }
     
     /**
+     * Like [`Self::send_prompt`] with an optional `command_id` (idempotency
+     * key) and `attachments_json` (an `AttachmentRef[]` JSON array:
+     * `[{fileId, filename?, mime?, size?}]`). A failed send is kept in the
+     * outbox with its attachments so a retry re-sends them too.
+     */
+open func sendPromptWith(sessionId: String, prompt: String, clientMessageId: String?, commandId: String?, attachmentsJson: String?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_send_prompt_with(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterString.lower(prompt),FfiConverterOptionString.lower(clientMessageId),FfiConverterOptionString.lower(commandId),FfiConverterOptionString.lower(attachmentsJson)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown.
+     * unknown. Lock-free on the common path (non-blocking read, same
+     * fallback as [`Self::snapshot_json`]).
      */
 open func sessionViewJson(sessionId: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
@@ -1664,6 +2191,27 @@ open func setSessionMode(sessionId: String, permissionMode: String?, interaction
 }
     
     /**
+     * Tell the hub whether the app is on screen (`client.visibility`); a
+     * visible client gets its events itself, a hidden one is woken by push.
+     * Remembered and re-sent after every reconnect.
+     */
+open func setVisibility(visible: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_set_visibility(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(visible)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * Stop all background activity: WebSocket + reconnect loop and every
      * background SSE task.
      */
@@ -1687,7 +2235,9 @@ open func shutdown()async   {
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous: reads the in-memory state.
+     * Synchronous and lock-free on the common path: reads the in-memory
+     * state through the non-blocking snapshot read (no thread parking); only
+     * when a writer holds the state lock at that instant does it wait.
      */
 open func snapshotJson() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -1720,6 +2270,27 @@ open func steerQueued(sessionId: String, clientMessageId: String)async throws  -
 }
     
     /**
+     * Subscribe to the list-change scope (`scope: "namespace"`): the hub
+     * then pushes `sessions_changed` / `bots_changed` notifications.
+     * Remembered across reconnects.
+     */
+open func subscribeNamespace(namespace: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_subscribe_namespace(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(namespace)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * Re-sync a session from `GET /api/v1/sessions/{id}/snapshot`: reset the
      * session's derived state, apply `recentEvents`, overlay the snapshot's
      * `state` projection (B6h, when present), and seat the cursor at the
@@ -1737,6 +2308,167 @@ open func syncFromSnapshot(sessionId: String)async throws  -> UInt32  {
             completeFunc: ffi_berry_client_uniffi_rust_future_complete_u32,
             freeFunc: ffi_berry_client_uniffi_rust_future_free_u32,
             liftFunc: FfiConverterUInt32.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Light snapshot sync (`GET .../snapshot?light=1`, < 50 KB state header;
+     * transcript history comes from `/timeline`) → `SnapshotSyncOutcome`
+     * JSON (`{session, cursor, recentEvents, state?, changes, applied}`).
+     */
+open func syncFromSnapshotLightJson(sessionId: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot_light_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Like [`Self::sync_from_snapshot`] with an explicit recent-events
+     * `limit` (clamped 1..=500) → `SnapshotSyncOutcome` JSON.
+     */
+open func syncFromSnapshotWithLimitJson(sessionId: String, limit: UInt32?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot_with_limit_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterOptionUInt32.lower(limit)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Leave the list-change scope subscription.
+     */
+open func unsubscribeNamespace()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_unsubscribe_namespace(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `GET /api/v1/usage?sessionId=&from=&to=&namespace=` →
+     * `UsageSummaryResponse` JSON.
+     */
+open func usageSummaryJson(sessionId: String?, fromMs: Int64?, toMs: Int64?, namespace: String?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_usage_summary_json(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(sessionId),FfiConverterOptionInt64.lower(fromMs),FfiConverterOptionInt64.lower(toMs),FfiConverterOptionString.lower(namespace)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Send `client.ping` → `{"requestId": "..."}` JSON.
+     */
+open func wsPing()async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_ping(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Send an arbitrary notification frame over the WebSocket. `params_json`
+     * is the `params` value (blank = `{}`).
+     */
+open func wsSendNotification(method: String, paramsJson: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_send_notification(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(method),FfiConverterString.lower(paramsJson)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Send `client.subscribe` (`{sessionId, after?}`) over the WebSocket and
+     * remember the session so reconnects re-subscribe it. Returns
+     * `{"requestId": "..."}` JSON. `after_epoch`/`after_seq` must be given
+     * together (or both omitted to replay from the epoch start).
+     */
+open func wsSubscribe(sessionId: String, afterEpoch: Int64?, afterSeq: Int64?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_subscribe(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterOptionInt64.lower(afterEpoch),FfiConverterOptionInt64.lower(afterSeq)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Send `client.unsubscribe` (`{sessionId}`) and forget the remembered
+     * subscription → `{"requestId": "..."}` JSON.
+     */
+open func wsUnsubscribe(sessionId: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_unsubscribe(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeClientFfiError_lift
         )
 }
@@ -1784,6 +2516,307 @@ public func FfiConverterTypeBerryClientFfi_lift(_ handle: UInt64) throws -> Berr
 #endif
 @Sendable public func FfiConverterTypeBerryClientFfi_lower(_ value: BerryClientFfi) -> UInt64 {
     return FfiConverterTypeBerryClientFfi.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Opaque terminal / PTY channel handle (`/ws/v1/terminal`).
+ */
+public protocol TerminalClientFfiProtocol: AnyObject, Sendable {
+    
+    /**
+     * Remove the event listener.
+     */
+    func clearListener() 
+    
+    /**
+     * Close the terminal: tell the hub to kill the PTY (best effort) and
+     * stop the channel. No events are emitted. (Named `close_terminal`
+     * because UniFFI objects already get an `AutoCloseable.close()` that
+     * only releases the handle.)
+     */
+    func closeTerminal() async 
+    
+    /**
+     * Open (or re-open) a terminal of `cols × rows`, asking the hub to
+     * reattach a detached terminal on this session when one exists. Returns
+     * immediately; progress arrives through the listener (`opening`,
+     * `ready`, `output`, `exit`, `error`, `disconnected`) and the connection
+     * reconnects with backoff after an unexpected drop.
+     */
+    func connect(cols: UInt16, rows: UInt16) async throws 
+    
+    /**
+     * Whether the terminal socket is open.
+     */
+    func isConnected()  -> Bool
+    
+    /**
+     * Resize the PTY (remembered for the next open when none is live yet).
+     */
+    func resize(cols: UInt16, rows: UInt16) async throws 
+    
+    /**
+     * Register (or replace) the event listener.
+     */
+    func setListener(listener: TerminalListener) 
+    
+    /**
+     * The live terminal id (`None` until `terminal.opened`).
+     */
+    func terminalId()  -> String?
+    
+    /**
+     * Write raw text input to the PTY (UTF-8, base64 on the wire). Fails
+     * with a client error when no terminal is ready.
+     */
+    func write(data: String) async throws 
+    
+}
+/**
+ * Opaque terminal / PTY channel handle (`/ws/v1/terminal`).
+ */
+open class TerminalClientFfi: TerminalClientFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_berry_client_uniffi_fn_clone_terminalclientffi(self.handle, $0) }
+    }
+public convenience init(config: TerminalConfigFfi) {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_constructor_terminalclientffi_new(
+        FfiConverterTypeTerminalConfigFfi_lower(config),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_berry_client_uniffi_fn_free_terminalclientffi(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Remove the event listener.
+     */
+open func clearListener()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_terminalclientffi_clear_listener(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Close the terminal: tell the hub to kill the PTY (best effort) and
+     * stop the channel. No events are emitted. (Named `close_terminal`
+     * because UniFFI objects already get an `AutoCloseable.close()` that
+     * only releases the handle.)
+     */
+open func closeTerminal()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_terminalclientffi_close_terminal(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Open (or re-open) a terminal of `cols × rows`, asking the hub to
+     * reattach a detached terminal on this session when one exists. Returns
+     * immediately; progress arrives through the listener (`opening`,
+     * `ready`, `output`, `exit`, `error`, `disconnected`) and the connection
+     * reconnects with backoff after an unexpected drop.
+     */
+open func connect(cols: UInt16, rows: UInt16)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_terminalclientffi_connect(
+                        self.uniffiCloneHandle(),FfiConverterUInt16.lower(cols),FfiConverterUInt16.lower(rows)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Whether the terminal socket is open.
+     */
+open func isConnected() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_terminalclientffi_is_connected(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Resize the PTY (remembered for the next open when none is live yet).
+     */
+open func resize(cols: UInt16, rows: UInt16)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_terminalclientffi_resize(
+                        self.uniffiCloneHandle(),FfiConverterUInt16.lower(cols),FfiConverterUInt16.lower(rows)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * Register (or replace) the event listener.
+     */
+open func setListener(listener: TerminalListener)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_terminalclientffi_set_listener(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceTerminalListener_lower(listener),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The live terminal id (`None` until `terminal.opened`).
+     */
+open func terminalId() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_terminalclientffi_terminal_id(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Write raw text input to the PTY (UTF-8, base64 on the wire). Fails
+     * with a client error when no terminal is ready.
+     */
+open func write(data: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_terminalclientffi_write(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(data)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalClientFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = TerminalClientFfi
+
+    public static func lift(_ handle: UInt64) throws -> TerminalClientFfi {
+        return TerminalClientFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: TerminalClientFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalClientFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: TerminalClientFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalClientFfi_lift(_ handle: UInt64) throws -> TerminalClientFfi {
+    return try FfiConverterTypeTerminalClientFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTerminalClientFfi_lower(_ value: TerminalClientFfi) -> UInt64 {
+    return FfiConverterTypeTerminalClientFfi.lower(value)
 }
 
 
@@ -1875,6 +2908,95 @@ public func FfiConverterTypeBerryClientConfigFfi_lift(_ buf: RustBuffer) throws 
 #endif
 @Sendable public func FfiConverterTypeBerryClientConfigFfi_lower(_ value: BerryClientConfigFfi) -> RustBuffer {
     return FfiConverterTypeBerryClientConfigFfi.lower(value)
+}
+
+
+/**
+ * Configuration for a [`TerminalClientFfi`] handle.
+ */
+public struct TerminalConfigFfi: Equatable, Hashable {
+    /**
+     * REST base URL, e.g. `https://berry.ucyy.cn` (mints stream tickets).
+     */
+    public var httpUrl: String
+    /**
+     * Terminal WebSocket URL, e.g. `wss://berry.ucyy.cn/ws/v1/terminal`.
+     */
+    public var wsUrl: String
+    /**
+     * Client bearer token (empty = no token).
+     */
+    public var clientToken: String
+    /**
+     * Session whose terminals this channel opens.
+     */
+    public var sessionId: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * REST base URL, e.g. `https://berry.ucyy.cn` (mints stream tickets).
+         */httpUrl: String, 
+        /**
+         * Terminal WebSocket URL, e.g. `wss://berry.ucyy.cn/ws/v1/terminal`.
+         */wsUrl: String, 
+        /**
+         * Client bearer token (empty = no token).
+         */clientToken: String, 
+        /**
+         * Session whose terminals this channel opens.
+         */sessionId: String) {
+        self.httpUrl = httpUrl
+        self.wsUrl = wsUrl
+        self.clientToken = clientToken
+        self.sessionId = sessionId
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalConfigFfi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalConfigFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalConfigFfi {
+        return
+            try TerminalConfigFfi(
+                httpUrl: FfiConverterString.read(from: &buf), 
+                wsUrl: FfiConverterString.read(from: &buf), 
+                clientToken: FfiConverterString.read(from: &buf), 
+                sessionId: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalConfigFfi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.httpUrl, into: &buf)
+        FfiConverterString.write(value.wsUrl, into: &buf)
+        FfiConverterString.write(value.clientToken, into: &buf)
+        FfiConverterString.write(value.sessionId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalConfigFfi_lift(_ buf: RustBuffer) throws -> TerminalConfigFfi {
+    return try FfiConverterTypeTerminalConfigFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTerminalConfigFfi_lower(_ value: TerminalConfigFfi) -> RustBuffer {
+    return FfiConverterTypeTerminalConfigFfi.lower(value)
 }
 
 
@@ -2103,6 +3225,151 @@ public func FfiConverterCallbackInterfaceClientListener_lift(_ handle: UInt64) t
     return FfiConverterCallbackInterfaceClientListener.lower(v)
 }
 
+
+
+
+/**
+ * Terminal event listener implemented by Kotlin/Swift. `kind` is one of
+ * `"opening"`, `"ready"`, `"output"`, `"exit"`, `"error"`, `"disconnected"`;
+ * `payload_json` is the [`TerminalEvent`] JSON for that event.
+ */
+public protocol TerminalListener: AnyObject, Sendable {
+    
+    func onEvent(kind: String, payloadJson: String) 
+    
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceTerminalListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceTerminalListener = UniffiVTableCallbackInterfaceTerminalListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceTerminalListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface TerminalListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceTerminalListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface TerminalListener: handle missing in uniffiClone")
+            }
+        },
+        onEvent: { (
+            uniffiHandle: UInt64,
+            kind: RustBuffer,
+            payloadJson: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let kind = kind
+            nonisolated(unsafe) let payloadJson = payloadJson
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceTerminalListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onEvent(
+                     kind: try FfiConverterString.lift(kind),
+                     payloadJson: try FfiConverterString.lift(payloadJson)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceTerminalListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceTerminalListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitTerminalListener() {
+    uniffi_berry_client_uniffi_fn_init_callback_vtable_terminallistener(UniffiCallbackInterfaceTerminalListener.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceTerminalListener {
+    fileprivate static let handleMap = UniffiHandleMap<TerminalListener>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceTerminalListener : FfiConverter {
+    typealias SwiftType = TerminalListener
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceTerminalListener_lift(_ handle: UInt64) throws -> TerminalListener {
+    return try FfiConverterCallbackInterfaceTerminalListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterCallbackInterfaceTerminalListener_lower(_ v: TerminalListener) -> UInt64 {
+    return FfiConverterCallbackInterfaceTerminalListener.lower(v)
+}
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -2241,6 +3508,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json() != 16919) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_json() != 16239) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_state_json() != 44961) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2253,6 +3523,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_clear_listener() != 38792) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_clear_outbox() != 60310) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_sse() != 38350) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2262,10 +3535,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws() != 12038) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws_persistent() != 34744) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws_with_reconnect() != 32426) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_create_session_json() != 33674) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_create_session_request_json() != 1742) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device() != 17079) {
@@ -2277,16 +3556,31 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_ws() != 16335) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_fetch_snapshot_json() != 44752) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_fork_session() != 40436) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_get_queue_json() != 58737) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_get_session_json() != 56664) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_goal_command() != 8210) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_handle_snapshot_required_json() != 54760) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_health_json() != 29631) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_devices_json() != 50685) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_events_json() != 27721) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_machines_json() != 19034) {
@@ -2295,7 +3589,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_models_json() != 23204) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_filtered_json() != 60325) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_json() != 11454) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_load_persisted_state() != 57766) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_open_session() != 22965) {
@@ -2304,7 +3604,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_outbox_json() != 34200) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_patch_session_json() != 54339) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_device() != 48660) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_remove_outbox_entry() != 24903) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_replay_session_json() != 47770) {
@@ -2328,13 +3634,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_rewind_session() != 41959) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_save_persisted_state() != 63169) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_search_json() != 39686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_search_session_messages_json() != 61402) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt() != 39579) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() != 20405) {
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt_with() != 2645) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() != 25290) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_listener() != 8676) {
@@ -2343,26 +3658,90 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_session_mode() != 58776) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_visibility() != 58826) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_shutdown() != 9862) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() != 41116) {
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() != 5255) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_steer_queued() != 16879) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_subscribe_namespace() != 55288) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot() != 723) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot_light_json() != 28033) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot_with_limit_json() != 22224) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_unsubscribe_namespace() != 15584) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_usage_summary_json() != 14355) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_ping() != 59879) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_send_notification() != 56196) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_subscribe() != 11211) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_unsubscribe() != 10186) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_clear_listener() != 63586) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_close_terminal() != 61934) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_connect() != 33074) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_is_connected() != 48584) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_resize() != 16428) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_set_listener() != 29224) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_terminal_id() != 16045) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_write() != 58719) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_new() != 3262) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_open() != 34719) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_constructor_terminalclientffi_new() != 39123) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_clientlistener_on_notification() != 46319) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_terminallistener_on_event() != 2868) {
         return InitializationResult.apiChecksumMismatch
     }
 
     uniffiCallbackInitClientListener()
+    uniffiCallbackInitTerminalListener()
     return InitializationResult.ok
 }()
 

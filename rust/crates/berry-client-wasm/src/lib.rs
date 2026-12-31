@@ -6,8 +6,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod core;
-pub mod read_state;
-pub mod semantics;
+pub use berry_client_core::{read_state, semantics};
 
 #[cfg(target_arch = "wasm32")]
 mod client;

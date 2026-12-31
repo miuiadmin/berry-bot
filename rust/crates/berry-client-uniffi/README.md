@@ -138,3 +138,34 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
 - 本机**无 kotlinc**，Kotlin 生成物未做编译校验（Android 侧由 Gradle `:app:compileDebugKotlin` 验证）。
 - Swift：`swiftc -typecheck` 校验 `berry_client_uniffi.swift` 通过
   （需把 `berry_client_uniffiFFI.modulemap` 以 `module.modulemap` 放进 `-I` 目录）。
+
+## Berry 2.2 `2.2-W2-05` 对齐（2027-01-01）
+
+- **持久化**：`BerryClientFfi.open(config, dbPath)` 用内置 SQLite（`SqliteStorage`）建句柄——整份状态、会话行与
+  outbox（含附件）随进程重启恢复；`loadPersistedState()` / `savePersistedState()` 对应
+  `load_persisted_state` / `save_persisted_state`。`open` 创建时已从 SQLite 恢复 outbox。
+- **Outbox 附件与删清**：`OutboxEntry.attachments`（`AttachmentRef[]`，camelCase）随失败 prompt 入 outbox 并在
+  `retryPrompt` 时重发；新增 `removeOutboxEntry(clientMessageId) -> Boolean`、`clearOutbox() -> UInt`。
+- **补齐核心方法**：`healthJson`、`getSessionJson`、`patchSessionJson`、`createSessionRequestJson`、
+  `listEventsJson`、`sendPromptWith`（`commandId` + `attachmentsJson`）、`searchSessionMessagesJson`、
+  `usageSummaryJson`、`listSessionsFilteredJson`、`syncFromSnapshotLightJson`、
+  `syncFromSnapshotWithLimitJson`、`fetchSnapshotJson`、`connectWsPersistent`、`wsSubscribe`、
+  `wsUnsubscribe`、`wsPing`、`wsSendNotification`、`subscribeNamespace`、`unsubscribeNamespace`、
+  `setVisibility`、`handleSnapshotRequiredJson`、`applySnapshotJson`。
+- **无锁快照读**：`snapshotJson` / `sessionViewJson` 先走 `try_snapshot` / `try_session_view`（不阻塞、不 park），
+  仅当写锁正好被持有时才回退等待。
+- **22 个 domain 辅助 + 版本**：`sortSessionsJson`、`sessionAttentionJson`、`sessionJobStateJson`、
+  `attachedJobClaimJson`、`sessionInProgressJson`、`deduplicateSessionsJson`、`prepareSidebarSessionsJson`、
+  `filterSessionsStatusJson`、`filterWorkingSessionsJson`、`sessionDedupKeyJson`、`sessionShouldShowJson`、
+  `sessionIsStubJson`、`sessionSearchIndexJson`、`sessionSearchMatchesJson`、`groupSessionsJson`、
+  `groupSessionMachinesJson`、`bucketRunningSessionsJson`、`mergeReadStateJson`、`readStateEffectiveJson`、
+  `rebaseQueuedReadIntentJson`、`readIntentAfterConflictJson`、`ackReadStateJson`，以及
+  `protocolVersion()` / `apiVersion()` / `coreVersion()`。实现与 `berry-client-wasm` 共用
+  `berry-client-core::{semantics, read_state}`（单一真源）。
+- **PTY**：`TerminalClientFfi(TerminalConfigFfi{httpUrl, wsUrl, clientToken, sessionId})`——`connect(cols, rows)`
+  （每次连接/重连 mint 30s stream-ticket，`terminal.open{reattach:true}` 断线重连回原 PTY）、`write(data)`、
+  `resize(cols, rows)`、`closeTerminal()`（注意 UniFFI 对象自带 `AutoCloseable.close()` 只释放句柄）、
+  `terminalId()`、`isConnected()`、`setListener(TerminalListener)` / `clearListener()`。事件 kind：
+  `opening` / `ready` / `output`（已做跨帧 UTF-8 流式解码）/ `exit` / `error` / `disconnected`。
+- **生成与校验**：`bash rust/scripts/uniffi-bindings.sh`（重新生成 + Kotlin 2.x 补丁 + kotlinc/swiftc 编译校验），
+  `--check` 检查 `generated/` 是否与 bindgen 输出一致（CI `rust-check.yml` 已接入，STRICT=1）。

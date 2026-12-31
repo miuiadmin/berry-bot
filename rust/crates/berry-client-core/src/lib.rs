@@ -56,8 +56,10 @@
 pub mod client;
 pub mod error;
 pub mod frame;
+pub mod read_state;
 pub mod rest;
 pub mod runtime;
+pub mod semantics;
 pub mod snapshot_state;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite_storage;
@@ -67,6 +69,8 @@ pub mod sse_client;
 pub mod state;
 mod status_state;
 pub mod storage;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod terminal;
 pub mod view;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ws.rs"]
@@ -109,5 +113,7 @@ pub use state::{
     reset_session_for_resync,
 };
 pub use storage::{ClientStorage, MemoryStorage};
+#[cfg(not(target_arch = "wasm32"))]
+pub use terminal::{TERMINAL_RESET_SCREEN, TerminalClient, TerminalConfig, TerminalEvent};
 pub use view::{ClientSnapshot, SessionView};
 pub use ws::{WsClient, WsReceiver, WsSender, connect_split};

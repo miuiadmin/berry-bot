@@ -21,13 +21,17 @@ use std::future::Future;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
+use berry_client_core::rest::SessionListQuery;
 use berry_client_core::{
-    BerryClient, BerryClientConfig, ClientError, ClientNotification, SnapshotState,
+    BerryClient, BerryClientConfig, ClientError, ClientNotification, SessionSnapshot,
+    SnapshotState, SqliteStorage, TerminalClient, TerminalConfig, TerminalEvent,
 };
 use berry_protocol::{
-    BerryEvent, EventCursor, GoalCommandRequest, PlanResponseRequest, SetSessionModeRequest,
+    AttachmentRef, BerryEvent, EventCursor, GoalCommandRequest, PatchSessionRequest,
+    PlanResponseRequest, SetSessionModeRequest,
 };
-use serde_json::json;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 uniffi::setup_scaffolding!();
 
@@ -98,14 +102,25 @@ impl BerryClientFfi {
     /// connection yet).
     #[uniffi::constructor]
     pub fn new(config: BerryClientConfigFfi) -> Result<Arc<Self>, ClientFfiError> {
-        let mut client_config = BerryClientConfig::new(
-            config.http_url,
-            config.ws_url,
-            empty_to_none(config.client_token),
-        );
-        client_config.client_version = empty_to_none(config.client_version);
         Ok(Arc::new(Self {
-            inner: BerryClient::new(client_config),
+            inner: BerryClient::new(client_config_from(config)),
+        }))
+    }
+
+    /// Create a client backed by the bundled SQLite store at `db_path`
+    /// (creating the file/schema when missing): the whole client state,
+    /// per-session rows and the outbox (attachments included) survive a
+    /// process restart. Call [`Self::load_persisted_state`] after creating to
+    /// restore what the previous process left; state changes are persisted
+    /// as they are applied.
+    #[uniffi::constructor]
+    pub fn open(
+        config: BerryClientConfigFfi,
+        db_path: String,
+    ) -> Result<Arc<Self>, ClientFfiError> {
+        let storage = SqliteStorage::open(&db_path)?;
+        Ok(Arc::new(Self {
+            inner: BerryClient::with_storage(client_config_from(config), Arc::new(storage)),
         }))
     }
 
@@ -601,19 +616,28 @@ impl BerryClientFfi {
 
     /// Full `ClientSnapshot` JSON (`{connection, sessions}`).
     ///
-    /// Synchronous: reads the in-memory state.
+    /// Synchronous and lock-free on the common path: reads the in-memory
+    /// state through the non-blocking snapshot read (no thread parking); only
+    /// when a writer holds the state lock at that instant does it wait.
     pub fn snapshot_json(&self) -> String {
-        let snapshot = block_on(self.inner.snapshot());
+        let snapshot = match self.inner.try_snapshot() {
+            Some(snapshot) => snapshot,
+            None => block_on(self.inner.snapshot()),
+        };
         serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             r#"{"connection":{"status":"disconnected"},"sessions":[]}"#.to_string()
         })
     }
 
     /// One session's `SessionView` JSON, or `None` when the session is
-    /// unknown.
+    /// unknown. Lock-free on the common path (non-blocking read, same
+    /// fallback as [`Self::snapshot_json`]).
     pub fn session_view_json(&self, session_id: String) -> Option<String> {
-        block_on(self.inner.session_view(&session_id))
-            .and_then(|view| serde_json::to_string(&view).ok())
+        let view = match self.inner.try_session_view(&session_id) {
+            Some(view) => Some(view),
+            None => block_on(self.inner.session_view(&session_id)),
+        };
+        view.and_then(|view| serde_json::to_string(&view).ok())
     }
 
     /// Register (or replace) the notification listener.
@@ -628,6 +652,665 @@ impl BerryClientFfi {
     pub fn clear_listener(&self) {
         self.inner.clear_listener();
     }
+
+    // -- persistence --------------------------------------------------------
+
+    /// Load persisted state from the configured storage (when the client was
+    /// created with [`Self::open`]). Returns `true` when stored state existed;
+    /// connection status is reset to `disconnected`. Without storage: `false`.
+    pub async fn load_persisted_state(&self) -> Result<bool, ClientFfiError> {
+        Ok(self.inner.load_persisted_state().await?)
+    }
+
+    /// Persist the whole client state to the configured storage (no-op
+    /// without one).
+    pub async fn save_persisted_state(&self) -> Result<(), ClientFfiError> {
+        self.inner.save_persisted_state().await?;
+        Ok(())
+    }
+
+    // -- remaining REST surface --------------------------------------------
+
+    /// `GET /health` → `HealthResponse` JSON (`{status, version, build, ...}`).
+    pub async fn health_json(&self) -> Result<String, ClientFfiError> {
+        let response = self.inner.health().await?;
+        Ok(serde_json::to_string(&response)?)
+    }
+
+    /// `GET /api/v1/sessions/{id}` → `SessionDto` JSON.
+    pub async fn get_session_json(&self, id: String) -> Result<String, ClientFfiError> {
+        let session = self.inner.get_session(&id).await?;
+        Ok(serde_json::to_string(&session)?)
+    }
+
+    /// `PATCH /api/v1/sessions/{id}` with a `PatchSessionRequest` JSON body
+    /// (`{title?, titleLocked?, model?, agent?, status?, pinned?, archived?,
+    /// metadata?}`) → updated `SessionDto` JSON.
+    pub async fn patch_session_json(
+        &self,
+        id: String,
+        patch_json: String,
+    ) -> Result<String, ClientFfiError> {
+        let patch: PatchSessionRequest = parse_json(&patch_json, "PatchSessionRequest")?;
+        let session = self.inner.patch_session(&id, patch).await?;
+        Ok(serde_json::to_string(&session)?)
+    }
+
+    /// `POST /api/v1/sessions` with a full `CreateSessionRequest` JSON body
+    /// → `CreateSessionResponse` JSON (`{session, ...}`).
+    pub async fn create_session_request_json(
+        &self,
+        request_json: String,
+    ) -> Result<String, ClientFfiError> {
+        let request = parse_json(&request_json, "CreateSessionRequest")?;
+        let response = self.inner.create_session(request).await?;
+        Ok(serde_json::to_string(&response)?)
+    }
+
+    /// `GET /api/v1/sessions/{id}/events?after=&limit=` → `EventBatchResponse`
+    /// JSON. `after_epoch`/`after_seq` must be given together (or both
+    /// omitted).
+    pub async fn list_events_json(
+        &self,
+        id: String,
+        after_epoch: Option<i64>,
+        after_seq: Option<i64>,
+        limit: Option<u32>,
+    ) -> Result<String, ClientFfiError> {
+        let after = cursor_from(after_epoch, after_seq)?;
+        let response = self
+            .inner
+            .list_events(&id, after, limit.map(i64::from))
+            .await?;
+        Ok(serde_json::to_string(&response)?)
+    }
+
+    /// Like [`Self::send_prompt`] with an optional `command_id` (idempotency
+    /// key) and `attachments_json` (an `AttachmentRef[]` JSON array:
+    /// `[{fileId, filename?, mime?, size?}]`). A failed send is kept in the
+    /// outbox with its attachments so a retry re-sends them too.
+    pub async fn send_prompt_with(
+        &self,
+        session_id: String,
+        prompt: String,
+        client_message_id: Option<String>,
+        command_id: Option<String>,
+        attachments_json: Option<String>,
+    ) -> Result<String, ClientFfiError> {
+        let attachments: Option<Vec<AttachmentRef>> = match attachments_json
+            .as_deref()
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+        {
+            Some(raw) => Some(parse_json(raw, "AttachmentRef[]")?),
+            None => None,
+        };
+        let ack = self
+            .inner
+            .send_prompt_with(
+                &session_id,
+                &prompt,
+                client_message_id.as_deref(),
+                command_id.as_deref(),
+                attachments,
+            )
+            .await?;
+        Ok(serde_json::to_string(&ack)?)
+    }
+
+    /// `GET /api/v1/sessions/{id}/messages/search?q=&limit=` →
+    /// `SearchResponse` JSON (hits scoped to one session).
+    pub async fn search_session_messages_json(
+        &self,
+        session_id: String,
+        q: String,
+        limit: Option<u32>,
+    ) -> Result<String, ClientFfiError> {
+        let response = self
+            .inner
+            .search_session_messages(&session_id, &q, limit)
+            .await?;
+        Ok(serde_json::to_string(&response)?)
+    }
+
+    /// `GET /api/v1/usage?sessionId=&from=&to=&namespace=` →
+    /// `UsageSummaryResponse` JSON.
+    pub async fn usage_summary_json(
+        &self,
+        session_id: Option<String>,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+        namespace: Option<String>,
+    ) -> Result<String, ClientFfiError> {
+        let response = self
+            .inner
+            .usage_summary(session_id.as_deref(), from_ms, to_ms, namespace.as_deref())
+            .await?;
+        Ok(serde_json::to_string(&response)?)
+    }
+
+    /// `GET /api/v1/sessions` with filters and conditional ETag read. Takes a
+    /// `SessionListQuery` JSON (`{namespace?, limit?, archived?, pinned?,
+    /// ifNoneMatch?}`) → `SessionListPage` JSON (`{notModified, etag?, data?}`).
+    pub async fn list_sessions_filtered_json(
+        &self,
+        query_json: String,
+    ) -> Result<String, ClientFfiError> {
+        let query: SessionListQuery = parse_json(&query_json, "SessionListQuery")?;
+        let page = self.inner.list_sessions_filtered(query).await?;
+        Ok(serde_json::to_string(&page)?)
+    }
+
+    /// Light snapshot sync (`GET .../snapshot?light=1`, < 50 KB state header;
+    /// transcript history comes from `/timeline`) → `SnapshotSyncOutcome`
+    /// JSON (`{session, cursor, recentEvents, state?, changes, applied}`).
+    pub async fn sync_from_snapshot_light_json(
+        &self,
+        session_id: String,
+    ) -> Result<String, ClientFfiError> {
+        let outcome = self.inner.sync_from_snapshot_light(&session_id).await?;
+        Ok(serde_json::to_string(&outcome)?)
+    }
+
+    /// Like [`Self::sync_from_snapshot`] with an explicit recent-events
+    /// `limit` (clamped 1..=500) → `SnapshotSyncOutcome` JSON.
+    pub async fn sync_from_snapshot_with_limit_json(
+        &self,
+        session_id: String,
+        limit: Option<u32>,
+    ) -> Result<String, ClientFfiError> {
+        let outcome = self
+            .inner
+            .sync_from_snapshot_with_limit(&session_id, limit)
+            .await?;
+        Ok(serde_json::to_string(&outcome)?)
+    }
+
+    /// `GET .../snapshot?limit=` → `RemoteSnapshot` JSON without touching
+    /// local state.
+    pub async fn fetch_snapshot_json(
+        &self,
+        session_id: String,
+        limit: Option<u32>,
+    ) -> Result<String, ClientFfiError> {
+        let snapshot = self.inner.fetch_snapshot(&session_id, limit).await?;
+        Ok(serde_json::to_string(&snapshot)?)
+    }
+
+    // -- WS commands / list scope / visibility -----------------------------
+
+    /// Like [`Self::connect_ws_with_reconnect`] but tolerates a failed first
+    /// attempt: the supervisor keeps retrying with backoff and reports
+    /// `disconnected` / `connected` notifications. Use when the process
+    /// starts before the network is up.
+    pub async fn connect_ws_persistent(&self) -> Result<(), ClientFfiError> {
+        self.inner.connect_ws_persistent().await?;
+        Ok(())
+    }
+
+    /// Send `client.subscribe` (`{sessionId, after?}`) over the WebSocket and
+    /// remember the session so reconnects re-subscribe it. Returns
+    /// `{"requestId": "..."}` JSON. `after_epoch`/`after_seq` must be given
+    /// together (or both omitted to replay from the epoch start).
+    pub async fn ws_subscribe(
+        &self,
+        session_id: String,
+        after_epoch: Option<i64>,
+        after_seq: Option<i64>,
+    ) -> Result<String, ClientFfiError> {
+        let after = cursor_from(after_epoch, after_seq)?;
+        let request_id = self.inner.ws_subscribe(&session_id, after).await?;
+        Ok(json!({ "requestId": request_id }).to_string())
+    }
+
+    /// Send `client.unsubscribe` (`{sessionId}`) and forget the remembered
+    /// subscription → `{"requestId": "..."}` JSON.
+    pub async fn ws_unsubscribe(&self, session_id: String) -> Result<String, ClientFfiError> {
+        let request_id = self.inner.ws_unsubscribe(&session_id).await?;
+        Ok(json!({ "requestId": request_id }).to_string())
+    }
+
+    /// Send `client.ping` → `{"requestId": "..."}` JSON.
+    pub async fn ws_ping(&self) -> Result<String, ClientFfiError> {
+        let request_id = self.inner.ws_ping().await?;
+        Ok(json!({ "requestId": request_id }).to_string())
+    }
+
+    /// Send an arbitrary notification frame over the WebSocket. `params_json`
+    /// is the `params` value (blank = `{}`).
+    pub async fn ws_send_notification(
+        &self,
+        method: String,
+        params_json: String,
+    ) -> Result<(), ClientFfiError> {
+        let params = if params_json.trim().is_empty() {
+            json!({})
+        } else {
+            parse_json::<Value>(&params_json, "params")?
+        };
+        self.inner.ws_send_notification(&method, params).await?;
+        Ok(())
+    }
+
+    /// Subscribe to the list-change scope (`scope: "namespace"`): the hub
+    /// then pushes `sessions_changed` / `bots_changed` notifications.
+    /// Remembered across reconnects.
+    pub async fn subscribe_namespace(
+        &self,
+        namespace: Option<String>,
+    ) -> Result<(), ClientFfiError> {
+        self.inner.subscribe_namespace(namespace.as_deref()).await?;
+        Ok(())
+    }
+
+    /// Leave the list-change scope subscription.
+    pub async fn unsubscribe_namespace(&self) -> Result<(), ClientFfiError> {
+        self.inner.unsubscribe_namespace().await?;
+        Ok(())
+    }
+
+    /// Tell the hub whether the app is on screen (`client.visibility`); a
+    /// visible client gets its events itself, a hidden one is woken by push.
+    /// Remembered and re-sent after every reconnect.
+    pub async fn set_visibility(&self, visible: bool) -> Result<(), ClientFfiError> {
+        self.inner.set_visibility(visible).await?;
+        Ok(())
+    }
+
+    // -- state-machine helpers (non-live paths) -----------------------------
+
+    /// Flag a session as needing a resync snapshot (e.g. from
+    /// `hub.snapshot-required`) → `StateChange[]` JSON.
+    pub fn handle_snapshot_required_json(
+        &self,
+        session_id: String,
+        reason: String,
+    ) -> Result<String, ClientFfiError> {
+        let changes = block_on(self.inner.handle_snapshot_required(&session_id, &reason));
+        Ok(serde_json::to_string(&changes)?)
+    }
+
+    /// Replace a session with an authoritative `SessionSnapshot` JSON
+    /// (clears `needsResync`) → `StateChange[]` JSON.
+    pub fn apply_snapshot_json(&self, snapshot_json: String) -> Result<String, ClientFfiError> {
+        let snapshot: SessionSnapshot = parse_json(&snapshot_json, "SessionSnapshot")?;
+        let changes = block_on(self.inner.apply_snapshot(&snapshot));
+        Ok(serde_json::to_string(&changes)?)
+    }
+
+    // -- outbox management --------------------------------------------------
+
+    /// Drop one outbox entry without sending it. Returns `true` when an entry
+    /// with that `clientMessageId` existed.
+    pub fn remove_outbox_entry(&self, client_message_id: String) -> bool {
+        self.inner.remove_outbox_entry(&client_message_id)
+    }
+
+    /// Drop every outbox entry. Returns the number of entries removed.
+    pub fn clear_outbox(&self) -> u32 {
+        u32::try_from(self.inner.clear_outbox()).unwrap_or(u32::MAX)
+    }
+}
+
+/// Configuration for a [`TerminalClientFfi`] handle.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TerminalConfigFfi {
+    /// REST base URL, e.g. `https://berry.ucyy.cn` (mints stream tickets).
+    pub http_url: String,
+    /// Terminal WebSocket URL, e.g. `wss://berry.ucyy.cn/ws/v1/terminal`.
+    pub ws_url: String,
+    /// Client bearer token (empty = no token).
+    pub client_token: String,
+    /// Session whose terminals this channel opens.
+    pub session_id: String,
+}
+
+/// Terminal event listener implemented by Kotlin/Swift. `kind` is one of
+/// `"opening"`, `"ready"`, `"output"`, `"exit"`, `"error"`, `"disconnected"`;
+/// `payload_json` is the [`TerminalEvent`] JSON for that event.
+#[uniffi::export(callback_interface)]
+pub trait TerminalListener: Send + Sync {
+    fn on_event(&self, kind: String, payload_json: String);
+}
+
+/// Opaque terminal / PTY channel handle (`/ws/v1/terminal`).
+#[derive(uniffi::Object)]
+pub struct TerminalClientFfi {
+    inner: TerminalClient,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl TerminalClientFfi {
+    #[uniffi::constructor]
+    pub fn new(config: TerminalConfigFfi) -> Arc<Self> {
+        Arc::new(Self {
+            inner: TerminalClient::new(TerminalConfig {
+                http_url: config.http_url,
+                ws_url: config.ws_url,
+                client_token: empty_to_none(config.client_token),
+                session_id: config.session_id,
+            }),
+        })
+    }
+
+    /// Open (or re-open) a terminal of `cols × rows`, asking the hub to
+    /// reattach a detached terminal on this session when one exists. Returns
+    /// immediately; progress arrives through the listener (`opening`,
+    /// `ready`, `output`, `exit`, `error`, `disconnected`) and the connection
+    /// reconnects with backoff after an unexpected drop.
+    pub async fn connect(&self, cols: u16, rows: u16) -> Result<(), ClientFfiError> {
+        self.inner.connect(cols, rows).await?;
+        Ok(())
+    }
+
+    /// Write raw text input to the PTY (UTF-8, base64 on the wire). Fails
+    /// with a client error when no terminal is ready.
+    pub async fn write(&self, data: String) -> Result<(), ClientFfiError> {
+        self.inner.write(&data).await?;
+        Ok(())
+    }
+
+    /// Resize the PTY (remembered for the next open when none is live yet).
+    pub async fn resize(&self, cols: u16, rows: u16) -> Result<(), ClientFfiError> {
+        self.inner.resize(cols, rows).await?;
+        Ok(())
+    }
+
+    /// Close the terminal: tell the hub to kill the PTY (best effort) and
+    /// stop the channel. No events are emitted. (Named `close_terminal`
+    /// because UniFFI objects already get an `AutoCloseable.close()` that
+    /// only releases the handle.)
+    pub async fn close_terminal(&self) {
+        self.inner.close().await;
+    }
+
+    /// The live terminal id (`None` until `terminal.opened`).
+    pub fn terminal_id(&self) -> Option<String> {
+        self.inner.terminal_id()
+    }
+
+    /// Whether the terminal socket is open.
+    pub fn is_connected(&self) -> bool {
+        self.inner.is_connected()
+    }
+
+    /// Register (or replace) the event listener.
+    pub fn set_listener(&self, listener: Box<dyn TerminalListener>) {
+        self.inner.set_listener(move |event: TerminalEvent| {
+            let (kind, payload_json) = event.parts();
+            listener.on_event(kind, payload_json);
+        });
+    }
+
+    /// Remove the event listener.
+    pub fn clear_listener(&self) {
+        self.inner.clear_listener();
+    }
+}
+
+fn client_config_from(config: BerryClientConfigFfi) -> BerryClientConfig {
+    let mut client_config = BerryClientConfig::new(
+        config.http_url,
+        config.ws_url,
+        empty_to_none(config.client_token),
+    );
+    client_config.client_version = empty_to_none(config.client_version);
+    client_config
+}
+
+fn parse_json<T: DeserializeOwned>(raw: &str, what: &str) -> Result<T, ClientFfiError> {
+    serde_json::from_str(raw)
+        .map_err(|err| ClientFfiError::message(format!("invalid {what} JSON: {err}")))
+}
+
+fn semantic_error(err: String) -> ClientFfiError {
+    ClientFfiError::message(err)
+}
+
+// -- shared Berry Core / berry-domain helpers (parity with berry-client-wasm)
+
+/// Berry protocol version (`berry_protocol::PROTOCOL_VERSION`).
+pub fn protocol_version() -> u16 {
+    berry_protocol::PROTOCOL_VERSION
+}
+
+/// Berry API version (`berry_protocol::API_VERSION`).
+pub fn api_version() -> u16 {
+    berry_protocol::API_VERSION
+}
+
+/// Core crate version string.
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Shared list ordering over a session row JSON array.
+pub fn sort_sessions_json(
+    sessions_json: String,
+    mode: String,
+    active_first: bool,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::sort_sessions_json(&sessions_json, &mode, active_first)
+        .map_err(semantic_error)
+}
+
+/// `{unread, attention}` for one session summary.
+pub fn session_attention_json(
+    summary_json: String,
+    last_seen_at: i64,
+    manual_unread_given: bool,
+    manual_unread_at: Option<i64>,
+    tail_followed: bool,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::session_attention_json(
+        &summary_json,
+        last_seen_at,
+        manual_unread_given,
+        manual_unread_at,
+        tail_followed,
+    )
+    .map_err(semantic_error)
+}
+
+/// The row's job verdict (`live` / `stale` / `none` / null without a clock).
+pub fn session_job_state_json(
+    summary_json: String,
+    now: Option<i64>,
+) -> Result<Option<String>, ClientFfiError> {
+    berry_client_core::semantics::session_job_state_json(&summary_json, now)
+        .map(|state| state.map(str::to_string))
+        .map_err(semantic_error)
+}
+
+/// `attachedJobClaim` for a bare job row.
+pub fn attached_job_claim_json(
+    job_json: String,
+    now: Option<i64>,
+) -> Result<Option<String>, ClientFfiError> {
+    berry_client_core::semantics::attached_job_claim_json(&job_json, now)
+        .map(|state| state.map(str::to_string))
+        .map_err(semantic_error)
+}
+
+/// Every "in progress" flag of a row at `now`.
+pub fn session_in_progress_json(summary_json: String, now: i64) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::session_in_progress_json(&summary_json, now)
+        .map_err(semantic_error)
+}
+
+/// Row ids kept by `deduplicateSessionsByAgentId`.
+pub fn deduplicate_sessions_json(
+    rows_json: String,
+    selected: Option<String>,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::deduplicate_sessions_json(&rows_json, selected.as_deref())
+        .map_err(semantic_error)
+}
+
+/// Row ids kept by `prepareSidebarSessions`.
+pub fn prepare_sidebar_sessions_json(
+    rows_json: String,
+    selected: Option<String>,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::prepare_sidebar_sessions_json(&rows_json, selected.as_deref())
+        .map_err(semantic_error)
+}
+
+/// Row ids kept by `filterSessionsForListStatus`.
+pub fn filter_sessions_status_json(
+    rows_json: String,
+    status: String,
+    selected: Option<String>,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::filter_sessions_status_json(
+        &rows_json,
+        &status,
+        selected.as_deref(),
+    )
+    .map_err(semantic_error)
+}
+
+/// Row ids kept by `filterWorkingSessionsOnly`.
+pub fn filter_working_sessions_json(
+    rows_json: String,
+    selected: Option<String>,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::filter_working_sessions_json(&rows_json, selected.as_deref())
+        .map_err(semantic_error)
+}
+
+/// A row's duplicate key (`None` when it has none).
+pub fn session_dedup_key_json(row_json: String) -> Result<Option<String>, ClientFfiError> {
+    berry_client_core::semantics::session_dedup_key_json(&row_json).map_err(semantic_error)
+}
+
+/// Whether the sidebar shows the row.
+pub fn session_should_show_json(
+    row_json: String,
+    selected: Option<String>,
+) -> Result<bool, ClientFfiError> {
+    berry_client_core::semantics::session_should_show_json(&row_json, selected.as_deref())
+        .map_err(semantic_error)
+}
+
+/// Whether the row is an inactive empty draft stub.
+pub fn session_is_stub_json(row_json: String) -> Result<bool, ClientFfiError> {
+    berry_client_core::semantics::session_is_stub_json(&row_json).map_err(semantic_error)
+}
+
+/// Session-list search relevance index (`{matchedIds, scores}`) as JSON.
+pub fn session_search_index_json(
+    rows_json: String,
+    query: String,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::session_search_index_json(&rows_json, &query)
+        .map_err(semantic_error)
+}
+
+/// Whether a row matches a search query.
+pub fn session_search_matches_json(
+    row_json: String,
+    query: String,
+) -> Result<bool, ClientFfiError> {
+    berry_client_core::semantics::session_search_matches_json(&row_json, &query)
+        .map_err(semantic_error)
+}
+
+/// Directory groups (`{key, directory, machineId, sessionIds, ...}`) as JSON.
+pub fn group_sessions_json(
+    rows_json: String,
+    sort: String,
+    active_first: bool,
+    archiving_json: String,
+    reopening_json: String,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::group_sessions_json(
+        &rows_json,
+        &sort,
+        active_first,
+        &archiving_json,
+        &reopening_json,
+    )
+    .map_err(semantic_error)
+}
+
+/// Machine groups (in order) from directory groups as JSON.
+pub fn group_session_machines_json(groups_json: String) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::group_session_machines_json(&groups_json).map_err(semantic_error)
+}
+
+/// The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
+pub fn bucket_running_sessions_json(
+    rows_json: String,
+    mode: String,
+    now: i64,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::semantics::bucket_running_sessions_json(&rows_json, &mode, now)
+        .map_err(semantic_error)
+}
+
+/// Merge an authoritative read state into the held one (highest version wins).
+pub fn merge_read_state_json(
+    current_json: Option<String>,
+    incoming_json: String,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::read_state::merge_read_state_json(current_json.as_deref(), &incoming_json)
+        .map_err(semantic_error)
+}
+
+/// The state a page shows: authoritative state + a queued intent applied.
+pub fn read_state_effective_json(
+    server_json: String,
+    pending_json: Option<String>,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::read_state::read_state_effective_json(&server_json, pending_json.as_deref())
+        .map_err(semantic_error)
+}
+
+/// A queued read-state intent rebased on an acknowledged state of an
+/// in-flight request.
+pub fn rebase_queued_read_intent_json(
+    queued_json: String,
+    in_flight_json: String,
+    response_json: String,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::read_state::rebase_queued_intent_json(
+        &queued_json,
+        &in_flight_json,
+        &response_json,
+    )
+    .map_err(semantic_error)
+}
+
+/// What to do after a conflict (409) carrying the authoritative state:
+/// `None` drops the intent, otherwise `{intent, attempts}` JSON.
+pub fn read_intent_after_conflict_json(
+    rejected_json: String,
+    authoritative_json: String,
+    restore_json: Option<String>,
+    attempts: u32,
+) -> Result<Option<String>, ClientFfiError> {
+    berry_client_core::read_state::read_intent_after_conflict_json(
+        &rejected_json,
+        &authoritative_json,
+        restore_json.as_deref(),
+        f64::from(attempts),
+    )
+    .map_err(semantic_error)
+}
+
+/// The hub's `read` acknowledgement transition: `{state, changed}`.
+pub fn ack_read_state_json(
+    current_json: String,
+    read_revision: i64,
+    expected_version: Option<i64>,
+) -> Result<String, ClientFfiError> {
+    berry_client_core::read_state::ack_read_state_json(
+        &current_json,
+        read_revision as f64,
+        expected_version.map(|value| value as f64),
+    )
+    .map_err(semantic_error)
 }
 
 fn empty_to_none(value: String) -> Option<String> {
@@ -690,6 +1373,10 @@ fn notification_parts(notification: &ClientNotification) -> (String, String) {
         ),
         ClientNotification::BotsChanged { .. } => (
             "bots_changed".to_string(),
+            serde_json::to_string(notification).unwrap_or_else(|_| "null".to_string()),
+        ),
+        ClientNotification::MachinesChanged { .. } => (
+            "machines_changed".to_string(),
             serde_json::to_string(notification).unwrap_or_else(|_| "null".to_string()),
         ),
         ClientNotification::ScopeSubscribed { .. } => (
@@ -1177,5 +1864,249 @@ mod tests {
             offline.session_view_json("s1".to_string()).is_none(),
             "failed REST calls leave local state untouched"
         );
+    }
+
+    fn offline_config() -> BerryClientConfigFfi {
+        BerryClientConfigFfi {
+            http_url: "http://127.0.0.1:1".to_string(),
+            ws_url: "ws://127.0.0.1:1/ws/v1/client".to_string(),
+            client_token: "test-token".to_string(),
+            client_version: String::new(),
+        }
+    }
+
+    fn temp_db(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "berry_uniffi_{label}_{}_{nanos}.sqlite3",
+            std::process::id()
+        ));
+        path
+    }
+
+    fn cleanup_db(path: &std::path::Path) {
+        let _ = std::fs::remove_file(path);
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let _ = std::fs::remove_file(std::path::PathBuf::from(sidecar));
+        }
+    }
+
+    #[tokio::test]
+    async fn open_with_sqlite_persists_state_and_outbox_attachments_across_restart() {
+        let db = temp_db("restart");
+        let db_path = db.to_string_lossy().to_string();
+        {
+            let ffi = BerryClientFfi::open(offline_config(), db_path.clone()).unwrap();
+            ffi.apply_event_json(sample_event_json("s1", "evt_1", 1, "hi"))
+                .unwrap();
+            ffi.save_persisted_state().await.unwrap();
+            let attachments = json!([{
+                "fileId": "file_1",
+                "filename": "a.txt",
+                "mime": "text/plain",
+                "size": 3
+            }])
+            .to_string();
+            let err = ffi
+                .send_prompt_with(
+                    "s1".to_string(),
+                    "hello".to_string(),
+                    Some("cm_1".to_string()),
+                    Some("cmd_1".to_string()),
+                    Some(attachments),
+                )
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("transport error"), "got: {err}");
+            let outbox: Vec<serde_json::Value> = serde_json::from_str(&ffi.outbox_json()).unwrap();
+            assert_eq!(outbox.len(), 1);
+            assert_eq!(outbox[0]["attachments"][0]["fileId"], "file_1");
+            assert_eq!(outbox[0]["commandId"], "cmd_1");
+        }
+        // Reopen the same SQLite file: outbox + attachments survive, and the
+        // persisted state loads back.
+        let reopened = BerryClientFfi::open(offline_config(), db_path.clone()).unwrap();
+        let outbox: Vec<serde_json::Value> = serde_json::from_str(&reopened.outbox_json()).unwrap();
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0]["attachments"][0]["fileId"], "file_1");
+        assert!(reopened.load_persisted_state().await.unwrap());
+        let snapshot: serde_json::Value = serde_json::from_str(&reopened.snapshot_json()).unwrap();
+        assert_eq!(snapshot["sessions"][0]["sessionId"], "s1");
+
+        // Removing one entry persists the empty outbox.
+        assert!(reopened.remove_outbox_entry("cm_1".to_string()));
+        assert!(!reopened.remove_outbox_entry("cm_1".to_string()));
+        let again = BerryClientFfi::open(offline_config(), db_path).unwrap();
+        assert_eq!(again.outbox_json(), "[]");
+        cleanup_db(&db);
+    }
+
+    #[tokio::test]
+    async fn outbox_clear_and_remove_on_memory_client() {
+        let ffi = BerryClientFfi::new(offline_config()).unwrap();
+        let err = ffi
+            .send_prompt("s1".to_string(), "a".to_string(), Some("cm_a".to_string()))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("transport error"));
+        let err = ffi
+            .send_prompt("s1".to_string(), "b".to_string(), Some("cm_b".to_string()))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("transport error"));
+        assert_eq!(ffi.clear_outbox(), 2);
+        assert_eq!(ffi.outbox_json(), "[]");
+        assert_eq!(ffi.clear_outbox(), 0);
+    }
+
+    #[tokio::test]
+    async fn new_rest_and_ws_wrappers_validate_json_and_surface_transport_errors() {
+        let ffi = BerryClientFfi::new(offline_config()).unwrap();
+
+        let err = ffi
+            .patch_session_json("s1".to_string(), "not json".to_string())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid PatchSessionRequest JSON"));
+        let err = ffi
+            .send_prompt_with(
+                "s1".to_string(),
+                "hi".to_string(),
+                None,
+                None,
+                Some("not json".to_string()),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid AttachmentRef[] JSON"));
+        let err = ffi
+            .list_sessions_filtered_json("nope".to_string())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid SessionListQuery JSON"));
+        let err = ffi
+            .ws_send_notification("x".to_string(), "not json".to_string())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid params JSON"));
+        let err = ffi.apply_snapshot_json("not json".to_string()).unwrap_err();
+        assert!(err.to_string().contains("invalid SessionSnapshot JSON"));
+
+        // Cursor parts must be provided together before any network call.
+        let err = ffi
+            .list_events_json("s1".to_string(), Some(1), None, None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("after_epoch and after_seq"));
+
+        // Valid calls surface transport errors without a hub.
+        for result in [
+            ffi.health_json().await.map(|_| ()),
+            ffi.get_session_json("s1".to_string()).await.map(|_| ()),
+            ffi.patch_session_json("s1".to_string(), "{}".to_string())
+                .await
+                .map(|_| ()),
+            ffi.create_session_request_json("{}".to_string())
+                .await
+                .map(|_| ()),
+            ffi.list_events_json("s1".to_string(), None, None, Some(10))
+                .await
+                .map(|_| ()),
+            ffi.send_prompt_with("s1".to_string(), "hi".to_string(), None, None, None)
+                .await
+                .map(|_| ()),
+            ffi.search_session_messages_json("s1".to_string(), "q".to_string(), None)
+                .await
+                .map(|_| ()),
+            ffi.usage_summary_json(Some("s1".to_string()), None, None, None)
+                .await
+                .map(|_| ()),
+            ffi.list_sessions_filtered_json("{}".to_string())
+                .await
+                .map(|_| ()),
+            ffi.sync_from_snapshot_light_json("s1".to_string())
+                .await
+                .map(|_| ()),
+            ffi.sync_from_snapshot_with_limit_json("s1".to_string(), Some(10))
+                .await
+                .map(|_| ()),
+            ffi.fetch_snapshot_json("s1".to_string(), None)
+                .await
+                .map(|_| ()),
+            ffi.ws_subscribe("s1".to_string(), None, None)
+                .await
+                .map(|_| ()),
+            ffi.ws_unsubscribe("s1".to_string()).await.map(|_| ()),
+            ffi.ws_ping().await.map(|_| ()),
+        ] {
+            let err = result.unwrap_err();
+            assert!(
+                err.to_string().contains("transport error")
+                    || err.to_string().contains("not connected"),
+                "got: {err}"
+            );
+        }
+        // send_prompt_with without attachments still lands in the outbox on failure.
+        let outbox: Vec<serde_json::Value> = serde_json::from_str(&ffi.outbox_json()).unwrap();
+        assert_eq!(outbox.len(), 1);
+        assert!(outbox[0].get("attachments").is_none());
+    }
+
+    #[test]
+    fn domain_helpers_and_versions_are_exported() {
+        assert!(protocol_version() >= 1);
+        assert!(api_version() >= 1);
+        assert!(!core_version().is_empty());
+
+        let rows = json!([
+            {"id": "old", "createdAt": 100},
+            {"id": "new", "createdAt": 500}
+        ])
+        .to_string();
+        let sorted: serde_json::Value =
+            serde_json::from_str(&sort_sessions_json(rows, "created".to_string(), false).unwrap())
+                .unwrap();
+        assert_eq!(sorted[0]["id"], "new");
+
+        let groups = group_sessions_json(
+            "[]".to_string(),
+            "created".to_string(),
+            false,
+            "[]".to_string(),
+            "[]".to_string(),
+        )
+        .unwrap();
+        assert!(serde_json::from_str::<serde_json::Value>(&groups).is_ok());
+        assert_eq!(group_session_machines_json("[]".to_string()).unwrap(), "[]");
+        assert_eq!(
+            session_search_index_json("[]".to_string(), "x".to_string()).unwrap(),
+            r#"{"matchedIds":[],"scores":[]}"#
+        );
+        assert!(!session_should_show_json("{}".to_string(), None).unwrap());
+        let merged = merge_read_state_json(None, "{}".to_string()).unwrap();
+        assert!(serde_json::from_str::<serde_json::Value>(&merged).is_ok());
+        assert!(merge_read_state_json(None, "not json".to_string()).is_err());
+        assert!(ack_read_state_json("not json".to_string(), 1, None).is_err());
+    }
+
+    #[tokio::test]
+    async fn terminal_ffi_constructs_and_requires_ready_terminal_for_write() {
+        let ffi = TerminalClientFfi::new(TerminalConfigFfi {
+            http_url: "http://127.0.0.1:1".to_string(),
+            ws_url: "ws://127.0.0.1:1/ws/v1/terminal".to_string(),
+            client_token: "test-token".to_string(),
+            session_id: "s1".to_string(),
+        });
+        assert!(ffi.terminal_id().is_none());
+        assert!(!ffi.is_connected());
+        let err = ffi.write("ls\n".to_string()).await.unwrap_err();
+        assert!(err.to_string().contains("not connected"), "got: {err}");
+        ffi.close_terminal().await;
     }
 }

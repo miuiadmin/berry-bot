@@ -296,6 +296,9 @@ pub struct OutboxEntry {
     pub attempts: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// Files attached to the prompt; kept so a retry re-sends them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
 }
 
 /// Outcome of one [`BerryClient::retry_outbox`] pass.
@@ -687,7 +690,7 @@ impl BerryClient {
 
     /// [`BerryClient::send_prompt`] with an optional `commandId` (idempotency
     /// key chosen by the caller) and file attachments. A failed send is kept
-    /// in the outbox like `send_prompt` (without the attachments).
+    /// in the outbox like `send_prompt`, attachments included.
     pub async fn send_prompt_with(
         &self,
         session_id: &str,
@@ -723,6 +726,7 @@ impl BerryClient {
                     created_at: now_ms(),
                     attempts: 1,
                     last_error: Some(err.to_string()),
+                    attachments: attachments.unwrap_or_default(),
                 });
                 Err(err)
             }
@@ -739,24 +743,45 @@ impl BerryClient {
             .clone()
     }
 
+    /// Drop one outbox entry without sending it (the user gave up on it).
+    /// Returns `true` when an entry with that `clientMessageId` existed.
+    pub fn remove_outbox_entry(&self, client_message_id: &str) -> bool {
+        let existed = self.inner.outbox_entry(client_message_id).is_some();
+        if existed {
+            self.inner.remove_outbox(client_message_id);
+        }
+        existed
+    }
+
+    /// Drop every outbox entry. Returns the number of entries removed.
+    pub fn clear_outbox(&self) -> usize {
+        let removed = self.inner.clear_outbox();
+        if removed > 0 {
+            self.inner.persist_outbox();
+        }
+        removed
+    }
+
     /// Retry one outbox entry by `clientMessageId`. Re-sends the original
-    /// prompt with the same `clientMessageId` (hub-idempotent). On success the
-    /// entry is removed, the local user message is appended and persisted,
-    /// and `StateChanges` is notified. Fails with [`ClientError::Protocol`]
-    /// when no outbox entry carries that id (e.g. it was already delivered).
+    /// prompt (and its attachments) with the same `clientMessageId`
+    /// (hub-idempotent). On success the entry is removed, the local user
+    /// message is appended and persisted, and `StateChanges` is notified.
+    /// Fails with [`ClientError::Protocol`] when no outbox entry carries that
+    /// id (e.g. it was already delivered).
     pub async fn retry_prompt(&self, client_message_id: &str) -> Result<PromptAck, ClientError> {
         let Some(entry) = self.inner.outbox_entry(client_message_id) else {
             return Err(ClientError::Protocol(format!(
                 "no outbox entry for clientMessageId {client_message_id}"
             )));
         };
+        let attachments = (!entry.attachments.is_empty()).then_some(entry.attachments.as_slice());
         match self
             .send_prompt_once(
                 &entry.session_id,
                 &entry.prompt,
                 &entry.client_message_id,
                 entry.command_id.as_deref(),
-                None,
+                attachments,
             )
             .await
         {

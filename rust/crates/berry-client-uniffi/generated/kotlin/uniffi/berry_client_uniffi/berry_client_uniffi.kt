@@ -718,6 +718,9 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 internal interface UniffiCallbackInterfaceClientListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`payloadJson`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceTerminalListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`payloadJson`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "onNotification")
 internal open class UniffiVTableCallbackInterfaceClientListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -734,6 +737,25 @@ internal open class UniffiVTableCallbackInterfaceClientListener(
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `onNotification` = other.`onNotification`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onEvent")
+internal open class UniffiVTableCallbackInterfaceTerminalListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onEvent`: UniffiCallbackInterfaceTerminalListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onEvent`: UniffiCallbackInterfaceTerminalListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceTerminalListener(`uniffiFree`,`uniffiClone`,`onEvent`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceTerminalListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onEvent` = other.`onEvent`
     }
 
 }
@@ -764,6 +786,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_state_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_cancel(
@@ -772,15 +796,21 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_clear_listener(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_clear_outbox(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_sse(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_sse_with_reconnect(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws_persistent(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws_with_reconnect(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_create_session_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_create_session_request_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device(
     ): Int
@@ -788,25 +818,43 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_ws(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_fetch_snapshot_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_fork_session(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_get_queue_json(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_get_session_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_goal_command(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_handle_snapshot_required_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_health_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_devices_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_events_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_machines_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_models_json(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_filtered_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_load_persisted_state(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_open_session(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_outbox_json(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_patch_session_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_device(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_remove_outbox_entry(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_replay_session_json(
     ): Int
@@ -822,9 +870,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_rewind_session(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_save_persisted_state(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_search_json(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_search_session_messages_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt_with(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json(
     ): Int
@@ -832,17 +886,59 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_session_mode(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_visibility(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_shutdown(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_steer_queued(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_subscribe_namespace(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot_light_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot_with_limit_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_unsubscribe_namespace(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_usage_summary_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_ping(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_send_notification(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_subscribe(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_unsubscribe(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_clear_listener(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_close_terminal(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_connect(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_is_connected(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_resize(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_set_listener(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_terminal_id(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_write(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_new(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_open(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_constructor_terminalclientffi_new(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_clientlistener_on_notification(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_terminallistener_on_event(
     ): Int
     external fun ffi_berry_client_uniffi_uniffi_contract_version(
     ): Int
@@ -862,6 +958,7 @@ internal object UniffiLib {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "berry_client_uniffi"))
         uniffiEnsureInitialized()
         uniffiCallbackInterfaceClientListener.register(this)
+        uniffiCallbackInterfaceTerminalListener.register(this)
         
     }
 
@@ -872,7 +969,11 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_berry_client_uniffi_fn_constructor_berryclientffi_new(`config`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_constructor_berryclientffi_open(`config`: RustBuffer.ByValue,`dbPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_apply_event_json(`ptr`: Long,`eventJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_apply_snapshot_json(`ptr`: Long,`snapshotJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_apply_snapshot_state_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`stateJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -882,15 +983,21 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_clear_listener(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_clear_outbox(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_connect_sse(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`afterEpoch`: RustBuffer.ByValue,`afterSeq`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_connect_sse_with_reconnect(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`afterEpoch`: RustBuffer.ByValue,`afterSeq`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_connect_ws(`ptr`: Long,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_connect_ws_persistent(`ptr`: Long,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_connect_ws_with_reconnect(`ptr`: Long,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_create_session_json(`ptr`: Long,`machineId`: RustBuffer.ByValue,`agent`: RustBuffer.ByValue,`cwd`: RustBuffer.ByValue,`tag`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_create_session_request_json(`ptr`: Long,`requestJson`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_device(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
@@ -898,26 +1005,44 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_disconnect_ws(`ptr`: Long,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_fetch_snapshot_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`limit`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_fork_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`uptoSeq`: RustBuffer.ByValue,`tag`: RustBuffer.ByValue,`newId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_get_queue_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_get_session_json(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_goal_command(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`command`: RustBuffer.ByValue,`objective`: RustBuffer.ByValue,`tokenBudget`: RustBuffer.ByValue,`commandId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_handle_snapshot_required_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_health_json(`ptr`: Long,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_devices_json(`ptr`: Long,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_events_json(`ptr`: Long,`id`: RustBuffer.ByValue,`afterEpoch`: RustBuffer.ByValue,`afterSeq`: RustBuffer.ByValue,`limit`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_machines_json(`ptr`: Long,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_models_json(`ptr`: Long,`agent`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_sessions_filtered_json(`ptr`: Long,`queryJson`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_sessions_json(`ptr`: Long,`limit`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_load_persisted_state(`ptr`: Long,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_open_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`afterEpoch`: RustBuffer.ByValue,`afterSeq`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_outbox_json(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_patch_session_json(`ptr`: Long,`id`: RustBuffer.ByValue,`patchJson`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_register_device(`ptr`: Long,`platform`: RustBuffer.ByValue,`pushToken`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_remove_outbox_entry(`ptr`: Long,`clientMessageId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_replay_session_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`afterEpoch`: RustBuffer.ByValue,`afterSeq`: RustBuffer.ByValue,`maxPages`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_respond_permission(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`requestId`: RustBuffer.ByValue,`optionId`: RustBuffer.ByValue,`payloadJson`: RustBuffer.ByValue,
@@ -932,9 +1057,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_rewind_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`toSeq`: Long,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_save_persisted_state(`ptr`: Long,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_search_json(`ptr`: Long,`q`: RustBuffer.ByValue,`limit`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_search_session_messages_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`q`: RustBuffer.ByValue,`limit`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_send_prompt(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`prompt`: RustBuffer.ByValue,`clientMessageId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_send_prompt_with(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`prompt`: RustBuffer.ByValue,`clientMessageId`: RustBuffer.ByValue,`commandId`: RustBuffer.ByValue,`attachmentsJson`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_session_view_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -942,15 +1073,59 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_set_session_mode(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`permissionMode`: RustBuffer.ByValue,`interactionMode`: RustBuffer.ByValue,`commandId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_set_visibility(`ptr`: Long,`visible`: Byte,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_shutdown(`ptr`: Long,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_snapshot_json(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_steer_queued(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`clientMessageId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_subscribe_namespace(`ptr`: Long,`namespace`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot_light_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot_with_limit_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`limit`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_unsubscribe_namespace(`ptr`: Long,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_usage_summary_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`fromMs`: RustBuffer.ByValue,`toMs`: RustBuffer.ByValue,`namespace`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_ping(`ptr`: Long,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_send_notification(`ptr`: Long,`method`: RustBuffer.ByValue,`paramsJson`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_subscribe(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`afterEpoch`: RustBuffer.ByValue,`afterSeq`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_unsubscribe(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_clone_terminalclientffi(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_free_terminalclientffi(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_berry_client_uniffi_fn_constructor_terminalclientffi_new(`config`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_clear_listener(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_close_terminal(`ptr`: Long,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_connect(`ptr`: Long,`cols`: Short,`rows`: Short,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_is_connected(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_resize(`ptr`: Long,`cols`: Short,`rows`: Short,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_set_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_terminal_id(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_write(`ptr`: Long,`data`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_init_callback_vtable_clientlistener(`vtable`: UniffiVTableCallbackInterfaceClientListener,
+    ): Unit
+    external fun uniffi_berry_client_uniffi_fn_init_callback_vtable_terminallistener(`vtable`: UniffiVTableCallbackInterfaceTerminalListener,
     ): Unit
     external fun ffi_berry_client_uniffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1074,6 +1249,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json() and 0xFFFF) != 16919) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_json() and 0xFFFF) != 16239) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_state_json() and 0xFFFF) != 44961) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1086,6 +1264,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_clear_listener() and 0xFFFF) != 38792) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_clear_outbox() and 0xFFFF) != 60310) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_sse() and 0xFFFF) != 38350) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1095,10 +1276,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws() and 0xFFFF) != 12038) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws_persistent() and 0xFFFF) != 34744) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_connect_ws_with_reconnect() and 0xFFFF) != 32426) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_create_session_json() and 0xFFFF) != 33674) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_create_session_request_json() and 0xFFFF) != 1742) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device() and 0xFFFF) != 17079) {
@@ -1110,16 +1297,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_ws() and 0xFFFF) != 16335) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_fetch_snapshot_json() and 0xFFFF) != 44752) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_fork_session() and 0xFFFF) != 40436) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_get_queue_json() and 0xFFFF) != 58737) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_get_session_json() and 0xFFFF) != 56664) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_goal_command() and 0xFFFF) != 8210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_handle_snapshot_required_json() and 0xFFFF) != 54760) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_health_json() and 0xFFFF) != 29631) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_devices_json() and 0xFFFF) != 50685) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_events_json() and 0xFFFF) != 27721) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_machines_json() and 0xFFFF) != 19034) {
@@ -1128,7 +1330,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_models_json() and 0xFFFF) != 23204) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_filtered_json() and 0xFFFF) != 60325) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_json() and 0xFFFF) != 11454) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_load_persisted_state() and 0xFFFF) != 57766) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_open_session() and 0xFFFF) != 22965) {
@@ -1137,7 +1345,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_outbox_json() and 0xFFFF) != 34200) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_patch_session_json() and 0xFFFF) != 54339) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_register_device() and 0xFFFF) != 48660) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_remove_outbox_entry() and 0xFFFF) != 24903) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_replay_session_json() and 0xFFFF) != 47770) {
@@ -1161,13 +1375,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_rewind_session() and 0xFFFF) != 41959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_save_persisted_state() and 0xFFFF) != 63169) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_search_json() and 0xFFFF) != 39686) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_search_session_messages_json() and 0xFFFF) != 61402) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt() and 0xFFFF) != 39579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() and 0xFFFF) != 20405) {
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt_with() and 0xFFFF) != 2645) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() and 0xFFFF) != 25290) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_listener() and 0xFFFF) != 8676) {
@@ -1176,22 +1399,85 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_session_mode() and 0xFFFF) != 58776) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_visibility() and 0xFFFF) != 58826) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_shutdown() and 0xFFFF) != 9862) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() and 0xFFFF) != 41116) {
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() and 0xFFFF) != 5255) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_steer_queued() and 0xFFFF) != 16879) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_subscribe_namespace() and 0xFFFF) != 55288) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot() and 0xFFFF) != 723) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot_light_json() and 0xFFFF) != 28033) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot_with_limit_json() and 0xFFFF) != 22224) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_unsubscribe_namespace() and 0xFFFF) != 15584) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_usage_summary_json() and 0xFFFF) != 14355) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_ping() and 0xFFFF) != 59879) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_send_notification() and 0xFFFF) != 56196) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_subscribe() and 0xFFFF) != 11211) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_ws_unsubscribe() and 0xFFFF) != 10186) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_clear_listener() and 0xFFFF) != 63586) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_close_terminal() and 0xFFFF) != 61934) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_connect() and 0xFFFF) != 33074) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_is_connected() and 0xFFFF) != 48584) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_resize() and 0xFFFF) != 16428) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_set_listener() and 0xFFFF) != 29224) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_terminal_id() and 0xFFFF) != 16045) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_write() and 0xFFFF) != 58719) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_new() and 0xFFFF) != 3262) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_open() and 0xFFFF) != 34719) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_constructor_terminalclientffi_new() and 0xFFFF) != 39123) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_clientlistener_on_notification() and 0xFFFF) != 46319) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_terminallistener_on_event() and 0xFFFF) != 2868) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1429,6 +1715,33 @@ private class JavaLangRefCleanable(
 /**
  * @suppress
  */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterUInt: FfiConverter<UInt, Int> {
     override fun lift(value: Int): UInt {
         return value.toUInt()
@@ -1469,6 +1782,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 
     override fun write(value: Long, buf: ByteBuffer) {
         buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
     }
 }
 
@@ -1639,6 +1975,12 @@ public interface BerryClientFfiInterface {
     fun `applyEventJson`(`eventJson`: kotlin.String): kotlin.String
     
     /**
+     * Replace a session with an authoritative `SessionSnapshot` JSON
+     * (clears `needsResync`) → `StateChange[]` JSON.
+     */
+    fun `applySnapshotJson`(`snapshotJson`: kotlin.String): kotlin.String
+    
+    /**
      * Overlay a hub snapshot `state` projection JSON (the `state` field of
      * `GET /api/v1/sessions/{id}/snapshot`) onto a session's local state.
      * Timeline state (`messages`, `streams`) already derived from
@@ -1669,6 +2011,11 @@ public interface BerryClientFfiInterface {
     fun `clearListener`()
     
     /**
+     * Drop every outbox entry. Returns the number of entries removed.
+     */
+    fun `clearOutbox`(): kotlin.UInt
+    
+    /**
      * Open the SSE fallback stream for a session and consume it in the
      * background (events applied to state, `snapshot-required` flags
      * `needsResync`). `after_epoch`/`after_seq` must be given together (or
@@ -1696,6 +2043,14 @@ public interface BerryClientFfiInterface {
     suspend fun `connectWs`()
     
     /**
+     * Like [`Self::connect_ws_with_reconnect`] but tolerates a failed first
+     * attempt: the supervisor keeps retrying with backoff and reports
+     * `disconnected` / `connected` notifications. Use when the process
+     * starts before the network is up.
+     */
+    suspend fun `connectWsPersistent`()
+    
+    /**
      * Like [`Self::connect_ws`] but keeps the connection alive: after a
      * drop, reconnects with exponential backoff, re-sends `client.hello` and
      * re-subscribes remembered sessions from their local cursors.
@@ -1716,6 +2071,12 @@ public interface BerryClientFfiInterface {
     suspend fun `createSessionJson`(`machineId`: kotlin.String, `agent`: kotlin.String, `cwd`: kotlin.String?, `tag`: kotlin.String?, `model`: kotlin.String?): kotlin.String
     
     /**
+     * `POST /api/v1/sessions` with a full `CreateSessionRequest` JSON body
+     * → `CreateSessionResponse` JSON (`{session, ...}`).
+     */
+    suspend fun `createSessionRequestJson`(`requestJson`: kotlin.String): kotlin.String
+    
+    /**
      * `DELETE /api/v1/devices/{id}` — 204 No Content; 404 `device_not_found`
      * maps to a client error.
      */
@@ -1730,6 +2091,12 @@ public interface BerryClientFfiInterface {
      * Close the WebSocket and stop the read loop (and any reconnect loop).
      */
     suspend fun `disconnectWs`()
+    
+    /**
+     * `GET .../snapshot?limit=` → `RemoteSnapshot` JSON without touching
+     * local state.
+     */
+    suspend fun `fetchSnapshotJson`(`sessionId`: kotlin.String, `limit`: kotlin.UInt?): kotlin.String
     
     /**
      * Fork a session (`POST /api/v1/sessions/{id}/fork`): returns the new
@@ -1749,6 +2116,11 @@ public interface BerryClientFfiInterface {
     suspend fun `getQueueJson`(`sessionId`: kotlin.String): kotlin.String
     
     /**
+     * `GET /api/v1/sessions/{id}` → `SessionDto` JSON.
+     */
+    suspend fun `getSessionJson`(`id`: kotlin.String): kotlin.String
+    
+    /**
      * Issue a goal command (`POST /api/v1/sessions/{id}/goal`). `command` is
      * `set` | `show` | `clear` | `pause` | `resume`; `objective` is required
      * for `set`, `token_budget` optional. Returns `GoalCommandResponse` JSON
@@ -1759,10 +2131,28 @@ public interface BerryClientFfiInterface {
     suspend fun `goalCommand`(`sessionId`: kotlin.String, `command`: kotlin.String, `objective`: kotlin.String?, `tokenBudget`: kotlin.Long?, `commandId`: kotlin.String?): kotlin.String
     
     /**
+     * Flag a session as needing a resync snapshot (e.g. from
+     * `hub.snapshot-required`) → `StateChange[]` JSON.
+     */
+    fun `handleSnapshotRequiredJson`(`sessionId`: kotlin.String, `reason`: kotlin.String): kotlin.String
+    
+    /**
+     * `GET /health` → `HealthResponse` JSON (`{status, version, build, ...}`).
+     */
+    suspend fun `healthJson`(): kotlin.String
+    
+    /**
      * `GET /api/v1/devices` — registered push devices
      * (`DeviceListResponse` JSON: `{devices: [DeviceDto]}`).
      */
     suspend fun `listDevicesJson`(): kotlin.String
+    
+    /**
+     * `GET /api/v1/sessions/{id}/events?after=&limit=` → `EventBatchResponse`
+     * JSON. `after_epoch`/`after_seq` must be given together (or both
+     * omitted).
+     */
+    suspend fun `listEventsJson`(`id`: kotlin.String, `afterEpoch`: kotlin.Long?, `afterSeq`: kotlin.Long?, `limit`: kotlin.UInt?): kotlin.String
     
     /**
      * `GET /api/v1/machines` — runner machines visible to the caller, as
@@ -1780,9 +2170,23 @@ public interface BerryClientFfiInterface {
     suspend fun `listModelsJson`(`agent`: kotlin.String?): kotlin.String
     
     /**
+     * `GET /api/v1/sessions` with filters and conditional ETag read. Takes a
+     * `SessionListQuery` JSON (`{namespace?, limit?, archived?, pinned?,
+     * ifNoneMatch?}`) → `SessionListPage` JSON (`{notModified, etag?, data?}`).
+     */
+    suspend fun `listSessionsFilteredJson`(`queryJson`: kotlin.String): kotlin.String
+    
+    /**
      * `GET /api/v1/sessions` — returns `SessionListResponse` JSON.
      */
     suspend fun `listSessionsJson`(`limit`: kotlin.UInt?): kotlin.String
+    
+    /**
+     * Load persisted state from the configured storage (when the client was
+     * created with [`Self::open`]). Returns `true` when stored state existed;
+     * connection status is reset to `disconnected`. Without storage: `false`.
+     */
+    suspend fun `loadPersistedState`(): kotlin.Boolean
     
     /**
      * Open (subscribe to) a session over the WebSocket.
@@ -1799,10 +2203,23 @@ public interface BerryClientFfiInterface {
     fun `outboxJson`(): kotlin.String
     
     /**
+     * `PATCH /api/v1/sessions/{id}` with a `PatchSessionRequest` JSON body
+     * (`{title?, titleLocked?, model?, agent?, status?, pinned?, archived?,
+     * metadata?}`) → updated `SessionDto` JSON.
+     */
+    suspend fun `patchSessionJson`(`id`: kotlin.String, `patchJson`: kotlin.String): kotlin.String
+    
+    /**
      * `POST /api/v1/devices` — register (upsert) a push device; returns
      * `DeviceDto` JSON. 400 `invalid_device` maps to a client error.
      */
     suspend fun `registerDevice`(`platform`: kotlin.String, `pushToken`: kotlin.String, `deviceId`: kotlin.String?): kotlin.String
+    
+    /**
+     * Drop one outbox entry without sending it. Returns `true` when an entry
+     * with that `clientMessageId` existed.
+     */
+    fun `removeOutboxEntry`(`clientMessageId`: kotlin.String): kotlin.Boolean
     
     /**
      * Optional REST catch-up pass (`GET /api/v1/sessions/:id/events`).
@@ -1863,11 +2280,23 @@ public interface BerryClientFfiInterface {
     suspend fun `rewindSession`(`sessionId`: kotlin.String, `toSeq`: kotlin.Long): kotlin.String
     
     /**
+     * Persist the whole client state to the configured storage (no-op
+     * without one).
+     */
+    suspend fun `savePersistedState`()
+    
+    /**
      * `GET /api/v1/search?q=&limit=&sessionId=` — full-text search over
      * sessions and messages; returns `SearchResponse` JSON (`{sessions,
      * messages}`). Pass `session_id` to scope hits to one session.
      */
     suspend fun `searchJson`(`q`: kotlin.String, `limit`: kotlin.UInt?, `sessionId`: kotlin.String?): kotlin.String
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/search?q=&limit=` →
+     * `SearchResponse` JSON (hits scoped to one session).
+     */
+    suspend fun `searchSessionMessagesJson`(`sessionId`: kotlin.String, `q`: kotlin.String, `limit`: kotlin.UInt?): kotlin.String
     
     /**
      * Send a prompt via REST; returns `PromptAck` JSON. A failed prompt is
@@ -1877,8 +2306,17 @@ public interface BerryClientFfiInterface {
     suspend fun `sendPrompt`(`sessionId`: kotlin.String, `prompt`: kotlin.String, `clientMessageId`: kotlin.String?): kotlin.String
     
     /**
+     * Like [`Self::send_prompt`] with an optional `command_id` (idempotency
+     * key) and `attachments_json` (an `AttachmentRef[]` JSON array:
+     * `[{fileId, filename?, mime?, size?}]`). A failed send is kept in the
+     * outbox with its attachments so a retry re-sends them too.
+     */
+    suspend fun `sendPromptWith`(`sessionId`: kotlin.String, `prompt`: kotlin.String, `clientMessageId`: kotlin.String?, `commandId`: kotlin.String?, `attachmentsJson`: kotlin.String?): kotlin.String
+    
+    /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown.
+     * unknown. Lock-free on the common path (non-blocking read, same
+     * fallback as [`Self::snapshot_json`]).
      */
     fun `sessionViewJson`(`sessionId`: kotlin.String): kotlin.String?
     
@@ -1899,6 +2337,13 @@ public interface BerryClientFfiInterface {
     suspend fun `setSessionMode`(`sessionId`: kotlin.String, `permissionMode`: kotlin.String?, `interactionMode`: kotlin.String?, `commandId`: kotlin.String?): kotlin.String
     
     /**
+     * Tell the hub whether the app is on screen (`client.visibility`); a
+     * visible client gets its events itself, a hidden one is woken by push.
+     * Remembered and re-sent after every reconnect.
+     */
+    suspend fun `setVisibility`(`visible`: kotlin.Boolean)
+    
+    /**
      * Stop all background activity: WebSocket + reconnect loop and every
      * background SSE task.
      */
@@ -1907,7 +2352,9 @@ public interface BerryClientFfiInterface {
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous: reads the in-memory state.
+     * Synchronous and lock-free on the common path: reads the in-memory
+     * state through the non-blocking snapshot read (no thread parking); only
+     * when a writer holds the state lock at that instant does it wait.
      */
     fun `snapshotJson`(): kotlin.String
     
@@ -1919,12 +2366,68 @@ public interface BerryClientFfiInterface {
     suspend fun `steerQueued`(`sessionId`: kotlin.String, `clientMessageId`: kotlin.String): kotlin.String
     
     /**
+     * Subscribe to the list-change scope (`scope: "namespace"`): the hub
+     * then pushes `sessions_changed` / `bots_changed` notifications.
+     * Remembered across reconnects.
+     */
+    suspend fun `subscribeNamespace`(`namespace`: kotlin.String?)
+    
+    /**
      * Re-sync a session from `GET /api/v1/sessions/{id}/snapshot`: reset the
      * session's derived state, apply `recentEvents`, overlay the snapshot's
      * `state` projection (B6h, when present), and seat the cursor at the
      * snapshot cursor. Returns the number of recent events applied.
      */
     suspend fun `syncFromSnapshot`(`sessionId`: kotlin.String): kotlin.UInt
+    
+    /**
+     * Light snapshot sync (`GET .../snapshot?light=1`, < 50 KB state header;
+     * transcript history comes from `/timeline`) → `SnapshotSyncOutcome`
+     * JSON (`{session, cursor, recentEvents, state?, changes, applied}`).
+     */
+    suspend fun `syncFromSnapshotLightJson`(`sessionId`: kotlin.String): kotlin.String
+    
+    /**
+     * Like [`Self::sync_from_snapshot`] with an explicit recent-events
+     * `limit` (clamped 1..=500) → `SnapshotSyncOutcome` JSON.
+     */
+    suspend fun `syncFromSnapshotWithLimitJson`(`sessionId`: kotlin.String, `limit`: kotlin.UInt?): kotlin.String
+    
+    /**
+     * Leave the list-change scope subscription.
+     */
+    suspend fun `unsubscribeNamespace`()
+    
+    /**
+     * `GET /api/v1/usage?sessionId=&from=&to=&namespace=` →
+     * `UsageSummaryResponse` JSON.
+     */
+    suspend fun `usageSummaryJson`(`sessionId`: kotlin.String?, `fromMs`: kotlin.Long?, `toMs`: kotlin.Long?, `namespace`: kotlin.String?): kotlin.String
+    
+    /**
+     * Send `client.ping` → `{"requestId": "..."}` JSON.
+     */
+    suspend fun `wsPing`(): kotlin.String
+    
+    /**
+     * Send an arbitrary notification frame over the WebSocket. `params_json`
+     * is the `params` value (blank = `{}`).
+     */
+    suspend fun `wsSendNotification`(`method`: kotlin.String, `paramsJson`: kotlin.String)
+    
+    /**
+     * Send `client.subscribe` (`{sessionId, after?}`) over the WebSocket and
+     * remember the session so reconnects re-subscribe it. Returns
+     * `{"requestId": "..."}` JSON. `after_epoch`/`after_seq` must be given
+     * together (or both omitted to replay from the epoch start).
+     */
+    suspend fun `wsSubscribe`(`sessionId`: kotlin.String, `afterEpoch`: kotlin.Long?, `afterSeq`: kotlin.Long?): kotlin.String
+    
+    /**
+     * Send `client.unsubscribe` (`{sessionId}`) and forget the remembered
+     * subscription → `{"requestId": "..."}` JSON.
+     */
+    suspend fun `wsUnsubscribe`(`sessionId`: kotlin.String): kotlin.String
     
     companion object
 }
@@ -2074,6 +2577,25 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Replace a session with an authoritative `SessionSnapshot` JSON
+     * (clears `needsResync`) → `StateChange[]` JSON.
+     */
+    @Throws(ClientFfiException::class)override fun `applySnapshotJson`(`snapshotJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_apply_snapshot_json(
+        it,
+        
+        FfiConverterString.lower(`snapshotJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Overlay a hub snapshot `state` projection JSON (the `state` field of
      * `GET /api/v1/sessions/{id}/snapshot`) onto a session's local state.
      * Timeline state (`messages`, `streams`) already derived from
@@ -2171,6 +2693,22 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Drop every outbox entry. Returns the number of entries removed.
+     */override fun `clearOutbox`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_clear_outbox(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Open the SSE fallback stream for a session and consume it in the
      * background (events applied to state, `snapshot-required` flags
      * `needsResync`). `after_epoch`/`after_seq` must be given together (or
@@ -2264,6 +2802,34 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Like [`Self::connect_ws_with_reconnect`] but tolerates a failed first
+     * attempt: the supervisor keeps retrying with backoff and reports
+     * `disconnected` / `connected` notifications. Use when the process
+     * starts before the network is up.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `connectWsPersistent`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_connect_ws_persistent(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Like [`Self::connect_ws`] but keeps the connection alive: after a
      * drop, reconnects with exponential backoff, re-sends `client.hello` and
      * re-subscribes remembered sessions from their local cursors.
@@ -2314,6 +2880,32 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         FfiConverterOptionalString.lower(`cwd`),
         FfiConverterOptionalString.lower(`tag`),
         FfiConverterOptionalString.lower(`model`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `POST /api/v1/sessions` with a full `CreateSessionRequest` JSON body
+     * → `CreateSessionResponse` JSON (`{session, ...}`).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `createSessionRequestJson`(`requestJson`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_create_session_request_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`requestJson`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -2404,6 +2996,33 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * `GET .../snapshot?limit=` → `RemoteSnapshot` JSON without touching
+     * local state.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fetchSnapshotJson`(`sessionId`: kotlin.String, `limit`: kotlin.UInt?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_fetch_snapshot_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterOptionalUInt.lower(`limit`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Fork a session (`POST /api/v1/sessions/{id}/fork`): returns the new
      * forked `SessionDto` JSON (same namespace as the source, epoch 0,
      * events/messages copied up to `upto_seq`). `upto_seq = None` forks the
@@ -2464,6 +3083,31 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * `GET /api/v1/sessions/{id}` → `SessionDto` JSON.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `getSessionJson`(`id`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_get_session_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Issue a goal command (`POST /api/v1/sessions/{id}/goal`). `command` is
      * `set` | `show` | `clear` | `pause` | `resume`; `objective` is required
      * for `set`, `token_budget` optional. Returns `GoalCommandResponse` JSON
@@ -2498,6 +3142,50 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Flag a session as needing a resync snapshot (e.g. from
+     * `hub.snapshot-required`) → `StateChange[]` JSON.
+     */
+    @Throws(ClientFfiException::class)override fun `handleSnapshotRequiredJson`(`sessionId`: kotlin.String, `reason`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_handle_snapshot_required_json(
+        it,
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`reason`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * `GET /health` → `HealthResponse` JSON (`{status, version, build, ...}`).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `healthJson`() : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_health_json(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `GET /api/v1/devices` — registered push devices
      * (`DeviceListResponse` JSON: `{devices: [DeviceDto]}`).
      */
@@ -2509,6 +3197,36 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
             UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_list_devices_json(
                 uniffiHandle,
                 
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `GET /api/v1/sessions/{id}/events?after=&limit=` → `EventBatchResponse`
+     * JSON. `after_epoch`/`after_seq` must be given together (or both
+     * omitted).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listEventsJson`(`id`: kotlin.String, `afterEpoch`: kotlin.Long?, `afterSeq`: kotlin.Long?, `limit`: kotlin.UInt?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_list_events_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+        FfiConverterOptionalLong.lower(`afterEpoch`),
+        FfiConverterOptionalLong.lower(`afterSeq`),
+        FfiConverterOptionalUInt.lower(`limit`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -2577,6 +3295,33 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * `GET /api/v1/sessions` with filters and conditional ETag read. Takes a
+     * `SessionListQuery` JSON (`{namespace?, limit?, archived?, pinned?,
+     * ifNoneMatch?}`) → `SessionListPage` JSON (`{notModified, etag?, data?}`).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listSessionsFilteredJson`(`queryJson`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_list_sessions_filtered_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`queryJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `GET /api/v1/sessions` — returns `SessionListResponse` JSON.
      */
     @Throws(ClientFfiException::class)
@@ -2595,6 +3340,32 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Load persisted state from the configured storage (when the client was
+     * created with [`Self::open`]). Returns `true` when stored state existed;
+     * connection status is reset to `disconnected`. Without storage: `false`.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `loadPersistedState`() : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_load_persisted_state(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
         // Error FFI converter
         ClientFfiException.ErrorHandler,
     )
@@ -2649,6 +3420,34 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * `PATCH /api/v1/sessions/{id}` with a `PatchSessionRequest` JSON body
+     * (`{title?, titleLocked?, model?, agent?, status?, pinned?, archived?,
+     * metadata?}`) → updated `SessionDto` JSON.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `patchSessionJson`(`id`: kotlin.String, `patchJson`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_patch_session_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`patchJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `POST /api/v1/devices` — register (upsert) a push device; returns
      * `DeviceDto` JSON. 400 `invalid_device` maps to a client error.
      */
@@ -2674,6 +3473,24 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         ClientFfiException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * Drop one outbox entry without sending it. Returns `true` when an entry
+     * with that `clientMessageId` existed.
+     */override fun `removeOutboxEntry`(`clientMessageId`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_remove_outbox_entry(
+        it,
+        
+        FfiConverterString.lower(`clientMessageId`),_status)
+}
+    }
+    )
+    }
+    
 
     
     /**
@@ -2888,6 +3705,32 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Persist the whole client state to the configured storage (no-op
+     * without one).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `savePersistedState`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_save_persisted_state(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `GET /api/v1/search?q=&limit=&sessionId=` — full-text search over
      * sessions and messages; returns `SearchResponse` JSON (`{sessions,
      * messages}`). Pass `session_id` to scope hits to one session.
@@ -2903,6 +3746,34 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         FfiConverterString.lower(`q`),
         FfiConverterOptionalUInt.lower(`limit`),
         FfiConverterOptionalString.lower(`sessionId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/search?q=&limit=` →
+     * `SearchResponse` JSON (hits scoped to one session).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `searchSessionMessagesJson`(`sessionId`: kotlin.String, `q`: kotlin.String, `limit`: kotlin.UInt?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_search_session_messages_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`q`),
+        FfiConverterOptionalUInt.lower(`limit`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -2946,8 +3817,41 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Like [`Self::send_prompt`] with an optional `command_id` (idempotency
+     * key) and `attachments_json` (an `AttachmentRef[]` JSON array:
+     * `[{fileId, filename?, mime?, size?}]`). A failed send is kept in the
+     * outbox with its attachments so a retry re-sends them too.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendPromptWith`(`sessionId`: kotlin.String, `prompt`: kotlin.String, `clientMessageId`: kotlin.String?, `commandId`: kotlin.String?, `attachmentsJson`: kotlin.String?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_send_prompt_with(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`prompt`),
+        FfiConverterOptionalString.lower(`clientMessageId`),
+        FfiConverterOptionalString.lower(`commandId`),
+        FfiConverterOptionalString.lower(`attachmentsJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown.
+     * unknown. Lock-free on the common path (non-blocking read, same
+     * fallback as [`Self::snapshot_json`]).
      */override fun `sessionViewJson`(`sessionId`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
@@ -3014,6 +3918,34 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Tell the hub whether the app is on screen (`client.visibility`); a
+     * visible client gets its events itself, a hidden one is woken by push.
+     * Remembered and re-sent after every reconnect.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setVisibility`(`visible`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_set_visibility(
+                uniffiHandle,
+                
+        FfiConverterBoolean.lower(`visible`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Stop all background activity: WebSocket + reconnect loop and every
      * background SSE task.
      */
@@ -3041,7 +3973,9 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous: reads the in-memory state.
+     * Synchronous and lock-free on the common path: reads the in-memory
+     * state through the non-blocking snapshot read (no thread parking); only
+     * when a writer holds the state lock at that instant does it wait.
      */override fun `snapshotJson`(): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -3085,6 +4019,34 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * Subscribe to the list-change scope (`scope: "namespace"`): the hub
+     * then pushes `sessions_changed` / `bots_changed` notifications.
+     * Remembered across reconnects.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `subscribeNamespace`(`namespace`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_subscribe_namespace(
+                uniffiHandle,
+                
+        FfiConverterOptionalString.lower(`namespace`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Re-sync a session from `GET /api/v1/sessions/{id}/snapshot`: reset the
      * session's derived state, apply `recentEvents`, overlay the snapshot's
      * `state` projection (B6h, when present), and seat the cursor at the
@@ -3112,16 +4074,252 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
     }
 
     
+    /**
+     * Light snapshot sync (`GET .../snapshot?light=1`, < 50 KB state header;
+     * transcript history comes from `/timeline`) → `SnapshotSyncOutcome`
+     * JSON (`{session, cursor, recentEvents, state?, changes, applied}`).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncFromSnapshotLightJson`(`sessionId`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot_light_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
 
-    
-
-
-    
     
     /**
-     * @suppress
+     * Like [`Self::sync_from_snapshot`] with an explicit recent-events
+     * `limit` (clamped 1..=500) → `SnapshotSyncOutcome` JSON.
      */
-    companion object
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncFromSnapshotWithLimitJson`(`sessionId`: kotlin.String, `limit`: kotlin.UInt?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot_with_limit_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterOptionalUInt.lower(`limit`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Leave the list-change scope subscription.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `unsubscribeNamespace`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_unsubscribe_namespace(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `GET /api/v1/usage?sessionId=&from=&to=&namespace=` →
+     * `UsageSummaryResponse` JSON.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `usageSummaryJson`(`sessionId`: kotlin.String?, `fromMs`: kotlin.Long?, `toMs`: kotlin.Long?, `namespace`: kotlin.String?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_usage_summary_json(
+                uniffiHandle,
+                
+        FfiConverterOptionalString.lower(`sessionId`),
+        FfiConverterOptionalLong.lower(`fromMs`),
+        FfiConverterOptionalLong.lower(`toMs`),
+        FfiConverterOptionalString.lower(`namespace`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send `client.ping` → `{"requestId": "..."}` JSON.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `wsPing`() : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_ping(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send an arbitrary notification frame over the WebSocket. `params_json`
+     * is the `params` value (blank = `{}`).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `wsSendNotification`(`method`: kotlin.String, `paramsJson`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_send_notification(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`method`),
+        FfiConverterString.lower(`paramsJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send `client.subscribe` (`{sessionId, after?}`) over the WebSocket and
+     * remember the session so reconnects re-subscribe it. Returns
+     * `{"requestId": "..."}` JSON. `after_epoch`/`after_seq` must be given
+     * together (or both omitted to replay from the epoch start).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `wsSubscribe`(`sessionId`: kotlin.String, `afterEpoch`: kotlin.Long?, `afterSeq`: kotlin.Long?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_subscribe(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterOptionalLong.lower(`afterEpoch`),
+        FfiConverterOptionalLong.lower(`afterSeq`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send `client.unsubscribe` (`{sessionId}`) and forget the remembered
+     * subscription → `{"requestId": "..."}` JSON.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `wsUnsubscribe`(`sessionId`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_ws_unsubscribe(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+
+    
+
+
+    
+    companion object {
+        
+    /**
+     * Create a client backed by the bundled SQLite store at `db_path`
+     * (creating the file/schema when missing): the whole client state,
+     * per-session rows and the outbox (attachments included) survive a
+     * process restart. Call [`Self::load_persisted_state`] after creating to
+     * restore what the previous process left; state changes are persisted
+     * as they are applied.
+     */
+    @Throws(ClientFfiException::class) fun `open`(`config`: BerryClientConfigFfi, `dbPath`: kotlin.String): BerryClientFfi {
+            return FfiConverterTypeBerryClientFfi.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_constructor_berryclientffi_open(
+    
+        
+        FfiConverterTypeBerryClientConfigFfi.lower(`config`),
+        FfiConverterString.lower(`dbPath`),_status)
+}
+    )
+    }
+    
+
+        
+    }
     
 }
 
@@ -3145,6 +4343,489 @@ public object FfiConverterTypeBerryClientFfi: FfiConverter<BerryClientFfi, Long>
     override fun allocationSize(value: BerryClientFfi) = 8UL
 
     override fun write(value: BerryClientFfi, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Opaque terminal / PTY channel handle (`/ws/v1/terminal`).
+ */
+public interface TerminalClientFfiInterface {
+    
+    /**
+     * Remove the event listener.
+     */
+    fun `clearListener`()
+    
+    /**
+     * Close the terminal: tell the hub to kill the PTY (best effort) and
+     * stop the channel. No events are emitted. (Named `close_terminal`
+     * because UniFFI objects already get an `AutoCloseable.close()` that
+     * only releases the handle.)
+     */
+    suspend fun `closeTerminal`()
+    
+    /**
+     * Open (or re-open) a terminal of `cols × rows`, asking the hub to
+     * reattach a detached terminal on this session when one exists. Returns
+     * immediately; progress arrives through the listener (`opening`,
+     * `ready`, `output`, `exit`, `error`, `disconnected`) and the connection
+     * reconnects with backoff after an unexpected drop.
+     */
+    suspend fun `connect`(`cols`: kotlin.UShort, `rows`: kotlin.UShort)
+    
+    /**
+     * Whether the terminal socket is open.
+     */
+    fun `isConnected`(): kotlin.Boolean
+    
+    /**
+     * Resize the PTY (remembered for the next open when none is live yet).
+     */
+    suspend fun `resize`(`cols`: kotlin.UShort, `rows`: kotlin.UShort)
+    
+    /**
+     * Register (or replace) the event listener.
+     */
+    fun `setListener`(`listener`: TerminalListener)
+    
+    /**
+     * The live terminal id (`None` until `terminal.opened`).
+     */
+    fun `terminalId`(): kotlin.String?
+    
+    /**
+     * Write raw text input to the PTY (UTF-8, base64 on the wire). Fails
+     * with a client error when no terminal is ready.
+     */
+    suspend fun `write`(`data`: kotlin.String)
+    
+    companion object
+}
+
+/**
+ * Opaque terminal / PTY channel handle (`/ws/v1/terminal`).
+ */
+open class TerminalClientFfi: Disposable, AutoCloseable, TerminalClientFfiInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    constructor(`config`: TerminalConfigFfi) :
+        this(UniffiWithHandle, 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_constructor_terminalclientffi_new(
+    
+        
+        FfiConverterTypeTerminalConfigFfi.lower(`config`),_status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_berry_client_uniffi_fn_free_terminalclientffi(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_clone_terminalclientffi(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * Remove the event listener.
+     */override fun `clearListener`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_clear_listener(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Close the terminal: tell the hub to kill the PTY (best effort) and
+     * stop the channel. No events are emitted. (Named `close_terminal`
+     * because UniFFI objects already get an `AutoCloseable.close()` that
+     * only releases the handle.)
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `closeTerminal`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_close_terminal(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Open (or re-open) a terminal of `cols × rows`, asking the hub to
+     * reattach a detached terminal on this session when one exists. Returns
+     * immediately; progress arrives through the listener (`opening`,
+     * `ready`, `output`, `exit`, `error`, `disconnected`) and the connection
+     * reconnects with backoff after an unexpected drop.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `connect`(`cols`: kotlin.UShort, `rows`: kotlin.UShort) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_connect(
+                uniffiHandle,
+                
+        FfiConverterUShort.lower(`cols`),
+        FfiConverterUShort.lower(`rows`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Whether the terminal socket is open.
+     */override fun `isConnected`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_is_connected(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Resize the PTY (remembered for the next open when none is live yet).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `resize`(`cols`: kotlin.UShort, `rows`: kotlin.UShort) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_resize(
+                uniffiHandle,
+                
+        FfiConverterUShort.lower(`cols`),
+        FfiConverterUShort.lower(`rows`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Register (or replace) the event listener.
+     */override fun `setListener`(`listener`: TerminalListener)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_set_listener(
+        it,
+        
+        FfiConverterTypeTerminalListener.lower(`listener`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The live terminal id (`None` until `terminal.opened`).
+     */override fun `terminalId`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_terminal_id(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Write raw text input to the PTY (UTF-8, base64 on the wire). Fails
+     * with a client error when no terminal is ready.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `write`(`data`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_terminalclientffi_write(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`data`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalClientFfi: FfiConverter<TerminalClientFfi, Long> {
+    override fun lower(value: TerminalClientFfi): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): TerminalClientFfi {
+        return TerminalClientFfi(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): TerminalClientFfi {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: TerminalClientFfi) = 8UL
+
+    override fun write(value: TerminalClientFfi, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -3214,6 +4895,69 @@ public object FfiConverterTypeBerryClientConfigFfi: FfiConverterRustBuffer<Berry
 
 
 
+/**
+ * Configuration for a [`TerminalClientFfi`] handle.
+ */
+data class TerminalConfigFfi (
+    /**
+     * REST base URL, e.g. `https://berry.ucyy.cn` (mints stream tickets).
+     */
+    var `httpUrl`: kotlin.String
+    , 
+    /**
+     * Terminal WebSocket URL, e.g. `wss://berry.ucyy.cn/ws/v1/terminal`.
+     */
+    var `wsUrl`: kotlin.String
+    , 
+    /**
+     * Client bearer token (empty = no token).
+     */
+    var `clientToken`: kotlin.String
+    , 
+    /**
+     * Session whose terminals this channel opens.
+     */
+    var `sessionId`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalConfigFfi: FfiConverterRustBuffer<TerminalConfigFfi> {
+    override fun read(buf: ByteBuffer): TerminalConfigFfi {
+        return TerminalConfigFfi(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TerminalConfigFfi) = (
+            FfiConverterString.allocationSize(value.`httpUrl`) +
+            FfiConverterString.allocationSize(value.`wsUrl`) +
+            FfiConverterString.allocationSize(value.`clientToken`) +
+            FfiConverterString.allocationSize(value.`sessionId`)
+    )
+
+    override fun write(value: TerminalConfigFfi, buf: ByteBuffer) {
+            FfiConverterString.write(value.`httpUrl`, buf)
+            FfiConverterString.write(value.`wsUrl`, buf)
+            FfiConverterString.write(value.`clientToken`, buf)
+            FfiConverterString.write(value.`sessionId`, buf)
+    }
+}
+
+
+
 
 
 /**
@@ -3224,11 +4968,8 @@ sealed class ClientFfiException: kotlin.Exception() {
     
     class Client(
         
-        val `message`: kotlin.String
-        ) : ClientFfiException() {
-        override val message
-            get() = "message=${ `message` }"
-    }
+        override val `message`: kotlin.String
+        ) : ClientFfiException()
     
 
     
@@ -3345,6 +5086,72 @@ internal object uniffiCallbackInterfaceClientListener {
  * @suppress
  */
 public object FfiConverterTypeClientListener: FfiConverterCallbackInterface<ClientListener>()
+
+
+
+
+
+/**
+ * Terminal event listener implemented by Kotlin/Swift. `kind` is one of
+ * `"opening"`, `"ready"`, `"output"`, `"exit"`, `"error"`, `"disconnected"`;
+ * `payload_json` is the [`TerminalEvent`] JSON for that event.
+ */
+public interface TerminalListener {
+    
+    fun `onEvent`(`kind`: kotlin.String, `payloadJson`: kotlin.String)
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceTerminalListener {
+    internal object `onEvent`: UniffiCallbackInterfaceTerminalListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`payloadJson`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeTerminalListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onEvent`(
+                    FfiConverterString.lift(`kind`),
+                    FfiConverterString.lift(`payloadJson`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeTerminalListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeTerminalListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceTerminalListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onEvent`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_berry_client_uniffi_fn_init_callback_vtable_terminallistener(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeTerminalListener: FfiConverterCallbackInterface<TerminalListener>()
 
 
 

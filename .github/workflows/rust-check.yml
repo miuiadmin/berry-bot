@@ -79,6 +79,20 @@ jobs:
             # hub-swap 迁移预检的四种拒绝、web-swap 回滚、hub-rollback 迁移快照对账与回滚成功。
             - name: deploy / migration script self-tests (sandbox)
               run: bash rust/deploy/scripts/selftest.sh
+            # Berry 2.2 `2.2-W2-05`: UniFFI 绑定新鲜度（generated/ 与 bindgen 输出一致）
+            # + kotlinc / swiftc 绑定编译校验（Kotlin 2.x 异常签名补丁在脚本内幂等应用）。
+            - name: UniFFI bindings (freshness + kotlinc + swiftc compile)
+              env:
+                  STRICT: "1"
+              run: |
+                  curl -fsSL -o /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.21/kotlin-compiler-2.1.21.zip
+                  unzip -q /tmp/kotlin-compiler.zip -d /tmp/kotlin
+                  mkdir -p /tmp/uniffi-deps
+                  curl -fsSL -o /tmp/uniffi-deps/jna.jar https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar
+                  curl -fsSL -o /tmp/uniffi-deps/coroutines.jar https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar
+                  KOTLINC=/tmp/kotlin/kotlinc/bin/kotlinc \
+                  UNIFFI_KOTLIN_DEPS=/tmp/uniffi-deps/jna.jar:/tmp/uniffi-deps/coroutines.jar \
+                  bash rust/scripts/uniffi-bindings.sh --check
             # Berry 2.1 `2.1-W0-04`: RustSec 依赖供应链漏洞硬阻断门禁（0 CVE）
             - name: RustSec cargo-audit (hard gate)
               uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2

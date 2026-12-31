@@ -567,6 +567,7 @@ impl BerryClientInner {
                 existing.session_id = entry.session_id;
                 existing.prompt = entry.prompt;
                 existing.last_error = entry.last_error;
+                existing.attachments = entry.attachments;
                 existing.attempts = existing.attempts.saturating_add(1);
             } else {
                 outbox.push(entry);
@@ -584,6 +585,16 @@ impl BerryClientInner {
             outbox.retain(|entry| entry.client_message_id != client_message_id);
         }
         self.persist_outbox();
+    }
+
+    pub(super) fn clear_outbox(&self) -> usize {
+        let mut outbox = self
+            .outbox
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let removed = outbox.len();
+        outbox.clear();
+        removed
     }
 
     pub(super) fn record_outbox_failure(&self, client_message_id: &str, error: &str) {

@@ -26,6 +26,7 @@ tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 futures-util = { workspace = true, features = ["sink"] }
 reqwest = { workspace = true, features = ["query", "stream"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
+base64 = "0.22"
 
 # wasm32: the same BerryClient (state machine + transport + reconnect +
 # subscriptions + outbox) compiled for the browser. REST goes through

@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS outbox (
     created_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
-    command_id TEXT
+    command_id TEXT,
+    attachments_json TEXT
 );
 "#;
 
@@ -107,6 +108,7 @@ impl SqliteStorage {
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         conn.execute_batch(SCHEMA).map_err(storage_err)?;
+        migrate_outbox_attachments(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -230,12 +232,17 @@ impl ClientStorage for SqliteStorage {
             let mut stmt = conn
                 .prepare(
                     "SELECT client_message_id, session_id, text, created_at, \
-                     attempts, last_error, command_id \
+                     attempts, last_error, command_id, attachments_json \
                      FROM outbox ORDER BY created_at ASC, client_message_id ASC",
                 )
                 .map_err(storage_err)?;
             let rows = stmt
                 .query_map([], |row| {
+                    let attachments_json: Option<String> = row.get(7)?;
+                    let attachments = attachments_json
+                        .as_deref()
+                        .map(|raw| serde_json::from_str(raw).unwrap_or_default())
+                        .unwrap_or_default();
                     Ok(OutboxEntry {
                         client_message_id: row.get(0)?,
                         session_id: row.get(1)?,
@@ -244,6 +251,7 @@ impl ClientStorage for SqliteStorage {
                         attempts: row.get(4)?,
                         last_error: row.get(5)?,
                         command_id: row.get(6)?,
+                        attachments,
                     })
                 })
                 .map_err(storage_err)?;
@@ -272,11 +280,16 @@ impl ClientStorage for SqliteStorage {
                     .prepare(
                         "INSERT OR REPLACE INTO outbox \
                          (client_message_id, session_id, text, created_at, \
-                          attempts, last_error, command_id) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                          attempts, last_error, command_id, attachments_json) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     )
                     .map_err(storage_err)?;
                 for entry in entries {
+                    let attachments_json = if entry.attachments.is_empty() {
+                        None
+                    } else {
+                        Some(serde_json::to_string(&entry.attachments).map_err(storage_err)?)
+                    };
                     stmt.execute(params![
                         entry.client_message_id,
                         entry.session_id,
@@ -285,6 +298,7 @@ impl ClientStorage for SqliteStorage {
                         entry.attempts,
                         entry.last_error,
                         entry.command_id,
+                        attachments_json,
                     ])
                     .map_err(storage_err)?;
                 }
@@ -305,6 +319,24 @@ impl ClientStorage for SqliteStorage {
         .map_err(storage_err)?;
         Ok(())
     }
+}
+
+/// Existing databases created before `attachments_json` existed get the
+/// column added in place (SQLite has no `ADD COLUMN IF NOT EXISTS`).
+fn migrate_outbox_attachments(conn: &Connection) -> Result<(), ClientError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(outbox)")
+        .map_err(storage_err)?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(storage_err)?
+        .filter_map(Result::ok)
+        .collect();
+    if !columns.iter().any(|name| name == "attachments_json") {
+        conn.execute("ALTER TABLE outbox ADD COLUMN attachments_json TEXT", [])
+            .map_err(storage_err)?;
+    }
+    Ok(())
 }
 
 fn storage_err(err: impl std::fmt::Display) -> ClientError {

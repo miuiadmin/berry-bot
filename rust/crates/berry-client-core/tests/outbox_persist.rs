@@ -48,6 +48,7 @@ fn entry(session_id: &str, client_message_id: &str, prompt: &str, created_at: i6
         created_at,
         attempts: 1,
         last_error: Some("runner unavailable: no online runner for machine m1".to_string()),
+        attachments: Vec::new(),
     }
 }
 
@@ -67,6 +68,7 @@ fn sqlite_outbox_roundtrip_with_unicode_and_large_text_across_reopen() {
         created_at: 1_000,
         attempts: 2,
         last_error: Some("runner unavailable：无在线 runner".to_string()),
+        attachments: Vec::new(),
     };
     let second = OutboxEntry {
         session_id: "sess_b".to_string(),
@@ -76,6 +78,7 @@ fn sqlite_outbox_roundtrip_with_unicode_and_large_text_across_reopen() {
         created_at: 2_000,
         attempts: 0,
         last_error: None,
+        attachments: Vec::new(),
     };
     let entries = vec![first.clone(), second.clone()];
 
