@@ -222,11 +222,13 @@ async fn guard_request(state: &AppState, request: Request, next: Next) -> Respon
             .map(|value| origin_allowed(&state.config.allowed_origins, value))
             .unwrap_or(false);
         if !ok {
-            return ApiError::forbidden(
+            let response = ApiError::forbidden(
                 "origin_not_allowed",
                 "request Origin is not in the allowed origins list",
             )
             .into_response();
+            state.http_metrics.record(response.status().as_u16());
+            return response;
         }
     }
 
@@ -240,13 +242,15 @@ async fn guard_request(state: &AppState, request: Request, next: Next) -> Respon
             caller_key(request.headers(), request.uri())
         );
         if let Err(retry_after) = state.http_rate_limit.check(&key) {
-            return ApiError::new(
+            let response = ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
                 "rate limit exceeded; try again later",
             )
             .with_retry_after(retry_after)
             .into_response();
+            state.http_metrics.record(response.status().as_u16());
+            return response;
         }
     }
 
