@@ -17,6 +17,10 @@ pub(super) struct WarmProcess {
     pub(super) target: Arc<Mutex<crate::adapter::EventRedirect>>,
     pub(super) reader_handle: tokio::task::JoinHandle<()>,
     pub(super) _bridges: Option<crate::dsh_bridges::DshBridges>,
+    /// Berry 2.1 (`RC-L1`): keep the Unix tool transport socket alive for the
+    /// full lifetime of a warm `dsh` process instead of unlinking it after the
+    /// first turn returns.
+    pub(super) _tool_transport: Option<crate::tool_transport::ToolTransportHandle>,
     pub(super) init_value: Value,
     pub(super) new_value: Value,
     pub(super) close_supported: bool,
@@ -927,6 +931,7 @@ impl AgentAdapter for AcpAdapter {
                 target: warm_target.take().expect("dsh warm target"),
                 reader_handle,
                 _bridges: bridges,
+                _tool_transport,
                 init_value,
                 new_value,
                 close_supported,

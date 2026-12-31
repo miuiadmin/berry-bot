@@ -300,6 +300,22 @@ impl Store {
             let parent_sid: String = row.try_get("parent_session_id")?;
             let parent_epoch: i64 = row.try_get("parent_epoch")?;
             let cutoff_seq: i64 = row.try_get("cutoff_seq")?;
+            // If `(cur_sid, cur_epoch)` already holds physically copied rows at
+            // `seq <= cutoff_seq` (hybrid transition), stop walking to avoid
+            // emitting duplicate events; pure zero-copy cuts start after
+            // `cutoff_seq` and seamlessly stitch ancestor slices.
+            let copied_prefix: i64 = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM session_events \
+                 WHERE session_id = ? AND epoch = ? AND seq <= ? LIMIT 1)",
+            )
+            .bind(&cur_sid)
+            .bind(cur_epoch)
+            .bind(cutoff_seq)
+            .fetch_one(&self.read_pool)
+            .await?;
+            if copied_prefix != 0 {
+                break;
+            }
             if !visited.insert((parent_sid.clone(), parent_epoch)) {
                 break;
             }

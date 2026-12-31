@@ -130,6 +130,15 @@ async fn checkpoint_projection_rebuilds_incrementally_and_tracks_epoch_cuts_and_
     assert_eq!(cuts[0].cutoff_seq, 1);
     assert_eq!(cuts[0].operation, "rewind");
 
+    // 3b. Verify `Store::list_events_with_lineage` never duplicates copied
+    // prefix rows on hybrid rewind AND stitches pure zero-copy epoch cuts.
+    let lineage = store
+        .list_events_with_lineage(&session.id, 100)
+        .await
+        .unwrap();
+    assert_eq!(lineage.len(), 1, "lineage read must not duplicate seq <= 1");
+    assert_eq!(lineage[0].seq, Some(1));
+
     // 4. Vertical split blob store CRUD & full session cascade cleanup.
     store
         .upsert_state_blob(

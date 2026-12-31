@@ -285,6 +285,12 @@ async fn stage_beside(
     }
     let staged = beside(target, ".next");
     let stamp = beside(target, ".next.sha256");
+    // Berry 2.1 (`RC-P4`): verify Darwin Mach-O code signature before promoting
+    // `.download` -> `.next`.
+    if let Err(err) = crate::ota_verify::verify_darwin_codesign(&partial) {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(RpcError::new("upgrade_codesign_failed", err));
+    }
     if let Err(err) = tokio::fs::rename(&partial, &staged).await {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(write_failed(err));

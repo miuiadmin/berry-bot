@@ -83,14 +83,67 @@ pub async fn handler(
     let before = cursor("before")?;
     let after = cursor("after")?;
     let limit = parse_limit(&query, 50);
+    let preview_mode = matches!(
+        query.get("previewMode").map(|s| s.trim()),
+        Some("1" | "true")
+    );
+    let min_conversation = matches!(
+        query.get("minConversation").map(|s| s.trim()),
+        Some("1" | "true")
+    );
     let _permit = timeline_read_semaphore()
         .acquire()
         .await
         .map_err(|_| ApiError::internal("timeline concurrency limiter closed"))?;
-    let page = read(&state, &session, before, after, limit)
+    let mut page = read(&state, &session, before, after, limit)
         .await
         .map_err(ApiError::from_store)?;
+    // Berry 2.1 (`WB-P12`): when `minConversation=1` on a tail read and the
+    // page contains only tool/reasoning rows, widen one bounded hop so the
+    // first screen includes at least one conversation message when available.
+    if min_conversation
+        && before.is_none()
+        && after.is_none()
+        && page.next_before.is_some()
+        && !page
+            .rows
+            .iter()
+            .any(|row| matches!(row, TimelineRow::Message { .. }))
+    {
+        let expanded = (limit.saturating_mul(3)).min(200);
+        if expanded > limit {
+            page = read(&state, &session, None, None, expanded)
+                .await
+                .map_err(ApiError::from_store)?;
+        }
+    }
+    if preview_mode {
+        apply_preview_truncation(&mut page.rows);
+    }
     Ok(Json(page))
+}
+
+fn apply_preview_truncation(rows: &mut [TimelineRow]) {
+    const MAX_PREVIEW_CHARS: usize = 2048;
+    for row in rows {
+        match row {
+            TimelineRow::ToolResult { tool, .. } | TimelineRow::ToolCall { tool, .. } => {
+                if let Some(Value::String(out)) = &mut tool.output
+                    && out.chars().count() > MAX_PREVIEW_CHARS
+                {
+                    let mut truncated: String = out.chars().take(MAX_PREVIEW_CHARS).collect();
+                    truncated.push_str("\n…[preview truncated]");
+                    *out = truncated;
+                }
+            }
+            TimelineRow::Reasoning { text, .. } if text.chars().count() > MAX_PREVIEW_CHARS => {
+                let mut truncated: String = text.chars().take(MAX_PREVIEW_CHARS).collect();
+                truncated.push('…');
+                *text = truncated;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// How many tool events one page read may scan; a call's updates are folded
