@@ -79,10 +79,13 @@ def main():
             print(f"warning: could not read {name}: {exc}", file=sys.stderr)
             events[name] = []
 
-    summary = {'window_minutes': args.minutes, 'metrics': {}, 'http_routes': [], 'boot': {}, 'shell': {}, 'reload_reasons': {}}
+    cap = min(max(args.limit, 1), 500)
+    saturated = [name for name in NAMES if len(events.get(name, [])) >= cap]
+    summary = {'window_minutes': args.minutes, 'sample_cap': cap, 'saturated': saturated,
+               'metrics': {}, 'http_routes': [], 'boot': {}, 'shell': {}, 'reload_reasons': {}}
     for name in ['session_open_first_row', 'session_open_ready', 'ws_reconnected', 'ws_reconnect_deferred',
                  'longtask', 'chat_normalize', 'chat_reduce', 'thread_render', 'session_chat_render', 'session_list_render',
-                 'timeline_fetch', 'timeline_project', 'snapshot_load', 'snapshot_apply', 'runtime_prepare', 'codeblock_render', 'markdown_render', 'syntax_highlighter_render']:
+                 'timeline_fetch', 'timeline_project', 'snapshot_load', 'snapshot_apply', 'runtime_prepare', 'codeblock_render', 'markdown_render', 'syntax_highlighter_render', 'session_open_trace']:
         values = [float(e['value']) for e in events.get(name, []) if isinstance(e.get('value'), (int, float))]
         summary['metrics'][name] = stats(values)
 
@@ -113,7 +116,7 @@ def main():
         'max_reload_count_10m': max_reload_10m,
         'latest': [
             {k: (e.get('attributes') or {}).get(k) for k in
-             ('route', 'navigation_type', 'boot_ms', 'reload_count_10m', 'locale_ms', 'telegram_sdk_ms')}
+             ('route', 'navigation_type', 'boot_ms', 'reload_count_10m', 'reload_reason', 'locale_ms', 'telegram_sdk_ms')}
             for e in boot_events[:8]
         ],
     }
@@ -123,18 +126,24 @@ def main():
     for event in http_events:
         attrs = event.get('attributes') or {}
         route = f"{attrs.get('method', 'GET')} {attrs.get('path', '?')}"
-        bucket = by_route.setdefault(route, {'values': [], 'server': [], 'failed': 0, 'status': {}})
+        bucket = by_route.setdefault(route, {'values': [], 'server': [], 'failed': 0, 'aborted': 0, 'status': {}, 'outcomes': {}})
         if isinstance(event.get('value'), (int, float)):
             bucket['values'].append(float(event['value']))
         if isinstance(attrs.get('server_ms'), (int, float)):
             bucket['server'].append(float(attrs['server_ms']))
         status = str(attrs.get('status', '0'))
         bucket['status'][status] = bucket['status'].get(status, 0) + 1
-        if attrs.get('outcome') not in (None, 'ok', 'not_modified'):
+        outcome = str(attrs.get('outcome') or 'unknown')
+        bucket['outcomes'][outcome] = bucket['outcomes'].get(outcome, 0) + 1
+        if outcome in ('aborted', 'superseded'):
+            bucket['aborted'] += 1
+        elif outcome not in ('ok', 'not_modified', 'unknown'):
             bucket['failed'] += 1
     routes = []
     for route, bucket in by_route.items():
-        row = {'route': route, **stats(bucket['values']), 'server': stats(bucket['server']), 'failed': bucket['failed'], 'status': bucket['status']}
+        row = {'route': route, **stats(bucket['values']), 'server': stats(bucket['server']),
+               'failed': bucket['failed'], 'aborted': bucket['aborted'],
+               'status': bucket['status'], 'outcomes': bucket['outcomes']}
         routes.append(row)
     routes.sort(key=lambda row: (row.get('p95') or 0, row.get('count') or 0), reverse=True)
     summary['http_routes'] = routes[:20]
@@ -155,11 +164,13 @@ def main():
     print(f"  boot navigation types: {summary['boot']['navigation_types']} reload_boots={summary['boot']['reload_boots']} max_reload_10m={summary['boot']['max_reload_count_10m']}")
     print(f"  shell update actions: {shell_actions or '{}'}")
     print(f"  reload reasons: {reload_reasons or '{}'}")
+    if saturated:
+        print(f"  ⚠ saturated at newest {cap} (numbers are lower bounds, true distribution may be older): {', '.join(saturated)}")
     print("  slowest HTTP route templates (client p50/p95, hub server p50):")
     for row in summary['http_routes'][:12]:
         srv = row['server'].get('p50')
         srv_text = f" srv={srv:7.1f}" if srv is not None else ""
-        print(f"    {row['route']:58s} n={row.get('count', 0):3d} p50={row.get('p50', 0):7.1f} p95={row.get('p95', 0):7.1f}{srv_text} failed={row['failed']} status={row['status']}")
+        print(f"    {row['route']:58s} n={row.get('count', 0):3d} p50={row.get('p50', 0):7.1f} p95={row.get('p95', 0):7.1f}{srv_text} failed={row['failed']} aborted={row['aborted']} outcomes={row['outcomes']} status={row['status']}")
 
 
 if __name__ == '__main__':
