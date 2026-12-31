@@ -7,7 +7,6 @@ import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { LoadingState } from '@/components/LoadingState'
 import { useAppContext } from '@/lib/app-context'
 import { useAppGoBack } from '@/hooks/useAppGoBack'
-import { SESSION_FILES_PANEL_QUERY } from '@/components/SessionFilesPanel'
 import { useMessages } from '@/hooks/queries/useMessages'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
@@ -43,6 +42,61 @@ import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import { runTrackedSessionResume } from '@/hooks/mutations/useSessionActions'
 
 const SessionChat = lazyWithRetry(() => import('@/components/SessionChat').then((m) => ({ default: m.SessionChat })))
+
+/** Command/skill names compare without their `/` or `$` trigger prefix. */
+function stripSuggestionPrefix(text: string): string {
+    return text.replace(/^[/$]/, '')
+}
+
+function levenshteinDistance(a: string, b: string): number {
+    if (a.length === 0) return b.length
+    if (b.length === 0) return a.length
+    const matrix: number[][] = []
+    for (let i = 0; i <= b.length; i++) matrix[i] = [i]
+    for (let j = 0; j <= a.length; j++) matrix[0][j] = j
+    for (let i = 1; i <= b.length; i++) {
+        for (let j = 1; j <= a.length; j++) {
+            matrix[i][j] = b[i - 1] === a[j - 1]
+                ? matrix[i - 1][j - 1]
+                : Math.min(matrix[i - 1][j - 1] + 1, matrix[i][j - 1] + 1, matrix[i - 1][j] + 1)
+        }
+    }
+    return matrix[b.length][a.length]
+}
+
+/** Same match tiers as the slash/skill hooks so cross-group ranking is comparable. */
+function unifiedSuggestionScore(name: string, term: string): number {
+    const lower = name.toLowerCase()
+    if (!term) return 0
+    if (lower === term) return 0
+    if (lower.startsWith(term)) return 1
+    if (lower.includes(term)) return 2
+    const dist = levenshteinDistance(term, lower)
+    const maxDistance = Math.max(2, Math.floor(term.length / 2))
+    return dist <= maxDistance ? 3 + dist : Infinity
+}
+
+/**
+ * Pick the best unified match across merged groups for the default keyboard
+ * highlight. Groups keep their own order; only the highlighted row is marked.
+ */
+function markBestUnifiedSuggestion(suggestions: Suggestion[], term: string): Suggestion[] {
+    if (suggestions.length === 0 || !term) return suggestions
+    let bestIndex = -1
+    let bestScore = Infinity
+    for (let index = 0; index < suggestions.length; index++) {
+        const suggestion = suggestions[index]
+        const score = unifiedSuggestionScore(stripSuggestionPrefix(suggestion.label || suggestion.text), term)
+        if (score < bestScore) {
+            bestScore = score
+            bestIndex = index
+        }
+    }
+    if (bestIndex === -1 || !Number.isFinite(bestScore)) return suggestions
+    return suggestions.map((suggestion, index) => (
+        index === bestIndex ? { ...suggestion, defaultSelected: true } : suggestion
+    ))
+}
 
 function SessionChatFallback() {
     return (
@@ -433,10 +487,8 @@ export default function SessionPage() {
     // SessionPage unmounts.
     const router = useRouter()
     const handleVoiceSessionResolved = useCallback((resolvedSessionId: string) => {
-        // On wide viewports the files routes keep this chat visible beside them.
-        const chatBesideFiles = typeof window !== 'undefined'
-            && typeof window.matchMedia === 'function'
-            && window.matchMedia(SESSION_FILES_PANEL_QUERY).matches
+        // The chat stays mounted beside the side pane on every viewport now.
+        const chatBesideFiles = true
         if (!isOnSessionPage(router.state.location.pathname, sessionId, { chatBesideFiles })) return
         handleSessionResolved(resolvedSessionId)
     }, [handleSessionResolved, router, sessionId])
@@ -616,14 +668,24 @@ export default function SessionPage() {
             return skills.map((suggestion) => ({ ...suggestion, group: 'skills' }))
         }
         if (query.startsWith('/')) {
+            const term = query.slice(1).toLowerCase()
             const [commands, skills] = await Promise.all([
                 getSlashSuggestions(query),
                 getSkillSuggestions(`$${query.slice(1)}`),
             ])
-            return [
-                ...commands.map((suggestion) => ({ ...suggestion, group: 'commands' })),
-                ...skills.map((suggestion) => ({ ...suggestion, group: 'skills' })),
-            ]
+            const commandItems = commands.map((suggestion) => ({ ...suggestion, group: 'commands' }))
+            const commandNames = new Set(
+                commands.map((suggestion) => stripSuggestionPrefix(suggestion.text || suggestion.label).toLowerCase())
+            )
+            const skillItems = skills
+                .filter((suggestion) => {
+                    const name = stripSuggestionPrefix(suggestion.text || suggestion.label).toLowerCase()
+                    return !commandNames.has(name)
+                })
+                .map((suggestion) => ({ ...suggestion, group: 'skills' }))
+            // Group order is fixed (commands → skills); only the default keyboard
+            // highlight follows the best unified score across both groups.
+            return markBestUnifiedSuggestion([...commandItems, ...skillItems], term)
         }
         return await getSlashSuggestions(query)
     }, [

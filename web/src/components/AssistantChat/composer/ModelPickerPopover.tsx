@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { PiModelSummary } from '@/types/api'
 import { useTranslation } from '@/lib/use-translation'
 import { CheckIcon } from '@/components/icons'
 import { ChevronDownIcon } from '@/components/z/icons'
 import { ChevronRightIcon, PackageIcon, SearchIcon } from '@/components/ToolCard/icons'
+import { RollingToolbarLabel } from '@/components/ui/z/RollingToolbarLabel'
 import { ComposerPopover } from './ComposerPopover'
+import { ComposerThoughtIndicator } from './ComposerThoughtIndicator'
 import { ThoughtSlider, type ThoughtSliderOption } from './ThoughtSlider'
 import type { UnreachableGroup } from '../modelOptions'
 
@@ -17,6 +19,7 @@ export type ModelPickerOption = {
     disabledReason?: string
     isCurrent?: boolean
     isMoreRow?: boolean
+    supportsVision?: boolean
 }
 
 export type ModelPickerEffortConfig = {
@@ -47,6 +50,8 @@ export function ModelPickerPopover(props: {
     onOpenChange: (open: boolean) => void
     triggerRef: RefObject<HTMLButtonElement | null>
     showTrigger: boolean
+    /** Narrow-viewport compact trigger: icon + effort bar instead of the model name. */
+    compact?: boolean
     disabled: boolean
     hasSelectedModel: boolean
     modelLabel?: string | null
@@ -88,13 +93,26 @@ export function ModelPickerPopover(props: {
 }) {
     const { t } = useTranslation()
     const localTriggerRef = useRef<HTMLButtonElement | null>(null)
+    const panelContentRef = useRef<HTMLDivElement>(null)
+    const searchInputRef = useRef<HTMLInputElement>(null)
     const [providerView, setProviderView] = useState(false)
     const [activeProvider, setActiveProvider] = useState<string | null>(null)
+    const [lockedWidth, setLockedWidth] = useState<number | null>(null)
 
     useEffect(() => {
         if (!props.open) {
             setProviderView(false)
+            setActiveProvider(null)
+            setLockedWidth(null)
+            return
         }
+        const trigger = localTriggerRef.current
+        if (trigger) setLockedWidth(Math.max(trigger.offsetWidth, 128))
+        if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches) {
+            const id = window.setTimeout(() => searchInputRef.current?.focus(), 0)
+            return () => window.clearTimeout(id)
+        }
+        return undefined
     }, [props.open])
 
     const providers = useMemo(() => {
@@ -119,11 +137,16 @@ export function ModelPickerPopover(props: {
         if (props.selectedModelBase !== undefined) return option.value === props.selectedModelBase
         return option.value === (props.model ?? null) || (option.isCurrent === true && option.value != null)
     })
+    const piSelectedProviderLabel = props.agentFlavor === 'pi' && props.piSelectedModel
+        ? (providers.find((provider) => provider.id === props.piSelectedModel?.provider)?.label ?? props.piSelectedModel.provider)
+        : null
     const currentProvider = activeProvider
-        ?? providers.find((provider) => provider.id === selectedOption?.group)?.label
-        ?? providers.find((provider) => provider.id === props.currentModelGateway)?.label
-        ?? providers[0]?.label
-        ?? null
+        ? (providers.find((provider) => provider.id === activeProvider)?.label ?? activeProvider)
+        : (piSelectedProviderLabel
+            ?? providers.find((provider) => provider.id === selectedOption?.group)?.label
+            ?? providers.find((provider) => provider.id === props.currentModelGateway)?.label
+            ?? providers[0]?.label
+            ?? null)
     const showTrigger = props.showTrigger
     const showPlaceholder = !props.hasSelectedModel || (props.open && props.hasSelectedModel)
     const triggerLabel = showPlaceholder
@@ -134,6 +157,12 @@ export function ModelPickerPopover(props: {
         ? Boolean(props.piModelGroups?.some((group) => group.models.length > 0))
         : props.modelOptions.length > 0
     const canShowPopup = hasModelList || hasEffort || Boolean(props.cursorVariantDrillDownActive) || Boolean(props.fast)
+    const effortLabelForAria = props.effortLabel?.trim()
+    const triggerAriaLabel = props.hasSelectedModel && !props.open && effortLabelForAria
+        ? `${triggerLabel} · ${effortLabelForAria}`
+        : triggerLabel
+    const thoughtOptions = props.effort?.options ?? []
+    const thoughtValue = props.effort ? (props.effort.value ?? null) : null
 
     if (!showTrigger) return null
 
@@ -141,15 +170,39 @@ export function ModelPickerPopover(props: {
     const visibleModelOptions = activeProvider
         ? props.shownModelOptions.filter((option) => option.isMoreRow || option.group === activeProvider)
         : props.shownModelOptions
-    const piVisibleGroups = (props.piModelGroups ?? []).filter((group) => {
-        if (activeProvider && group.provider !== activeProvider) return false
-        const needle = props.modelFilter.trim().toLowerCase()
-        if (!needle) return true
-        return pickGroupLabel(group).toLowerCase().includes(needle)
-            || group.provider.toLowerCase().includes(needle)
-            || group.models.some((model) => `${model.name ?? ''} ${model.modelId}`.toLowerCase().includes(needle))
-    })
+    const filterNeedle = props.modelFilter.trim().toLowerCase()
+    const piVisibleGroups = (props.piModelGroups ?? [])
+        .filter((group) => !activeProvider || group.provider === activeProvider)
+        .map((group) => {
+            if (!filterNeedle) return { group, models: group.models }
+            const groupLabel = pickGroupLabel(group) || group.provider
+            const groupMatches = groupLabel.toLowerCase().includes(filterNeedle)
+                || group.provider.toLowerCase().includes(filterNeedle)
+            if (groupMatches) return { group, models: group.models }
+            const models = group.models.filter((model) =>
+                `${model.name ?? ''} ${model.modelId}`.toLowerCase().includes(filterNeedle))
+            return { group, models }
+        })
+        .filter((entry) => entry.models.length > 0)
     const rowClass = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50'
+
+    const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+        const container = panelContentRef.current
+        if (!container) return
+        const options = Array.from(container.querySelectorAll<HTMLElement>(
+            'button[role="option"]:not(:disabled), button[role="menuitemradio"]:not(:disabled)'
+        ))
+        if (options.length === 0) return
+        event.preventDefault()
+        event.stopPropagation()
+        const active = document.activeElement instanceof HTMLElement ? options.indexOf(document.activeElement) : -1
+        let next = 0
+        if (event.key === 'End') next = options.length - 1
+        else if (event.key === 'ArrowDown') next = active < 0 ? 0 : (active + 1) % options.length
+        else if (event.key === 'ArrowUp') next = active < 0 ? options.length - 1 : (active - 1 + options.length) % options.length
+        options[next]?.focus()
+    }
 
     return (
         <>
@@ -161,24 +214,54 @@ export function ModelPickerPopover(props: {
                 type="button"
                 data-testid="composer-model-trigger"
                 data-composer-model-trigger="true"
-                aria-label={triggerLabel}
-                title={triggerLabel}
+                data-open={props.open || undefined}
+                aria-label={triggerAriaLabel}
+                title={triggerAriaLabel}
                 aria-haspopup="dialog"
                 aria-expanded={props.open}
                 disabled={props.disabled}
                 onClick={() => !props.disabled && props.onOpenChange(!props.open)}
-                className={`inline-flex h-7 min-w-0 max-w-[16rem] shrink items-center gap-1 rounded-lg px-2 text-ui-base transition-colors hover:bg-[var(--z-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
-                    showPlaceholder ? 'text-[var(--z-fg-subtle)]' : 'text-[var(--z-fg)]'
+                style={props.open && lockedWidth ? { width: `${lockedWidth}px` } : undefined}
+                className={`inline-flex h-7 min-w-0 max-w-[16rem] shrink items-center gap-1.5 rounded-lg px-2 text-ui-base transition-colors hover:bg-[var(--z-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                    props.open ? 'justify-center' : ''
+                } ${
+                    showPlaceholder && !props.open ? 'text-[var(--z-fg-subtle)]' : 'text-[var(--z-fg)]'
                 }`}
             >
-                {props.open ? <PackageIcon className="hidden h-4 w-4 shrink-0" /> : null}
-                <span className="min-w-0 truncate text-left font-medium">
-                    {props.hasSelectedModel && !props.open ? (props.modelLabel ?? t('composer.model.select')) : t('composer.model.select')}
-                </span>
-                {props.hasSelectedModel && !props.open && props.effortLabel ? (
-                    <span className="shrink-0 text-[var(--z-fg-subtle)]">{props.effortLabel}</span>
+                {props.open ? (
+                    <PackageIcon className="h-4 w-4 shrink-0" />
+                ) : props.compact ? (
+                    <PackageIcon className="h-4 w-4 shrink-0" />
+                ) : (
+                    <ComposerThoughtIndicator
+                        optionCount={props.effort?.options.length ?? 0}
+                        value={thoughtValue}
+                        options={thoughtOptions}
+                    />
+                )}
+                {props.open ? (
+                    <RollingToolbarLabel text={t('composer.model.select')} className="min-w-0 flex-1 text-center font-medium" />
+                ) : props.compact ? (
+                    hasEffort ? (
+                        <ComposerThoughtIndicator
+                            optionCount={props.effort?.options.length ?? 0}
+                            value={thoughtValue}
+                            options={thoughtOptions}
+                        />
+                    ) : null
+                ) : props.hasSelectedModel ? (
+                    <>
+                        <RollingToolbarLabel text={props.modelLabel ?? t('composer.model.select')} className="min-w-0 font-medium" />
+                        {props.effortLabel ? (
+                            <span className="shrink-0 text-[var(--z-fg-subtle)]">{props.effortLabel}</span>
+                        ) : null}
+                    </>
+                ) : (
+                    <RollingToolbarLabel text={t('composer.model.select')} className="min-w-0 font-medium" />
+                )}
+                {!props.open ? (
+                    <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" />
                 ) : null}
-                <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)] transition-transform ${props.open ? 'rotate-180' : ''}`} />
             </button>
             <ComposerPopover
                 open={props.open}
@@ -187,11 +270,12 @@ export function ModelPickerPopover(props: {
                 ariaLabel={t('misc.model')}
                 role="dialog"
                 anchorRefs={[localTriggerRef]}
-                className="right-0 flex w-[min(21rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-lg border border-[var(--z-border)] bg-[var(--z-menu)] p-1 text-ui-base text-[var(--z-fg)] shadow-md"
+                className="right-0 flex w-[min(18rem,calc(100vw-1.5rem))] max-h-[min(32rem,calc(100dvh-8rem))] flex-col overflow-y-auto berry-hide-scrollbar rounded-lg border border-[var(--z-border)] bg-[var(--z-menu)] p-1 text-ui-base text-[var(--z-fg)] shadow-md"
             >
+                <div ref={panelContentRef} onKeyDown={handlePanelKeyDown} className="contents">
                 {!canShowPopup ? null : (
                     <>
-                        {currentProvider && !props.cursorVariantDrillDownActive && !providerView ? (
+                        {currentProvider ? (
                             <div className="flex shrink-0 items-center border-b border-[var(--z-border)] px-1 pb-1">
                                 <button
                                     type="button"
@@ -239,6 +323,8 @@ export function ModelPickerPopover(props: {
                                 })}
                                 <button
                                     type="button"
+                                    role="menuitemradio"
+                                    aria-checked={activeProvider === null}
                                     onClick={() => {
                                         setActiveProvider(null)
                                         setProviderView(false)
@@ -251,30 +337,31 @@ export function ModelPickerPopover(props: {
                             </div>
                         ) : (
                             <>
-                                {!props.cursorVariantDrillDownActive ? (
-                                    <div className="flex shrink-0 flex-col gap-1 px-1 pb-1">
-                                        <div className="flex items-center gap-2 px-1.5 pt-1">
-                                            <span className="shrink-0 text-ui-base font-medium text-[var(--z-fg)]">{t('misc.model')}</span>
-                                            <label className="flex min-w-0 flex-1 items-center gap-1.5">
-                                                <SearchIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" />
-                                                <input
-                                                    type="text"
-                                                    value={props.modelFilter}
-                                                    data-testid="model-picker-filter"
-                                                    aria-label={t('composer.modelPicker.filterPlaceholder')}
-                                                    placeholder={t('composer.modelPicker.filterPlaceholder')}
-                                                    onChange={(event) => props.onModelFilterChange(event.target.value)}
-                                                    onKeyDown={(event) => event.stopPropagation()}
-                                                    onMouseDown={(event) => event.preventDefault()}
-                                                    className="min-w-0 flex-1 bg-transparent py-1 text-ui-base text-[var(--z-fg)] placeholder:text-[var(--z-fg-subtle)] focus:outline-none"
-                                                />
-                                            </label>
-                                        </div>
+                                <div className="flex shrink-0 flex-col gap-1 px-1 pb-1">
+                                    <div className="flex items-center gap-2 px-1.5 pt-1">
+                                        <span className="shrink-0 text-ui-base font-medium text-[var(--z-fg)]">{t('misc.model')}</span>
+                                        <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                                            <SearchIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" />
+                                            <input
+                                                ref={searchInputRef}
+                                                type="text"
+                                                value={props.modelFilter}
+                                                data-testid="model-picker-filter"
+                                                aria-label={t('composer.modelPicker.filterPlaceholder')}
+                                                placeholder={t('composer.modelPicker.filterPlaceholder')}
+                                                onChange={(event) => props.onModelFilterChange(event.target.value)}
+                                                onKeyDown={(event) => {
+                                                    if (event.key === 'Escape') return
+                                                    event.stopPropagation()
+                                                }}
+                                                className="min-w-0 flex-1 bg-transparent py-1 text-ui-base text-[var(--z-fg)] placeholder:text-[var(--z-fg-subtle)] focus:outline-none"
+                                            />
+                                        </label>
                                     </div>
-                                ) : null}
+                                </div>
 
                                 {props.cursorVariantDrillDownActive ? (
-                                    <div className="berry-hide-scrollbar flex max-h-60 flex-col overflow-y-auto" data-testid="composer-cursor-variant-list">
+                                    <div className="berry-hide-scrollbar berry-scroll-fade flex max-h-60 flex-col overflow-y-auto" data-testid="composer-cursor-variant-list">
                                         <div className="flex items-center justify-between gap-2 px-2 py-1">
                                             <button
                                                 type="button"
@@ -307,19 +394,13 @@ export function ModelPickerPopover(props: {
                                         })}
                                     </div>
                                 ) : props.agentFlavor === 'pi' ? (
-                                    <div className="berry-hide-scrollbar max-h-60 overflow-y-auto" role="listbox" aria-label={t('misc.model')}>
-                                        {piVisibleGroups.map((group) => (
+                                    <div className="berry-hide-scrollbar berry-scroll-fade max-h-60 overflow-y-auto" role="listbox" aria-label={t('misc.model')}>
+                                        {piVisibleGroups.map(({ group, models }) => (
                                             <div key={group.provider}>
                                                 <div className="sticky top-0 z-10 bg-[var(--z-menu)] px-2 py-1 text-ui-xs font-medium text-[var(--z-fg-subtle)]">
                                                     {pickGroupLabel(group) || group.provider}
                                                 </div>
-                                                {group.models
-                                                    .filter((model) => {
-                                                        const needle = props.modelFilter.trim().toLowerCase()
-                                                        if (!needle) return true
-                                                        return `${model.name ?? ''} ${model.modelId}`.toLowerCase().includes(needle)
-                                                    })
-                                                    .map((model) => {
+                                                {models.map((model) => {
                                                         const active = props.piSelectedModel
                                                             ? props.piSelectedModel.provider === model.provider && props.piSelectedModel.modelId === model.modelId
                                                             : props.model === model.modelId
@@ -337,16 +418,24 @@ export function ModelPickerPopover(props: {
                                                                 className={rowClass}
                                                             >
                                                                 <span className="min-w-0 flex-1 truncate">{model.name ?? model.modelId}</span>
+                                                                {(model as { supportsVision?: boolean }).supportsVision === true ? (
+                                                                    <span className="shrink-0 rounded bg-[var(--z-tooltip-tag)] px-1 text-ui-xs text-[var(--z-fg-subtle)]">{t('composer.model.vision')}</span>
+                                                                ) : null}
                                                                 {active ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
                                                             </button>
                                                         )
                                                     })}
                                             </div>
                                         ))}
+                                        {piVisibleGroups.length === 0 ? (
+                                            <div data-testid="model-picker-filter-empty" className="px-2 py-3 text-ui-base text-[var(--z-fg-subtle)]">
+                                                {t('composer.modelPicker.filterEmpty')}
+                                            </div>
+                                        ) : null}
                                     </div>
                                 ) : (
                                     <div
-                                        className="berry-hide-scrollbar max-h-60 overflow-y-auto"
+                                        className="berry-hide-scrollbar berry-scroll-fade max-h-60 overflow-y-auto"
                                         role="listbox"
                                         aria-label={t('misc.model')}
                                         data-composer-model-list="true"
@@ -443,6 +532,9 @@ export function ModelPickerPopover(props: {
                                                                     <span className={`min-w-0 flex-1 truncate ${isSelected ? 'font-medium' : ''}`}>
                                                                         {option.label}
                                                                     </span>
+                                                                    {option.supportsVision === true ? (
+                                                                        <span className="shrink-0 rounded bg-[var(--z-tooltip-tag)] px-1 text-ui-xs text-[var(--z-fg-subtle)]">{t('composer.model.vision')}</span>
+                                                                    ) : null}
                                                                     {option.disabledReason ? (
                                                                         <span className="shrink-0 text-ui-xs text-[var(--z-fg-subtle)]">{option.disabledReason}</span>
                                                                     ) : null}
@@ -516,6 +608,7 @@ export function ModelPickerPopover(props: {
                         ) : null}
                     </>
                 )}
+                </div>
             </ComposerPopover>
         </>
     )

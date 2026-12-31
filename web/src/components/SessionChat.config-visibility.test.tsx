@@ -117,8 +117,8 @@ afterEach(() => {
 })
 
 const FLAVORS = [
-    'agy', 'claude', 'codex', 'dsh', 'copilot', 'cursor',
-    'gemini', 'grok', 'kimi', 'opencode', 'pi', 'unknown', null
+    'agy', 'berry', 'claude', 'codex', 'dsh', 'copilot', 'cursor',
+    'gemini', 'grok', 'hermes', 'kimi', 'opencode', 'pi', 'zcode', 'unknown', null
 ] as const
 
 type Op = 'model' | 'effort' | 'modelReasoningEffort'
@@ -132,19 +132,19 @@ const PROP: Record<Op, keyof ComposerProps> = {
 // the composer receives a handler, so the control is offered.
 const HEAD_VISIBLE: Record<Op, Record<string, boolean>> = {
     model: {
-        agy: true, claude: true, codex: true, dsh: true, copilot: true,
-        cursor: false, gemini: true, grok: true, kimi: true, opencode: true,
-        pi: true, unknown: true, null: true
+        agy: true, berry: true, claude: true, codex: true, dsh: true, copilot: true,
+        cursor: false, gemini: true, grok: true, hermes: true, kimi: true, opencode: true,
+        pi: true, zcode: true, unknown: true, null: true
     },
     effort: {
-        agy: false, claude: true, codex: true, dsh: true, copilot: false,
-        cursor: true, gemini: true, grok: false, kimi: false, opencode: true,
-        pi: true, unknown: true, null: true
+        agy: false, berry: true, claude: true, codex: true, dsh: true, copilot: false,
+        cursor: true, gemini: true, grok: false, hermes: true, kimi: false, opencode: true,
+        pi: true, zcode: true, unknown: true, null: true
     },
     modelReasoningEffort: {
-        agy: false, claude: false, codex: true, dsh: true, copilot: false,
-        cursor: false, gemini: false, grok: false, kimi: false, opencode: false,
-        pi: false, unknown: false, null: false
+        agy: false, berry: false, claude: false, codex: true, dsh: true, copilot: false,
+        cursor: false, gemini: false, grok: false, hermes: true, kimi: false, opencode: false,
+        pi: false, zcode: false, unknown: false, null: false
     }
 }
 
@@ -152,7 +152,7 @@ const HEAD_VISIBLE: Record<Op, Record<string, boolean>> = {
 const HEAD_LOCAL_HIDDEN: Record<Op, ReadonlySet<string>> = {
     model: new Set(['codex', 'cursor', 'grok', 'copilot']),
     effort: new Set(['agy', 'grok', 'copilot', 'kimi']),
-    modelReasoningEffort: new Set(['codex', 'opencode', 'dsh'])
+    modelReasoningEffort: new Set(['codex', 'opencode', 'dsh', 'hermes'])
 }
 
 function isVisible(op: Op): boolean {

@@ -1,261 +1,100 @@
-import {
-    getCodexCollaborationModeOptions,
-    getCopilotAgentModeOptions,
-    getPermissionModeOptionsForFlavor,
-    type CopilotAgentMode
-} from '@berry/protocol'
-import { ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react'
-import { flushTapSync } from '@assistant-ui/tap'
-import {
-    type ChangeEvent as ReactChangeEvent,
-    type ClipboardEvent as ReactClipboardEvent,
-    type FormEvent as ReactFormEvent,
-    type KeyboardEvent as ReactKeyboardEvent,
-    type MutableRefObject,
-    type SyntheticEvent as ReactSyntheticEvent,
-    Fragment,
-    useCallback,
-    useEffect,
-    useImperativeHandle,
-    useMemo,
-    useRef,
-    useState, useSyncExternalStore } from 'react'
-import { useNarrowViewport } from '@/hooks/useNarrowViewport'
-import { isDictateHotkeyBlockedTarget, shouldInvokeComposerDictateShortcut } from '@/lib/composerDictateShortcut'
-import { useChatShortcuts } from '@/hooks/useChatShortcuts'
-import { formatChatShortcut, isChatShortcutEvent, isGlobalChatShortcutInScope, matchesChatShortcut } from '@/lib/chatShortcuts'
-import { isRichComposerMentionsEnabled, resolveComposerPlaceholderKey } from '@/lib/composerSegments'
-import { dictationDirectSendEligible, sendVoiceMessage } from '@/lib/dictationSend'
-import { outboxIsFull, subscribeSendOutbox } from '@/lib/sendOutbox'
-import type { SessionMentionResolveResult } from '@/components/AssistantChat/RichComposerInput'
-import {
-    RichComposerInput,
-    type RichComposerInputHandle,
-} from '@/components/AssistantChat/RichComposerInput'
-import { useFue } from '@/lib/use-fue'
-import { FueCallout, FueDot } from '@/components/Fue'
-import type { AgentState, CodexCollaborationMode, PermissionMode, PiModelSummary } from '@/types/api'
-import type { SlashCommand } from '@/types/api'
-import type { SuggestionHandler, Suggestion } from '@/hooks/useActiveSuggestions'
-import type { ConversationStatus } from '@/realtime/types'
-import { useActiveWord } from '@/hooks/useActiveWord'
-import { useActiveSuggestions } from '@/hooks/useActiveSuggestions'
-import { applySuggestion } from '@/utils/applySuggestion'
-import { usePlatform } from '@/hooks/usePlatform'
-import { usePWAInstall } from '@/hooks/usePWAInstall'
-import { supportsEffort, supportsModelChange, usesModelReasoningEffort, PI_THINKING_LEVEL_LABELS } from '@berry/protocol'
-import type { PiThinkingLevel } from '@berry/protocol'
-import { markSkillUsed } from '@/lib/recent-skills'
-import { useComposerDraft } from '@/hooks/useComposerDraft'
-import type { AttachmentDraftInput } from '@/lib/composer-attachment-drafts'
-import { persistInactiveComposerAttachments, setComposerDraftSnapshot, updateComposerDraftTextSnapshot, attachmentDraftRevision, resetInactiveComposerAttachmentVisibility } from '@/lib/composer-draft-transfer'
-import { useComposerEnterBehavior } from '@/hooks/useComposerEnterBehavior'
-import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
-import { Autocomplete } from '@/components/ChatInput/Autocomplete'
-import { StatusBar, type StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
-import {
-    ComposerButtons,
-    UnifiedButton,
-    isComposerPrimaryFillHeight,
-} from '@/components/AssistantChat/ComposerButtons'
-import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
-import { SortableComposerAttachments } from '@/components/AssistantChat/SortableComposerAttachments'
-import { ComposerParkingContext } from '@/components/AssistantChat/composerParkingContext'
-import type { ScratchlistParkResult } from '@/lib/scratchlistAttachmentFlow'
-import { getCursorReasoningOptions } from '@/lib/cursorModelOptions'
-import { useTranslation } from '@/lib/use-translation'
-import { filterModelOptions, getModelOptionsForFlavor, getNextModelForFlavor, unreachableModelGroups } from './modelOptions'
-import type { ModelOption } from './modelOptions'
-import { getClaudeComposerEffortOptions } from './claudeEffortOptions'
-import { getCodexComposerReasoningEffortOptions } from './codexReasoningEffortOptions'
-import { getDisplayedCodexServiceTier } from './codexFastMode'
-import { getPiThinkingLevelOptions, getHighestThinkingLevel, isThinkingLevelSupported } from './piThinkingLevelOptions'
-import { groupModelsByProvider } from './piModelGroups'
-import type { ApiClient } from '@/api/client'
-import { useVoiceInputPreferences } from '@/hooks/useVoiceInputPreferences'
-import { useDictation } from '@/hooks/useDictation'
-import { resolveMessageDeliveryMode, type ComposerSendIntent } from '@/lib/messageDelivery'
-import type { CreateSessionTaskRequest, MessageDeliveryMode } from '@berry/protocol'
-import { moveAttachmentId, orderItemsById, reconcileAttachmentOrder, replaceAttachmentId, type AttachmentDropPosition } from '@/lib/attachmentOrder'
-import type { AttachmentRetryHandler } from './AttachmentItem'
-import { highestEffortLevel } from '@berry/protocol'
+import {getCodexCollaborationModeOptions, getCopilotAgentModeOptions, getPermissionModeOptionsForFlavor, type CopilotAgentMode} from '@berry/protocol'
 
-import { useHappyComposerView } from './HappyComposerView'
+import {useAui, useAuiState} from '@assistant-ui/react'
+
+import {type ChangeEvent as ReactChangeEvent, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type SyntheticEvent as ReactSyntheticEvent, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore} from 'react'
+
+import {useChatShortcuts} from '@/hooks/useChatShortcuts'
+
+import {formatChatShortcut, isChatShortcutEvent, matchesChatShortcut} from '@/lib/chatShortcuts'
+
+import {isRichComposerMentionsEnabled} from '@/lib/composerSegments'
+
+import {dictationDirectSendEligible, sendVoiceMessage} from '@/lib/dictationSend'
+
+import {outboxIsFull, subscribeSendOutbox} from '@/lib/sendOutbox'
+
+import type {SessionMentionResolveResult} from '@/components/AssistantChat/RichComposerInput'
+
+import {RichComposerInput, type RichComposerInputHandle} from '@/components/AssistantChat/RichComposerInput'
+
+import {useFue} from '@/lib/use-fue'
+
+import type {AgentState, CodexCollaborationMode, PermissionMode, PiModelSummary} from '@/types/api'
+
+import type {SlashCommand} from '@/types/api'
+
+import type {SuggestionHandler, Suggestion, SuggestionSectionData} from '@/hooks/useActiveSuggestions'
+
+import type {ConversationStatus} from '@/realtime/types'
+
+import {useActiveWord} from '@/hooks/useActiveWord'
+
+import {useActiveSuggestions} from '@/hooks/useActiveSuggestions'
+
+import {applySuggestion} from '@/utils/applySuggestion'
+
+import {usePlatform} from '@/hooks/usePlatform'
+
+import {usePWAInstall} from '@/hooks/usePWAInstall'
+
+import {usesModelReasoningEffort} from '@berry/protocol'
+
+import {markSkillUsed} from '@/lib/recent-skills'
+
+import {useComposerDraft} from '@/hooks/useComposerDraft'
+
+import type {AttachmentDraftInput} from '@/lib/composer-attachment-drafts'
+
+import {persistInactiveComposerAttachments, setComposerDraftSnapshot, updateComposerDraftTextSnapshot, attachmentDraftRevision, resetInactiveComposerAttachmentVisibility} from '@/lib/composer-draft-transfer'
+
+import {useComposerEnterBehavior} from '@/hooks/useComposerEnterBehavior'
+
+
+
+import type {PendingSchedule} from '@/components/AssistantChat/ScheduleTimePicker'
+
+import type {ScratchlistParkResult} from '@/lib/scratchlistAttachmentFlow'
+
+import {useTranslation} from '@/lib/use-translation'
+import type {HappyComposerProps} from './HappyComposerProps'
+
+import {filterModelOptions, getModelOptionsForFlavor, unreachableModelGroups} from './modelOptions'
+
+import type {ModelOption} from './modelOptions'
+
+import {getClaudeComposerEffortOptions} from './claudeEffortOptions'
+
+import {getCodexComposerReasoningEffortOptions} from './codexReasoningEffortOptions'
+
+import {getDisplayedCodexServiceTier} from './codexFastMode'
+
+import {getPiThinkingLevelOptions, getHighestThinkingLevel, isThinkingLevelSupported} from './piThinkingLevelOptions'
+
+import {groupModelsByProvider} from './piModelGroups'
+
+import type {ApiClient} from '@/api/client'
+
+import {useVoiceInputPreferences} from '@/hooks/useVoiceInputPreferences'
+
+import {useDictation} from '@/hooks/useDictation'
+
+import {resolveMessageDeliveryMode, type ComposerSendIntent} from '@/lib/messageDelivery'
+
+import type {CreateSessionTaskRequest, MessageDeliveryMode} from '@berry/protocol'
+
+import {moveAttachmentId, orderItemsById, reconcileAttachmentOrder, replaceAttachmentId, type AttachmentDropPosition} from '@/lib/attachmentOrder'
+
+import type {AttachmentRetryHandler} from './AttachmentItem'
+
+import {useHappyComposerView} from './HappyComposerView'
+
 export * from './HappyComposerHelpers'
-import { ModelEffortSettingsSection, composerParkSnapshotUnchanged, defaultSuggestionHandler, getComposerEscapeAction, getNextEffortOption, resolveVisibleModelEffortSelectedValue, useRichComposerBridge, type ComposerSendError, type TextInputState } from './HappyComposerHelpers'
+import {composerParkSnapshotUnchanged, defaultSuggestionHandler, getComposerEscapeAction, useRichComposerBridge, type ComposerSendError, type TextInputState} from './HappyComposerHelpers'
 
-export function HappyComposer(props: {
-    sessionId?: string
-    focusInputRef?: MutableRefObject<(() => void) | null>
-    onUploadDraftSnapshot?: (text: string, attachments: AttachmentDraftInput[]) => void
-    canRestoreAttachments?: boolean
-    /** False when SessionChat has no attachment adapter for this session. */
-    attachmentsEnabled?: boolean
-    disabled?: boolean
-    isAborting?: boolean
-    permissionMode?: PermissionMode
-    collaborationMode?: CodexCollaborationMode
-    copilotAgentMode?: CopilotAgentMode
-    model?: string | null
-    modelReasoningEffort?: string | null
-    defaultModelReasoningEffort?: string | null
-    effort?: string | null
-    active?: boolean
-    /** The session is being restored: the status bar says so instead of "offline". */
-    resuming?: boolean
-    allowSendWhenInactive?: boolean
-    thinking?: boolean
-    /** The session already has conversation history (follow-up placeholder). */
-    hasMessages?: boolean
-    agentState?: AgentState | null
-    onPendingRequestClick?: (requestId: string) => void
-    /** Quick toggle for hub input translation; omitted when the hub has no provider. */
-    inputTranslation?: StatusBarInputTranslation
-    contextSize?: number
-    contextCacheRead?: number
-    contextInputTokens?: number
-    contextCacheCreation?: number
-    contextWindow?: number | null
-    /** Model for the context-window heuristic; see StatusBar.contextModel. */
-    contextModel?: string | null
-    controlledByUser?: boolean
-    agentFlavor?: string | null
-    /** Session machine, for the plan-quota readout in the status bar. */
-    machineId?: string | null
-    availableModelOptions?: ModelOption[]
-    /** Opens the hub's model catalog (the tick list) from the picker's "Show more models…" row. */
-    onShowMoreModels?: () => void
-    /** Full Pi model data with thinkingLevelMap for provider grouping + thinking level filtering */
-    piModels?: PiModelSummary[]
-    /** Pi: provider-qualified selected model from metadata (survives reload;
-     *  disambiguates when two providers share a modelId). */
-    piSelectedModel?: { provider: string; modelId: string } | null
-    availableModelReasoningEffortOptions?: Array<{ value: string; name?: string }>
-    availableEffortOptions?: Array<{ value: string; name?: string }>
-    /** Cursor: selected base model key (not wire id). */
-    selectedModelBase?: string | null
-    /** Cursor: selected variant sku/wire for highlight when session stores an ACP wire id. */
-    selectedModelVariant?: string | null
-    /** Cursor: effort/variant wire ids for the selected base model. */
-    modelEffortOptions?: Array<{ value: string; label: string }>
-    /** Cursor: variant rows for a base key (used for in-place drill-down before parent re-renders). */
-    resolveModelVariantsForBase?: (baseKey: string) => readonly { value: string; label: string }[]
-    onCollaborationModeChange?: (mode: CodexCollaborationMode) => void
-    onCopilotAgentModeChange?: (mode: CopilotAgentMode) => void
-    onPermissionModeChange?: (mode: PermissionMode) => void
-    onModelChange?: (model: { provider: string; modelId: string } | string | null) => void
-    /** Cursor: effort/variant wire id (separate from base model change). */
-    onModelEffortChange?: (wireId: string | null) => void
-    onModelReasoningEffortChange?: (modelReasoningEffort: string | null) => void
-    onEffortChange?: (effort: string | null) => void
-    /** The reader already chose an effort (even Default) for this session. */
-    effortExplicit?: boolean
-    /** Codex Fast mode (service tier): current value ('fast' or null/standard). */
-    serviceTier?: string | null
-    /** When provided, a Fast-mode toggle renders (Codex GPT-5.5 / GPT-5.4 only). */
-    onServiceTierChange?: (serviceTier: string | null) => void
-    onSwitchToRemote?: () => void
-    onTerminal?: () => void
-    terminalUnsupported?: boolean
-    autocompletePrefixes?: string[]
-    autocompleteSuggestions?: SuggestionHandler
-    availableSlashCommands?: readonly SlashCommand[]
-    // Voice assistant props
-    voiceStatus?: ConversationStatus
-    voiceMicMuted?: boolean
-    onVoiceToggle?: () => void
-    onVoiceMicToggle?: () => void
-    voiceTranscriptionApi?: ApiClient
-    /**
-     * Resolves the target session for a voice dictation direct-send (same
-     * contract as `useSendMessage`'s `resolveSessionId`): an inactive
-     * session must be resumed before the message POST, otherwise the hub
-     * rejects it with 409 `session_inactive`. Captured at send time and
-     * applied after transcription completes, so the send survives
-     * navigation while the recording is being processed. When provided,
-     * direct voice sends are allowed on inactive sessions (they resume
-     * first instead of being downgraded to a plain stop).
-     */
-    resolveSessionIdForVoice?: (sessionId: string) => Promise<{ sessionId: string; resumed: boolean }>
-    /**
-     * Called when the voice direct-send resumed an inactive session and
-     * the message was delivered to the resumed session id, so the caller
-     * can navigate/seed the live session (mirrors `onSessionResolved`).
-     */
-    onVoiceSessionResolved?: (sessionId: string) => void
-    // Schedule props (lifted from internal state when provided)
-    pendingSchedule?: PendingSchedule | null
-    onSchedule?: (pending: PendingSchedule) => void
-    onClearSchedule?: () => void
-    /**
-     * Lets the clock panel create repeat / queue tasks. The composer's own
-     * text is offered as a repeat task's message and is cleared when it
-     * becomes one.
-     */
-    createSessionTask?: (request: CreateSessionTaskRequest) => Promise<void>
-    /**
-     * The hub, for the clock panel's History: the runs of the session's tasks.
-     * Given with a session id, it is where the panel reads them, as the task bar does.
-     */
-    api?: ApiClient | null
-    // Scratchlist drawer props - SessionChat owns the state. Threaded
-    // straight through to ComposerButtons. When undefined, the toggle
-    // button doesn't render (back-compat for any other consumer).
-    scratchlistMode?: boolean
-    scratchlistCount?: number
-    onScratchlistToggle?: () => void
-    /**
-     * Prepare a scratchlist park (migrate only). Caller validates the
-     * composer snapshot, then commit()/abort()/beforeClear().
-     */
-    onParkScratchlist?: (
-        text: string,
-        pending: readonly import('@assistant-ui/react').Attachment[],
-    ) => Promise<ScratchlistParkResult>
-    /** Parent disables DragDropZone / scratchlist promote while park is in flight. */
-    onScratchlistParkingChange?: (parking: boolean) => void
-    /** SessionChat binds Ctrl/Cmd+Shift+D; HappyComposer registers the effective voice toggle. */
-    dictateHotkeyRef?: MutableRefObject<(() => void) | null>
-    // Set when the most recent send failed (4xx/5xx/network).  The composer
-    // restores the original text once per `sendError.id` and renders an
-    // inline error affordance until the user dismisses or starts editing.
-    sendError?: ComposerSendError | null
-    onClearSendError?: () => void
-    onSuppressSendErrorRestore?: (id: number) => void
-    /**
-     * The composer cannot put a failed send's text back — it holds a draft, or the user has
-     * moved on — so the error is dropped instead of the draft. Whoever sent it is told here, and
-     * keeps the message as a failed row rather than losing it with the error.
-     */
-    onSendErrorNotRestored?: (sendError: ComposerSendError) => void
-    /**
-     * The composer is seen to hold the text of a failed send that was put back into it — and its
-     * draft with it, which is written in the same pass. Whoever sent it is told here, and stops
-     * carrying the message as one that might have to be brought back.
-     */
-    onSendErrorRestored?: (sendError: ComposerSendError) => void
-    /**
-     * The page already carries as many unsent sends as it keeps (lib/sendOutbox): one more could
-     * only be carried by letting the oldest go. It is refused here, before the editor lets it go —
-     * the message stays in the composer — and whoever listens is told, to say why.
-     */
-    onSendRefused?: (reason: 'outbox-full') => void
-    /**
-     * Resume/handoff path for inactive drafts that only exist in IndexedDB
-     * (no visible text/attachments for assistant-ui to append).
-     */
-    onResumeStoredDraft?: () => void | Promise<void>
-    /**
-     * One-shot intent bridge consumed by useHappyRuntime's onNew callback.
-     * SessionChat owns this ref so the composer never retains an explicit
-     * queue request after a scratchlist/scheduled/failed early path.
-     */
-    pendingSendIntentRef?: MutableRefObject<ComposerSendIntent>
-    /** Shared order ref consumed by useHappyRuntime when the message is sent. */
-    attachmentOrderRef?: MutableRefObject<string[]>
-    /** Chip hover / aria-label resolver (SessionChat → useSessions). */
-    resolveSessionMentionTooltip?: (id: string, title: string) => SessionMentionResolveResult
-}) {
+const EMPTY_SUGGESTION_SECTIONS: SuggestionSectionData[] = []
+
+export function HappyComposer(props: HappyComposerProps) {
     const { t } = useTranslation()
     const {
         sessionId,
@@ -410,7 +249,6 @@ export function HappyComposer(props: {
         await dictation.toggle()
     }, [dictation])
 
-
     const effectiveVoiceToggle = dictationActive
         ? (dictation.supported ? handleDictationToggle : undefined)
         : onVoiceToggle
@@ -475,10 +313,8 @@ export function HappyComposer(props: {
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const richInputRef = useRef<RichComposerInputHandle>(null)
     const richComposerFueAnchorRef = useRef<HTMLDivElement>(null)
-    const settingsButtonRef = useRef<HTMLButtonElement>(null)
     const modelValueButtonRef = useRef<HTMLButtonElement>(null)
     const effortValueButtonRef = useRef<HTMLButtonElement>(null)
-    const settingsOverlayRef = useRef<HTMLDivElement>(null)
     // `composer.text === ''` alone is not enough to identify the empty state
     // created by a send. A user can type and delete a fresh draft before the
     // failed mutation reports back. Keep monotonic interaction generations so
@@ -763,10 +599,13 @@ export function HappyComposer(props: {
     const isIOSPWA = isIOS && isStandalone
     const bottomPaddingClass = isIOSPWA ? 'pb-0' : 'pb-3'
     const activeWord = useActiveWord(inputState.text, inputState.selection, autocompletePrefixes)
-    const [suggestions, selectedIndex, moveUp, moveDown, clearSuggestions] = useActiveSuggestions(
+    // `/` clamps at the list boundaries; `@`/`$` wrap around, skipping disabled rows.
+    const activeSuggestionTrigger = typeof activeWord === 'string' && activeWord.length > 0 ? activeWord[0] : null
+    const wrapAroundSuggestions = activeSuggestionTrigger === '@' || activeSuggestionTrigger === '$'
+    const [suggestions, selectedIndex, moveUp, moveDown, clearSuggestions, suggestionMeta] = useActiveSuggestions(
         activeWord,
         autocompleteSuggestions,
-        { clampSelection: true, wrapAround: true }
+        { clampSelection: true, wrapAround: wrapAroundSuggestions }
     )
 
     const haptic = useCallback((type: 'light' | 'success' | 'error' = 'light') => {
@@ -885,9 +724,17 @@ export function HappyComposer(props: {
 
     const handleSuggestionSelect = useCallback((index: number) => {
         const suggestion = suggestions[index]
-        if (!suggestion) return
+        if (!suggestion || suggestion.disabled) return
         applySuggestionChoice(suggestion)
     }, [applySuggestionChoice, suggestions])
+
+    // Mirrors HappyComposerView's panel visibility: loading/error/empty rows count
+    // as an open panel for Escape dismissal, not just populated lists.
+    const suggestionMetaStatus = suggestionMeta?.status ?? 'idle'
+    const suggestionPanelVisible = suggestions.length > 0
+        || suggestionMetaStatus === 'loading'
+        || suggestionMetaStatus === 'error'
+        || (suggestionMetaStatus === 'ready' && suggestions.length === 0 && typeof activeWord === 'string' && activeWord.length > 1)
 
     const abortDisabled = controlsDisabled || isAborting || !threadIsRunning
     const switchDisabled = controlsDisabled || isSwitching || !controlledByUser
@@ -1019,7 +866,6 @@ export function HappyComposer(props: {
             : piModels?.find((m) => m.modelId === model),
         [piModels, piSelectedModel, model]
     )
-
 
     // Pi: reset effort to highest supported level when model changes and current level is unsupported
     useEffect(() => {
@@ -1267,9 +1113,7 @@ export function HappyComposer(props: {
     }, [clearCursorDrillDown])
 
     const dismissSettingsWithFocus = useCallback(() => {
-        const trigger = settingsSection === 'model' ? modelValueButtonRef.current
-            : settingsSection === 'effort' ? effortValueButtonRef.current
-            : settingsButtonRef.current
+        const trigger = settingsSection === 'effort' ? effortValueButtonRef.current : modelValueButtonRef.current
         dismissSettings()
         trigger?.focus({ preventScroll: true })
     }, [dismissSettings, settingsSection])
@@ -1353,7 +1197,7 @@ export function HappyComposer(props: {
             }
             const action = getComposerEscapeAction({
                 showSettings,
-                hasSuggestions: suggestions.length > 0,
+                hasSuggestions: suggestionPanelVisible,
                 threadIsRunning,
                 isExpanded,
             })
@@ -1362,7 +1206,13 @@ export function HappyComposer(props: {
                 if (action === 'dismissSettings') {
                     e.stopPropagation()
                     dismissSettingsWithFocus()
-                } else if (action === 'clearSuggestions') clearSuggestions()
+                } else if (action === 'clearSuggestions') {
+                    // Dismiss for this trigger:query (remembered by the hook) and
+                    // restore focus to the composer input.
+                    clearSuggestions()
+                    if (richMentionsEnabled) richInputRef.current?.focus()
+                    else textareaRef.current?.focus()
+                }
                 else if (action === 'abort') handleAbort()
                 else handleExpandedToggle()
                 return
@@ -1380,6 +1230,7 @@ export function HappyComposer(props: {
         }
     }, [
         suggestions,
+        suggestionPanelVisible,
         selectedIndex,
         moveUp,
         moveDown,
@@ -1483,8 +1334,12 @@ export function HappyComposer(props: {
         selectedPiModel, sendError, serviceTier, sessionId, setComposerText, setCursorDrillDownBase,
         setCursorDrillDownDefaultVariant, setGatewaysClosed, setGatewaysOpened, setModelFilter,
         setSettingsSection, setShowContinueHint, setShowSettings, setUnfoldedModelGroups,
-        settingsButtonRef, settingsOverlayRef, settingsSection, shortcuts, showContinueHint,
+        settingsSection, shortcuts, showContinueHint,
         showSettings, showSwitchButton, showTerminalButton, shownModelOptions, suggestions,
+        suggestionStatus: suggestionMeta?.status ?? 'idle',
+        suggestionError: suggestionMeta?.error ?? null,
+        suggestionSections: suggestionMeta?.sections ?? EMPTY_SUGGESTION_SECTIONS,
+        dismissSuggestions: clearSuggestions,
         switchDisabled, t, terminalDisabled, terminalLabel, textareaRef, thinking, toggleGateway,
         unfoldedModelGroups, unreachableGroups, visibleModelEffortOptions, voiceLabel,
         voiceMicMuted, voiceStatus

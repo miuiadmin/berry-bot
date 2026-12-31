@@ -493,6 +493,12 @@ export function getModelOptionsForFlavor(
     if (flavor === 'dsh') {
         return []
     }
+    // Codex's catalog is discovery-only (session/machine Codex models). While
+    // it is loading, failed or empty, listing Claude presets would offer ids
+    // the Codex app-server rejects; an empty list is the honest state.
+    if (flavor === 'codex') {
+        return []
+    }
     // Hermes is the same shape: its catalog arrives via the session's ACP
     // config options (SessionChat's hermesModelOptions). An empty list must
     // win over the Claude fallback for the same reason. Berry has no runtime

@@ -893,7 +893,7 @@
       ]
     },
     "files": {
-      "$source": "components/SessionHeader.tsx FilesIcon",
+      "$source": "components/SessionHeaderIcons.tsx FilesIcon",
       "viewBox": [
         0,
         0,
@@ -914,7 +914,7 @@
       ]
     },
     "concise-view": {
-      "$source": "components/SessionHeader.tsx ConciseViewIcon",
+      "$source": "components/SessionHeaderIcons.tsx ConciseViewIcon",
       "viewBox": [
         0,
         0,
@@ -971,7 +971,7 @@
       ]
     },
     "ledger": {
-      "$source": "components/SessionHeader.tsx LedgerIcon",
+      "$source": "components/SessionHeaderIcons.tsx LedgerIcon",
       "viewBox": [
         0,
         0,
@@ -992,7 +992,7 @@
       ]
     },
     "terminal": {
-      "$source": "components/SessionHeader.tsx TerminalIcon",
+      "$source": "components/SessionHeaderIcons.tsx TerminalIcon",
       "viewBox": [
         0,
         0,
@@ -1037,7 +1037,7 @@
       ]
     },
     "attachment": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx AttachmentIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx AttachmentIcon",
       "viewBox": [
         0,
         0,
@@ -1055,7 +1055,7 @@
       ]
     },
     "settings": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx SettingsIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx SettingsIcon",
       "viewBox": [
         0,
         0,
@@ -1076,7 +1076,7 @@
       ]
     },
     "composer-collapse": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx ComposerExpandIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx ComposerExpandIcon",
       "viewBox": [
         0,
         0,
@@ -1115,7 +1115,7 @@
       ]
     },
     "composer-expand": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx ComposerExpandIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx ComposerExpandIcon",
       "viewBox": [
         0,
         0,
@@ -1154,7 +1154,7 @@
       ]
     },
     "abort-spinner": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx AbortIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx AbortIcon",
       "viewBox": [
         0,
         0,
@@ -1227,7 +1227,7 @@
       ]
     },
     "abort": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx AbortIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx AbortIcon",
       "viewBox": [
         0,
         0,
@@ -1245,7 +1245,7 @@
       ]
     },
     "send": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx SendIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx SendIcon",
       "viewBox": [
         0,
         0,
@@ -1266,7 +1266,7 @@
       ]
     },
     "stop": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx StopIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx StopIcon",
       "viewBox": [
         0,
         0,
@@ -1284,7 +1284,7 @@
       ]
     },
     "scratchlist-toggle": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx ScratchlistToggleIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx ScratchlistToggleIcon",
       "viewBox": [
         0,
         0,
@@ -1305,7 +1305,7 @@
       ]
     },
     "voice-assistant": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx VoiceAssistantIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx VoiceAssistantIcon",
       "viewBox": [
         0,
         0,
@@ -1335,7 +1335,7 @@
       ]
     },
     "composer-chevron": {
-      "$source": "components/AssistantChat/ComposerButtons.tsx ChevronIcon",
+      "$source": "components/AssistantChat/composer/ComposerIcons.tsx ChevronIcon",
       "viewBox": [
         0,
         0,

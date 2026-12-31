@@ -34,7 +34,6 @@ export const SETTINGS_STORAGE_KEYS: readonly string[] = [
     // Chat and composer
     CHAT_SHORTCUTS_STORAGE_KEY,
     'berry-composer-enter-behavior',
-    'berry-composer-toolbar-layout',
     'berry.composer.richMentions',
     'berry-open-external-links-in-new-tab',
     // 对话页是否自动加载图片/附件预览（显示设置里那个开关）

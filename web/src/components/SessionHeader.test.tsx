@@ -262,17 +262,49 @@ describe('SessionHeader', () => {
         expect(screen.queryByRole('menuitem', { name: /Sync Pi history/ })).toBeNull()
     })
 
-    it('renders and toggles the agent terminal control', () => {
-        const onToggleTerminal = vi.fn()
+    it('shows only Back, title, workspace toggle and the more menu in the header', () => {
+        const onToggleWorkspacePanel = vi.fn()
         render(
             <QueryClientProvider client={new QueryClient()}>
                 <ToastProvider>
                     <I18nProvider>
                         <SessionHeader
-                            session={baseSession({ metadata: { flavor: 'agy', path: '/repo', host: 'machine' } })}
+                            session={baseSession()}
                             onBack={vi.fn()}
-                            onToggleTerminal={onToggleTerminal}
-                            terminalActive
+                            onToggleWorkspacePanel={onToggleWorkspacePanel}
+                            workspacePanelActive
+                            api={null}
+                        />
+                    </I18nProvider>
+                </ToastProvider>
+            </QueryClientProvider>
+        )
+
+        const toggle = screen.getByTestId('session-workspace-toggle')
+        expect(toggle).toHaveAttribute('aria-pressed', 'true')
+        expect(toggle).toHaveAttribute('data-active', 'true')
+        fireEvent.click(toggle)
+        expect(onToggleWorkspacePanel).toHaveBeenCalledOnce()
+        // Flat legacy Files icon is gone: the header has no other toggle beside the workspace one and ⋯.
+        expect(screen.queryByTitle('Files')).toBeNull()
+    })
+
+    it('groups the more menu into view/session/actions sections with workspace shortcuts', () => {
+        const onOpenFiles = vi.fn()
+        const onReviewChanges = vi.fn()
+        const onOpenTerminal = vi.fn()
+        const onNewTab = vi.fn()
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <ToastProvider>
+                    <I18nProvider>
+                        <SessionHeader
+                            session={baseSession()}
+                            onBack={vi.fn()}
+                            onOpenFiles={onOpenFiles}
+                            onReviewChanges={onReviewChanges}
+                            onOpenTerminal={onOpenTerminal}
+                            onNewTab={onNewTab}
                             api={null}
                         />
                     </I18nProvider>
@@ -281,10 +313,51 @@ describe('SessionHeader', () => {
         )
 
         fireEvent.click(screen.getByTitle('More actions'))
-        const terminal = screen.getByRole('menuitemcheckbox', { name: 'Terminal' })
-        expect(terminal).toHaveAttribute('aria-checked', 'true')
-        fireEvent.click(terminal)
-        expect(onToggleTerminal).toHaveBeenCalledOnce()
+        expect(screen.getByTestId('session-menu-group-view')).toBeInTheDocument()
+        expect(screen.getByTestId('session-menu-group-session')).toBeInTheDocument()
+        expect(screen.getByTestId('session-menu-group-actions')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByTestId('session-menu-open-files'))
+        fireEvent.click(screen.getByTitle('More actions'))
+        fireEvent.click(screen.getByTestId('session-menu-review-changes'))
+        fireEvent.click(screen.getByTitle('More actions'))
+        fireEvent.click(screen.getByTestId('session-menu-terminal'))
+        fireEvent.click(screen.getByTitle('More actions'))
+        fireEvent.click(screen.getByTestId('session-menu-new-tab'))
+
+        expect(onOpenFiles).toHaveBeenCalledOnce()
+        expect(onReviewChanges).toHaveBeenCalledOnce()
+        expect(onOpenTerminal).toHaveBeenCalledOnce()
+        expect(onNewTab).toHaveBeenCalledOnce()
+    })
+
+    it('offers Switch to remote only when the session is locally controlled', () => {
+        const onSwitchToRemote = vi.fn()
+        const { rerender } = render(
+            <QueryClientProvider client={new QueryClient()}>
+                <ToastProvider>
+                    <I18nProvider>
+                        <SessionHeader session={baseSession()} onBack={vi.fn()} api={null} />
+                    </I18nProvider>
+                </ToastProvider>
+            </QueryClientProvider>
+        )
+        fireEvent.click(screen.getByTitle('More actions'))
+        expect(screen.queryByTestId('session-menu-switch-remote')).toBeNull()
+        fireEvent.click(screen.getByTitle('More actions'))
+
+        rerender(
+            <QueryClientProvider client={new QueryClient()}>
+                <ToastProvider>
+                    <I18nProvider>
+                        <SessionHeader session={baseSession()} onBack={vi.fn()} onSwitchToRemote={onSwitchToRemote} api={null} />
+                    </I18nProvider>
+                </ToastProvider>
+            </QueryClientProvider>
+        )
+        fireEvent.click(screen.getByTitle('More actions'))
+        fireEvent.click(screen.getByTestId('session-menu-switch-remote'))
+        expect(onSwitchToRemote).toHaveBeenCalledOnce()
     })
 
     it('shows an inherited catalog-default Fast tier', () => {

@@ -1,5 +1,4 @@
 import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
-import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -180,9 +179,6 @@ import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 // Both render nothing until activated, so a null Suspense fallback keeps the
 // chat layout untouched while the chunk streams in.
 
-export const AgentTerminalView = lazy(() =>
-    import('@/components/AgentTerminal/AgentTerminalView').then((m) => ({ default: m.AgentTerminalView }))
-)
 export const VoiceBackendSession = lazy(() =>
     import('@/realtime/VoiceBackendSession').then((m) => ({ default: m.VoiceBackendSession }))
 )

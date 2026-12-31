@@ -97,8 +97,13 @@ type SessionActionMenuProps = {
     onToggleLedger?: () => void
     ledgerActive?: boolean
     ledgerBadge?: number
-    onToggleTerminal?: () => void
-    terminalActive?: boolean
+    /** Workspace shortcuts (view group). */
+    onOpenFiles?: () => void
+    onReviewChanges?: () => void
+    onOpenTerminal?: () => void
+    onNewTab?: () => void
+    /** Only when the session is driven by the local CLI (controlledByUser). */
+    onSwitchToRemote?: () => void
     /** Developer mode: how this session's open went (timing of the first row and of the requests). */
     onShowOpenTrace?: () => void
     onArchive: () => void
@@ -364,8 +369,11 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         onToggleLedger,
         ledgerActive = false,
         ledgerBadge = 0,
-        onToggleTerminal,
-        terminalActive = false,
+        onOpenFiles,
+        onReviewChanges,
+        onOpenTerminal,
+        onNewTab,
+        onSwitchToRemote,
         onArchive,
         onReopen,
         reopenDisabledReason,
@@ -471,9 +479,29 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         onToggleLedger?.()
     }
 
-    const handleToggleTerminal = () => {
+    const handleOpenFiles = () => {
         onClose()
-        onToggleTerminal?.()
+        onOpenFiles?.()
+    }
+
+    const handleReviewChanges = () => {
+        onClose()
+        onReviewChanges?.()
+    }
+
+    const handleOpenTerminal = () => {
+        onClose()
+        onOpenTerminal?.()
+    }
+
+    const handleNewTab = () => {
+        onClose()
+        onNewTab?.()
+    }
+
+    const handleSwitchToRemote = () => {
+        onClose()
+        onSwitchToRemote?.()
     }
 
     const handleDelete = () => {
@@ -490,10 +518,22 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
 
     const linkedPrHeadingId = `${resolvedMenuId}-linked-pr`
 
+    const sectionHeadingClass =
+        'px-3 pb-1 pt-2 text-ui-xs font-semibold uppercase tracking-wide text-[var(--app-hint)]'
+    const divider = <div role="separator" className="mx-2 my-1 h-px bg-[var(--z-border)]" />
+
+    const CheckMark = (props: { checked: boolean }) => (
+        props.checked ? (
+            <span aria-hidden="true" data-testid="menu-item-check" className="ml-auto flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-link)]">
+                <CheckIcon className="h-4 w-4" />
+            </span>
+        ) : null
+    )
+
     return (
         <div
             ref={menuRef}
-            className="fixed z-50 box-border w-max max-w-[min(22rem,calc(100vw-16px))] [overflow-wrap:anywhere] max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-16px)] overflow-y-auto rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1 shadow-lg animate-menu-pop"
+            className="fixed z-50 box-border w-max max-w-[min(22rem,calc(100vw-16px))] [overflow-wrap:anywhere] max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-16px)] overflow-y-auto rounded-lg border border-[var(--z-border)] bg-[var(--z-menu)] p-1 shadow-lg animate-menu-pop"
             style={menuStyle}
         >
             {linkedPr ? (
@@ -520,39 +560,53 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                 </div>
             ) : null}
             <div
-                id={headingId}
-                className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--app-hint)]"
-            >
-                {t('session.more')}
-            </div>
-            <div
                 id={resolvedMenuId}
                 role="menu"
                 aria-labelledby={headingId}
-                className="flex flex-col gap-1"
+                className="flex flex-col gap-0.5"
             >
+                <div id={headingId} role="presentation" data-testid="session-menu-group-view" className={sectionHeadingClass}>
+                    {t('session.menu.group.view')}
+                </div>
+
                 {onToggleConciseView ? (
                     <button
                         type="button"
                         role="menuitemcheckbox"
                         aria-checked={conciseViewActive}
                         data-testid="session-menu-concise"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} ${conciseViewActive ? 'bg-[var(--z-selected)]' : ''} hover:bg-[var(--z-hover)]`}
                         onClick={handleToggleConciseView}
                     >
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
                             <path d="M4 6h16M4 12h10M4 18h16" />
                         </svg>
                         {t(conciseViewActive ? 'session.conciseView.disable' : 'session.conciseView.enable')}
+                        <CheckMark checked={conciseViewActive} />
                     </button>
                 ) : null}
+
+                {onToggleOutline ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={outlineActive}
+                        className={`${baseItemClassName} ${outlineActive ? 'bg-[var(--z-selected)]' : ''} hover:bg-[var(--z-hover)]`}
+                        onClick={handleToggleOutline}
+                    >
+                        <OutlineIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
+                        {outlineActive ? t('session.outline.close') : t('session.outline.open')}
+                        <CheckMark checked={outlineActive} />
+                    </button>
+                ) : null}
+
                 {onToggleLedger ? (
                     <button
                         type="button"
                         role="menuitemcheckbox"
                         aria-checked={ledgerActive}
                         data-testid="session-menu-ledger"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} ${ledgerActive ? 'bg-[var(--z-selected)]' : ''} hover:bg-[var(--z-hover)]`}
                         onClick={handleToggleLedger}
                     >
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
@@ -567,16 +621,50 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                                 {ledgerBadge > 99 ? '99+' : ledgerBadge}
                             </span>
                         ) : null}
+                        <CheckMark checked={ledgerActive} />
                     </button>
                 ) : null}
-                {onToggleTerminal ? (
+
+                {onOpenFiles ? (
                     <button
                         type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={terminalActive}
+                        role="menuitem"
+                        data-testid="session-menu-open-files"
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
+                        onClick={handleOpenFiles}
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
+                            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                        </svg>
+                        {t('workspace.menu.openFiles')}
+                    </button>
+                ) : null}
+
+                {onReviewChanges ? (
+                    <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="session-menu-review-changes"
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
+                        onClick={handleReviewChanges}
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
+                            <line x1="6" y1="3" x2="6" y2="15" />
+                            <circle cx="6" cy="18" r="3" />
+                            <circle cx="18" cy="6" r="3" />
+                            <path d="M18 9a9 9 0 0 1-9 9" />
+                        </svg>
+                        {t('workspace.menu.reviewChanges')}
+                    </button>
+                ) : null}
+
+                {onOpenTerminal ? (
+                    <button
+                        type="button"
+                        role="menuitem"
                         data-testid="session-menu-terminal"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
-                        onClick={handleToggleTerminal}
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
+                        onClick={handleOpenTerminal}
                     >
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
                             <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -585,11 +673,110 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                         {t('chat.terminal')}
                     </button>
                 ) : null}
-                <div className="mx-2 my-0.5 h-px bg-[var(--app-border)]" />
+
+                {onNewTab ? (
+                    <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="session-menu-new-tab"
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
+                        onClick={handleNewTab}
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
+                            <path d="M12 5v14M5 12h14" />
+                        </svg>
+                        {t('workspace.menu.newTab')}
+                    </button>
+                ) : null}
+
+                {divider}
+
+                <div role="presentation" data-testid="session-menu-group-session" className={sectionHeadingClass}>
+                    {t('session.menu.group.session')}
+                </div>
+
+                {onSwitchToRemote ? (
+                    <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="session-menu-switch-remote"
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
+                        onClick={handleSwitchToRemote}
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px] text-[var(--app-hint)]">
+                            <rect x="3" y="4" width="18" height="12" rx="2" />
+                            <path d="M8 20h8M12 16v4" />
+                        </svg>
+                        {t('chat.switchRemote')}
+                    </button>
+                ) : null}
+
+                {onToggleTranslateInput ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={translateInputEnabled}
+                        className={`${baseItemClassName} ${translateInputEnabled ? 'bg-[var(--z-selected)]' : ''} hover:bg-[var(--z-hover)]`}
+                        onClick={handleToggleTranslateInput}
+                    >
+                        <TranslateIcon className={translateInputEnabled ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'} />
+                        {t(translateInputEnabled ? 'session.action.translateInputOff' : 'session.action.translateInputOn')}
+                        <CheckMark checked={translateInputEnabled} />
+                    </button>
+                ) : null}
+
+                {onToggleHistoryRetention ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={historyRetentionPinned}
+                        className={`${baseItemClassName} ${historyRetentionPinned ? 'bg-[var(--z-selected)]' : ''} hover:bg-[var(--z-hover)]`}
+                        onClick={handleToggleHistoryRetention}
+                    >
+                        <PinIcon filled={historyRetentionPinned} className={historyRetentionPinned ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'} />
+                        {t(historyRetentionPinned ? 'session.action.unpinHistoryRetention' : 'session.action.pinHistoryRetention')}
+                        <CheckMark checked={historyRetentionPinned} />
+                    </button>
+                ) : null}
+
+                {onSetPinMode ? (
+                    <>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
+                            onClick={() => handleSetPinMode(sessionPinned ? 'none' : 'project')}
+                        >
+                            <PinIcon filled={sessionPinned} className="text-[var(--app-hint)]" />
+                            {t(sessionPinned ? 'session.action.unpinProject' : 'session.action.pinProject')}
+                            <CheckMark checked={sessionPinned} />
+                        </button>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
+                            onClick={() => handleSetPinMode(sessionGlobalPinned ? 'none' : 'global')}
+                        >
+                            <PinIcon filled={sessionGlobalPinned} className="text-[var(--app-hint)]" />
+                            {t(sessionGlobalPinned ? 'session.action.unpinGlobal' : 'session.action.pinGlobal')}
+                            <CheckMark checked={sessionGlobalPinned} />
+                        </button>
+                    </>
+                ) : null}
+
+                {readTarget ? <ReadAction session={readTarget} onClose={onClose}
+                    className={`${baseItemClassName} hover:bg-[var(--z-hover)]`} /> : null}
+
+                {divider}
+
+                <div role="presentation" data-testid="session-menu-group-actions" className={sectionHeadingClass}>
+                    {t('session.menu.group.actions')}
+                </div>
+
                 <button
                     type="button"
                     role="menuitem"
-                    className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                    className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
                     onClick={handleRename}
                 >
                     <EditIcon className="text-[var(--app-hint)]" />
@@ -600,7 +787,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     <button
                         type="button"
                         role="menuitem"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
                         onClick={handleLinkPr}
                     >
                         <EditIcon className="text-[var(--app-hint)]" />
@@ -611,7 +798,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                 <button
                     type="button"
                     role="menuitem"
-                    className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                    className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
                     onClick={() => void handleCopyReference()}
                 >
                     <CopyIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
@@ -627,7 +814,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                             aria-describedby={forkDisabledReason ? `${resolvedMenuId}-fork-hint` : undefined}
                             className={`${baseItemClassName} ${forkDisabledReason
                                 ? 'cursor-not-allowed opacity-50'
-                                : 'hover:bg-[var(--app-subtle-bg)]'}`}
+                                : 'hover:bg-[var(--z-hover)]'}`}
                             onClick={forkDisabledReason ? undefined : handleForkSession}
                         >
                             <ForkIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
@@ -643,7 +830,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                         target="_blank"
                         rel="noopener noreferrer"
                         role="menuitem"
-                        className={`${baseItemClassName} hidden split:flex hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} hidden split:flex hover:bg-[var(--z-hover)]`}
                         onClick={onClose}
                     >
                         <OpenWindowIcon className="text-[var(--app-hint)]" />
@@ -651,76 +838,11 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     </a>
                 ) : null}
 
-                {onToggleOutline ? (
-                    <button
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={outlineActive}
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
-                        onClick={handleToggleOutline}
-                    >
-                        <OutlineIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
-                        {outlineActive ? t('session.outline.close') : t('session.outline.open')}
-                    </button>
-                ) : null}
-
-                {readTarget ? <ReadAction session={readTarget} onClose={onClose}
-                    className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`} /> : null}
-
-                {onToggleTranslateInput ? (
-                    <button
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={translateInputEnabled}
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
-                        onClick={handleToggleTranslateInput}
-                    >
-                        <TranslateIcon className={translateInputEnabled ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'} />
-                        {t(translateInputEnabled ? 'session.action.translateInputOff' : 'session.action.translateInputOn')}
-                    </button>
-                ) : null}
-
-                {onToggleHistoryRetention ? (
-                    <button
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={historyRetentionPinned}
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
-                        onClick={handleToggleHistoryRetention}
-                    >
-                        <PinIcon filled={historyRetentionPinned} className={historyRetentionPinned ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'} />
-                        {t(historyRetentionPinned ? 'session.action.unpinHistoryRetention' : 'session.action.pinHistoryRetention')}
-                    </button>
-                ) : null}
-
-                {onSetPinMode ? (
-                    <>
-                        <button
-                            type="button"
-                            role="menuitem"
-                            className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
-                            onClick={() => handleSetPinMode(sessionPinned ? 'none' : 'project')}
-                        >
-                            <PinIcon filled={sessionPinned} className="text-[var(--app-hint)]" />
-                            {t(sessionPinned ? 'session.action.unpinProject' : 'session.action.pinProject')}
-                        </button>
-                        <button
-                            type="button"
-                            role="menuitem"
-                            className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
-                            onClick={() => handleSetPinMode(sessionGlobalPinned ? 'none' : 'global')}
-                        >
-                            <PinIcon filled={sessionGlobalPinned} className="text-[var(--app-hint)]" />
-                            {t(sessionGlobalPinned ? 'session.action.unpinGlobal' : 'session.action.pinGlobal')}
-                        </button>
-                    </>
-                ) : null}
-
                 {onExport ? (
                     <button
                         type="button"
                         role="menuitem"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
                         onClick={handleExport}
                     >
                         <DownloadIcon className="text-[var(--app-hint)]" />
@@ -732,7 +854,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     <button
                         type="button"
                         role="menuitem"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
                         onClick={handleSyncCodex}
                     >
                         <SyncIcon className="text-[var(--app-hint)]" />
@@ -744,7 +866,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     <button
                         type="button"
                         role="menuitem"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
                         onClick={handleSyncPi}
                     >
                         <SyncIcon className="text-[var(--app-hint)]" />
@@ -756,7 +878,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     <button
                         type="button"
                         role="menuitem"
-                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        className={`${baseItemClassName} hover:bg-[var(--z-hover)]`}
                         onClick={handleShowOpenTrace}
                     >
                         <GaugeIcon className="text-[var(--app-hint)]" />
@@ -773,7 +895,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                             aria-describedby={restartDisabledReason ? `${resolvedMenuId}-restart-hint` : undefined}
                             className={`${baseItemClassName} ${restartDisabledReason
                                 ? 'cursor-not-allowed opacity-50'
-                                : 'hover:bg-[var(--app-subtle-bg)]'}`}
+                                : 'hover:bg-[var(--z-hover)]'}`}
                             onClick={restartDisabledReason ? undefined : handleRestartSession}
                         >
                             <RefreshIcon className="text-[var(--app-hint)]" />
@@ -809,7 +931,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                                     }
                                     className={`${baseItemClassName} ${reopenDisabledReason
                                         ? 'cursor-not-allowed opacity-50'
-                                        : 'hover:bg-[var(--app-subtle-bg)]'}`}
+                                        : 'hover:bg-[var(--z-hover)]'}`}
                                     onClick={reopenDisabledReason ? undefined : handleReopen}
                                 >
                                     <ReopenIcon className="text-[var(--app-hint)]" />

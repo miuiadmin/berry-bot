@@ -43,10 +43,27 @@
     --z-success: var(--app-badge-success-text);
     --z-destructive: var(--app-badge-error-text);
     --z-tooltip-tag: var(--app-secondary-bg);
+    --z-icon-purple: #7c3aed;
+    --z-card: var(--app-bg);
+    --z-panel: var(--app-secondary-bg);
+    --z-menu-hover: var(--app-subtle-bg);
+    --z-input-border-focused: var(--app-focus-ring);
+    --z-accent: var(--app-button);
     --z-chart-1: #0b7fff;
     --z-chart-2: #1e8a3e;
     --z-chart-3: #7c3aed;
+    --z-chart-4: #e11d48;
     --z-chart-5: #e07b00;
+    --z-chart-6: #0891b2;
+    --z-git-staged: var(--app-git-staged-color);
+    --z-git-unstaged: var(--app-git-unstaged-color);
+    --z-git-deleted: var(--app-git-deleted-color);
+    --z-git-renamed: var(--app-git-renamed-color);
+    --z-git-untracked: var(--app-git-untracked-color);
+    --z-diff-added-bg: var(--app-diff-added-bg);
+    --z-diff-added-text: var(--app-diff-added-text);
+    --z-diff-removed-bg: var(--app-diff-removed-bg);
+    --z-diff-removed-text: var(--app-diff-removed-text);
     --z-shadow-composer: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
     --app-bg: var(--tg-theme-bg-color, #ffffff);
     --app-fg: var(--tg-theme-text-color, #111827);
@@ -140,6 +157,7 @@
 
 [data-theme="dark"] {
     --z-icon-blue: #60a5fa;
+    --z-icon-purple: #a78bfa;
     --z-menu: var(--app-secondary-bg);
     --z-popover: var(--app-secondary-bg);
     --z-input: var(--app-secondary-bg);
@@ -147,7 +165,9 @@
     --z-chart-1: #4099ff;
     --z-chart-2: #46bf72;
     --z-chart-3: #7b5ce5;
+    --z-chart-4: #fb7185;
     --z-chart-5: #ff8a30;
+    --z-chart-6: #22d3ee;
     /* Primary colors - override fallbacks for non-Telegram browsers */
     --app-bg: var(--tg-theme-bg-color, #1c1c1e);
     --app-fg: var(--tg-theme-text-color, #ffffff);
@@ -234,9 +254,18 @@
 }
 
 [data-theme="oled"] {
+    --z-icon-blue: #60a5fa;
+    --z-icon-purple: #a78bfa;
     --z-menu: var(--app-secondary-bg);
     --z-popover: var(--app-secondary-bg);
     --z-input: var(--app-secondary-bg);
+    --z-shadow-composer: 0 0 #0000;
+    --z-chart-1: #4099ff;
+    --z-chart-2: #46bf72;
+    --z-chart-3: #7b5ce5;
+    --z-chart-4: #fb7185;
+    --z-chart-5: #ff8a30;
+    --z-chart-6: #22d3ee;
     /*
      * Pure-black canvas for OLED panels. Unlike Dark mode we never defer to
      * --tg-theme-* here, otherwise Telegram's gray backgrounds would defeat the
@@ -1393,7 +1422,7 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
 @keyframes z-pop-in {
     from {
         opacity: 0;
-        transform: translateY(4px) scale(0.96);
+        transform: translateY(4px) scale(0.95);
     }
     to {
         opacity: 1;
@@ -1409,6 +1438,35 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
     .z-pop-in {
         animation: none;
     }
+}
+
+/* Style 1.0 toolbar rolling label (200ms roll when the text changes) */
+@keyframes z-roll-in {
+    from {
+        opacity: 0;
+        transform: translateY(35%);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.z-rolling-label {
+    display: inline-block;
+    animation: z-roll-in 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .z-rolling-label {
+        animation: none;
+    }
+}
+
+/* Scroll lists fade their top/bottom edge instead of hiding the cut row hard. */
+.berry-scroll-fade {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
 }
 
 /* Style 1.0 thought strength slider (ZCode recipe: discrete native range + CSS chrome) */

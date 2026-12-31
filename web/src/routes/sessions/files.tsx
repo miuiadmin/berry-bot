@@ -554,8 +554,8 @@ export default function FilesPage() {
             <SessionHeader
                 session={session}
                 onBack={goBack}
-                onToggleFiles={session.metadata?.path ? handleToggleFiles : undefined}
-                filesActive={true}
+                onToggleWorkspacePanel={handleToggleFiles}
+                workspacePanelActive={true}
                 onToggleOutline={handleToggleOutline}
                 outlineActive={false}
                 api={api}

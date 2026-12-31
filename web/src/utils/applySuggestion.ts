@@ -28,7 +28,13 @@ export function applySuggestion(
         // No active word found, just insert the suggestion at cursor position
         const beforeCursor = content.substring(0, selection.start)
         const afterCursor = content.substring(selection.end)
-        const suggestionWithSpace = addSpace ? suggestion + ' ' : suggestion
+        let suggestionWithSpace = suggestion
+        if (addSpace) {
+            // Don't double the space when the following text already starts with one.
+            if (afterCursor.length === 0 || afterCursor[0] !== ' ') {
+                suggestionWithSpace += ' '
+            }
+        }
 
         return {
             text: beforeCursor + suggestionWithSpace + afterCursor,

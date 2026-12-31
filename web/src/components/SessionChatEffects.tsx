@@ -1,5 +1,4 @@
 import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
-import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -180,12 +179,12 @@ import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 // Both render nothing until activated, so a null Suspense fallback keeps the
 // chat layout untouched while the chunk streams in.
 import { useSessionChatView } from './SessionChatView'
-import { AbortRestoreConsumer, AgentTerminalView, ScratchlistDrawerHost, VoiceBackendSession, applyGlobalSelectAll, applyModelChangeWithReasoningRollback, buildAgyComposerModelOptions, buildGoalStateMessages, isScratchlistHotkeyBlockedTarget, isScratchlistToggleHotkey, isUninvokedScheduledMessage, mergeStagedAttachmentsInOrder, opencodeEffortOptionsInvalidationKey, resolveEffortForModelChange, resolveLatestCompletedBoundaryIdForView, resolvePiContextWindow, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type BoundaryProjection, type CompletedBoundaryMemory, type PendingRequestNavigation, type PendingRequestTarget, type SessionChatProps, type SessionModelSelection } from './SessionChatHelpers'
+import { AbortRestoreConsumer, ScratchlistDrawerHost, VoiceBackendSession, applyGlobalSelectAll, applyModelChangeWithReasoningRollback, buildAgyComposerModelOptions, buildGoalStateMessages, isScratchlistHotkeyBlockedTarget, isScratchlistToggleHotkey, isUninvokedScheduledMessage, mergeStagedAttachmentsInOrder, opencodeEffortOptionsInvalidationKey, resolveEffortForModelChange, resolveLatestCompletedBoundaryIdForView, resolvePiContextWindow, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type BoundaryProjection, type CompletedBoundaryMemory, type PendingRequestNavigation, type PendingRequestTarget, type SessionChatProps, type SessionModelSelection } from './SessionChatHelpers'
 
 export function useSessionChatEffects(ctx: any) {
     const {
         addToast, agentFlavor, blocksByIdRef, branchPoint, canBranchConversation,
-        canViewAgentTerminal, codexCollaborationModeSupported, codexExplorationCollapsed,
+        codexCollaborationModeSupported, codexExplorationCollapsed,
         codexModelOptions, codexModelsState, codexReasoningEffortOptions, conciseChatMode,
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
         copilotEffortOptions, copilotModelOptions, cursorModelsState, cursorSelectedBase,
@@ -204,8 +203,8 @@ export function useSessionChatEffects(ctx: any) {
         sessionModel, setBranchPoint, setConciseChatMode, setCursorSelectedBase,
         setForceScrollToken, setHistoryActionPending, setIsScratchlistParking, setLedgerOpen,
         setOutlineOpen, setPendingOpen, setRememberedTailBoundary, setRewindForkFallback,
-        setScratchlistMode, setTerminalVisible, supportsModelReasoningEffort, t,
-        tailAppendReduceRef, terminalMounted, terminalSupported, terminalVisible, toolGroupingMode,
+        setScratchlistMode, supportsModelReasoningEffort, t,
+        tailAppendReduceRef, terminalSupported, toolGroupingMode,
         uploadDraftSnapshotRef, visibleGroupsModeRef, visibleGroupsRef
     } = ctx
 
@@ -1016,7 +1015,7 @@ export function useSessionChatEffects(ctx: any) {
     return useSessionChatView({
         agentFlavor, agyChoices, agyCurrentEffort, agyCurrentModel, agyEffortOptions,
         agyModelOptions, assistantForkPoints, branchPoint, bridgeFailure, bridgePending,
-        canBranchConversation, canEditCatalog, canViewAgentTerminal, claudeEffortOptions,
+        canBranchConversation, canEditCatalog, claudeEffortOptions,
         claudeModelOptions, claudeModelsState, codexCollaborationModeSupported, codexModelOptions,
         codexModelsState, codexReasoningEffortOptions, conciseChatMode, conciseViewActive,
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
@@ -1045,9 +1044,9 @@ export function useSessionChatEffects(ctx: any) {
         setEffort, setForceScrollToken, setHistoryActionPending, setIsScratchlistParking,
         setLedgerOpen, setModel, setModelCatalogDialogOpen, setModelReasoningEffort, setOutlineOpen,
         setPendingBridgeEventId, setPendingOpen, setPermissionMode, setRewindForkFallback,
-        setScratchlistMode, setServiceTier, setTerminalVisible, setVoiceBackendReady, stop,
-        supportsModelReasoningEffort, switchSession, t, terminalMounted, terminalSupported,
-        terminalVisible, threadMetadata, unseenCount, uploadDraftSnapshotRef, visibleBlocks,
+        setScratchlistMode, setServiceTier, setVoiceBackendReady, stop,
+        supportsModelReasoningEffort, switchSession, t, terminalSupported,
+        threadMetadata, unseenCount, uploadDraftSnapshotRef, visibleBlocks,
         visibleMessages, voice, voiceBackendReady, zcodeModelOptions
     })
 }

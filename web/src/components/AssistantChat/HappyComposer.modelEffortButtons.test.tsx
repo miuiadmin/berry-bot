@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import type { ComposerSendIntent } from '@/lib/messageDelivery'
-import type { ComposerToolbarLayout } from '@/hooks/useComposerToolbarLayout'
 import { HappyComposer } from './HappyComposer'
 import { MODEL_PICKER_SHOW_MORE_VALUE } from './modelOptions'
 
@@ -36,7 +35,6 @@ const runtime = vi.hoisted(() => ({
     pendingSendIntentRef: { current: 'default' },
     sentIntents: [] as ComposerSendIntent[],
     narrowViewport: false,
-    toolbarLayout: null as ComposerToolbarLayout | null,
     cancelRun: vi.fn(),
 }))
 
@@ -95,13 +93,6 @@ vi.mock('@assistant-ui/react', async () => {
         },
     }
 })
-vi.mock('@/hooks/useComposerToolbarLayout', async () => {
-    const actual = await import('@/hooks/useComposerToolbarLayout')
-    return {
-        ...actual,
-        useComposerToolbarLayout: () => ({ layout: runtime.toolbarLayout ?? actual.DEFAULT_COMPOSER_TOOLBAR_LAYOUT }),
-    }
-})
 vi.mock('@/hooks/useNarrowViewport', () => ({
     useNarrowViewport: () => runtime.narrowViewport,
 }))
@@ -143,7 +134,6 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         cleanup()
         runtime.setSnapshot = null
         runtime.narrowViewport = false
-        runtime.toolbarLayout = null
         runtime.snapshot.thread.isRunning = false
         runtime.cancelRun.mockClear()
         localStorage.removeItem('berry.fue.v1.rich-composer-mentions')
@@ -164,7 +154,7 @@ describe('HappyComposer combined model and thought-strength picker', () => {
                 { value: 'claude-opus-5-5', label: 'Opus 5.5' },
             ],
         })
-        const trigger = screen.getByRole('button', { name: 'Sonnet 4' })
+        const trigger = screen.getByRole('button', { name: /^Sonnet 4/ })
         expect(trigger).toHaveTextContent('High')
         expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
         fireEvent.click(trigger)
@@ -192,8 +182,8 @@ describe('HappyComposer combined model and thought-strength picker', () => {
     it('shows the combined trigger on narrow viewports too', () => {
         runtime.narrowViewport = true
         renderComposer('claude')
-        expect(screen.getByRole('button', { name: 'Sonnet 4' })).toBeInTheDocument()
-        fireEvent.click(screen.getByRole('button', { name: 'Sonnet 4' }))
+        expect(screen.getByRole('button', { name: /^Sonnet 4/ })).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: /^Sonnet 4/ }))
         expect(screen.getByTestId('composer-model-popup')).toBeInTheDocument()
     })
 
@@ -237,7 +227,7 @@ describe('HappyComposer combined model and thought-strength picker', () => {
             ],
             piSelectedModel: { provider: 'pi', modelId: 'pi-model' },
         })
-        fireEvent.click(screen.getByRole('button', { name: 'Pi model' }))
+        fireEvent.click(screen.getByRole('button', { name: /^Pi model/ }))
         fireEvent.click(screen.getByRole('option', { name: 'Other model' }))
         expect(onModelChange).toHaveBeenCalledWith({ provider: 'other', modelId: 'other-model' })
     })
@@ -263,7 +253,7 @@ describe('HappyComposer combined model and thought-strength picker', () => {
                 ]
                 : [],
         })
-        fireEvent.click(screen.getByRole('button', { name: 'Composer 2.5' }))
+        fireEvent.click(screen.getByRole('button', { name: /^Composer 2.5/ }))
         fireEvent.click(screen.getByRole('option', { name: 'Composer 2.5' }))
         expect(onModelChange).toHaveBeenCalledWith('composer-2.5')
         expect(screen.getByTestId('composer-cursor-variant-list')).toBeInTheDocument()
@@ -295,7 +285,7 @@ describe('HappyComposer combined model and thought-strength picker', () => {
     it('closes the popup with Escape without aborting a running turn', () => {
         runtime.snapshot.thread.isRunning = true
         renderComposer('claude')
-        fireEvent.click(screen.getByRole('button', { name: 'Sonnet 4' }))
+        fireEvent.click(screen.getByRole('button', { name: /^Sonnet 4/ }))
         expect(screen.getByTestId('composer-model-popup')).toBeInTheDocument()
         fireEvent.keyDown(window, { key: 'Escape' })
         expect(screen.queryByTestId('composer-model-popup')).toBeNull()

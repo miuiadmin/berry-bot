@@ -433,7 +433,7 @@ describe('responsive settings pages', () => {
         renderPage(<SettingsShortcutsPage />)
 
         expect(screen.getByRole('button', { name: 'Send message · Alt + S' })).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Cycle model · Alt + M' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Open model picker · Alt + M' })).toBeInTheDocument()
     })
 
     it('navigates from the hub to a category route', () => {

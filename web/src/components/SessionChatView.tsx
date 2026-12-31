@@ -1,6 +1,5 @@
 import { QueuedActionsBridge } from './SessionChatHelpers'
 import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
-import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -128,7 +127,7 @@ import { useSessionTaskMutations, useSessionTasks } from '@/hooks/queries/useSes
 import type { CreateSessionTaskRequest } from '@berry/protocol'
 import { handoffComposerDraft, transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
 import { SessionHeader } from '@/components/SessionHeader'
-import { encodeBase64 } from '@/lib/utils'
+import { useSessionWorkspacePanel } from '@/workspace/useSessionWorkspacePanel'
 import { CursorMigrationBanner } from '@/components/CursorMigrationBanner'
 import { ModelErrorBanner, hasActiveModelError, isBridgeSettling, shouldKeepPendingBridge, visibleBridgeFailureReason } from '@/components/ModelErrorBanner'
 import { TeamPanel } from '@/components/TeamPanel'
@@ -187,13 +186,13 @@ import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 // backend chain (ElevenLabs/Gemini/Qwen SDKs) only load when actually used.
 // Both render nothing until activated, so a null Suspense fallback keeps the
 // chat layout untouched while the chunk streams in.
-import { AbortRestoreConsumer, AgentTerminalView, ScratchlistDrawerHost, VoiceBackendSession, applyModelChangeWithReasoningRollback, mergeStagedAttachmentsInOrder, resolveEffortForModelChange, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type SessionModelSelection } from './SessionChatHelpers'
+import { AbortRestoreConsumer, ScratchlistDrawerHost, VoiceBackendSession, applyModelChangeWithReasoningRollback, mergeStagedAttachmentsInOrder, resolveEffortForModelChange, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type SessionModelSelection } from './SessionChatHelpers'
 
 export function useSessionChatView(ctx: any) {
     const {
         agentFlavor, agyChoices, agyCurrentEffort, agyCurrentModel, agyEffortOptions,
         agyModelOptions, assistantForkPoints, branchPoint, bridgeFailure, bridgePending,
-        canBranchConversation, canEditCatalog, canViewAgentTerminal, claudeEffortOptions,
+        canBranchConversation, canEditCatalog, claudeEffortOptions,
         claudeModelOptions, claudeModelsState, codexCollaborationModeSupported, codexModelOptions,
         codexModelsState, codexReasoningEffortOptions, conciseChatMode, conciseViewActive,
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
@@ -222,9 +221,9 @@ export function useSessionChatView(ctx: any) {
         setEffort, setForceScrollToken, setHistoryActionPending, setIsScratchlistParking,
         setLedgerOpen, setModel, setModelCatalogDialogOpen, setModelReasoningEffort, setOutlineOpen,
         setPendingBridgeEventId, setPendingOpen, setPermissionMode, setRewindForkFallback,
-        setScratchlistMode, setServiceTier, setTerminalVisible, setVoiceBackendReady, stop,
-        supportsModelReasoningEffort, switchSession, t, terminalMounted, terminalSupported,
-        terminalVisible, threadMetadata, unseenCount, uploadDraftSnapshotRef, visibleBlocks,
+        setScratchlistMode, setServiceTier, setVoiceBackendReady, stop,
+        supportsModelReasoningEffort, switchSession, t, terminalSupported,
+        threadMetadata, unseenCount, uploadDraftSnapshotRef, visibleBlocks,
         visibleMessages, voice, voiceBackendReady, zcodeModelOptions
     } = ctx
 
@@ -430,32 +429,17 @@ export function useSessionChatView(ctx: any) {
         props.onRefresh()
     }, [switchSession, props.onRefresh])
 
-    const filesPanel = useSessionFilesPanel()
-    const filesPanelOpen = filesPanel?.open ?? false
-    const closeFilesPanel = filesPanel?.close
-    const handleToggleFiles = useCallback(() => {
-        if (filesPanelOpen && closeFilesPanel) {
-            closeFilesPanel()
-            return
-        }
-        navigate({
-            to: '/sessions/$sessionId/files',
-            params: { sessionId: props.session.id },
-            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
-        })
-    }, [closeFilesPanel, filesPanelOpen, navigate, props.session.id])
-
+    const workspacePanel = useSessionWorkspacePanel(props.session.id, props.session.metadata?.path)
+    const workspacePanelActive = workspacePanel.active
+    const toggleWorkspacePanel = workspacePanel.toggle
+    const openWorkspaceTabLocal = workspacePanel.open
     const handleOpenSessionFile = useCallback((path: string, mode: 'diff' | 'file') => {
-        const search = mode === 'file'
-            ? { path: encodeBase64(path), origin: 'chat' as const }
-            : { path: encodeBase64(path) }
-        navigate({
-            to: '/sessions/$sessionId/file',
-            params: { sessionId: props.session.id },
-            search,
-            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
-        })
-    }, [navigate, props.session.id])
+        if (mode === 'file') {
+            openWorkspaceTabLocal({ kind: 'file', path, mode: 'file', origin: 'chat' })
+        } else {
+            openWorkspaceTabLocal({ kind: 'file', path, mode: 'diff' })
+        }
+    }, [openWorkspaceTabLocal])
 
     const handleToggleOutline = useCallback(() => {
         setPendingOpen(false)
@@ -468,12 +452,17 @@ export function useSessionChatView(ctx: any) {
     }, [])
 
     const handleViewTerminal = useCallback(() => {
-        navigate({
-            to: '/sessions/$sessionId/terminal',
-            params: { sessionId: props.session.id },
-            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
-        })
-    }, [navigate, props.session.id])
+        openWorkspaceTabLocal({ kind: 'terminal' })
+    }, [openWorkspaceTabLocal])
+    const handleOpenFilesTab = useCallback(() => {
+        openWorkspaceTabLocal({ kind: 'files' })
+    }, [openWorkspaceTabLocal])
+    const handleReviewChanges = useCallback(() => {
+        openWorkspaceTabLocal({ kind: 'changes' })
+    }, [openWorkspaceTabLocal])
+    const handleNewWorkspaceTab = useCallback(() => {
+        openWorkspaceTabLocal({ kind: 'new-tab' })
+    }, [openWorkspaceTabLocal])
 
     // Scheduled message state — lifted here so useHappyRuntime can read the ref.
     //
@@ -679,8 +668,13 @@ export function useSessionChatView(ctx: any) {
                 fileChanges={latestFileChanges}
                 serviceTier={effectiveCodexServiceTier}
                 onBack={props.onBack}
-                onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
-                filesActive={filesPanelOpen}
+                onToggleWorkspacePanel={toggleWorkspacePanel}
+                workspacePanelActive={workspacePanelActive}
+                onOpenFiles={handleOpenFilesTab}
+                onReviewChanges={handleReviewChanges}
+                onOpenTerminal={props.session.active && terminalSupported ? handleViewTerminal : undefined}
+                onNewTab={handleNewWorkspaceTab}
+                onSwitchToRemote={controlledByUser ? handleSwitchToRemote : undefined}
                 onToggleOutline={handleToggleOutline}
                 outlineActive={outlineOpen}
                 onToggleLedger={homeBot ? () => setLedgerOpen((open: any) => !open) : undefined}
@@ -688,8 +682,6 @@ export function useSessionChatView(ctx: any) {
                 ledgerBadge={homeBot?.counts.needsYou ?? 0}
                 onToggleConciseView={() => setConciseChatMode(!conciseChatMode)}
                 conciseViewActive={conciseChatMode}
-                onToggleTerminal={canViewAgentTerminal ? () => setTerminalVisible((v: any) => !v) : undefined}
-                terminalActive={terminalVisible}
                 api={props.api}
                 titleSuggestionAvailable={props.titleSuggestionAvailable}
                 canReopen={inactiveCanResume}
@@ -856,17 +848,7 @@ export function useSessionChatView(ctx: any) {
                     <div ref={chatFlowRef} className="relative flex min-h-0 flex-1 flex-col">
                       {/* The pending panel opens over the terminal and the thread alike, and stops at the composer. */}
                       <div className="relative flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col">
-                        {canViewAgentTerminal && terminalMounted && (
-                            // SessionChatInner is keyed by session.id, so switching sessions remounts this subtree.
-                            <Suspense fallback={null}>
-                                <AgentTerminalView
-                                    sessionId={props.session.id}
-                                    visible={terminalVisible}
-                                    className={terminalVisible ? 'flex-1 min-h-0 min-w-0 w-full max-w-full' : 'hidden'}
-                                />
-                            </Suspense>
-                        )}
-                        <div className={(terminalVisible && canViewAgentTerminal) ? 'hidden' : 'flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col'}>
+                        <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col">
 
                     {props.session.metadata?.conversationBranch ? (
                         <NoticeCard
@@ -931,7 +913,7 @@ export function useSessionChatView(ctx: any) {
                         assistantForkPoints={assistantForkPoints}
                         onViewModeChange={props.onViewModeChange}
                         onJumpToTail={props.onJumpToTail}
-                        readThroughRevision={!terminalVisible && props.viewMode === 'tail' ? props.readThroughRevision : undefined}
+                        readThroughRevision={props.viewMode === 'tail' ? props.readThroughRevision : undefined}
                         isSyncingTail={props.isSyncingTail}
                         isCatchingUpFromCache={props.isCatchingUpFromCache}
                         cachedTailFirstFrame={props.cachedTailFirstFrame}
