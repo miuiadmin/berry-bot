@@ -10,6 +10,7 @@
 | [`web-parity-baseline.md`](web-parity-baseline.md) | 旧 Web 功能面清单：148 条旧 `RouteDef`（按模块 / 方法 / pattern / name / degrade-bridge）+ 旧 SSE `SyncEvent` 面 | `2.1-W2-04` 的 **Web Parity 100% 门禁** | 生成自 `web/src/core-bridge/routes-*.ts`、`shared/src/schemas.ts`、`shared/src/sse.ts`、`web/src/hooks/useSSE.ts` |
 | [`legacy-web-routes.json`](legacy-web-routes.json) | 上表机器可读版（148 条，含 `kind: bridge|degrade`、`dynamic`） | W2-04 门禁 / 自动化对照 | 同上 |
 | [`legacy-web-events.json`](legacy-web-events.json) | 旧 SSE 事件契约（`SyncEventSchema` 21 种 + 流事件 3 种 + `useSSE` 分支）+ `MESSAGE_STREAM_EVENT_TYPES` | W2-04 / `WB-P9` | `shared/src/schemas.ts`、`shared/src/sse.ts`、`web/src/hooks/useSSE.ts`、`web/src/hooks/sseHelpers.ts` |
+| [`implementation-map.md`](implementation-map.md) | **Parity 打捞件在 2.1 架构里的落法**：逐项归到 crate/协议/任务/波次、守哪条 G1–G12、禁止的捷径，以及截至快照的并行实现核对 | 动手实现 W1-05/W1-06/W2-04/W3-01/W3-05 前先对这张表 |
 | [`legacy-shared-contracts.md`](legacy-shared-contracts.md) | 打捞契约一览（flavor 能力表 / queued-wait / worktree / cursor chat store / OTA 签名 / agent-directory + model-catalog 形状）与 Rust 当前差距 | `W1-05` `W1-06` `W3-01` `W3-05` | 见各 fixture 头部 |
 | [`fixtures/legacy-flavors.json`](fixtures/legacy-flavors.json) | 14 个旧 flavor 的 `label/creatable/steering/capabilities/permissionModes/effort/...` 能力表 | `PR-P2`（agent-profile 静态表）、`WB-P2`、`W1-05` | `shared/src/flavors.ts`（`rust/scripts/gen-legacy-flavors-fixture.ts`） |
 | [`fixtures/legacy-queued-wait.json`](fixtures/legacy-queued-wait.json) | `prompt.wait_changed` 旧契约：6 种 wait reason + `since/turnStartedAt/lastProgressAt/attempts` | `PR-P1` 收口（`2.1-W1-06`） | `shared/src/queuedWait.ts` |
@@ -23,7 +24,7 @@
 - [`../../deploy/rescue/`](../../deploy/rescue/) — 带外救援通道模板（`HB-L1`/`W3-05`；源 `archive/legacy-ts-2026-12:deploy/rescue/`，未接线，0 真实密钥）；
 - [`../../crates/berry-runner/ota-public.pem`](../../crates/berry-runner/ota-public.pem) — 旧 OTA Ed25519 公钥（sha256 `13f77491…`，与 `shared/src/otaManifest.ts` 的 `OTA_KEY` 同一把；`RC-P4` 验签用）。
 
-逐项来源→去向→状态见 [`../plans/berry-2.1-w0-06-salvage-ledger.md`](../plans/berry-2.1-w0-06-salvage-ledger.md)。93 项 Parity 缺口的处置见 [`../plans/berry-2.1-parity-addendum.md`](../plans/berry-2.1-parity-addendum.md)。
+逐项来源→去向→状态见 [`../plans/berry-2.1-w0-06-salvage-ledger.md`](../plans/berry-2.1-w0-06-salvage-ledger.md)。93 项 Parity 缺口的处置见 [`../plans/berry-2.1-parity-addendum.md`](../plans/berry-2.1-parity-addendum.md)。**这些打捞件在 2.1 架构里怎么落（层级/crate/禁止项/并行实现核对）见 [`implementation-map.md`](implementation-map.md)。**
 
 ## 再生成与冻结
 

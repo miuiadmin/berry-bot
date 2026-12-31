@@ -56,4 +56,6 @@
 | fixture/脚本可再生成（`--check` 可验漂移） | ✅ `gen-web-parity-baseline.py --check`；flavors/shapes 两个 bun 脚本跑一次即可 |
 | 公钥/模板不含密钥 | ✅ `ota-public.pem` 只含公钥；`rust/deploy/rescue/` 只有 `<RANDOM_PATH>`/`<HOME>` 占位符 |
 
+**架构落法**：各打捞契约在 2.1 里归哪层/哪个 crate/守哪些 G1–G12/禁止什么，见 [`../parity/implementation-map.md`](../parity/implementation-map.md)（含截至快照的并行实现核对）。
+
 **遗留（保留给对应任务，不在 W0-06）**：`W1-05`（worktree、cursor store、flavors/steer/原生删）、`W1-06`（agent-profile、prompt.wait_changed 完整载荷、capabilities）、`W3-01`（OTA Ed25519 验签/续传/codesign）、`W3-05`（rescue 接线、hub failover、移动推送）、`W2-04`（用本基线做 Web Parity 100% 门禁并删 `core-bridge`）。
