@@ -784,6 +784,56 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_berry_client_uniffi_checksum_func_ack_read_state_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_api_version(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_attached_job_claim_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_bucket_running_sessions_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_core_version(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_deduplicate_sessions_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_filter_sessions_status_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_filter_working_sessions_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_group_session_machines_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_group_sessions_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_merge_read_state_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_prepare_sidebar_sessions_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_protocol_version(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_read_intent_after_conflict_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_read_state_effective_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_rebase_queued_read_intent_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_attention_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_dedup_key_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_in_progress_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_is_stub_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_job_state_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_search_index_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_search_matches_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_session_should_show_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_sort_sessions_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_json(
@@ -1127,6 +1177,56 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_berry_client_uniffi_fn_init_callback_vtable_terminallistener(`vtable`: UniffiVTableCallbackInterfaceTerminalListener,
     ): Unit
+    external fun uniffi_berry_client_uniffi_fn_func_ack_read_state_json(`currentJson`: RustBuffer.ByValue,`readRevision`: Long,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_api_version(uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_berry_client_uniffi_fn_func_attached_job_claim_json(`jobJson`: RustBuffer.ByValue,`now`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_bucket_running_sessions_json(`rowsJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_core_version(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_deduplicate_sessions_json(`rowsJson`: RustBuffer.ByValue,`selected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_filter_sessions_status_json(`rowsJson`: RustBuffer.ByValue,`status`: RustBuffer.ByValue,`selected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_filter_working_sessions_json(`rowsJson`: RustBuffer.ByValue,`selected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_group_session_machines_json(`groupsJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_group_sessions_json(`rowsJson`: RustBuffer.ByValue,`sort`: RustBuffer.ByValue,`activeFirst`: Byte,`archivingJson`: RustBuffer.ByValue,`reopeningJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_merge_read_state_json(`currentJson`: RustBuffer.ByValue,`incomingJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_prepare_sidebar_sessions_json(`rowsJson`: RustBuffer.ByValue,`selected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_protocol_version(uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_berry_client_uniffi_fn_func_read_intent_after_conflict_json(`rejectedJson`: RustBuffer.ByValue,`authoritativeJson`: RustBuffer.ByValue,`restoreJson`: RustBuffer.ByValue,`attempts`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_read_state_effective_json(`serverJson`: RustBuffer.ByValue,`pendingJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_rebase_queued_read_intent_json(`queuedJson`: RustBuffer.ByValue,`inFlightJson`: RustBuffer.ByValue,`responseJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_session_attention_json(`summaryJson`: RustBuffer.ByValue,`lastSeenAt`: Long,`manualUnreadGiven`: Byte,`manualUnreadAt`: RustBuffer.ByValue,`tailFollowed`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_session_dedup_key_json(`rowJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_session_in_progress_json(`summaryJson`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_session_is_stub_json(`rowJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_berry_client_uniffi_fn_func_session_job_state_json(`summaryJson`: RustBuffer.ByValue,`now`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_session_search_index_json(`rowsJson`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_session_search_matches_json(`rowJson`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_berry_client_uniffi_fn_func_session_should_show_json(`rowJson`: RustBuffer.ByValue,`selected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_berry_client_uniffi_fn_func_sort_sessions_json(`sessionsJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`activeFirst`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_berry_client_uniffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_berry_client_uniffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1246,6 +1346,81 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_ack_read_state_json() and 0xFFFF) != 39192) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_api_version() and 0xFFFF) != 5455) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_attached_job_claim_json() and 0xFFFF) != 41537) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_bucket_running_sessions_json() and 0xFFFF) != 28952) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_core_version() and 0xFFFF) != 2843) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_deduplicate_sessions_json() and 0xFFFF) != 61066) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_filter_sessions_status_json() and 0xFFFF) != 62406) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_filter_working_sessions_json() and 0xFFFF) != 55047) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_group_session_machines_json() and 0xFFFF) != 31089) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_group_sessions_json() and 0xFFFF) != 3527) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_merge_read_state_json() and 0xFFFF) != 176) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_prepare_sidebar_sessions_json() and 0xFFFF) != 40981) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_protocol_version() and 0xFFFF) != 62068) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_read_intent_after_conflict_json() and 0xFFFF) != 16478) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_read_state_effective_json() and 0xFFFF) != 5738) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_rebase_queued_read_intent_json() and 0xFFFF) != 61825) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_attention_json() and 0xFFFF) != 7080) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_dedup_key_json() and 0xFFFF) != 28198) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_in_progress_json() and 0xFFFF) != 41512) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_is_stub_json() and 0xFFFF) != 21509) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_job_state_json() and 0xFFFF) != 18610) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_search_index_json() and 0xFFFF) != 55492) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_search_matches_json() and 0xFFFF) != 33154) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_session_should_show_json() and 0xFFFF) != 44432) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_sort_sessions_json() and 0xFFFF) != 41821) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json() and 0xFFFF) != 16919) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5255,5 +5430,408 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 
 
 
+
+        /**
+         * The hub's `read` acknowledgement transition: `{state, changed}`.
+         */
+    @Throws(ClientFfiException::class) fun `ackReadStateJson`(`currentJson`: kotlin.String, `readRevision`: kotlin.Long, `expectedVersion`: kotlin.Long?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_ack_read_state_json(
+    
+        
+        FfiConverterString.lower(`currentJson`),
+        FfiConverterLong.lower(`readRevision`),
+        FfiConverterOptionalLong.lower(`expectedVersion`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Berry API version (`berry_protocol::API_VERSION`).
+         */ fun `apiVersion`(): kotlin.UShort {
+            return FfiConverterUShort.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_api_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * `attachedJobClaim` for a bare job row.
+         */
+    @Throws(ClientFfiException::class) fun `attachedJobClaimJson`(`jobJson`: kotlin.String, `now`: kotlin.Long?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_attached_job_claim_json(
+    
+        
+        FfiConverterString.lower(`jobJson`),
+        FfiConverterOptionalLong.lower(`now`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
+         */
+    @Throws(ClientFfiException::class) fun `bucketRunningSessionsJson`(`rowsJson`: kotlin.String, `mode`: kotlin.String, `now`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_bucket_running_sessions_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Core crate version string.
+         */ fun `coreVersion`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_core_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Row ids kept by `deduplicateSessionsByAgentId`.
+         */
+    @Throws(ClientFfiException::class) fun `deduplicateSessionsJson`(`rowsJson`: kotlin.String, `selected`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_deduplicate_sessions_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterOptionalString.lower(`selected`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Row ids kept by `filterSessionsForListStatus`.
+         */
+    @Throws(ClientFfiException::class) fun `filterSessionsStatusJson`(`rowsJson`: kotlin.String, `status`: kotlin.String, `selected`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_filter_sessions_status_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterString.lower(`status`),
+        FfiConverterOptionalString.lower(`selected`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Row ids kept by `filterWorkingSessionsOnly`.
+         */
+    @Throws(ClientFfiException::class) fun `filterWorkingSessionsJson`(`rowsJson`: kotlin.String, `selected`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_filter_working_sessions_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterOptionalString.lower(`selected`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Machine groups (in order) from directory groups as JSON.
+         */
+    @Throws(ClientFfiException::class) fun `groupSessionMachinesJson`(`groupsJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_group_session_machines_json(
+    
+        
+        FfiConverterString.lower(`groupsJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Directory groups (`{key, directory, machineId, sessionIds, ...}`) as JSON.
+         */
+    @Throws(ClientFfiException::class) fun `groupSessionsJson`(`rowsJson`: kotlin.String, `sort`: kotlin.String, `activeFirst`: kotlin.Boolean, `archivingJson`: kotlin.String, `reopeningJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_group_sessions_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterString.lower(`sort`),
+        FfiConverterBoolean.lower(`activeFirst`),
+        FfiConverterString.lower(`archivingJson`),
+        FfiConverterString.lower(`reopeningJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Merge an authoritative read state into the held one (highest version wins).
+         */
+    @Throws(ClientFfiException::class) fun `mergeReadStateJson`(`currentJson`: kotlin.String?, `incomingJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_merge_read_state_json(
+    
+        
+        FfiConverterOptionalString.lower(`currentJson`),
+        FfiConverterString.lower(`incomingJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Row ids kept by `prepareSidebarSessions`.
+         */
+    @Throws(ClientFfiException::class) fun `prepareSidebarSessionsJson`(`rowsJson`: kotlin.String, `selected`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_prepare_sidebar_sessions_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterOptionalString.lower(`selected`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Berry protocol version (`berry_protocol::PROTOCOL_VERSION`).
+         */ fun `protocolVersion`(): kotlin.UShort {
+            return FfiConverterUShort.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_protocol_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * What to do after a conflict (409) carrying the authoritative state:
+         * `None` drops the intent, otherwise `{intent, attempts}` JSON.
+         */
+    @Throws(ClientFfiException::class) fun `readIntentAfterConflictJson`(`rejectedJson`: kotlin.String, `authoritativeJson`: kotlin.String, `restoreJson`: kotlin.String?, `attempts`: kotlin.UInt): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_read_intent_after_conflict_json(
+    
+        
+        FfiConverterString.lower(`rejectedJson`),
+        FfiConverterString.lower(`authoritativeJson`),
+        FfiConverterOptionalString.lower(`restoreJson`),
+        FfiConverterUInt.lower(`attempts`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The state a page shows: authoritative state + a queued intent applied.
+         */
+    @Throws(ClientFfiException::class) fun `readStateEffectiveJson`(`serverJson`: kotlin.String, `pendingJson`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_read_state_effective_json(
+    
+        
+        FfiConverterString.lower(`serverJson`),
+        FfiConverterOptionalString.lower(`pendingJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A queued read-state intent rebased on an acknowledged state of an
+         * in-flight request.
+         */
+    @Throws(ClientFfiException::class) fun `rebaseQueuedReadIntentJson`(`queuedJson`: kotlin.String, `inFlightJson`: kotlin.String, `responseJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_rebase_queued_read_intent_json(
+    
+        
+        FfiConverterString.lower(`queuedJson`),
+        FfiConverterString.lower(`inFlightJson`),
+        FfiConverterString.lower(`responseJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `{unread, attention}` for one session summary.
+         */
+    @Throws(ClientFfiException::class) fun `sessionAttentionJson`(`summaryJson`: kotlin.String, `lastSeenAt`: kotlin.Long, `manualUnreadGiven`: kotlin.Boolean, `manualUnreadAt`: kotlin.Long?, `tailFollowed`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_attention_json(
+    
+        
+        FfiConverterString.lower(`summaryJson`),
+        FfiConverterLong.lower(`lastSeenAt`),
+        FfiConverterBoolean.lower(`manualUnreadGiven`),
+        FfiConverterOptionalLong.lower(`manualUnreadAt`),
+        FfiConverterBoolean.lower(`tailFollowed`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A row's duplicate key (`None` when it has none).
+         */
+    @Throws(ClientFfiException::class) fun `sessionDedupKeyJson`(`rowJson`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_dedup_key_json(
+    
+        
+        FfiConverterString.lower(`rowJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Every "in progress" flag of a row at `now`.
+         */
+    @Throws(ClientFfiException::class) fun `sessionInProgressJson`(`summaryJson`: kotlin.String, `now`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_in_progress_json(
+    
+        
+        FfiConverterString.lower(`summaryJson`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether the row is an inactive empty draft stub.
+         */
+    @Throws(ClientFfiException::class) fun `sessionIsStubJson`(`rowJson`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_is_stub_json(
+    
+        
+        FfiConverterString.lower(`rowJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The row's job verdict (`live` / `stale` / `none` / null without a clock).
+         */
+    @Throws(ClientFfiException::class) fun `sessionJobStateJson`(`summaryJson`: kotlin.String, `now`: kotlin.Long?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_job_state_json(
+    
+        
+        FfiConverterString.lower(`summaryJson`),
+        FfiConverterOptionalLong.lower(`now`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Session-list search relevance index (`{matchedIds, scores}`) as JSON.
+         */
+    @Throws(ClientFfiException::class) fun `sessionSearchIndexJson`(`rowsJson`: kotlin.String, `query`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_search_index_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterString.lower(`query`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether a row matches a search query.
+         */
+    @Throws(ClientFfiException::class) fun `sessionSearchMatchesJson`(`rowJson`: kotlin.String, `query`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_search_matches_json(
+    
+        
+        FfiConverterString.lower(`rowJson`),
+        FfiConverterString.lower(`query`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether the sidebar shows the row.
+         */
+    @Throws(ClientFfiException::class) fun `sessionShouldShowJson`(`rowJson`: kotlin.String, `selected`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_session_should_show_json(
+    
+        
+        FfiConverterString.lower(`rowJson`),
+        FfiConverterOptionalString.lower(`selected`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Shared list ordering over a session row JSON array.
+         */
+    @Throws(ClientFfiException::class) fun `sortSessionsJson`(`sessionsJson`: kotlin.String, `mode`: kotlin.String, `activeFirst`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_sort_sessions_json(
+    
+        
+        FfiConverterString.lower(`sessionsJson`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterBoolean.lower(`activeFirst`),_status)
+}
+    )
+    }
+    
 
 

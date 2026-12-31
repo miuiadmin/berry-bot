@@ -1070,21 +1070,25 @@ fn semantic_error(err: String) -> ClientFfiError {
 // -- shared Berry Core / berry-domain helpers (parity with berry-client-wasm)
 
 /// Berry protocol version (`berry_protocol::PROTOCOL_VERSION`).
+#[uniffi::export]
 pub fn protocol_version() -> u16 {
     berry_protocol::PROTOCOL_VERSION
 }
 
 /// Berry API version (`berry_protocol::API_VERSION`).
+#[uniffi::export]
 pub fn api_version() -> u16 {
     berry_protocol::API_VERSION
 }
 
 /// Core crate version string.
+#[uniffi::export]
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
 /// Shared list ordering over a session row JSON array.
+#[uniffi::export]
 pub fn sort_sessions_json(
     sessions_json: String,
     mode: String,
@@ -1095,6 +1099,7 @@ pub fn sort_sessions_json(
 }
 
 /// `{unread, attention}` for one session summary.
+#[uniffi::export]
 pub fn session_attention_json(
     summary_json: String,
     last_seen_at: i64,
@@ -1113,6 +1118,7 @@ pub fn session_attention_json(
 }
 
 /// The row's job verdict (`live` / `stale` / `none` / null without a clock).
+#[uniffi::export]
 pub fn session_job_state_json(
     summary_json: String,
     now: Option<i64>,
@@ -1123,6 +1129,7 @@ pub fn session_job_state_json(
 }
 
 /// `attachedJobClaim` for a bare job row.
+#[uniffi::export]
 pub fn attached_job_claim_json(
     job_json: String,
     now: Option<i64>,
@@ -1133,12 +1140,14 @@ pub fn attached_job_claim_json(
 }
 
 /// Every "in progress" flag of a row at `now`.
+#[uniffi::export]
 pub fn session_in_progress_json(summary_json: String, now: i64) -> Result<String, ClientFfiError> {
     berry_client_core::semantics::session_in_progress_json(&summary_json, now)
         .map_err(semantic_error)
 }
 
 /// Row ids kept by `deduplicateSessionsByAgentId`.
+#[uniffi::export]
 pub fn deduplicate_sessions_json(
     rows_json: String,
     selected: Option<String>,
@@ -1148,6 +1157,7 @@ pub fn deduplicate_sessions_json(
 }
 
 /// Row ids kept by `prepareSidebarSessions`.
+#[uniffi::export]
 pub fn prepare_sidebar_sessions_json(
     rows_json: String,
     selected: Option<String>,
@@ -1157,6 +1167,7 @@ pub fn prepare_sidebar_sessions_json(
 }
 
 /// Row ids kept by `filterSessionsForListStatus`.
+#[uniffi::export]
 pub fn filter_sessions_status_json(
     rows_json: String,
     status: String,
@@ -1171,6 +1182,7 @@ pub fn filter_sessions_status_json(
 }
 
 /// Row ids kept by `filterWorkingSessionsOnly`.
+#[uniffi::export]
 pub fn filter_working_sessions_json(
     rows_json: String,
     selected: Option<String>,
@@ -1180,11 +1192,13 @@ pub fn filter_working_sessions_json(
 }
 
 /// A row's duplicate key (`None` when it has none).
+#[uniffi::export]
 pub fn session_dedup_key_json(row_json: String) -> Result<Option<String>, ClientFfiError> {
     berry_client_core::semantics::session_dedup_key_json(&row_json).map_err(semantic_error)
 }
 
 /// Whether the sidebar shows the row.
+#[uniffi::export]
 pub fn session_should_show_json(
     row_json: String,
     selected: Option<String>,
@@ -1194,11 +1208,13 @@ pub fn session_should_show_json(
 }
 
 /// Whether the row is an inactive empty draft stub.
+#[uniffi::export]
 pub fn session_is_stub_json(row_json: String) -> Result<bool, ClientFfiError> {
     berry_client_core::semantics::session_is_stub_json(&row_json).map_err(semantic_error)
 }
 
 /// Session-list search relevance index (`{matchedIds, scores}`) as JSON.
+#[uniffi::export]
 pub fn session_search_index_json(
     rows_json: String,
     query: String,
@@ -1208,6 +1224,7 @@ pub fn session_search_index_json(
 }
 
 /// Whether a row matches a search query.
+#[uniffi::export]
 pub fn session_search_matches_json(
     row_json: String,
     query: String,
@@ -1217,6 +1234,7 @@ pub fn session_search_matches_json(
 }
 
 /// Directory groups (`{key, directory, machineId, sessionIds, ...}`) as JSON.
+#[uniffi::export]
 pub fn group_sessions_json(
     rows_json: String,
     sort: String,
@@ -1235,11 +1253,13 @@ pub fn group_sessions_json(
 }
 
 /// Machine groups (in order) from directory groups as JSON.
+#[uniffi::export]
 pub fn group_session_machines_json(groups_json: String) -> Result<String, ClientFfiError> {
     berry_client_core::semantics::group_session_machines_json(&groups_json).map_err(semantic_error)
 }
 
 /// The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
+#[uniffi::export]
 pub fn bucket_running_sessions_json(
     rows_json: String,
     mode: String,
@@ -1250,6 +1270,7 @@ pub fn bucket_running_sessions_json(
 }
 
 /// Merge an authoritative read state into the held one (highest version wins).
+#[uniffi::export]
 pub fn merge_read_state_json(
     current_json: Option<String>,
     incoming_json: String,
@@ -1259,6 +1280,7 @@ pub fn merge_read_state_json(
 }
 
 /// The state a page shows: authoritative state + a queued intent applied.
+#[uniffi::export]
 pub fn read_state_effective_json(
     server_json: String,
     pending_json: Option<String>,
@@ -1269,6 +1291,7 @@ pub fn read_state_effective_json(
 
 /// A queued read-state intent rebased on an acknowledged state of an
 /// in-flight request.
+#[uniffi::export]
 pub fn rebase_queued_read_intent_json(
     queued_json: String,
     in_flight_json: String,
@@ -1284,6 +1307,7 @@ pub fn rebase_queued_read_intent_json(
 
 /// What to do after a conflict (409) carrying the authoritative state:
 /// `None` drops the intent, otherwise `{intent, attempts}` JSON.
+#[uniffi::export]
 pub fn read_intent_after_conflict_json(
     rejected_json: String,
     authoritative_json: String,
@@ -1300,6 +1324,7 @@ pub fn read_intent_after_conflict_json(
 }
 
 /// The hub's `read` acknowledgement transition: `{state, changed}`.
+#[uniffi::export]
 pub fn ack_read_state_json(
     current_json: String,
     read_revision: i64,

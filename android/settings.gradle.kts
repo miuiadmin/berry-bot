@@ -25,3 +25,4 @@ rootProject.name = "berry-bot-android"
 include(":app")
 include(":core:protocol")
 include(":core:data")
+include(":core:uniffi")

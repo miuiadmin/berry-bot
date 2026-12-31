@@ -1,0 +1,2 @@
+# Native Rust library: built locally by scripts/build-rust.sh (not committed)
+src/main/jniLibs/

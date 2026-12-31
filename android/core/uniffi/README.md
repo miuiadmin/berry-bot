@@ -1,0 +1,20 @@
+# :core:uniffi — shared Berry Core client for Android
+
+The Rust `berry-client-core` exposed to Kotlin over UniFFI (`berry-client-uniffi`):
+
+- `src/main/java/uniffi/berry_client_uniffi/berry_client_uniffi.kt` — generated
+  Kotlin binding (tracked; regenerate with `bash rust/scripts/uniffi-bindings.sh`
+  from the repo root, then copy it here, or run `android/scripts/build-rust.sh`
+  which syncs it and applies the Kotlin 2.x patch).
+- `src/main/jniLibs/<abi>/libberry_client_uniffi.so` — native library, **not
+  committed**. Build it with `bash android/scripts/build-rust.sh` (arm64-v8a +
+  x86_64; needs the Android NDK, Rust Android targets and cmake).
+- `src/main/kotlin/app/berry/uniffi/BerryCoreClient.kt` — coroutine-friendly
+  wrapper (`BerryCoreClient`, `BerryCoreTerminal`): SQLite persistence
+  (`BerryCoreClient.open(config, dbPath)`), notifications as a `SharedFlow`,
+  and the full REST/WS/snapshot/outbox/terminal surface.
+
+JVM unit tests (`./gradlew :core:uniffi:testDebugUnitTest`) drive the real Rust
+core through JNA when the host build is loadable
+(`-PberryUniffiHostLibDir=<dir with libberry_client_uniffi.dylib>`), and skip
+otherwise.

@@ -3489,6 +3489,312 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+/**
+ * The hub's `read` acknowledgement transition: `{state, changed}`.
+ */
+public func ackReadStateJson(currentJson: String, readRevision: Int64, expectedVersion: Int64?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_ack_read_state_json(
+        FfiConverterString.lower(currentJson),
+        FfiConverterInt64.lower(readRevision),
+        FfiConverterOptionInt64.lower(expectedVersion),uniffiCallStatus
+    )
+})
+}
+/**
+ * Berry API version (`berry_protocol::API_VERSION`).
+ */
+public func apiVersion() -> UInt16  {
+    return try!  FfiConverterUInt16.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_api_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * `attachedJobClaim` for a bare job row.
+ */
+public func attachedJobClaimJson(jobJson: String, now: Int64?)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_attached_job_claim_json(
+        FfiConverterString.lower(jobJson),
+        FfiConverterOptionInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+/**
+ * The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
+ */
+public func bucketRunningSessionsJson(rowsJson: String, mode: String, now: Int64)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_bucket_running_sessions_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterString.lower(mode),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+/**
+ * Core crate version string.
+ */
+public func coreVersion() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_core_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * Row ids kept by `deduplicateSessionsByAgentId`.
+ */
+public func deduplicateSessionsJson(rowsJson: String, selected: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_deduplicate_sessions_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterOptionString.lower(selected),uniffiCallStatus
+    )
+})
+}
+/**
+ * Row ids kept by `filterSessionsForListStatus`.
+ */
+public func filterSessionsStatusJson(rowsJson: String, status: String, selected: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_filter_sessions_status_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterString.lower(status),
+        FfiConverterOptionString.lower(selected),uniffiCallStatus
+    )
+})
+}
+/**
+ * Row ids kept by `filterWorkingSessionsOnly`.
+ */
+public func filterWorkingSessionsJson(rowsJson: String, selected: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_filter_working_sessions_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterOptionString.lower(selected),uniffiCallStatus
+    )
+})
+}
+/**
+ * Machine groups (in order) from directory groups as JSON.
+ */
+public func groupSessionMachinesJson(groupsJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_group_session_machines_json(
+        FfiConverterString.lower(groupsJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Directory groups (`{key, directory, machineId, sessionIds, ...}`) as JSON.
+ */
+public func groupSessionsJson(rowsJson: String, sort: String, activeFirst: Bool, archivingJson: String, reopeningJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_group_sessions_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterString.lower(sort),
+        FfiConverterBool.lower(activeFirst),
+        FfiConverterString.lower(archivingJson),
+        FfiConverterString.lower(reopeningJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Merge an authoritative read state into the held one (highest version wins).
+ */
+public func mergeReadStateJson(currentJson: String?, incomingJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_merge_read_state_json(
+        FfiConverterOptionString.lower(currentJson),
+        FfiConverterString.lower(incomingJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Row ids kept by `prepareSidebarSessions`.
+ */
+public func prepareSidebarSessionsJson(rowsJson: String, selected: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_prepare_sidebar_sessions_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterOptionString.lower(selected),uniffiCallStatus
+    )
+})
+}
+/**
+ * Berry protocol version (`berry_protocol::PROTOCOL_VERSION`).
+ */
+public func protocolVersion() -> UInt16  {
+    return try!  FfiConverterUInt16.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_protocol_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * What to do after a conflict (409) carrying the authoritative state:
+ * `None` drops the intent, otherwise `{intent, attempts}` JSON.
+ */
+public func readIntentAfterConflictJson(rejectedJson: String, authoritativeJson: String, restoreJson: String?, attempts: UInt32)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_read_intent_after_conflict_json(
+        FfiConverterString.lower(rejectedJson),
+        FfiConverterString.lower(authoritativeJson),
+        FfiConverterOptionString.lower(restoreJson),
+        FfiConverterUInt32.lower(attempts),uniffiCallStatus
+    )
+})
+}
+/**
+ * The state a page shows: authoritative state + a queued intent applied.
+ */
+public func readStateEffectiveJson(serverJson: String, pendingJson: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_read_state_effective_json(
+        FfiConverterString.lower(serverJson),
+        FfiConverterOptionString.lower(pendingJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * A queued read-state intent rebased on an acknowledged state of an
+ * in-flight request.
+ */
+public func rebaseQueuedReadIntentJson(queuedJson: String, inFlightJson: String, responseJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_rebase_queued_read_intent_json(
+        FfiConverterString.lower(queuedJson),
+        FfiConverterString.lower(inFlightJson),
+        FfiConverterString.lower(responseJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * `{unread, attention}` for one session summary.
+ */
+public func sessionAttentionJson(summaryJson: String, lastSeenAt: Int64, manualUnreadGiven: Bool, manualUnreadAt: Int64?, tailFollowed: Bool)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_attention_json(
+        FfiConverterString.lower(summaryJson),
+        FfiConverterInt64.lower(lastSeenAt),
+        FfiConverterBool.lower(manualUnreadGiven),
+        FfiConverterOptionInt64.lower(manualUnreadAt),
+        FfiConverterBool.lower(tailFollowed),uniffiCallStatus
+    )
+})
+}
+/**
+ * A row's duplicate key (`None` when it has none).
+ */
+public func sessionDedupKeyJson(rowJson: String)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_dedup_key_json(
+        FfiConverterString.lower(rowJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Every "in progress" flag of a row at `now`.
+ */
+public func sessionInProgressJson(summaryJson: String, now: Int64)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_in_progress_json(
+        FfiConverterString.lower(summaryJson),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+/**
+ * Whether the row is an inactive empty draft stub.
+ */
+public func sessionIsStubJson(rowJson: String)throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_is_stub_json(
+        FfiConverterString.lower(rowJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * The row's job verdict (`live` / `stale` / `none` / null without a clock).
+ */
+public func sessionJobStateJson(summaryJson: String, now: Int64?)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_job_state_json(
+        FfiConverterString.lower(summaryJson),
+        FfiConverterOptionInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+/**
+ * Session-list search relevance index (`{matchedIds, scores}`) as JSON.
+ */
+public func sessionSearchIndexJson(rowsJson: String, query: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_search_index_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterString.lower(query),uniffiCallStatus
+    )
+})
+}
+/**
+ * Whether a row matches a search query.
+ */
+public func sessionSearchMatchesJson(rowJson: String, query: String)throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_search_matches_json(
+        FfiConverterString.lower(rowJson),
+        FfiConverterString.lower(query),uniffiCallStatus
+    )
+})
+}
+/**
+ * Whether the sidebar shows the row.
+ */
+public func sessionShouldShowJson(rowJson: String, selected: String?)throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_session_should_show_json(
+        FfiConverterString.lower(rowJson),
+        FfiConverterOptionString.lower(selected),uniffiCallStatus
+    )
+})
+}
+/**
+ * Shared list ordering over a session row JSON array.
+ */
+public func sortSessionsJson(sessionsJson: String, mode: String, activeFirst: Bool)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_sort_sessions_json(
+        FfiConverterString.lower(sessionsJson),
+        FfiConverterString.lower(mode),
+        FfiConverterBool.lower(activeFirst),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -3504,6 +3810,81 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_berry_client_uniffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_ack_read_state_json() != 39192) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_api_version() != 5455) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_attached_job_claim_json() != 41537) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_bucket_running_sessions_json() != 28952) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_core_version() != 2843) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_deduplicate_sessions_json() != 61066) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_filter_sessions_status_json() != 62406) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_filter_working_sessions_json() != 55047) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_group_session_machines_json() != 31089) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_group_sessions_json() != 3527) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_merge_read_state_json() != 176) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_prepare_sidebar_sessions_json() != 40981) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_protocol_version() != 62068) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_read_intent_after_conflict_json() != 16478) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_read_state_effective_json() != 5738) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_rebase_queued_read_intent_json() != 61825) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_attention_json() != 7080) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_dedup_key_json() != 28198) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_in_progress_json() != 41512) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_is_stub_json() != 21509) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_job_state_json() != 18610) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_search_index_json() != 55492) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_search_matches_json() != 33154) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_session_should_show_json() != 44432) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_sort_sessions_json() != 41821) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json() != 16919) {
         return InitializationResult.apiChecksumMismatch

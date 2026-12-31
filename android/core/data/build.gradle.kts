@@ -51,6 +51,7 @@ kotlin {
 
 dependencies {
     api(project(":core:protocol"))
+    api(project(":core:uniffi"))
     // OkHttp types (OkHttpClient, Authenticator) appear in the public API
     // surface (HubSession, TokenAuthenticator constructors).
     api(libs.okhttp)

@@ -12,6 +12,9 @@ recyclerview = "1.4.0"
 kotlinxSerialization = "1.8.1"
 kotlinxCoroutines = "1.10.2"
 okhttp = "4.12.0"
+# UniFFI Kotlin binding (`:core:uniffi`): JNA direct mapping; the @aar ships
+# the Android native libs JNA itself needs.
+jna = "5.14.0"
 securityCrypto = "1.1.0"
 junit = "4.13.2"
 androidxTestRunner = "1.6.2"
@@ -94,6 +97,7 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 # Networking
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-sse = { group = "com.squareup.okhttp3", name = "okhttp-sse", version.ref = "okhttp" }
+jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 
 # QR scanning (pairing). No Play Services dependency by design (plan track B).
 zxing-android-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
