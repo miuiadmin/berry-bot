@@ -161,7 +161,7 @@ fn parse_vec<T: DeserializeOwned>(row: &MySqlRow, name: &str) -> Result<Vec<T>> 
 }
 
 fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
-    let mut projection = SessionStateProjection {
+    let projection = SessionStateProjection {
         state: parse_opt::<String>(row, "state")?,
         mode: parse_opt(row, "mode")?,
         config: parse_opt(row, "config")?,
@@ -190,10 +190,6 @@ fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
         images: parse_vec(row, "images")?,
         diffs: parse_vec(row, "diffs")?,
     };
-    // Persisted rows written before turn-end closing/sanitization existed may
-    // still carry open workflows/subagents from an ended turn or template
-    // residue in labels; every reader gets the reconciled view.
-    projection.reconcile_open_threads();
     Ok(projection)
 }
 
@@ -230,6 +226,10 @@ pub(crate) async fn load_projection_in_tx(
             // rehydrating, spilled facets are empty in memory and save would
             // delete their session_state_blobs rows, losing them permanently.
             rehydrate_spilled_facets(tx, session_id, &mut projection).await?;
+            // Reconcile only after rehydration: subagents/background/etc. may
+            // live in session_state_blobs, so reopening before this point saw
+            // an empty list and left stale running records in place.
+            projection.reconcile_open_threads();
             Ok(Some(projection))
         }
         None => Ok(None),
@@ -619,6 +619,7 @@ impl Store {
                 let mut proj = row_to_projection(&row)?;
                 proj.tools = tool_records(&mut tx, session_id).await?;
                 rehydrate_spilled_facets(&mut tx, session_id, &mut proj).await?;
+                proj.reconcile_open_threads();
                 proj
             }
             None => SessionStateProjection::default(),
@@ -672,6 +673,7 @@ impl Store {
         let mut projection = row_to_projection(&row)?;
         projection.tools = tool_records(&mut tx, session_id).await?;
         rehydrate_spilled_facets(&mut tx, session_id, &mut projection).await?;
+        projection.reconcile_open_threads();
         tx.commit().await?;
         Ok(Some(SessionStateRow {
             session_id: row.try_get("session_id")?,
