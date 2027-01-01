@@ -899,6 +899,10 @@ impl AppState {
                 | P::MessageDelta { .. }
                 | P::MessageSettled { .. }
                 | P::ToolStarted { .. }
+                // Adapters report live progress as tool.updated: Claude's
+                // 30s tool_progress heartbeat, Codex/ACP update snapshots.
+                // It is work the person can see, unlike thinking ticks.
+                | P::ToolUpdated { .. }
                 | P::ToolOutput { .. }
                 | P::ToolDiff { .. }
                 | P::ToolCompleted { .. }
@@ -1521,8 +1525,19 @@ mod drain_lease_tests {
             "offset": 0
         }))
         .unwrap();
+        let tool_progress: P = serde_json::from_value(serde_json::json!({
+            "type": "tool.updated",
+            "tool": {
+                "callId": "call_bash_1",
+                "name": "Bash",
+                "status": "in_progress",
+                "progress": { "elapsedSeconds": 30, "heartbeat": true }
+            }
+        }))
+        .unwrap();
         assert!(!AppState::is_visible_progress_payload(&thinking));
         assert!(!AppState::is_visible_progress_payload(&usage_thinking));
         assert!(AppState::is_visible_progress_payload(&msg));
+        assert!(AppState::is_visible_progress_payload(&tool_progress));
     }
 }

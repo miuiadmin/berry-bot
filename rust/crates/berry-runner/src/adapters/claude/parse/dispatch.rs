@@ -688,23 +688,69 @@ pub fn parse_claude_line_at(
                 .get("elapsed_time_seconds")
                 .or_else(|| value.get("elapsedTimeSeconds"))
                 .and_then(Value::as_f64);
-            let call_id = str_at(&value, "tool_use_id")
-                .or_else(|| str_at(&value, "toolUseId"))
-                .map(String::from);
+            // Claude Code 2.1.358's long-running-tool heartbeat is shaped
+            // `tool_use_id: "<call>-heartbeat-<n>"` with the real call id in
+            // `parent_tool_use_id` (verified against a foreground Bash call:
+            // heartbeats at 30s, 60s, ...). Older/synthetic frames may carry
+            // the call id directly; resolve both before matching a live tool.
+            let raw_tool_id = str_at(&value, "tool_use_id").or_else(|| str_at(&value, "toolUseId"));
+            let parent_id =
+                str_at(&value, "parent_tool_use_id").or_else(|| str_at(&value, "parentToolUseId"));
+            let strip_heartbeat = |id: &str| -> Option<String> {
+                let (call, _) = id.rsplit_once("-heartbeat-")?;
+                (!call.is_empty()).then(|| call.to_string())
+            };
+            let resolve = |id: &str| -> Option<String> {
+                state.tools.contains_key(id).then(|| id.to_string())
+            };
+            let call_id = raw_tool_id
+                .and_then(resolve)
+                .or_else(|| {
+                    raw_tool_id
+                        .and_then(strip_heartbeat)
+                        .and_then(|id| resolve(&id))
+                })
+                .or_else(|| parent_id.and_then(resolve))
+                .or_else(|| {
+                    parent_id
+                        .and_then(strip_heartbeat)
+                        .and_then(|id| resolve(&id))
+                });
             if let Some(call_id) = call_id
                 && let Some(record) = state.tools.get_mut(&call_id)
+                && matches!(record.status, ToolStatus::Pending | ToolStatus::InProgress)
             {
-                let mut progress = record.progress.take().unwrap_or_else(|| json!({}));
-                if let Some(elapsed) = elapsed
-                    && let Some(obj) = progress.as_object_mut()
-                {
-                    obj.insert("elapsedSeconds".into(), json!(elapsed));
-                }
-                if let Some(task_id) =
-                    str_at(&value, "task_id").or_else(|| str_at(&value, "taskId"))
-                    && let Some(obj) = progress.as_object_mut()
-                {
-                    obj.insert("taskId".into(), json!(task_id));
+                // A later snapshot speaks only of progress: keep earlier keys
+                // and merge the new heartbeat fields in.
+                let mut progress = match record.progress.take() {
+                    Some(Value::Object(map)) => Value::Object(map),
+                    _ => json!({}),
+                };
+                if let Some(obj) = progress.as_object_mut() {
+                    if let Some(elapsed) = elapsed {
+                        obj.insert("elapsedSeconds".into(), json!(elapsed));
+                    }
+                    if let Some(task_id) =
+                        str_at(&value, "task_id").or_else(|| str_at(&value, "taskId"))
+                    {
+                        obj.insert("taskId".into(), json!(task_id));
+                    }
+                    if value.get("heartbeat").and_then(Value::as_bool) == Some(true) {
+                        obj.insert("heartbeat".into(), json!(true));
+                    }
+                    if let Some(description) = str_at(&value, "description")
+                        .map(str::trim)
+                        .filter(|d| !d.is_empty())
+                    {
+                        obj.insert("description".into(), json!(description));
+                    }
+                    if let Some(tool_name) = str_at(&value, "tool_name")
+                        .or_else(|| str_at(&value, "toolName"))
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                    {
+                        obj.insert("toolName".into(), json!(tool_name));
+                    }
                 }
                 record.progress = Some(progress);
                 let updated = record.clone();
