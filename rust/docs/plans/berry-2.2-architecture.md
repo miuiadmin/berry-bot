@@ -4,6 +4,8 @@
 > - **执行基线（2027-01-01 08:30 CST 快照）**：`main = origin/main = origin/rust-rewrite = eb396355`；生产 Hub `dbaf8283`、Web `41eb3e60`、Runner 主机 B `1affae58` / 主机 A `20261230-berry-2.1-aa60a75c`（详见 §0.1；基线指针不重写 §5 实测列）。
 > - **评审方式**：两轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent 并行剖析代码、Wasm 编译器符号、行数、MySQL 与生产 SLA）；② **近三天 415 次提交尸检**（4-Agent 考古 `2026-12-29..2027-01-01` 全部返工链与弯路，沉淀为 10 条机械化「永不再犯」铁律与 26 项硬门禁任务）。
 > - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
+>
+> **★2.2 总纲（Owner 2027-01-01 拍板 · 已确认）**：Berry 2.2 = **彻底全面转 Rust、彻底淘汰旧栈、全面迁移**。终态定义：协议/事件/状态机/存储/调度/通知/模型网关/中继/鉴权/CLI/工具/Runner/Web 数据层/移动端数据内核 **100% 为 Rust（含 Wasm/UniFFI 产物）**；旧 TS 栈与旧实现（`web/src/core-bridge`、TS 影子状态、`shared/` TS、`android-next/`、`ios-next/`、旧 MCP 胶水、Bun 运行时路径、旧 TS 工作流/脚本）**物理删除至 0 文件/0 引用**。不保留双轨、不保留“旧实现回退”、不把新逻辑写回 TS/Bun；Web 与移动端只允许保留**无业务逻辑的原生呈现 UI 薄壳**（React/TS、Compose、SwiftUI）。
 
 ---
 
@@ -198,9 +200,9 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 ### P6 · Web `core-bridge` 分阶段绞杀与极速首屏（`index-*.js ≤ 350 KB`）
 - **目标设计**：
   1. **Wave 0 零风险快赢**：物理删除 38 个死 Voice/Dictation/Passkey 文件（6,146 LOC）及 `@elevenlabs/*`、`@simplewebauthn/browser`（**立减 `488 KB` `vendor-voice` 块**）；斩断 `agentUpdate.ts:3` 对 `facade` 的静态导入与入口层 Zod v4 拖曳（`index-*.js` 先砍半）。
-  2. **4 阶段按域绞杀 170 条 Legacy RouteDef**：补全 `web-parity-baseline`（纳入 `facadeRoutes.ts` 27 条 P0），由 `berry-protocol` 生成零 Zod 运行时负担的轻量 TS 契约；按「Stage 1 78 条 CRUD → Stage 2 37 条核心读 → Stage 3 38 条会话操作 → Stage 4 切 `BerryClientWasm` 轻 selector 直读 `SessionView`」依次删除 `routes-*.ts`、`events*.ts`、`projections*.ts`、`useSSE.ts` 与 `message-window-store` 等 23.7K LOC TS 影子状态，收敛为 **`≤ 2,000 LOC` 原生 v1 薄壳**。
+  2. **4 阶段按域绞杀 170 条 Legacy RouteDef**：补全 `web-parity-baseline`（纳入 `facadeRoutes.ts` 27 条 P0），由 `berry-protocol` 生成零 Zod 运行时负担的轻量 TS 契约；按「Stage 1 78 条 CRUD → Stage 2 37 条核心读 → Stage 3 38 条会话操作 → Stage 4 切 `BerryClientWasm` 轻 selector 直读 `SessionView`」依次物理删除 `web/src/core-bridge` 全部文件、`routes-*.ts`、`events*.ts`、`projections*.ts`、`useSSE.ts` 与 `message-window-store`/`reducerTimeline` 等 23.7K LOC TS 影子状态，只留 **`≤ 2,000 LOC` 无业务逻辑的原生 v1 呈现薄壳**（所有状态/协议/请求/持久化在 Rust/Wasm）。
   3. **Bundle 与可观测门禁**：拆分 `SessionChat` 与 13 个贴 1,500 行边界的组件，清理语言包死 key（-30%）；CI 增加 `bun audit` + Vite 分块体积硬阻断。
-- **硬指标**：`core-bridge` 生产代码 **`≤ 2,000 LOC`**（0 Legacy RouteDef）；TS 影子状态消减 **`≥ 20,000 LOC`**；`index-*.js ≤ 350 KB` raw（`≤ 110 KiB` gz）；`SessionChat ≤ 350 KB` raw；`vendor-voice = 0 KB`。
+- **硬指标**：`web/src/core-bridge` **0 文件 / 0 LOC / 0 Legacy RouteDef**；旧 TS 影子状态（`message-window-store`、`reducerTimeline`、`useSSE`、chat 投影、outbox/send 等业务逻辑）**0 LOC**，只余无业务逻辑的原生 v1 呈现薄壳（≤ 2,000 LOC，状态/协议/持久化全在 Rust/Wasm）；`index-*.js ≤ 350 KB` raw（`≤ 110 KiB` gz）；`SessionChat ≤ 350 KB` raw；`vendor-voice = 0 KB`。
 - **明确非目标**：不重写 React UI 视觉层，只换数据与传输底盘。
 
 ### P7 · 移动端换核（UniFFI）、原生推送（APNs/FCM + GFW 中继）与 `shared/` 退役
@@ -208,7 +210,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
   1. **UniFFI 回归主干与能力 100% 对齐**：恢复 `berry-client-uniffi` 进 `rust/Cargo.toml` 默认 CI 校验（修 `MachinesChanged` E0004、解决 Kotlin 2.x 异常签名）；暴露 `SqliteStorage`、`load/save_persisted_state`、33 个缺失核心方法、22 个 `berry-domain` 辅助、Outbox 附件与删除、stream-ticket、`/ws/v1/terminal` PTY；用无锁快照读替代 `thread::park` 阻塞调用；CI 自动运行 `kotlinc`/`swiftc` 绑定编译检查。
   2. **Hub 原生推送平面**：迁移 `devices` 表增 `push_key`、`namespace`、`platform`、`device_id` 列；在 `notice_planner.rs` 增 `native_push` 通道实现 APNs HTTP/2 + FCM v1（含经海外 Runner 中继穿透 GFW 的可选出口）+ `berry-push-v1` E2E 载荷加密，复用现有 `POST /api/v1/devices` 契约。
   3. **抽离 `contracts/` → 换核 → 物理退役 `shared/`**：将 `toolSemantics.v1.json`、`fixtures/`、`tokens/`、`icons/` 抽至纯静态、无 TS 源码的 `contracts/`，完成 Android/iOS 数据层换核与真机验证后，**物理删除 `shared/`、`android-next/`、`ios-next/`**，达成全仓 **0 遗留 TS**。
-- **硬指标**：Android/iOS 杀进程重启后游标与含附件 Outbox 100% 恢复；真机 APNs/FCM E2E 推送端到端送达；全仓 `shared/` + `*-next/` = **0 文件**。
+- **硬指标**：Android/iOS 业务核心/数据层/协议/存储 100% 经 Rust（UniFFI）——杀进程重启后游标与含附件 Outbox 100% 恢复；真机 APNs/FCM E2E 推送端到端送达；全仓 `shared/` + `android-next/` + `ios-next/` = **0 文件 / 0 引用**；旧 TS 实现（含 `shared/` 全部 250 文件）物理删除；原生 Compose/SwiftUI 仅保留呈现 UI。
 - **明确非目标**：不重做 Android Compose / iOS SwiftUI 界面，严格坚持「换核不换 UI」。
 
 ### P8 · 机器级常驻 Agent Runtime 与任意目录访问（Owner 2027-01-01 拍板）
@@ -266,7 +268,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
 |---|---|---|---|---|
 | `2.2-W3-01` | P0 | 4 家 Adapter 注入 `berry` CLI 引导并物理删除 4,616 LOC 旧 MCP 胶水与明文 `SESSION_TOKEN` | `W2-01`, `W2-02`, `W2-06` | `berry-runner/src` 中 `BERRY_SESSION_TOKEN` = 0 命中；4 端全工具 E2E 绿 |
-| `2.2-W3-02` | P0 | Web Strangler Stage 4：删 23.7K LOC TS 影子状态，收敛 `≤ 2K` 原生 v1 薄壳 + 拆 `SessionChat` | `W2-03` | `core-bridge ≤ 2K LOC`；`index-*.js ≤ 350 KB`、`SessionChat ≤ 350 KB`；全部 Web 单测与 E2E 绿 |
+| `2.2-W3-02` | P0 | Web Strangler Stage 4：物理删 `core-bridge` 与 23.7K LOC TS 影子状态，只留 `≤ 2K` 无业务逻辑原生 v1 呈现薄壳 + 拆 `SessionChat` | `W2-03` | `core-bridge` = **0 文件/0 LOC（0 Legacy RouteDef）**；旧 TS 影子状态 = **0 LOC**；`index-*.js ≤ 350 KB`、`SessionChat ≤ 350 KB`；全部 Web 单测与 E2E 绿 |
 | `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 数据层 UniFFI 换核 | `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；双端真机登录/发消息/断点续传/原生推送 E2E 绿 |
 | `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成全仓 0 遗留 TS | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；全 CI 与规则自测 100% 绿 |
 | `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store 6 个 + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
@@ -285,7 +287,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W1-06` | 部分 | `80663165` 指标驱动 SLA（p95/必需族/构建匹配）；`cde5056f` HTTP route latency 直方图；`7d571ded` ingest lag + append tx 直方图；`f683e98d` relay call/first-byte 直方图 | SQL/RPC/JSON+OTLP 日志补齐；基数有界断言；`hub-sla.py` 注入高延迟必报警退出非零 |
 | `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + 迁移 `0043_native_push.sql` | §6 决策 2 待 Owner 确认；FCM 经海外 Runner 中继真机 E2E；设备 `push_key` 迁移与生产推送收据 |
 | `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core；`1877168b` Android `:core:uniffi` 绑定与包装；`aed743b9` Android core-backed session list/detail + `CoreSessionStore`（slice 1） | `SqliteStorage`、33 缺失核心方法、22 domain 辅助、PTY、Outbox 附件与删清；`kotlinc`/`swiftc` CI；杀进程恢复测试 |
-| `2.2-W3-03` | 部分 | `1877168b`, `aed743b9`（见 W2-05） | Android/iOS 数据层全量换核与真机 E2E；`contracts/` 抽离 |
+| `2.2-W3-03` | 部分 | `1877168b`, `aed743b9`（见 W2-05）；`e5174eaf` slice 2（Rust-hub auth compat + core message projection + `CoreMessagesApi`）；`33e80ef2` Android JVM gate 纳入 `:core:uniffi` | Android/iOS 数据层全量换核与真机 E2E；`contracts/` 抽离；`shared/`/`*-next/` 物理删除 |
 | `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx | OOB 真机救援演练留账；A3 巨石清零（基线 6 个 Rust 生产文件 >1,500 行） |
 
 ## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（16 项硬指标）
@@ -302,8 +304,8 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **跨协议模型网关 TTFT / IR** | `10–180s` 假流式；丢图/签名/工具名 | **`≤ 500 ms` 真流式；16/16 无损 IR** | 4×4 Golden Codec + 流式延时测试 |
 | **Runner 旧 MCP / 明文 Token** | `4,616 LOC` + 4 端明文 `SESSION_TOKEN` | **`0 LOC` 旧 MCP / `0` 明文 Token** | `grep` 硬门禁 + 4 端 CLI E2E |
 | **OTA 供应链与协同换装** | 无签名 / 无 206 / 漏 `berry` CLI / 2 架构 | **全链 Ed25519 + 206 + 双二进制 + 4 架构** | CI 签名篡改拒装与双回滚演练 |
-| **Web 入口块 / `core-bridge` / 废弃 Voice** | `1,097 KB` / `16.4K LOC` / `488 KB` | **`≤ 350 KB` / `≤ 2K LOC` / `0 KB`** | Vite 体积门禁 + `check-architecture` |
-| **Web TS 影子状态 & 遗留 `shared/`** | `23.7K LOC` 影子 + `58.9K LOC` `shared/` | **影子 `≤ 3K LOC` / `shared/` = `0 LOC`** | 目录存在性与引用门禁 |
+| **Web 入口块 / `core-bridge` / 废弃 Voice** | `1,097 KB` / `16.4K LOC` / `488 KB` | **`≤ 350 KB` / `0 LOC`（0 文件）/ `0 KB`** | Vite 体积门禁 + `check-architecture` |
+| **Web TS 影子状态 & 遗留 `shared/`** | `23.7K LOC` 影子 + `58.9K LOC` `shared/` | **旧 TS 影子 `0 LOC`（仅 ≤2K LOC 无逻辑呈现薄壳）/ `shared/` = `0 文件` / `*-next` = `0 文件`** | 目录存在性、0 引用与行数门禁 |
 | **移动端 UniFFI 与原生推送** | 编译报错 `E0004`；0 `SqliteStorage`；0 APNs/FCM | **100% 核心对齐 + SQLite + APNs/FCM E2E** | `kotlinc`/`swiftc` CI + 真机 E2E |
 | **多租户鉴权与密钥管理** | 单静态 Runner Token + 单静态模型密钥 | **Per-Machine DB 凭据 + RBAC + `v1||kid` 轮换** | 越权/伪造 403 集测 + 轮换测试 |
 | **生产 DR 异地 RPO 与告警** | 同机明文（异地 RPO=∞）；OnFailure 静默 | **异地加密 RPO `≤ 24h`；100% 失败精准告警** | `selftest.sh` + 周度 `--hub-bin` 演练 |
@@ -313,9 +315,9 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 ---
 
-## 6. Owner 决策（已确认 1 条 · 待确认 5 条；2027-01-01）
+## 6. Owner 决策（已确认 2 条 · 待确认 5 条；2027-01-01）
 
-> 第 **6** 条为 Owner 2027-01-01 已拍板，即刻生效（并入 `2.2-W0-09`）。第 **1–5** 条仍是建议方案，**正式确认前不作为约束或验收依据**；Owner 确认后在对应行标「已确认」并在 §0.1 记日期。受影响的 `W0-02`/`W0-04`/`W2-02`/`W2-04`/`W2-06` 在确认前可做不依赖该决策的机械部分，不得按未决条目的口径对外宣称已定。
+> 第 **6、7** 条为 Owner 2027-01-01 已拍板，即刻生效（#6 → `2.2-W0-09`；#7 → 全部 2.2 任务终态总纲）。第 **1–5** 条仍是建议方案，**正式确认前不作为约束或验收依据**；Owner 确认后在对应行标「已确认」并在 §0.1 记日期。受影响的 `W0-02`/`W0-04`/`W2-02`/`W2-04`/`W2-06` 在确认前可做不依赖该决策的机械部分，不得按未决条目的口径对外宣称已定。
 
 | 决策项 | 关联任务 | 结论 / 建议（状态） | 落地约束 |
 |---|---|---|---|
@@ -325,6 +327,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **4. OTA Ed25519 签名密钥策略** | `2.2-W2-02` | **生成全新 Ed25519 密钥对做双钥过渡轮换** | `ota_verify.rs` 支持 `[old_pubkey, new_pubkey]` 双钥验证窗；CI 接入新离线私钥签发过渡包携带新公钥，全网 Runner 完成换装后再退役旧 `ota-public.pem` 公钥（`13f77491…`）并开启默认 `BERRY_OTA_REQUIRE_SIGNATURE=1`。 |
 | **5. Windows Runner 范围** | `2.2-W2-06` | **2.2 必选：同步交付 `windows-x64` 全套运行时** | Wave 2 必选补齐 Windows Named Pipe `ToolTransport`、Job Object 进程树强杀、Windows OTA 原子换装与 `host_health`，`rust-release.yml` 与 CI 锁死 4 架构矩阵（`linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`）。 |
 | **6. Agent Runtime 目录与权限模型** | `2.2-W0-09` | **✅ 已确认（2027-01-01）：机器级常驻 Runtime，一次启动即可；不再需要“运行目录”，取消目录白名单，任意目录可读/可打开工作区新建会话；无权限走 OS 提权/授权** | 去掉 `--cwd`/`BERRY_WORKSPACE_ROOTS`/`BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` 作为默认限制（`workspaceRoots` 仅作 UI 快捷入口，可为空）；Hub/Runner 接受任意合法绝对路径 `cwd`；只校验路径合法性与存在性；权限不足返回 `permission_denied` + OS 授权入口（macOS TCC/FDA、Linux polkit/sudo、Windows UAC）；多租户隔离靠 per-machine 凭据绑定，不靠目录白名单 |
+| **7. 彻底全面转 Rust，彻底淘汰旧栈** | 全部任务（`W2-03`/`W3-01`/`W3-02`/`W3-04`/`W3-06` 为终态门） | **✅ 已确认（2027-01-01）：全面迁移到 Rust，旧 TS 栈/旧实现全部物理淘汰；不留双轨、不留旧回退** | 终态门禁：`core-bridge` = 0 文件、旧 TS 影子状态 = 0 LOC、`shared/` = 0 文件、`android-next/ios-next` = 0 文件、旧 MCP 胶水/明文 `SESSION_TOKEN` = 0、旧 TS 栈与旧工作流 0 引用；业务逻辑/状态/协议/存储/数据层/CLI/Runtime 100% Rust（Wasm/UniFFI），仅 Web 与移动端保无业务逻辑原生呈现 UI；任何缺失功能在 Rust 层实现，禁止写回 TS/Bun/旧桥接 |
 
 ---
 
@@ -332,7 +335,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 | 项 | 处置 | 说明 / 再入条件 |
 |---|---|---|
-| **移动端整体**：`W2-04` 原生推送、`W2-05` UniFFI 对齐、`W3-03` 数据层换核、`W3-04` `shared/`+`*-next/` 退役、`shared/` 退役 | **冻结，待 Owner 拍板** | 复核结论「先别做，取决于要不要对移动端投入」。§4 任务表中这些 P0 门禁**暂缓作为 2.2 本轮承诺**；已有代码落地只记 §4.1 台账，不继续投入新工时；Owner 解冻后恢复原门禁。 |
+| **移动端整体**：`W2-04` 原生推送、`W2-05` UniFFI 对齐、`W3-03` 数据层换核、`W3-04` `shared/`+`*-next/` 退役 | **纳入 2.2 必达（Owner 2027-01-01 解除冻结）** | 依据 #7「彻底全面转 Rust、旧的全淘汰」：Android/iOS 数据层与内核全部经 UniFFI 迁到 Rust，原生推送落地，`shared/`、`android-next/`、`ios-next/` 物理删除；仅保留无业务逻辑的 Compose/SwiftUI 呈现 UI。§4 原 P0 门禁恢复生效。 |
 | Post-2.1 三项：输入翻译、`teamState`、`agy` 专属 | **Post-2.2 / 明确非目标** | 低价值；`teamState` 若确认无人使用，连 `TeamPanel` 一并删除。 |
 | `source_seq` 唯一/去重约束 | **不做（改文档删声明）** | 幂等已由 `event_id` 保证；加唯一约束会挡 runner 重启后 `source_seq` 复用。删除 2.0 总账里的「未做」声明（本批已订正）。 |
 | `session_state.tools` 旧列 | **不专项；下次迁移顺手 DROP** | 0042 已清空数据（约 33 MB）；列保留是为了可回滚，不单开任务。 |
