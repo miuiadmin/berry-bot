@@ -1,0 +1,258 @@
+# Berry 2.2 架构演进计划（基于 7 域法证复盘）
+
+> - **基线快照**：`db87af0a`（`origin/main = rust-rewrite`，2026-12-31 生产 Hub `08e57b97` / Web `db87af0a` / Runner `db87af0a` 三端在线实测）
+> - **评审方式**：两轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent 并行剖析代码、Wasm 编译器符号、行数、MySQL 与生产 SLA）；② **近三天 415 次提交尸检**（4-Agent 考古 `2026-12-29..2027-01-01` 全部返工链与弯路，沉淀为 10 条机械化「永不再犯」铁律与 26 项硬门禁任务）。
+> - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
+
+---
+
+## 0. 复盘总判：Berry 2.1 做对了什么，以及 2.2 必须解决的 6 大结构性断层
+
+Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨越（物理清退 620K+ LOC 旧 TS 栈、全仓 RFC-001 归零、MySQL 读写池与 `0040–0042` 索引上线、`session_state` 体积降 88%、四端 PGID 强停、20 工具 CLI-First 原型落地、生产三端稳定承载 16K+ 实时事件/小时）。
+
+但 7 域法证审计揭示：**Berry 2.1 留下了 6 条跨模块结构性断层与 4 处「代码在库但线上静默失效」的 P0 隐患**。Berry 2.2 的核心主题不再是「加新功能」，而是 **「零静默失效、彻底去重与物理隔离、收官 Web/Mobile 换核」**：
+
+| 编号 | 跨切结构断层 | 涉及域 | 法证硬证据 | 2.2 根治方向 |
+|---|---|---|---|---|
+| **T1** | **状态机与契约多源分裂** | D1 / D5 / D6 | 3 套 Rust Reducer（`projection.rs` 1,939 LOC、`client-core/state` 4,053 LOC、`berry-domain::fold_delta` 仅 38/78 且未接线）存在 **6 处线上行为漂移**；Web 叠加 `16.4K LOC` `core-bridge` + `23.7K LOC` TS 影子状态 + `shared/`（58.9K LOC）；`berry-client-uniffi` 被 workspace 排除且因 `MachinesChanged` 编译报错 `E0004`。 | `berry-domain` 升格 78/78 唯一确定性状态机；Store/Wasm/UniFFI 全量委派；抽取无 TS `contracts/` 后绞杀 `core-bridge` 并彻底删除 `shared/`。 |
+| **T2** | **Wasm / Web 体积预算与序列化方式正面冲突** | D1 / D5 / D7 | Wasm 现 **566.5 KB（553.2 KiB）gzip-9**（距 570 KiB 封顶仅余 16.8 KiB，`wasm-opt -Oz` 反增 +38.3 KiB）：78 变体内嵌标签 `BerryEventPayload` 触发 `ContentDeserializer` 吃掉 **428 KB（19.1%）** + `StrRead` 450 KB + 死 `ClientState` vtable serde + `NoticeState::apply_event` 71.9 KB + 单线程 `tokio/futures` 68.3 KB；478/508（94.1%）`Option` 缺 `skip_serializing_if` 致最小 `MessageDelta` **46.9% 为 null**；Web `agentUpdate.ts:3` 静态引入 `facade` 拖入 Zod v4（292 KB）致 `index-*.js` 达 **1,097 KB** + 废弃 `vendor-voice` **488 KB**。 | 手写两阶段 `RawValue` type-tag 分发（清零 `ContentDeserializer`）、去 Wasm `Serialize`/`tokio`/死 serde、批量补 `skip_serializing_if`；Web 斩断入口静态链并物理删除 6.1K LOC 死 Voice/Passkey；CI 增 `twiggy` + Vite 门禁。 |
+| **T3** | **控制面与数据面复用单连接 + 全局锁互相绞杀** | D2 / D4 | `/ws/v1/runner-relay` 是未连接的死别名（`http.rs:184-187` 绑到同一 `runner_ws_handler`，Runner 0 处引用）；100% 2 MiB 中继分片挤占 `/ws/v1/runner` 且 `ws_runner.rs:200-241` `biased;` 让 `relay_rx` 饿死控制帧；入站内联 `append_events` 引发队头阻塞；Hub 全局仅 1 把 `queue_gate` 覆盖 28 处调用（含完整物理复制 `rewind_session`）。 | 独立 `relay_conns` 与并行 `/ws/v1/runner-relay` 连接；反转优先级保证控制帧抢占；解耦入站写库；per-session 分段锁 + 真逻辑 `epoch_cuts` 替代全局锁与物理复制。 |
+| **T4** | **CLI-First 半途切换与 OTA 供应链断链相互卡死** | D3 / D7 | 4 个 Adapter 仍挂 **4,616 LOC 旧 MCP 胶水与明文 `BERRY_SESSION_TOKEN`**（因 Hub `mcp_http` 缺 `bot_task` 与写操作、`display_image` 未上传文件、温态 ACP 冻结 `turn_id`、Windows 缺 Named Pipe）；同时 OTA（`upgrade.rs:486`、`runner_builds.rs:153`）只换 `berry-runner` 不换同目录 `berry` CLI，Ed25519 签名与 HTTP 206 在 CI/Hub 侧均未接通，且 Hub 缺每机升级锁引发 409 竞态。 | 统一 `berry-tools` 22+ 工具单一源并补齐 Hub/Runner/Windows 能力；交付全链 Ed25519 + HTTP 206 + Hub 每机锁 + `tar.zst` 原子协同换装（`berry-runner` + `berry` CLI），再清零 4,616 LOC 旧 MCP 与 `BERRY_SESSION_TOKEN`。 |
+| **T5** | **「半成品基础设施」掩盖 4 大 P0 静默失效** | D2 / D4 / D6 / D7 | ① **Notice Outbox 致命 Bug**：`process_due_once` 在 `deliver_one` 前写冷却，致第 2 次重试将**未发送行误标 `sent`**，且 7 类 P0 告警绕过 Outbox 走易失 256 槽 mpsc；② `devices` 表只写不读，**0 APNs/FCM/E2E 发送器**；③ `model_gateway` 跨协议 **100% 假流式**（`stream:false` 整包缓冲）且 `hub.relay_req_chunk` 失败静默发空 POST；④ `nightly-backup.sh` 仅同机明文备份（异地 RPO=∞），`OnFailure=berry-rust-alert.service` 静默吞掉 SLA/DR 失败，`restore-drill` 漏 `--hub-bin`。 | Wave 0 立为「零静默失效」硬门禁：修冷却时序与同事务入队、强制 `chunk_count+body_sha256`、上异地加密备份与精准 unit 失败告警，每项须带故障注入 E2E 证据。 |
+| **T6** | **零信任多租户边界落后于分布式扩展** | D2 / D3 / D4 | 单一静态 `BERRY_RUNNER_TOKEN` + `runner.hello` 自报 `machine_id/namespace`（冲突仅 warn 并踢掉合法 Runner）；`handle_command_receipt` 不校验机器归属；`BERRY_LEGACY_JWT_SECRET_FILE` 无视 `ns/uid` 直接提权为 `Caller::Admin`；`?token=` 查询串仍在；`model_keys.rs` 单静态密钥无 `kid`/AAD/轮换/`zeroize`；`berry-plugin`（1,157 LOC）零运行时接入。 | DB 绑定 `(machine_id, namespace)` 独立凭据与全量归属校验；废旧 HS256 Admin 提权与 `?token=`；DB RBAC + 吊销表；`v1||kid` + AAD 密钥环（`Zeroizing`）；隔离接入 `berry-plugin`。 |
+
+---
+
+## 1. 近三天实战复盘（12-29 ~ 01-01 · 415 次提交）→ 8 大真实弯路与 10 条「永不再犯」2.2 铁律
+
+在 `2026-12-29 00:00` 至 `2027-01-01 02:50`（`062d07ff..a83f6c28`）短短 75 小时内，团队完成了 **415 次线性提交**（`12-29: 166` / `12-30: 124` / `12-31: 110` / `01-01: 15`，69% 触及 Rust）。高速交付的同时，最高频搅动文件精确暴露了系统的架构摩擦磁铁：`http.rs`（45 次）、`state.rs`（35 次）、`architecture.md`（33 次）、`pkg.source-hash`（31 次）、`ws_runner.rs`（28 次）、`ws.rs`（27 次）、`berry_client_wasm_bg.wasm`（27 次，累计写入 **71.1 MB** 未压缩 git blob）、`architecture-limits.json`（26 次）与 4 份 ~3K 行 Locale（各 17 次 = 68 文件次）。
+
+### 1.1 真实踩过的 8 条大弯路（附提交链与返工账单）
+
+| ID | 弯路名称 | 真实提交链证据 | 付出的真实代价 | 根因诊断 |
+|---|---|---|---|---|
+| **D-01** | **「半成品上架（Shelfware）」式分段交付** | `ToolTransport` 9 笔/22h（`237ea4e1→aa60a75c→9708f9ae→19a5bc4d→e14dd6bf`）；`epoch_cuts` 5 笔/22h（`753de52b→08e57b97`）；`ota_verify` 3 笔/10h（`9d3f010c→08e57b97`）；`berry-cli` 共打包拖 21h（`4903b8b5→4a0a5603`）；`Notice Outbox` 6 笔/28h（`542dad84→8dbfa3a7`） | 6 项核心能力返工 **25+ 提交**、潜伏 **9.5h–38h 未接主链**：热 `dsh` 首轮结束即 unlink Unix socket；`ota_verify`/`list_events_with_lineage` 写完闲置 10h；`berry-cli` 漏进发布包 21h；`/metrics` 查不存在列 `status` 吞错返 0。 | Wave 验收以「子模块 + 局部单测绿」替代「生产主入口端到端契约」，未查非测试 `dead_code` 与跨进程生命周期。 |
+| **D-02** | **分层存储水合失序 7 连失血** | `753de52b`(0041 建表) → `a2280f56`(溢表) → `8dbfa3a7`(9h 后修写路径漏 rehydrate) → `ec03110d`(修 `projection_json` 恒 NULL) → `7c6d9e6d` → `339a36a5`(reconcile 跑在 rehydrate 前致线上回潮) → `b672a3a7`(4 分钟后再修 `?light=1` 5-turn 裁剪漏网) | 20h 内 `projection.rs`(17)、`session_state.rs`(13) 连爆 5 次连锁事故：P0 溢表 facet 被下次写入静默清空潜伏 **9h**，线上 `wcs1b0m0r/turn_51` 幽灵子任务两度回潮。 | 热行、溢表、checkpoint、`?light=1` 4 层各自拼装读写顺序，缺少类型层强制的唯一水合管线。 |
+| **D-03** | **Hub↔Runner 控制面 17 连补丁乒乓** | 重连/派发 7 连修（`97219821→e55e568d→01e3b754`）；升级默认模式 24h 4 连翻（`60206e2d→e0978a24→a76173c4`：`idle→resume→drain→stalled`）；D7 时钟 4 连修（`c9c1e68f→3c4002fd`）；UTF-8 切片 panic（`5a5fa730→ef722d9f`） | CI 5 并发 **111/161 次双跑**、离线 prompt 70ms 后 100% 双跑、线上 resume 静默丢 **7 个中断 turn**、Hub 重启清内存钟误判 stall、中文切片 panic 致线上幽灵卡死 **11 分钟**。 | 控制面靠十余个零散内存 Map 打条件补丁而非显式 FSM；读循环缺全量 `catch_unwind`；liveness 误把下行队列当活体。 |
+| **D-04** | **Model Relay & Gateway 16 连返工** | 优雅切服 3 连修；Codex 404 2 连修；Breaker 误判 429（`bd31d3d2→05692113`）；内嵌 Gateway 18h 8 连修（`116a3571` 3,855 行 → `14d84cb9→35554256→8fb8569f→638036ef`） | 429 误判成功潜伏 **18h**；Anthropic 早发 200 SSE 吞 429/5xx 15h 后重写；默认 2 MiB 砍断大 turn；`/v1/models` 漏鉴权；切服端口 `AddrInUse` 永久罢工。 | 3,855 行 4×4 网关上线时只测 mock 200 正常路径，未在首日建四象限失败契约（4xx/429/5xx 透传、大包、首字节前取消、热切端口）。 |
+| **D-05** | **浏览器 Wasm 二进制入库 + 全仓粗指纹** | `a788cf79`(漏编旧包) → **[12-30 07:38 线上事故]** → `ab27d01f`(加宽指纹) → `f035ecd5/4903b8b5/756ddeff`(14–15 次零变动空刷) → `db87af0a` | `pkg.source-hash` 31 次（**48% 零字节变化空刷**）、`.wasm` 27 次写入 **71.1 MB** git blob；漏编旧包发线上 **4h 致手机 `localStorage` 写爆全员拒发**；体积失控至 4.91 MB 触发 4 轮救火。 | `deploy-web.sh` 不编 Wasm 逼使 `pkg/` 入 git；指纹锁了全仓根 `Cargo.lock` 把 14 个后端 crate 与 rustfmt 空白耦进前端发布门禁。 |
+| **D-06** | **A3 机械拆巨石造 42 环 + 并行 worktree 吞提交 + UniFFI 坏死** | A3 拆巨石（`5aea96e7→6eb07ca9` 29 文件 +3211/-3095）；`plan.rs` 40m 6 连乒乓（`b7455ec3→19361061`）；吞提交（`2a80e4de→a8f18a54` -240 行 → `b42b13e2`）；迁移撞号（`3ce10953+bd31d3d2→434356d7`）；UniFFI（`756ddeff→1527ea40`） | 1h 机械拆巨石新造 **42 条 RFC-001 环**；1 行 import 40m 红 CI 6 次；`relayMachineId` 240 行合入 **12 分钟即被静默覆写消失 10.5h**；`berry-client-uniffi` 移出 workspace 2h 即因 `MachinesChanged` 编不过（`E0004`）。 | `check-architecture.sh` 只数行数不跑 RFC-001 与 `--all-targets`；并行 worktree 缺防静默回滚检查；冻结 crate 失 CI 编译哨兵。 |
+| **D-07** | **权限「先放行后堵洞」、Map 三轮补帽与旧栈乱序删 23h 余震** | 权限 7 连补（`c068a1d3→6707092d→cd5b6d93→ccf8a6a5`）；Map 3 轮补帽；旧栈乱序删（`3d63cce9` 早于 `262af62f` 7.5h → `bed34ffc`）；`architecture.md` 33 次改表；Rust 1.101 clippy 4 连红 | 曾现 bot-tools token 直连宿主 PTY 与 4 适配器漏 8 宿主密钥 env；`check-pitfalls.test.ts` 坏 **10.5h**；7 笔死引用善后；`architecture.md` 成全仓第 2 冲突热点。 | 鉴权与内存靠人工黑名单而非默认拒绝类型系统；未锁死「先冻结清引用再删目录」；本地/CI 工具链漂移；Env 文档手工维护。 |
+| **D-08** | **Web 滚动/Style 1.0 盲调连环返工 + `core-bridge` 漏水 + Locale 68 次双写** | `HappyThread` 8h 6 档盲调 + 44h 全删（`94c23782→c317e4c5`）；Style 1.0 25h 15 连急救（`0cc4ddf4→a83f6c28`）；`core-bridge` 53 笔修复；4 份 Locale 68 文件次 | 自造 2 起手机 800 行全挂回归；Composer 5 坑（early-return Hook 整页白屏、10s **206 次 POST `/model` 洪泛**、4 浮层被 `overflow-hidden` 全裁、unlayered CSS 破气泡）；`core-bridge` 吞 Blob 致 400 死循环。 | 瓶颈未测即上线且留旧监听；jsdom 看不见 CSS `@layer`/视口裁切且缺 `react-hooks` lint；16.4K 垫片与 4 份无 fallback 大翻译表双轨税。 |
+
+### 1.2 消化为 Berry 2.2 的 10 条「永不再犯」工程与架构铁律（全焊机械门禁）
+
+| 铁律 ID | 铁律内容 | 封堵弯路 | 机械化 CI / 编译 / 测试门禁 |
+|---|---|---|---|
+| **L-01** | **主路径接线即交付（Zero Shelfware）**：任何能力未接通真实生产入口且未通过跨边界生命周期验证，禁止标记完成或拆「先落壳后接线」提交。 | `D-01` | `cargo check --workspace --lib --bins` 强制 `-D dead_code`（禁无生产调用者的 `#[allow(dead_code)]`）；CI 新增跨边界接线集测（温态 dsh 2 轮 `BERRY_TOOL_SOCK`、OTA 拒伪签、Outbox 500→200、`selftest.sh` 验包同含 `berry` CLI）。 |
+| **L-02** | **分层存储唯一水合管线**：热行、溢表、checkpoint、`?light=1` 必须经唯一类型安全路径（`RawProjectionRow → HydratedProjection`）顺序执行，编译期禁止旁路。 | `D-02` | 私有化 `row_to_projection`，强制 `load_hydrated_projection_in_tx()`；MySQL 8.4 固化全链闭环测试（`>24KiB` 溢表 → 无关事件追加零清空 → checkpoint 非 NULL → `runner_restarted` + `?light=1` 裁剪零残留）。 |
+| **L-03** | **控制面显式 FSM 与持久化时钟**：重连/spool/队列/升级/stall 建模为显式 Rust `enum` FSM；跨重启计时落 DB；连接循环全量 `catch_unwind`；liveness 仅认对端活体心跳。 | `D-03` | `berry-hub` 控制面 FSM 矩阵测试穷举 `(hello, spool_drained, offline, resume, cancel, hub_restart, panic, concurrent_upgrade)`；非 ASCII panic 注入验证立即拆连零幽灵连接；无单飞锁与并发压测禁止切默认升级模式。 |
+| **L-04** | **网关四象限失败契约（No Early 200 SSE）**：先获上游真实状态码再发 SSE 200（429/5xx 必透传触发熔断）；禁止无超时默认 client 与 2 MiB 默认体限；分片强制 `chunk_count+body_sha256`。 | `D-04` | `model_gateway`/`relay` 四象限契约测试（4×4 × `{200,401,429,500}` × `{>6MiB, 首字节取消, AddrInUse}`）；`check-architecture.sh` 禁业务 crate 直调 `reqwest::Client::new()` 或漏配共享 32 MiB body limit。 |
+| **L-05** | **零二进制 Wasm 入库与闭环依赖指纹**：严禁 `.wasm` 常驻 git；由构建/部署按 `wasm32` 传递依赖闭环键命中内容寻址缓存自动产出，体积首日硬顶。 | `D-05` | 从 git 移除 `berry-client-wasm/pkg/` 与粗粒度 `pkg.source-hash`，改为 `build-wasm-pkg.sh` + `cargo metadata --filter-platform wasm32-unknown-unknown` 缓存键；CI 强制 `check-wasm-size.sh` + `twiggy`（`≤ 420 KiB`、单 PR 净增 `> 20 KiB` 阻断）。 |
+| **L-06** | **依赖分层拆巨石与零环同体**：拆单体必须按单向依赖（`types → core → adapters`）一次拆清，禁止为凑行数机械竖切；拆分/清告警必过全目标编译与零环门禁。 | `D-06` | 将 `bun scripts/architecture/check.ts`（0 cycles）+ `cargo clippy --workspace --all-targets -- -D warnings` + `architecture-limits.json` 单调只减棘轮（1,200 预警 / 1,500 硬阻断、禁新增 `overrides`）焊死在同一脚本与 pre-commit。 |
+| **L-07** | **多 Agent 防吞没与冻结 Crate 编译哨兵**：锁死本地/CI 工具链；迁移号 rebase 后统一分配；合流拦截静默删新代码；被排除/冻结 crate 保留 CI 编译哨兵。 | `D-06` | 根 `rust-toolchain.toml` 钉死精确 Rust 版本；`scripts/next-migration.sh` 分配迁移号；合流脚本检测无 `Revert` 声明却净删近 24h 新文件/字段即阻断；协议公共枚举加 `#[non_exhaustive]`，CI 必编 `berry-client-uniffi`。 |
+| **L-08** | **类型层 Default-Deny 鉴权与封装有界内存**：认证边界靠独立 Axum Extractor 类型默认拒绝；子进程 spawn 默认剥离宿主密钥；`AppState` 禁止裸无界 Map。 | `D-07` | 拆 `HumanCaller / RunnerCaller / BotToolCaller / SessionToolCaller` 独立 Extractor + 全路由遍历 403 集测；4 适配器 + PTY spawn 断言 0 命中 `BERRY_*_TOKEN`/`DATABASE_URL`；`check-architecture.sh` 禁 `AppState` 新增裸 `HashMap`。 |
+| **L-09** | **先冻结清引用再删目录 + 代码生成 Env 文档**：目录退役严格串行「打捞 → 0 引用 → 物理删除」；规则脚本必跑自测；Env 文档由代码注册表自动派生。 | `D-07` | `architecture.yml` 强制 `bun test scripts/check-pitfalls.test.ts` + `gen-web-parity-baseline.py --check` + 退役目录 0 引用扫描；`config_schema.rs` 经 `check-env-docs.sh --generate` 自动生成 `rust/docs/env-vars.gen.md`（忽略 `env_remove` 字面量），消灭 `architecture.md` 热点。 |
+| **L-10** | **Web 单源语义 + 实机 393px 几何/Hook 门禁 + 分片 Fallback i18n**：跨端规则只留 Rust 单源；视觉/性能大改必先测并过真移动端视口检查；Locale 分片允许回落 `en`。 | `D-08` | Web CI 启用 `eslint-plugin-react-hooks` + CSS `@layer` lint；Playwright 393px 冒烟验 4 浮层不裁切、气泡不溢出、ThoughtSlider 防洪泛、HappyThread 哨兵几何；`routes-*` 0 shadowed route & Blob 契约测试；Locale 分片 + 自动格式化 pre-commit。 |
+
+---
+
+## 2. 七大域法证核查关键发现摘要（精确落点）
+
+### 域 1 · 协议、领域 Reducer 与浏览器 Wasm
+- **实测基线**：`berry_client_wasm_bg.wasm` 原始 `2,059,938 B` / gzip-9 `566,508 B`（553.2 KiB，超 480 KiB 目标 73.2 KiB）；`berry-protocol` `16,691 LOC`（326 struct / 30 enum）；`berry-domain` `5,325 LOC`；`berry-client-core` `10,157 LOC`。
+- **关键 P0/P1 隐患**：
+  - `D1-G1`：`BerryEventPayload` 内嵌标签引发 `serde::__private::de::content` `428,206 B`（19.1%，1,021 函数）+ `StrRead` `449,821 B`（20.1%）+ `berry-domain/src/notice.rs:1221` 残留 `serde_json::from_value` `17,622 B` → 单 serde 反序列化即占全部代码 40.0%。
+  - `D1-G2`：3 套平行 Reducer 实测 6 处分叉（`Notice` 过滤/折叠/封顶、`ErrorResolved Some("")`、`SessionConfigChanged` model 回填、客户端活集合无界、`status_summary` Idle vs Terminal、`SessionStatusState` 10 Map 双份存储）。
+  - `D1-G3`：`BrowserLocalStorage`（`berry-client-wasm/src/storage.rs:48,155`）在 vtable 中保留已废弃的 `ClientState` serde（`SessionState` visitor 占 18.9 KB）；Wasm 编译进 `BerryEvent::serialize/clone`（55.3 KB）、`NoticeState::apply_event`（71.9 KB，全二进制最大单函数）与单线程 `tokio/futures`（68.3 KB）。
+  - `D1-G4/G5`：478/508（94.1%）`Option` 缺 `skip_serializing_if`；`BerryEventPayload::affects_transcript()`（`event.rs:1006`）与 `CONTENT_EVENT_TYPES`（`event_class.rs:11`）直接矛盾；`HubHello/HubWelcome` 能力字段为无类型 `Value`；`schemars`/`sha2` 无条件参与 Wasm 编译。
+
+### 域 2 · 中枢后端、安全并发与 MySQL 存储
+- **实测基线**：`berry-hub/src` 78 文件 `53,417 LOC`，`berry-store/src` 36 文件 `16,381 LOC`；**6 个生产文件已突破 A3 1,500 行上限**（`relay.rs` 2,753、`notify.rs` 2,389、`model_catalog/plan.rs` 1,931、`projection.rs` 1,608、`ws_runner.rs` 1,520、`state.rs` 1,509），另 5 个在 1,411–1,498 行边缘。
+- **关键 P0/P1 隐患**：
+  - `D2-G1`：共享 `BERRY_RUNNER_TOKEN` + `runner.hello` 跨租户抢占（`ws_runner.rs:767-776`）、`handle_command_receipt` 无归属校验（`ws_runner_state.rs:169`）、旧 HS256 JWT 无条件升 Admin（`auth.rs:489`）、`?token=` 查询串仍在。
+  - `D2-G2`：`fork.rs` 仍 100% 物理复制 `session_events` + 循环逐行写 `messages`/`message_search`；`checkpoints.rs:307` 在 `copied_prefix != 0` 时停走、`events.rs:579` 仅在 `after.is_none()` 走血缘读；8 条读路径、`prune_old_data` 与 `delete_session_in_tx` 均无视 `session_epoch_cuts`。
+  - `D2-G3`：单次脏批触发 27 列 UPSERT + 6 次无条件 blob UPSERT/DELETE；**线上数据 Bug**：`session_status_summaries`（`session_state.rs:828-866`）未回填 `session_state_blobs`，超过 16 KiB 溢表的会话列表状态为空；每 `TurnEnded` 全量重序列化 `session_checkpoints.projection_json`；`MessageSettled` 在事务外二次写 `messages`/`message_search`。
+  - `D2-G4`：**P0 丢通知 Bug**：`notice_planner.rs:509-589` 先记冷却再发送，致重试全部被冷却吞掉并误标 `sent`；7 类 P0 告警（权限/提问/回合失败/卡死）绕过 Outbox；无 `FOR UPDATE SKIP LOCKED`。
+  - `D2-G5/G6`：单一全局 `queue_gate` 锁住 28 处跨会话 DB I/O；`session_namespaces`/`turn_prompt_at` 无界增长、6 个 Map `>=4096` 悬崖清空；`ws_client.rs:526` 对每订阅者每条实时帧全量 `serde_json::from_str` 重解析。
+
+### 域 3 · Runner、四端适配器、CLI-First 与 Plugin SPI
+- **实测基线**：`berry-runner/src` `69,058 LOC`（29 文件 ≥ 1,000 LOC，最大 `adapters/acp/mod.rs` 2,552、`turn.rs` 2,064、`dsh_bridges.rs` 2,018）；4 家 Adapter 共 `20,004 LOC`；`berry-mcp` `786 LOC`（20 工具）；`berry-cli` `774 LOC`；`berry-plugin` `1,157 LOC`。
+- **关键 P0/P1 隐患**：
+  - `D3-G1`：6 个旧 MCP 文件（`4,616 LOC`）与明文 `BERRY_SESSION_TOKEN` 仍在 4 家 Adapter 现役；`local/display_image` 未上传 `/api/v1/files` 或发 `tool.image`；Hub `mcp_http` 缺 `bot_task` 与 `spawn_peer` 首消息派发；0 个 Adapter 注入 `berry` CLI 使用引导。
+  - `D3-G2`：OTA Ed25519 验签在 Hub（`runner_builds.rs:263`）与 CI（`rust-release.yml`）均未产出签名头，默认 `BERRY_OTA_REQUIRE_SIGNATURE=0`；`upgrade.rs:486` 只换 `berry-runner` 不换同目录 `berry` CLI。
+  - `D3-G3/G4/G5`：`berry-plugin` 仅被 `berry-cli` 用于离线校验，Hub/Runner 0 依赖；Windows 下 `ToolTransport`/OTA/PGID/`host_health` 全桩且发布矩阵缺 `windows-x64` & `linux-arm64`；**温态 ACP Bug**：`WarmProcess._tool_transport`（`adapters/acp/runtime.rs:581`）冻结 `turn_id` 为第 1 轮，致第 2+ 轮 `berry ask` 归因错位。
+
+### 域 4 · 分布式模型网关与中继平面
+- **实测基线**：核心 `16,982 LOC`（Hub `10,813` + Runner `6,169`）。
+- **关键 P0/P1 隐患**：
+  - `D4-01`：`/ws/v1/runner-relay` 未接线，全部中继流量走 `/ws/v1/runner` 并经 `biased;` 饿死控制帧与心跳。
+  - `D4-02/03`：`model_gateway`（`requests.rs:547,615,817`、`server.rs:410,457,761`）对 12 组跨协议转换全部硬编码 `stream:false` 整包缓冲（TTFT 10–180s）、仅发 1 次 t=0 Anthropic ping、配置不支持热载；IR（`ir.rs:36-74`）无 `Image` 变体（图片退化为 `"[image]"`）、无 `Thinking.signature`（硬编码 `""`）、无 `ToolResult.tool_name`（Gemini 误传 `tool_use_id`）。
+  - `D4-04/05/06`：`hub.relay_req_chunk` 分片失败仅打日志后静默发出**空 POST**，且 `req_chunks` 无 TTL/清理（单次可漏 32 MiB）；`budget.rs` 无在途预占且每请求查库；`RelayBreaker` 熔断无备源切换；`model_keys.rs` 单静态密钥无 `kid`/AAD/轮换且派生 `Debug`、明文未 `Zeroizing`。
+
+### 域 5 · Web 前端、`core-bridge` 绞杀与包体
+- **实测基线**：`web/src` 生产代码 `187,550 LOC`；`core-bridge` 36 生产文件 `16,364 LOC` + **170 条静态 Legacy RouteDef**（143 在 `routes-*.ts` + 27 条 P0 在 `facadeRoutes.ts`）；外部 TS 影子状态 `23,668 LOC`（`message-window-*` 4,988、`useSSE` 2,659、`chat/` 7,101、`outbox/send` 2,962、`api/client*` 5,958）；产物 `index-*.js` `1,097 KB`、`SessionChat-*.js` `795 KB`、`vendor-voice` `488 KB`。
+- **关键 P0/P1 隐患**：
+  - `W5-01/02/03`：`agentUpdate.ts:3` 静态 import `coreRunnerReleaseVersion` 拖入全部 `core-bridge`（~220 KB）与 `@berry/protocol` 顶层 Zod v4（~292 KB）进入口块；每条实时帧穿越 4 层冗余投影；`web-parity-baseline.md` 漏计 `facadeRoutes.ts` 27 条 P0 路由。
+  - `W5-04/05/06`：38 个废弃 Voice/Dictation/Passkey 文件（`6,146 LOC`）+ 3 个死依赖（`@elevenlabs/*`、`@simplewebauthn/browser`）仍打包输出 `488 KB` `vendor-voice` 块；13 个非语言包生产文件卡在 `1,300–1,498 LOC`（机械横切规避 A3）。
+
+### 域 6 · 移动端（Android/iOS）、UniFFI、原生推送与 `shared/` 退役
+- **实测基线**：`android/` `392,181 LOC`、`ios/` `87,129 LOC`（UniFFI 采用率 0%）；冻结原型 `android-next/` `3,590 LOC`、`ios-next/` `3,365 LOC`；`shared/` 250 文件 `58.9K LOC`（被 Web 244 生产文件 / 26 子路径 + Android `toolSemantics.v1.json` + Android/iOS 黄金夹具强耦合）；`berry-client-uniffi` `1,184 LOC`（40 函数 vs core 73 + wasm 50）。
+- **关键 P0/P1 隐患**：
+  - `D6-01/02`：`rust/Cargo.toml:21` 排除 `berry-client-uniffi` 且因 `ClientNotification::MachinesChanged` 编译报错 `E0004`；未暴露 `SqliteStorage`（杀进程丢游标与 Outbox）、缺 ~33 核心方法与 22 `berry-domain` 辅助、同步 getter 用 `thread::park` 阻塞主线程；`OutboxEntry` 丢弃附件且缺删清接口。
+  - `D6-03`：`push.rs`（1,411 LOC）100% 为 Web Push VAPID；`devices` 表只写不读且缺 `push_key`/`namespace` 列，0 APNs/FCM/E2E 发送器。
+
+### 域 7 · 可观测性、CI/CD、供应链与生产 DR
+- **实测基线**：12 个 Workflow；`rust-check.yml` 单一串行 45m Rust 任务 + `mysql:8.0`（生产与演练均为 `mysql:8.4`）；`/metrics` 仅含 15 gauge + 1 counter + HTTP 路由直方图；`nightly-backup.sh` 仅同机明文备份。
+- **关键 P0/P1 隐患**：
+  - `D7-G1/G2`：Ed25519 签名与 HTTP 206 在 CI/Hub 均未接通；异地备份 RPO=∞；`berry-rust-sla/restore-drill.service` 的 `OnFailure=berry-rust-alert.service` 静默吞掉故障；`restore-drill.service:8` 漏 `--hub-bin`。
+  - `D7-G3/G4/G5`：`runner_builds.rs` 缺每机升级锁致自动推送与显式 API 竞态 409；无 SQL/ingest/RPC/relay 直方图与 JSON/OTLP 日志，`hub-sla.py` 不采 `/metrics`；缺 `rust-toolchain.toml`、`nextest.toml`、`bun audit`、Vite 体积门禁、`twiggy` 门禁，A7 正则漏 3 段 Action（`gradle/actions/setup-gradle`）；`rust/deploy/rescue/rescue.sh` 仍调用旧 `berry-bot runner start`。
+
+---
+
+## 3. Berry 2.2 七大架构支柱（P1–P7）
+
+### P1 · 零静默失效与零信任多租户底座
+- **目标设计**：
+  1. **可靠 Outbox 单轨通知**：将冷却写入移至 `DeliveryResult::Sent` 之后（按 `notice_id` 豁免重试）；在 `append_events_in_tx` 同事务落库 `notice_outbox`；将全部 7 类 P0 告警（权限/提问/回合失败/卡死等）迁入 Outbox 并删除易失 256 槽 mpsc；消费端升级 `SELECT ... FOR UPDATE SKIP LOCKED` + 按 sink 有界并发。
+  2. **零信任多租户鉴权**：以 MySQL 哈希存储的 per-machine 凭据（不可变绑定 `machine_id + namespace`，单机可吊销）替换全局静态 `BERRY_RUNNER_TOKEN`；`runner.hello` 冲突拒连 403、`handle_command_receipt` 校验机器归属；废弃旧 HS256 JWT Admin 提权与 `?token=` 查询串；引入 DB RBAC（`admin/owner/editor/viewer` + 审计 `user_id` + 令牌吊销表）。
+  3. **真实可恢复 DR 与精准告警**：`nightly-backup.sh` 接入 `age`/KMS 加密 + 异地对象存储/异机同步（RPO ≤ 24h）；新增 `berry-rust-alert-unit@.service` 精准上报失败 unit 名与日志尾；`restore-drill.service` 补 `--hub-bin` 验证真实 `/health 200`；`rescue.sh` 切换至 `berry-runner` 平台服务重启并纳入 `selftest.sh`。
+- **硬指标**：故障注入下通知重试存活率 **100%**；跨租户伪造/提权/旧查询串 **0 通行**；异地加密备份 RPO **≤ 24h**；周度 DR 含 Hub 启服验证 **100% 绿**。
+- **明确非目标**：不引入外部消息中间件（Kafka/RabbitMQ），继续用 MySQL InnoDB 事务表保证单栈极简。
+
+### P2 · 唯一状态机（`berry-domain` 78/78）与 Wasm `≤ 420 KiB`
+- **目标设计**：
+  1. **3 → 1 唯一确定性 Reducer**：将 `SessionProjection` 与 78/78 变体 `apply_event` 升格进零 I/O `berry-domain`；统一 10+ 对重复 DTO；`berry-store` 仅做 SQL 持久化/封顶包装，`berry-client-core` 仅叠客户端时间线与乐观发送并直接从单一投影推导 `SessionStatus`（删除 `SessionStatusState` 双份 Map）；修正 `affects_transcript()` 统一委派 `is_content_event()`。
+  2. **浏览器 Wasm 深度瘦身（553.2 → ≤ 420 KiB gzip-9）**：
+     - 手写 `BerryEventPayload` 两阶段 `RawValue` type-tag 分发（**直接清零 428 KB `ContentDeserializer`**，wire 格式 100% 不变）；
+     - 清除 `notice.rs:1221` `serde_json::from_value`（-17.6 KB）及 `BrowserLocalStorage` 死 `ClientState` vtable serde（-19+ KB）；
+     - feature-gate `event-ser`（Wasm 关闭 `BerryEvent: Serialize`，传 `Arc<BerryEvent>`，-55.3 KB）、`schema`（`schemars`）、`event-id`（`sha2`/`hex`）；表驱动瘦身 `NoticeState::apply_event`（71.9 KB → ≤ 15 KB）；`wasm32` 去 `tokio/futures` 改轻量单线程原语（-68.3 KB）。
+  3. **Wire 载荷降噪与强类型握手**：全量补齐 478 处 `skip_serializing_if = "Option::is_none"`（最小 `MessageDelta` `636 B → ≤ 300 B`）；`HubHello/HubWelcome` 能力与限额全部强类型化；`berry-protocol.schema.json` 共享 `$defs` 体积 `< 400 KiB`。
+- **硬指标**：Store / Client-Core / Wasm 78 事件交叉回放 **0 差异**；Wasm **`≤ 420 KiB` gzip-9**（CI `twiggy` 门禁确认 `ContentDeserializer = 0 B`）；最小 `MessageDelta` **`≤ 300 B`**。
+- **明确非目标**：不引入二进制协议（Protobuf/FlatBuffers）破坏 HTTP/WS 调试可读性；保留 JSON 并通过 `skip_serializing_if` 实现 ≥ 50% 压缩。
+
+### P3 · 真零复制 `epoch_cuts`、4x 写放大止血与分段锁高并发中枢
+- **目标设计**：
+  1. **真零复制 Fork / Rewind**：引入统一 `LineageResolver`（逻辑复合游标）打通全部 8 条事件读路径 + 分页 `after=Some`；子会话 `session_state` 直接从父 checkpoint O(Δ) 初始化；消息与搜索索引改血缘感知或异步派生；`delete_session_in_tx` 与 `prune_old_data` 实施 `session_epoch_cuts` 引用计数 GC，彻底删除 `fork.rs::replay_events` 物理复制。
+  2. **止血 4x 写放大与修复溢表 Bug**：`SessionStateProjection` 增 per-facet 脏位掩码，仅更新变更列/溢表（7 条 SQL → 1–2 条），并将 `session_status_summaries` 关键摘要计数内联常驻 `session_state` 彻底修复溢表空状态 Bug；`session_checkpoints` 剥离 200 条 tool 与溢表载荷改低频异步落盘；`MessageSettled` 投影迁入 `append_events_in_tx` 单事务。
+  3. **高并发中枢与 A3 巨石清零**：以 64-stripe `per-session` 分段锁取代全局 `queue_gate`；所有 `>=4096` 悬崖清空 Map 与无界 Map 切换为有界 LRU/TTL（`moka`/`lru`）；`ws_client` 改 `Arc<BroadcastFrame { epoch, seq, json: Arc<str> }>` 实现 **0 次广播 JSON 重解析**；按高内聚边界拆分全部 6 个超 1,500 行生产文件并将 CI 硬红线钉死在 `≤ 1,500 LOC`。
+- **硬指标**：50K 事件会话 Fork/Rewind 写行数 **≤ 5 行、p99 < 50 ms**；单事件批 SQL 数 **降 ≥ 70%**；无关联会话并发阻塞 **0 ms**；生产 `.rs` 文件 **0 个 > 1,500 LOC**。
+- **明确非目标**：不分库分表、不引入 Redis 缓存层，充分发挥单 MySQL 8.4 InnoDB 事务与内存 LRU 极限。
+
+### P4 · 物理隔离 `/ws/v1/runner-relay`、4×4 真流式无损模型网关与密钥环轮换
+- **目标设计**：
+  1. **控制面 / 数据面物理双轨**：拆分 `/ws/v1/runner-relay` 至独立 `state.relay_conns` 注册表，Runner 建立独立并行中继 WS；控制通道反转 `biased;` 为加权公平调度保证 `hub.ping`/取消/ACK 永远优先；入站 `ws_runner` 解耦非顺序帧（`relay`/`terminal`/`heartbeat`/RPC）免受 `append_events` 队头阻塞。
+  2. **完整性分片协议**：`RunnerRelayOpenParams` 显式携带 `chunk_count + body_sha256`，缺片/校验失败直接拒返 502（根绝静默空 POST）；客户端断连自动发 `hub.relay_abort`，`req_chunks` 强制 30s TTL 与 64 MiB 总上限。
+  3. **4×4 真流式无损 `model_gateway`**：全部 16 组（Anthropic / OpenAI Chat / Responses / Gemini）切换真增量上游流式（`stream:true` + 15s 周期保活 + `ArcSwap` 配置热载）；扩展 IR 支持 `Part::Image`、`Thinking.signature/redacted_thinking`、`ToolResult.tool_name` 及完整生成参数（`tool_choice`/`stop`/`top_p`/`reasoning_effort`/`cache_control`）。
+  4. **预算预占、备源切换与密钥环**：引入 `InFlightBudgetLedger` 内存预占防并发超支 + 本地缓存预算规则免每请求查库；`RelayBreaker` 熔断时按目录优先级自动故障转移备源；`model_keys.rs` 升级 `v1||kid||nonce||ct||tag` + `source_id` AAD 绑定 + 多版本解密密钥环 + `/keys/rotate` 在线重加密 + `Zeroizing` 与手动脱敏 `Debug`。
+- **硬指标**：跨协议流式 TTFT **`≤ 500 ms`**（原 10–180s）；4×4 无损 Golden Codec **16/16 PASS**；并发突刺硬预算超支 **0 次**；密钥在线轮换 **0 中断**。
+- **明确非目标**：不自建模型计费账单平台（仅做微美元限额与审计聚合）。
+
+### P5 · 彻底 CLI-First（清空旧 MCP）、全链 Ed25519 协同 OTA 与 Plugin/Windows 运行时
+- **目标设计**：
+  1. **单一工具真源与 100% 清除旧 MCP**：`berry-mcp` 重构为 `berry-tools`（22+ 工具单一 Schema 真源，含 `bot_task`、`local/ping`）；补齐 Hub `mcp_http` 完整写能力与 `spawn_peer` 首消息派发、补齐 `local/display_image` 文件上传 + `tool.image` 事件、修复温态 ACP `ToolTransportConfig.turn_id` 为 `Arc<Mutex<String>>`；4 家 Adapter 统一注入 `berry` CLI 系统引导后，**物理删除 6 个旧 MCP 文件（4,616 LOC）与全部明文 `BERRY_SESSION_TOKEN`**。
+  2. **端到端 Ed25519 签名 + 协同 OTA**：`rust-release.yml` 扩展 4 架构（`linux-x64`/`linux-arm64`/`darwin-arm64`/`windows-x64`）并接入 CI Secret 离线 Ed25519 签名输出签名清单与 `tar.zst` 协同包（同捆 `berry-runner` + `berry` CLI）；Hub `runner_builds.rs` 存储并下发 `X-Berry-Ota-Manifest` + HTTP `206 Partial Content` + 每机原子升级锁（消除 409 竞态）；Runner 默认开启 `BERRY_OTA_REQUIRE_SIGNATURE=1` 原子双换装与双回滚。
+  3. **Plugin 与 Windows 正式运行**：将 `berry-plugin` 接入 `berry-hub`（Tier 2 Signed Webhook）与 `berry-runner`（Tier 1 隔离 Stdio 进程插件 + 5 层 RFC 7396 Overlay + 工作区防提权）；补齐 Windows Named Pipe `ToolTransport`、Job Object 进程树强杀、Windows OTA 换装与 `host_health`。
+- **硬指标**：`berry-runner/src` 残留 `BERRY_SESSION_TOKEN` **= 0**、旧 MCP 胶水 **= 0 LOC**；OTA 签名 + 206 + 双二进制原子换装 CI 全绿；4 架构发布全绿。
+- **明确非目标**：不开发第三方插件商店 UI，插件管理以声明式 TOML/JSON + `berry plugin` CLI 为主。
+
+### P6 · Web `core-bridge` 分阶段绞杀与极速首屏（`index-*.js ≤ 350 KB`）
+- **目标设计**：
+  1. **Wave 0 零风险快赢**：物理删除 38 个死 Voice/Dictation/Passkey 文件（6,146 LOC）及 `@elevenlabs/*`、`@simplewebauthn/browser`（**立减 `488 KB` `vendor-voice` 块**）；斩断 `agentUpdate.ts:3` 对 `facade` 的静态导入与入口层 Zod v4 拖曳（`index-*.js` 先砍半）。
+  2. **4 阶段按域绞杀 170 条 Legacy RouteDef**：补全 `web-parity-baseline`（纳入 `facadeRoutes.ts` 27 条 P0），由 `berry-protocol` 生成零 Zod 运行时负担的轻量 TS 契约；按「Stage 1 78 条 CRUD → Stage 2 37 条核心读 → Stage 3 38 条会话操作 → Stage 4 切 `BerryClientWasm` 轻 selector 直读 `SessionView`」依次删除 `routes-*.ts`、`events*.ts`、`projections*.ts`、`useSSE.ts` 与 `message-window-store` 等 23.7K LOC TS 影子状态，收敛为 **`≤ 2,000 LOC` 原生 v1 薄壳**。
+  3. **Bundle 与可观测门禁**：拆分 `SessionChat` 与 13 个贴 1,500 行边界的组件，清理语言包死 key（-30%）；CI 增加 `bun audit` + Vite 分块体积硬阻断。
+- **硬指标**：`core-bridge` 生产代码 **`≤ 2,000 LOC`**（0 Legacy RouteDef）；TS 影子状态消减 **`≥ 20,000 LOC`**；`index-*.js ≤ 350 KB` raw（`≤ 110 KiB` gz）；`SessionChat ≤ 350 KB` raw；`vendor-voice = 0 KB`。
+- **明确非目标**：不重写 React UI 视觉层，只换数据与传输底盘。
+
+### P7 · 移动端换核（UniFFI）、原生推送（APNs/FCM + GFW 中继）与 `shared/` 退役
+- **目标设计**：
+  1. **UniFFI 回归主干与能力 100% 对齐**：恢复 `berry-client-uniffi` 进 `rust/Cargo.toml` 默认 CI 校验（修 `MachinesChanged` E0004、解决 Kotlin 2.x 异常签名）；暴露 `SqliteStorage`、`load/save_persisted_state`、33 个缺失核心方法、22 个 `berry-domain` 辅助、Outbox 附件与删除、stream-ticket、`/ws/v1/terminal` PTY；用无锁快照读替代 `thread::park` 阻塞调用；CI 自动运行 `kotlinc`/`swiftc` 绑定编译检查。
+  2. **Hub 原生推送平面**：迁移 `devices` 表增 `push_key`、`namespace`、`platform`、`device_id` 列；在 `notice_planner.rs` 增 `native_push` 通道实现 APNs HTTP/2 + FCM v1（含经海外 Runner 中继穿透 GFW 的可选出口）+ `berry-push-v1` E2E 载荷加密，复用现有 `POST /api/v1/devices` 契约。
+  3. **抽离 `contracts/` → 换核 → 物理退役 `shared/`**：将 `toolSemantics.v1.json`、`fixtures/`、`tokens/`、`icons/` 抽至纯静态、无 TS 源码的 `contracts/`，完成 Android/iOS 数据层换核与真机验证后，**物理删除 `shared/`、`android-next/`、`ios-next/`**，达成全仓 **0 遗留 TS**。
+- **硬指标**：Android/iOS 杀进程重启后游标与含附件 Outbox 100% 恢复；真机 APNs/FCM E2E 推送端到端送达；全仓 `shared/` + `*-next/` = **0 文件**。
+- **明确非目标**：不重做 Android Compose / iOS SwiftUI 界面，严格坚持「换核不换 UI」。
+
+---
+
+## 4. 四波段 26 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
+
+### Wave 0 · P0 止血、安全边界与零静默失效（1–2 周）
+
+| 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
+|---|---|---|---|---|
+| `2.2-W0-01` | P0 | Notice Outbox 冷却时序修复与 7 类 P0 告警同事务入库 | — | 500→200 混沌重试 100% 送达不误标 `sent`；Hub SIGKILL 后 P0 告警 100% 恢复；`/metrics` 列名实查验证 |
+| `2.2-W0-02` | P0 | 零信任多租户加固：Per-Machine 凭据、4 类类型安全 Extractor、去 Legacy Admin/`?token=` 与子进程密钥白名单 | — | 独立 `Human/Runner/BotTool/SessionTool` Extractor 全路由 403 遍历集测绿；伪造 `machine_id`/跨机回执/旧 HS256/`?token=` 全返 401/403；4 适配器+PTY 0 宿主密钥泄露 |
+| `2.2-W0-03` | P0 | 控制帧抢占修复与 Relay Chunk `chunk_count+sha256` 完整性握手 | — | 注入丢片拒发空 POST（502）且 `req_chunks` 归零；满载中继下 `hub.ping` p99 ≤ 50ms |
+| `2.2-W0-04` | P0 | 异地加密备份（AWS 备机 `age` + `rsync`）、`OnFailure` 精准告警与 Restore-Drill `--hub-bin` | — | `selftest.sh` 验证加密异地同步、unit 失败 100% 告警、`restore-drill` 验 `/health 200` |
+| `2.2-W0-05` | P0 | Web 入口瘦身快赢：断静态 Facade 链 + 删 6.1K LOC 死 Voice/Passkey | — | `vendor-voice = 0 KB`、`index-*.js ≤ 550 KB` raw、0 `@elevenlabs`/`@simplewebauthn` |
+| `2.2-W0-06` | P0 | 恢复 `berry-client-uniffi` 编译 + 四合一架构门禁（零环/`--all-targets`/`-D dead_code`/单调 A3）+ 并行 CI `mysql:8.4` + 修 A7 | — | `rust-check.yml` 含 uniffi + `cargo-audit` + `mysql:8.4` 墙钟 ≤ 5m 全绿；协议公共枚举加 `#[non_exhaustive]`；`architecture-limits.json` 禁新增 `overrides`；A7 捕获 3 段 Action |
+| `2.2-W0-07` | P0 | **（3 天复盘新增）** 彻底移除 git 中 `.wasm` 二进制与粗指纹，改 `wasm32` 传递闭环内容寻址缓存构建 | — | `berry-client-wasm/pkg/` 从 git 移除（0 MB 未来二进制污染）；`deploy-web.sh`/CI 按 `cargo metadata --filter-platform wasm32-unknown-unknown` 缓存按需构建 + `twiggy` 门禁生效 |
+| `2.2-W0-08` | P1 | **（3 天复盘新增）** 工程底座加固：`rust-toolchain.toml`、迁移号分配器、合流防吞没检查、`env-vars.gen.md` 代码生成与规则自测 CI | — | 本地与 CI 锁死同一 Rust 版本；`config_schema.rs` 自动生成 `env-vars.gen.md`（忽略 `env_remove`）；`architecture.yml` 强制 `check-pitfalls.test.ts` + `gen-web-parity-baseline --check` + 退役目录 0 引用扫描 |
+
+### Wave 1 · 统一核心平面（3–4 周）
+
+| 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
+|---|---|---|---|---|
+| `2.2-W1-01` | P0 | `berry-domain` 78/78 唯一状态机收口 + 强类型握手 + 修 `affects_transcript` | `W0-06` | 78 事件 Store/Client-Core/Wasm 交叉回放 0 差异；6 项历史分叉回归全绿 |
+| `2.2-W1-02` | P0 | Wasm `≤ 420 KiB` 深度瘦身（清 `ContentDeserializer`/死 serde/`tokio`）+ Wire Null 压缩 | `W1-01` | Wasm `≤ 420 KiB` gz-9；`twiggy` 中 `ContentDeserializer = 0 B`；最小 `MessageDelta ≤ 300 B` |
+| `2.2-W1-03` | P0 | 真零复制 `epoch_cuts`、唯一水合管线（`RawProjectionRow→HydratedProjection`）、控制面显式 FSM + 持久化时钟、分段锁、封装 `BoundedMap` 与零重解析广播 | `W0-01`, `W1-01` | 50K Fork/Rewind 写 ≤ 5 行 p99 < 50ms；单批 SQL 降 ≥ 70%；MySQL 8.4 全链溢表+`?light=1` 测试绿；控制面 FSM 矩阵与非 ASCII panic 拆连 100% 绿；`AppState` 0 裸无界 Map |
+| `2.2-W1-04` | P0 | 独立 `/ws/v1/runner-relay`、在途预算预占、熔断备源切换与 `v1||kid` 密钥环轮换 | `W0-03` | 并发突刺 0 超支；主源 429/503 自动切备源；在线轮换 0 中断且 Debug 无明文 |
+| `2.2-W1-05` | P0 | 4×4 真流式无损模型网关 + 失败语义四象限契约（先状态码再 200 SSE / 共享超时与 32 MiB 构造器 / `AddrInUse` 热切） | `W1-04` | 16 组 Golden Codec + 4×4×`{200,401,429,500}`×`{>6MiB,首字节取消,AddrInUse}` 100% PASS；跨协议 TTFT ≤ 500ms |
+| `2.2-W1-06` | P1 | 可观测性补齐：SQL/Ingest/RPC 直方图、JSON+OTLP 日志与指标驱动 SLA | `W0-04` | `/metrics` 暴露全部新指标且基数有界；`hub-sla.py` 注入高延迟必报警退出非零 |
+
+### Wave 2 · 端到端业务切流（4–5 周）
+
+| 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
+|---|---|---|---|---|
+| `2.2-W2-01` | P0 | `berry-tools` 22+ 单一工具源、Hub 写操作/`display_image` 上传与温态 ACP `turn_id` 修复 | `W1-01` | 22+ 工具在 Registry/Hub/ToolTransport/CLI 100% 对齐；温态第 2 轮 `berry ask` 归因准确 |
+| `2.2-W2-02` | P0 | 4 架构 Ed25519 双钥过渡签名发布、Hub `X-Berry-Ota-Manifest` + HTTP 206 + 每机锁 + CLI 原子协同 OTA（单原子闭环交付） | `W0-06`, `W2-01` | CI 签名 OTA + 双钥过渡 + 206 续传 + 篡改拒装 + `selftest.sh` 双二进制断言 + 多会话并发升级 0 竞态 409 全绿 |
+| `2.2-W2-03` | P0 | Web Strangler Stages 1–3：153 条 Legacy Route 迁原生 `/api/v1` + 393px Playwright 几何/Hook/CSS `@layer` 门禁 + 分片 Fallback i18n | `W0-05`, `W1-02` | §6 Web Parity 100% PASS；0 shadowed route & Blob 契约绿；393px 4 浮层/气泡/ThoughtSlider/HappyThread 回归绿；`eslint-plugin-react-hooks` + `bun audit` + Vite 门禁生效 |
+| `2.2-W2-04` | P0 | Hub 原生推送平面（APNs HTTP/2 + FCM v1 + `berry-push-v1` E2E + GFW Runner 中继） | `W0-01`, `W1-04` | APNs/FCM Mock 与真机 E2E 解密全通；无直连 FCM 时经中继投递成功 |
+| `2.2-W2-05` | P0 | UniFFI 全量对齐（`SqliteStorage` + 33 方法 + 22 domain 辅助 + PTY + Outbox 附件） | `W0-06`, `W1-01` | CI `kotlinc`/`swiftc` 绑定编译绿；杀进程重启后游标与含附件 Outbox 100% 恢复 |
+| `2.2-W2-06` | P1 | Windows Runner 运行时补齐（Named Pipe/Job Object/OTA）与 `berry-plugin` Hub/Runner 接入 | `W2-01`, `W2-02` | `windows-x64` CI 编译与 Named Pipe/进程树测试绿；Tier 1 自愈 & Tier 2 HMAC + 防提权绿 |
+
+### Wave 3 · 彻底拆旧、移动端切流与棘轮封箱（3–4 周）
+
+| 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
+|---|---|---|---|---|
+| `2.2-W3-01` | P0 | 4 家 Adapter 注入 `berry` CLI 引导并物理删除 4,616 LOC 旧 MCP 胶水与明文 `SESSION_TOKEN` | `W2-01`, `W2-02`, `W2-06` | `berry-runner/src` 中 `BERRY_SESSION_TOKEN` = 0 命中；4 端全工具 E2E 绿 |
+| `2.2-W3-02` | P0 | Web Strangler Stage 4：删 23.7K LOC TS 影子状态，收敛 `≤ 2K` 原生 v1 薄壳 + 拆 `SessionChat` | `W2-03` | `core-bridge ≤ 2K LOC`；`index-*.js ≤ 350 KB`、`SessionChat ≤ 350 KB`；全部 Web 单测与 E2E 绿 |
+| `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 数据层 UniFFI 换核 | `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；双端真机登录/发消息/断点续传/原生推送 E2E 绿 |
+| `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成全仓 0 遗留 TS | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；全 CI 与规则自测 100% 绿 |
+| `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store 6 个 + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
+| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 14/14 达标 |
+
+---
+
+## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（16 项硬指标）
+
+| 指标 | Berry 2.1 实测（`db87af0a`） | Berry 2.2 硬目标 | 机械门禁 |
+|---|---|---|---|
+| **浏览器 Wasm 体积（gzip-9）** | `566.5 KB`（553.2 KiB，余量 2.9%） | **`≤ 420 KiB`**（`ContentDeserializer = 0 B`） | `check-wasm-size.sh` + `twiggy` CI |
+| **最小 `MessageDelta` 帧大小** | `636 B`（46.9% `null` 键） | **`≤ 300 B`**（0 冗余 `null`） | `berry-protocol` wire 体积单测 |
+| **事件 Reducer 数量 / 分叉** | 3 套实现 / 6 处实测分叉 | **1 套（`berry-domain` 78/78）/ 0 分叉** | 78 变体跨层交叉回放测试 |
+| **Fork / Rewind（50K 事件）** | 物理全复制 `O(N)` + 全局锁阻塞 | **逻辑 `epoch_cuts` `≤ 5` 行写 / p99 `< 50 ms`** | MySQL 8.4 集测 + 延迟断言 |
+| **Notice Outbox 重试可靠性** | 冷却前置吞全部重试 + 7 类 P0 绕过 | **100% 事务入库 + 100% 500→200 重试送达** | Outbox 故障注入 E2E |
+| **跨协议模型网关 TTFT / IR** | `10–180s` 假流式；丢图/签名/工具名 | **`≤ 500 ms` 真流式；16/16 无损 IR** | 4×4 Golden Codec + 流式延时测试 |
+| **Runner 旧 MCP / 明文 Token** | `4,616 LOC` + 4 端明文 `SESSION_TOKEN` | **`0 LOC` 旧 MCP / `0` 明文 Token** | `grep` 硬门禁 + 4 端 CLI E2E |
+| **OTA 供应链与协同换装** | 无签名 / 无 206 / 漏 `berry` CLI / 2 架构 | **全链 Ed25519 + 206 + 双二进制 + 4 架构** | CI 签名篡改拒装与双回滚演练 |
+| **Web 入口块 / `core-bridge` / 废弃 Voice** | `1,097 KB` / `16.4K LOC` / `488 KB` | **`≤ 350 KB` / `≤ 2K LOC` / `0 KB`** | Vite 体积门禁 + `check-architecture` |
+| **Web TS 影子状态 & 遗留 `shared/`** | `23.7K LOC` 影子 + `58.9K LOC` `shared/` | **影子 `≤ 3K LOC` / `shared/` = `0 LOC`** | 目录存在性与引用门禁 |
+| **移动端 UniFFI 与原生推送** | 编译报错 `E0004`；0 `SqliteStorage`；0 APNs/FCM | **100% 核心对齐 + SQLite + APNs/FCM E2E** | `kotlinc`/`swiftc` CI + 真机 E2E |
+| **多租户鉴权与密钥管理** | 单静态 Runner Token + 单静态模型密钥 | **Per-Machine DB 凭据 + RBAC + `v1||kid` 轮换** | 越权/伪造 403 集测 + 轮换测试 |
+| **生产 DR 异地 RPO 与告警** | 同机明文（异地 RPO=∞）；OnFailure 静默 | **异地加密 RPO `≤ 24h`；100% 失败精准告警** | `selftest.sh` + 周度 `--hub-bin` 演练 |
+| **CI 墙钟与 A3 巨石合规** | 45m 串行（`mysql:8.0`）；6 生产文件 > 1,500 行 | **`≤ 5m` 并行（`mysql:8.4`）；0 文件 > 1,500 行** | `rust-check.yml` + A3 硬阻断 |
+| **Git 二进制 Wasm 污染与空刷** | 3 天 27 次提交写 **71.1 MB**；31 次 hash 48% 空刷 | **`0 MB` 二进制入库 / `0` 次无关 hash 空刷** | `build-wasm-pkg.sh` 闭环缓存 + gitignore |
+| **工程防回归（接线/Env/防吞没/UI 视口）** | 6 项半成品潜伏；`architecture.md` 33 次冲突；4 浮层被裁 | **0 死代码未接线 / 自动生成 Env 文档 / 393px E2E 绿** | `-D dead_code` + `env-vars.gen.md` + Playwright 393px |
+
+---
+
+## 6. Owner 拍板定稿（2026-12-31 · 已锁定生效）
+
+| 决策项 | 关联任务 | Owner 拍板结论 | 落地约束 |
+|---|---|---|---|
+| **1. 旧鉴权与 `?token=` 退场** | `2.2-W0-02` | **立即切断 `?token=` 并将旧 HS256 JWT 降级为 `Caller::User`** | 生产 WS/SSE/Terminal 仅接受 `Authorization: Bearer` 与 30s `stream-ticket`；`BERRY_LEGACY_JWT_SECRET_FILE` 严禁再默认提权为 `Caller::Admin`，仅按其 `ns`/`uid` 映射至普通租户。 |
+| **2. FCM 穿透国内网络出口** | `2.2-W2-04` | **复用海外 Runner / 节点中继出网** | 与现役 Telegram 中继一致，经海外节点/Runner 加密中继转发 FCM v1 请求，零新增独立代理机器。 |
+| **3. 异地加密备份落点** | `2.2-W0-04` | **AWS `47.130.2.49` 备机 `age` 加密 `rsync`** | `nightly-backup.sh` 产出后先用离线公钥 `age` 加密，再通过免密 SSH `rsync` 同步至 AWS 备机并保留滚动保留期（异地 RPO `≤ 24h`）；私钥绝不落盘泉州中枢机。 |
+| **4. OTA Ed25519 签名密钥策略** | `2.2-W2-02` | **生成全新 Ed25519 密钥对做双钥过渡轮换** | `ota_verify.rs` 支持 `[old_pubkey, new_pubkey]` 双钥验证窗；CI 接入新离线私钥签发过渡包携带新公钥，全网 Runner 完成换装后再退役旧 `ota-public.pem` 公钥（`13f77491…`）并开启默认 `BERRY_OTA_REQUIRE_SIGNATURE=1`。 |
+| **5. Windows Runner 范围** | `2.2-W2-06` | **2.2 必选：同步交付 `windows-x64` 全套运行时** | Wave 2 必选补齐 Windows Named Pipe `ToolTransport`、Job Object 进程树强杀、Windows OTA 原子换装与 `host_health`，`rust-release.yml` 与 CI 锁死 4 架构矩阵（`linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`）。 |
