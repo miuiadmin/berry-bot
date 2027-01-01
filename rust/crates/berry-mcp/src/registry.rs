@@ -196,6 +196,55 @@ fn schema_display_image() -> Value {
     })
 }
 
+fn schema_send_file() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": { "type": "string", "minLength": 1 },
+            "title": { "type": "string" },
+            "caption": { "type": "string" },
+            "filename": { "type": "string" },
+            "ttlSeconds": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["path"]
+    })
+}
+
+fn schema_file_put() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": { "type": "string", "minLength": 1 },
+            "filename": { "type": "string" },
+            "title": { "type": "string" },
+            "ttlSeconds": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["path"]
+    })
+}
+
+fn schema_file_get() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "fileId": { "type": "string", "minLength": 1 },
+            "out": { "type": "string" }
+        },
+        "required": ["fileId"]
+    })
+}
+
+fn schema_file_ls() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "sessionId": { "type": "string" },
+            "purpose": { "type": "string" },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+        }
+    })
+}
+
 fn schema_ask_user_question() -> Value {
     json!({
         "type": "object",
@@ -474,6 +523,54 @@ static CATALOG: &[ToolSpec] = &[
         bot_home_approval: ApprovalPolicy::Prompt,
         worker_approval: ApprovalPolicy::Prompt,
         schema_fn: schema_display_image,
+    },
+    ToolSpec {
+        name: "send_file",
+        description: "Upload a local file (PDF, Excel, ZIP, binary, etc.) and deliver it as a downloadable file card in the Berry Bot chat.",
+        site: ExecutionSite::Local,
+        capability: Capability::LocalMedia,
+        scoped_route: None,
+        annotations: READ_ONLY,
+        ordinary_approval: ApprovalPolicy::Auto,
+        bot_home_approval: ApprovalPolicy::Auto,
+        worker_approval: ApprovalPolicy::Auto,
+        schema_fn: schema_send_file,
+    },
+    ToolSpec {
+        name: "file_put",
+        description: "Upload a local file to Berry Hub as a cross-runtime / cross-machine relay blob and return its fileId.",
+        site: ExecutionSite::Local,
+        capability: Capability::LocalMedia,
+        scoped_route: None,
+        annotations: READ_ONLY,
+        ordinary_approval: ApprovalPolicy::Auto,
+        bot_home_approval: ApprovalPolicy::Auto,
+        worker_approval: ApprovalPolicy::Auto,
+        schema_fn: schema_file_put,
+    },
+    ToolSpec {
+        name: "file_get",
+        description: "Download a relayed or shared file from Berry Hub by fileId to local disk with SHA-256 verification.",
+        site: ExecutionSite::Local,
+        capability: Capability::LocalMedia,
+        scoped_route: None,
+        annotations: READ_ONLY,
+        ordinary_approval: ApprovalPolicy::Auto,
+        bot_home_approval: ApprovalPolicy::Auto,
+        worker_approval: ApprovalPolicy::Auto,
+        schema_fn: schema_file_get,
+    },
+    ToolSpec {
+        name: "file_ls",
+        description: "List available relayed and delivered files in this session's namespace on Berry Hub.",
+        site: ExecutionSite::Local,
+        capability: Capability::LocalMedia,
+        scoped_route: None,
+        annotations: READ_ONLY,
+        ordinary_approval: ApprovalPolicy::Auto,
+        bot_home_approval: ApprovalPolicy::Auto,
+        worker_approval: ApprovalPolicy::Auto,
+        schema_fn: schema_file_ls,
     },
     ToolSpec {
         name: "ask_user_question",

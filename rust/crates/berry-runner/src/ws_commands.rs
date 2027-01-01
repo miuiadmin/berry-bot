@@ -106,6 +106,73 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 let _ = shared.outbox.send_raw(text).await;
             }
         }
+        methods::HUB_GATEWAY_CONFIGURE => {
+            // The hub pushed this runtime's embedded gateway routes + keys
+            // (2.2-W1-08 / P10). Apply them in place; never log the keys.
+            let id = frame.id.clone().unwrap_or_default();
+            let reply = match serde_json::from_value::<berry_protocol::GatewayConfigureParams>(
+                frame.params.clone().unwrap_or(Value::Null),
+            ) {
+                Ok(params) => {
+                    let config = crate::model_gateway::RoutesConfig {
+                        token: None,
+                        routes: params
+                            .routes
+                            .iter()
+                            .map(|route| crate::model_gateway::RouteConfig {
+                                model: route.model.clone(),
+                                upstream_protocol: route.upstream_protocol.clone(),
+                                base_url: route.base_url.clone().unwrap_or_default(),
+                                upstream_model: route.upstream_model.clone(),
+                                api_key_env: None,
+                                api_key_file: None,
+                                api_key: route.api_key.clone(),
+                                source_id: (!route.source_id.is_empty())
+                                    .then(|| route.source_id.clone()),
+                                channel: (!route.channel.is_empty()).then(|| route.channel.clone()),
+                            })
+                            .collect(),
+                    };
+                    match shared.gateway.as_ref() {
+                        Some(gateway) => match gateway.apply_dispatch(config, params.relay_token) {
+                            Ok(applied) => {
+                                tracing::info!(
+                                    runtime_id = %params.runtime_id,
+                                    revision = params.revision,
+                                    routes = applied,
+                                    "hub.gateway.configure applied"
+                                );
+                                json!({
+                                    "id": id,
+                                    "result": serde_json::to_value(
+                                        berry_protocol::GatewayConfigureResponse {
+                                            runtime_id: params.runtime_id,
+                                            revision: params.revision,
+                                            applied,
+                                        }
+                                    ).unwrap_or(Value::Null)
+                                })
+                            }
+                            Err(message) => json!({
+                                "id": id,
+                                "error": {"code": "invalid_routes", "message": message}
+                            }),
+                        },
+                        None => json!({
+                            "id": id,
+                            "error": {"code": "gateway_unavailable", "message": "the embedded model gateway is off"}
+                        }),
+                    }
+                }
+                Err(err) => json!({
+                    "id": id,
+                    "error": {"code": "invalid_params", "message": err.to_string()}
+                }),
+            };
+            if let Ok(text) = serde_json::to_string(&reply) {
+                let _ = shared.outbox.send_raw(text).await;
+            }
+        }
         methods::HUB_PROBE => {
             // The hub asks this machine to try gateways with its own keys;
             // the tries take as long as gateways take to answer, so they run

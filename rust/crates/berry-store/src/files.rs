@@ -16,9 +16,9 @@ use crate::models::{
 use crate::store::{gen_id, now_ms};
 use crate::{Result, Store, StoreError};
 
-const FILE_COLUMNS: &str = "id, namespace, user_id, session_id, name, mime, size, sha256, storage_key, status, metadata, created_at";
+const FILE_COLUMNS: &str = "id, namespace, user_id, session_id, name, mime, size, sha256, storage_key, status, purpose, source_machine_id, title, expires_at, pinned, metadata, created_at";
 
-const UPLOAD_COLUMNS: &str = "id, namespace, user_id, session_id, filename, mime, size, sha256, chunk_size, total_chunks, received_chunks, received_bytes, status, created_at, updated_at";
+const UPLOAD_COLUMNS: &str = "id, namespace, user_id, session_id, filename, mime, size, sha256, chunk_size, total_chunks, received_chunks, received_bytes, status, purpose, source_machine_id, title, expires_at, created_at, updated_at";
 
 const SCRATCHLIST_COLUMNS: &str = "id, session_id, namespace, content, attachments, updated_at";
 
@@ -28,6 +28,7 @@ fn row_to_file(row: &MySqlRow) -> Result<FileRow> {
         Some(raw) if !raw.trim().is_empty() => Some(serde_json::from_str::<Value>(&raw)?),
         _ => None,
     };
+    let pinned_raw: i8 = row.try_get("pinned").unwrap_or(0);
     Ok(FileRow {
         id: row.try_get("id")?,
         namespace: row.try_get("namespace")?,
@@ -39,6 +40,13 @@ fn row_to_file(row: &MySqlRow) -> Result<FileRow> {
         sha256: row.try_get("sha256")?,
         storage_key: row.try_get("storage_key")?,
         status: row.try_get("status")?,
+        purpose: row
+            .try_get::<String, _>("purpose")
+            .unwrap_or_else(|_| "user_upload".to_string()),
+        source_machine_id: row.try_get("source_machine_id").unwrap_or(None),
+        title: row.try_get("title").unwrap_or(None),
+        expires_at: row.try_get("expires_at").unwrap_or(None),
+        pinned: pinned_raw != 0,
         metadata,
         created_at: row.try_get("created_at")?,
     })
@@ -59,6 +67,12 @@ fn row_to_upload(row: &MySqlRow) -> Result<FileUploadRow> {
         received_chunks: row.try_get("received_chunks")?,
         received_bytes: row.try_get("received_bytes")?,
         status: row.try_get("status")?,
+        purpose: row
+            .try_get::<String, _>("purpose")
+            .unwrap_or_else(|_| "user_upload".to_string()),
+        source_machine_id: row.try_get("source_machine_id").unwrap_or(None),
+        title: row.try_get("title").unwrap_or(None),
+        expires_at: row.try_get("expires_at").unwrap_or(None),
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -91,10 +105,16 @@ impl Store {
             Some(v) => Some(serde_json::to_string(v)?),
             None => None,
         };
+        let purpose = if new.purpose.trim().is_empty() {
+            "user_upload"
+        } else {
+            new.purpose.as_str()
+        };
         sqlx::query(
             "INSERT INTO files \
-             (id, namespace, user_id, session_id, name, mime, size, sha256, storage_key, status, metadata, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?)",
+             (id, namespace, user_id, session_id, name, mime, size, sha256, storage_key, status, \
+              purpose, source_machine_id, title, expires_at, pinned, metadata, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?, 0, ?, ?, ?)",
         )
         .bind(&new.id)
         .bind(&new.namespace)
@@ -105,6 +125,10 @@ impl Store {
         .bind(new.size)
         .bind(&new.sha256)
         .bind(&new.sha256)
+        .bind(purpose)
+        .bind(&new.source_machine_id)
+        .bind(&new.title)
+        .bind(new.expires_at)
         .bind(&metadata_json)
         .bind(now)
         .bind(now)
@@ -128,59 +152,115 @@ impl Store {
     }
 
     /// List files newest first (`created_at DESC, id DESC`), optionally scoped
-    /// to a namespace and/or session.
+    /// to a namespace, session and/or purpose.
     pub async fn list_files(&self, filter: &FileFilter) -> Result<Vec<FileRow>> {
         let limit = filter.limit.clamp(1, 500);
-        let rows = match (filter.namespace.as_deref(), filter.session_id.as_deref()) {
-            (Some(ns), Some(session_id)) => {
-                let sql = format!(
-                    "SELECT {FILE_COLUMNS} FROM files WHERE namespace = ? AND session_id = ? \
-                     ORDER BY created_at DESC, id DESC LIMIT ?"
-                );
-                sqlx::query(sqlx::AssertSqlSafe(sql))
-                    .bind(ns)
-                    .bind(session_id)
-                    .bind(limit)
-                    .fetch_all(&self.pool)
-                    .await?
-            }
-            (Some(ns), None) => {
-                let sql = format!(
-                    "SELECT {FILE_COLUMNS} FROM files WHERE namespace = ? \
-                     ORDER BY created_at DESC, id DESC LIMIT ?"
-                );
-                sqlx::query(sqlx::AssertSqlSafe(sql))
-                    .bind(ns)
-                    .bind(limit)
-                    .fetch_all(&self.pool)
-                    .await?
-            }
-            (None, Some(session_id)) => {
-                let sql = format!(
-                    "SELECT {FILE_COLUMNS} FROM files WHERE session_id = ? \
-                     ORDER BY created_at DESC, id DESC LIMIT ?"
-                );
-                sqlx::query(sqlx::AssertSqlSafe(sql))
-                    .bind(session_id)
-                    .bind(limit)
-                    .fetch_all(&self.pool)
-                    .await?
-            }
-            (None, None) => {
-                let sql = format!(
-                    "SELECT {FILE_COLUMNS} FROM files ORDER BY created_at DESC, id DESC LIMIT ?"
-                );
-                sqlx::query(sqlx::AssertSqlSafe(sql))
-                    .bind(limit)
-                    .fetch_all(&self.pool)
-                    .await?
-            }
+        let mut conds: Vec<&str> = Vec::new();
+        if filter.namespace.is_some() {
+            conds.push("namespace = ?");
+        }
+        if filter.session_id.is_some() {
+            conds.push("session_id = ?");
+        }
+        if filter.purpose.is_some() {
+            conds.push("purpose = ?");
+        }
+        let where_clause = if conds.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", conds.join(" AND "))
         };
+        let sql = format!(
+            "SELECT {FILE_COLUMNS} FROM files{where_clause} ORDER BY created_at DESC, id DESC LIMIT ?"
+        );
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        if let Some(ns) = filter.namespace.as_deref() {
+            q = q.bind(ns);
+        }
+        if let Some(sid) = filter.session_id.as_deref() {
+            q = q.bind(sid);
+        }
+        if let Some(purpose) = filter.purpose.as_deref() {
+            q = q.bind(purpose);
+        }
+        let rows = q.bind(limit).fetch_all(&self.pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             out.push(row_to_file(&row)?);
         }
         Ok(out)
+    }
+
+    /// Update mutable file metadata (`pinned`, `title`, `expires_at`, `purpose`,
+    /// `session_id`). Returns the refreshed row or `None` if not found.
+    pub async fn update_file_meta(
+        &self,
+        id: &str,
+        pinned: Option<bool>,
+        title: Option<Option<&str>>,
+        expires_at: Option<Option<i64>>,
+        purpose: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<Option<FileRow>> {
+        let Some(existing) = self.get_file(id).await? else {
+            return Ok(None);
+        };
+        let new_pinned: i8 = if pinned.unwrap_or(existing.pinned) {
+            1
+        } else {
+            0
+        };
+        let new_title: Option<String> = match title {
+            Some(v) => v.map(str::to_string),
+            None => existing.title,
+        };
+        let new_expires: Option<i64> = match expires_at {
+            Some(v) => v,
+            None => existing.expires_at,
+        };
+        let new_purpose = purpose.unwrap_or(&existing.purpose);
+        let new_session = session_id.map(str::to_string).or(existing.session_id);
+        sqlx::query(
+            "UPDATE files SET pinned = ?, title = ?, expires_at = ?, purpose = ?, session_id = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(new_pinned)
+        .bind(&new_title)
+        .bind(new_expires)
+        .bind(new_purpose)
+        .bind(&new_session)
+        .bind(now_ms())
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        self.get_file(id).await
+    }
+
+    /// Delete up to `limit` unpinned files whose `expires_at <= now_ms`.
+    /// Returns the removed `(file_id, sha256)` pairs so the caller can reclaim
+    /// unreferenced blobs.
+    pub async fn prune_expired_files(
+        &self,
+        now_ms_val: i64,
+        limit: i64,
+    ) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query(
+            "SELECT id, sha256 FROM files \
+             WHERE pinned = 0 AND expires_at IS NOT NULL AND expires_at <= ? \
+             ORDER BY expires_at ASC LIMIT ?",
+        )
+        .bind(now_ms_val)
+        .bind(limit.clamp(1, 5000))
+        .fetch_all(&self.pool)
+        .await?;
+        let mut deleted = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let sha256: String = row.try_get("sha256")?;
+            if self.delete_file(&id).await? {
+                deleted.push((id, sha256));
+            }
+        }
+        Ok(deleted)
     }
 
     /// Delete a file record. Returns `true` when a row was removed.
@@ -220,11 +300,16 @@ impl Store {
 
     pub async fn insert_file_upload(&self, new: NewFileUpload) -> Result<FileUploadRow> {
         let now = now_ms();
+        let purpose = if new.purpose.trim().is_empty() {
+            "user_upload"
+        } else {
+            new.purpose.as_str()
+        };
         sqlx::query(
             "INSERT INTO file_uploads \
              (id, namespace, user_id, session_id, filename, mime, size, sha256, chunk_size, total_chunks, \
-              received_chunks, received_bytes, status, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'uploading', ?, ?)",
+              received_chunks, received_bytes, status, purpose, source_machine_id, title, expires_at, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'uploading', ?, ?, ?, ?, ?, ?)",
         )
         .bind(&new.id)
         .bind(&new.namespace)
@@ -236,6 +321,10 @@ impl Store {
         .bind(&new.sha256)
         .bind(new.chunk_size)
         .bind(new.total_chunks)
+        .bind(purpose)
+        .bind(&new.source_machine_id)
+        .bind(&new.title)
+        .bind(new.expires_at)
         .bind(now)
         .bind(now)
         .execute(&self.pool)
@@ -364,10 +453,16 @@ impl Store {
             Some(v) => Some(serde_json::to_string(v)?),
             None => None,
         };
+        let purpose = if new.purpose.trim().is_empty() {
+            "user_upload"
+        } else {
+            new.purpose.as_str()
+        };
         sqlx::query(
             "INSERT INTO files \
-             (id, namespace, user_id, session_id, name, mime, size, sha256, storage_key, status, metadata, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?)",
+             (id, namespace, user_id, session_id, name, mime, size, sha256, storage_key, status, \
+              purpose, source_machine_id, title, expires_at, pinned, metadata, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?, 0, ?, ?, ?)",
         )
         .bind(&new.id)
         .bind(&new.namespace)
@@ -378,6 +473,10 @@ impl Store {
         .bind(new.size)
         .bind(&new.sha256)
         .bind(&new.sha256)
+        .bind(purpose)
+        .bind(&new.source_machine_id)
+        .bind(&new.title)
+        .bind(new.expires_at)
         .bind(&metadata_json)
         .bind(now)
         .bind(now)

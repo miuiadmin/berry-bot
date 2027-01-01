@@ -5,7 +5,7 @@ import type {
     UpdateModelCatalogSourceRequest,
 } from '@berry/protocol/modelCatalog'
 import { apiErrorMessage } from '@/api/client'
-import { catalogChangeErrorMessage, machineActionOutcome, machineLastTriedAt } from '@/lib/modelCatalogLabels'
+import { catalogChangeErrorMessage, machineLastTriedAt } from '@/lib/modelCatalogLabels'
 import { SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 import { useTranslation } from '@/lib/use-translation'
 
@@ -241,10 +241,6 @@ export function holdersTriedAt(source: ModelCatalogSourceView, machines: readonl
     return tried
 }
 
-function sameTriedAt(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
-    return a.size === b.size && [...a].every(([machineId, at]) => b.get(machineId) === at)
-}
-
 /**
  * Where the key of one agent is. A key never leaves the machine that owns it,
  * and nothing of it is on the hub: the card names the machines that hold one
@@ -421,6 +417,78 @@ function FastModelField(props: { source: ModelCatalogSourceView; disabled: boole
     )
 }
 
+/** The Agent Runtime whose embedded gateway serves this channel (`2.2-W1-08`). */
+function ServingRuntimeField(props: {
+    source: ModelCatalogSourceView
+    machines: readonly ModelCatalogMachineStatus[]
+    disabled: boolean
+    onChange: Change
+}) {
+    const { t } = useTranslation()
+    const saved = props.source.servingRuntimeId ?? ''
+    const [draft, setDraft] = useState(saved)
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+
+    useEffect(() => {
+        setDraft(saved)
+    }, [saved])
+
+    async function submit() {
+        if (saving || draft === saved) return
+        setSaving(true)
+        setError(null)
+        try {
+            await props.onChange({ servingRuntimeId: draft || null })
+        } catch (err) {
+            setError(messageOf(err, t))
+        } finally {
+            setSaving(false)
+        }
+    }
+
+    const known = props.machines.map((machine) => ({ id: machine.machineId, name: machine.name || machine.machineId }))
+    if (saved && !known.some((machine) => machine.id === saved)) known.push({ id: saved, name: saved })
+    const selectId = useId()
+
+    return (
+        <div>
+            <label className="mb-1 block text-sm font-medium text-[var(--app-fg)]" htmlFor={selectId}>
+                {t('modelCatalog.gateway.servingRuntime')}
+            </label>
+            <form
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                    event.preventDefault()
+                    void submit()
+                }}
+            >
+                <select
+                    id={selectId}
+                    value={draft}
+                    disabled={saving || props.disabled}
+                    onChange={(event) => setDraft(event.target.value)}
+                    className={CATALOG_TEXT_INPUT_CLASS}
+                >
+                    <option value="">{t('modelCatalog.gateway.servingRuntimeNone')}</option>
+                    {known.map((machine) => (
+                        <option key={machine.id} value={machine.id}>{machine.name}</option>
+                    ))}
+                </select>
+                <button
+                    type="submit"
+                    disabled={saving || props.disabled || draft === saved}
+                    className={SMALL_PRIMARY_BUTTON_CLASS}
+                >
+                    {t('button.save')}
+                </button>
+            </form>
+            <div className={`mt-1 text-xs leading-snug ${HINT_CLASS}`}>{t('modelCatalog.gateway.servingRuntimeHint')}</div>
+            {error ? <div role="alert" className={`mt-1 text-xs ${ERROR_CLASS}`}>{error}</div> : null}
+        </div>
+    )
+}
+
 /**
  * The gateway card shown at the top of its group: address, for each agent that
  * uses it the machines that hold its key, the Claude Code extras, and the
@@ -432,9 +500,7 @@ export function ModelCatalogGatewayCard(props: {
     /** The machines as the hub lists them: where the keys of this gateway are. */
     machines: readonly ModelCatalogMachineStatus[]
     disabled?: boolean
-    discovering?: boolean
     onChange: Change
-    onDiscover: () => Promise<unknown>
     /** Changes the gateway's address; absent hides the action. */
     onSetAddress?: (baseUrl: string) => Promise<unknown>
     /** Asks for the gateway to be deleted (the page confirms); absent hides the action. */
@@ -443,30 +509,6 @@ export function ModelCatalogGatewayCard(props: {
     const { t } = useTranslation()
     const { source } = props
     const [actionError, setActionError] = useState<string | null>(null)
-    // Said under the card when the hub did not read the list again and it is not a failure (the key-holding machine's
-    // runner is not back yet): with what it is true against, so it goes once the status shows the machine was tried since.
-    const [actionNote, setActionNote] = useState<{ message: string; triedAt: ReadonlyMap<string, number> } | null>(null)
-
-    // The note says the key-holding machine's runner is "not connected yet": once the status shows that machine was tried
-    // again since, it is no longer true and goes (as the note under a machine's row does).
-    useEffect(() => {
-        if (actionNote && !sameTriedAt(actionNote.triedAt, holdersTriedAt(source, props.machines))) setActionNote(null)
-    }, [actionNote, source, props.machines])
-
-    async function discover() {
-        setActionError(null)
-        setActionNote(null)
-        try {
-            await props.onDiscover()
-        } catch (err) {
-            // Reading the list goes through the same probe as a machine's "Test connection": the one refusal that is not a
-            // failure is a note here too, said of this gateway; the rest is an error with the hub's sentence.
-            const outcome = machineActionOutcome(t, err, t('modelCatalog.saveError'), 'gateway')
-            if (outcome.kind === 'note') setActionNote({ message: outcome.message, triedAt: holdersTriedAt(source, props.machines) })
-            else setActionError(outcome.message)
-        }
-    }
-
     // An agent uses the gateway once a machine was read that holds a key for it; only then is there a key to place.
     const agents = AGENTS.filter((agent) => source[agent] !== undefined)
 
@@ -480,6 +522,12 @@ export function ModelCatalogGatewayCard(props: {
                     <div className={`break-all font-mono text-xs ${HINT_CLASS}`}>{source.baseUrl}</div>
                 )}
                 <RelayMachineField
+                    source={source}
+                    machines={props.machines}
+                    disabled={Boolean(props.disabled)}
+                    onChange={props.onChange}
+                />
+                <ServingRuntimeField
                     source={source}
                     machines={props.machines}
                     disabled={Boolean(props.disabled)}
@@ -507,37 +555,27 @@ export function ModelCatalogGatewayCard(props: {
                         disabled={props.disabled}
                         onChange={(context1m) => {
                             setActionError(null)
-                            setActionNote(null)
                             void props.onChange({ context1m }).catch((err: unknown) => setActionError(messageOf(err, t)))
                         }}
                     />
                 </>
             ) : null}
-            <div className="px-3 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                    <button
-                        type="button"
-                        disabled={props.disabled || props.discovering}
-                        onClick={() => void discover()}
-                        className={SMALL_BUTTON_CLASS}
-                    >
-                        {props.discovering ? t('modelCatalog.gateway.discovering') : t('modelCatalog.gateway.discover')}
-                    </button>
+            {props.onDelete || actionError ? (
+                <div className="px-3 py-3">
                     {/* A destructive action sits last and apart, in red, and the page asks before it. */}
                     {props.onDelete ? (
                         <button
                             type="button"
-                            disabled={props.disabled || props.discovering}
+                            disabled={props.disabled}
                             onClick={props.onDelete}
-                            className={`${SMALL_BUTTON_CLASS} ml-auto border-red-500/40 text-red-700 hover:bg-red-500/10 dark:text-red-400`}
+                            className={`${SMALL_BUTTON_CLASS} border-red-500/40 text-red-700 hover:bg-red-500/10 dark:text-red-400`}
                         >
                             {t('modelCatalog.gateway.delete')}
                         </button>
                     ) : null}
+                    {actionError ? <div role="alert" className={`${props.onDelete ? 'mt-2' : ''} text-xs ${ERROR_CLASS}`}>{actionError}</div> : null}
                 </div>
-                {actionError ? <div role="alert" className={`mt-2 text-xs ${ERROR_CLASS}`}>{actionError}</div> : null}
-                {actionNote ? <div role="status" className={`mt-2 text-xs leading-snug ${HINT_CLASS}`}>{actionNote.message}</div> : null}
-            </div>
+            ) : null}
         </div>
     )
 }

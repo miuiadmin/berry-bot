@@ -382,14 +382,21 @@ async fn get_snapshot(
     // A-14: read session, recent events tail, persisted state+tools, and active
     // streams inside one InnoDB REPEATABLE READ snapshot transaction so a
     // concurrent runner append or rewind can never return a torn snapshot.
-    let snap = state
-        .store
-        .read_consistent_snapshot(&id, light, limit)
-        .await
-        .map_err(ApiError::from_store)?
-        .ok_or_else(|| {
-            ApiError::not_found("session_not_found", format!("session {id} not found"))
-        })?;
+    let state_for_snap = state.clone();
+    let id_for_snap = id.clone();
+    let snap = crate::db_exec::run_cancel_safe_guarded(
+        crate::db_exec::heavy_read_semaphore(),
+        std::time::Duration::from_secs(6),
+        async move {
+            state_for_snap
+                .store
+                .read_consistent_snapshot(&id_for_snap, light, limit)
+                .await
+                .map_err(ApiError::from_store)
+        },
+    )
+    .await?
+    .ok_or_else(|| ApiError::not_found("session_not_found", format!("session {id} not found")))?;
     if !caller.can_access_session(&snap.session) {
         return Err(ApiError::not_found(
             "session_not_found",

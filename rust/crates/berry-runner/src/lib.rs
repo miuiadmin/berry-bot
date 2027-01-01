@@ -35,6 +35,7 @@ pub mod diag;
 pub mod doctor;
 pub mod dsh_bridges;
 pub mod dsh_notices;
+pub mod file_transfer;
 pub mod flavors;
 pub mod goal;
 pub mod history;

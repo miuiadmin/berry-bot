@@ -965,6 +965,26 @@ export function reduceTimeline(
                     continue
                 }
 
+                if (c.type === 'delivered-file') {
+                    blocks.push({
+                        kind: 'delivered-file',
+                        id: `${msg.id}:${idx}`,
+                        localId: msg.localId,
+                        createdAt: msg.createdAt,
+                        invokedAt: msg.invokedAt,
+                        fileId: c.fileId,
+                        fileName: c.fileName,
+                        mimeType: c.mimeType,
+                        size: c.size,
+                        sha256: c.sha256,
+                        title: c.title,
+                        caption: c.caption,
+                        expiresAt: c.expiresAt,
+                        meta: msg.meta
+                    })
+                    continue
+                }
+
                 if (c.type === 'reasoning') {
                     const streamId = nonBlank(c.streamId)
                     if (streamId) {

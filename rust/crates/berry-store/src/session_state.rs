@@ -34,6 +34,7 @@ const STATE_COLUMNS: &str = "`goal`, `plan`, `background`, `subagents`, `usage`,
 const STATE_BLOB_SPILL_BYTES: usize = 16 * 1024;
 const BLOB_FACET_DIFFS: &str = "diffs";
 const BLOB_FACET_IMAGES: &str = "images";
+const BLOB_FACET_FILES: &str = "files";
 const BLOB_FACET_SUBAGENTS: &str = "subagents";
 const BLOB_FACET_BACKGROUND: &str = "background";
 const BLOB_FACET_COMPACTIONS: &str = "compactions";
@@ -122,6 +123,11 @@ async fn rehydrate_spilled_facets(
                     projection.images = spilled;
                 }
             }
+            BLOB_FACET_FILES if projection.files.is_empty() => {
+                if let Ok(spilled) = serde_json::from_str(&raw) {
+                    projection.files = spilled;
+                }
+            }
             BLOB_FACET_SUBAGENTS if projection.subagents.is_empty() => {
                 if let Ok(spilled) = serde_json::from_str(&raw) {
                     projection.subagents = spilled;
@@ -189,6 +195,7 @@ fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
         tools: Vec::new(),
         images: parse_vec(row, "images")?,
         diffs: parse_vec(row, "diffs")?,
+        files: Vec::new(),
     };
     Ok(projection)
 }
@@ -358,6 +365,14 @@ pub(crate) async fn save_projection_in_tx(
         session_id,
         BLOB_FACET_USAGE_SUMMARIES,
         spilled_usage_summaries,
+        updated_at,
+    )
+    .await?;
+    upsert_or_clear_blob(
+        tx,
+        session_id,
+        BLOB_FACET_FILES,
+        vec_json(&projection.files)?,
         updated_at,
     )
     .await?;

@@ -207,11 +207,17 @@ fn files_router() -> Router<AppState> {
         )
         .route(
             "/api/v1/files/{id}",
-            get(crate::files::get_file).delete(crate::files::delete_file),
+            get(crate::files::get_file)
+                .patch(crate::files::patch_file)
+                .delete(crate::files::delete_file),
         )
         .route(
             "/api/v1/files/{id}/content",
             get(crate::files::download_file),
+        )
+        .route(
+            "/api/v1/files/{id}/download-ticket",
+            post(crate::files::create_download_ticket),
         )
         .route("/api/v1/files/uploads", post(crate::files::init_upload))
         .route(
@@ -410,8 +416,25 @@ pub fn hub_build_stamp(version: &str) -> berry_protocol::BuildStamp {
     )
 }
 
-/// What `/health` answers: the protocol's health plus the build's name, so that
-/// the deploy gate can tell whether the hub answering is the build it put on.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HealthPoolEntry {
+    ok: bool,
+    size: u32,
+    idle: usize,
+    max: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HealthPools {
+    write: HealthPoolEntry,
+    read: HealthPoolEntry,
+}
+
+/// What `/health` answers: protocol health + build identity + live dual-pool
+/// diagnostics. Returns HTTP 503 whenever either pool fails the 2s probe so
+/// watchdogs, load balancers, and alerts never mistake a wedged Hub for healthy.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HealthWithBuild {
@@ -420,23 +443,51 @@ struct HealthWithBuild {
     build: &'static str,
     hub: berry_protocol::BuildStamp,
     api: berry_protocol::ApiVersionInfo,
+    pools: HealthPools,
 }
 
-async fn health(State(state): State<AppState>) -> Json<HealthWithBuild> {
-    let db_ok = state.store.ping().await.is_ok();
+async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthWithBuild>) {
+    let pool_health = state
+        .store
+        .ping_pools(std::time::Duration::from_secs(2))
+        .await;
+    let db_ok = pool_health.all_ok();
+    let status_code = if db_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
     let hub = hub_build_stamp(&state.config.hub_version);
-    Json(HealthWithBuild {
-        health: HealthResponse {
-            status: if db_ok { "ok" } else { "degraded" }.to_string(),
-            version: state.config.hub_version.clone(),
-            protocol_version: PROTOCOL_VERSION,
-            api_version: API_VERSION,
-            db_ok,
-        },
-        build: build_label(),
-        hub,
-        api: berry_protocol::ApiVersionInfo::default(),
-    })
+    let snap = pool_health.snapshot;
+    (
+        status_code,
+        Json(HealthWithBuild {
+            health: HealthResponse {
+                status: if db_ok { "ok" } else { "degraded" }.to_string(),
+                version: state.config.hub_version.clone(),
+                protocol_version: PROTOCOL_VERSION,
+                api_version: API_VERSION,
+                db_ok,
+            },
+            build: build_label(),
+            hub,
+            api: berry_protocol::ApiVersionInfo::default(),
+            pools: HealthPools {
+                write: HealthPoolEntry {
+                    ok: pool_health.write_ok,
+                    size: snap.write.size,
+                    idle: snap.write.idle,
+                    max: snap.write.max,
+                },
+                read: HealthPoolEntry {
+                    ok: pool_health.read_ok,
+                    size: snap.read.size,
+                    idle: snap.read.idle,
+                    max: snap.read.max,
+                },
+            },
+        }),
+    )
 }
 
 /// `GET /api/v1/version` — structured Hub build identity and API version metadata.

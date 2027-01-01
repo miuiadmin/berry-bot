@@ -1,4 +1,4 @@
-import { PI_THINKING_LEVELS, PI_THINKING_LEVEL_LABELS, type PiThinkingLevel } from '@berry/protocol'
+import { PI_THINKING_LEVELS, PI_THINKING_LEVEL_LABELS, sortEffortOptions, type PiThinkingLevel } from '@berry/protocol'
 import type { PiThinkingLevelMap } from '@/types/api'
 
 type PiThinkingLevelOption = {
@@ -30,9 +30,15 @@ export function getPiThinkingLevelOptions(
     thinkingLevelMap?: PiThinkingLevelMap
 ): PiThinkingLevelOption[] {
     const normalizedCurrentLevel = normalizePiThinkingLevel(currentLevel)
-    const options: PiThinkingLevelOption[] = []
+    const options: PiThinkingLevelOption[] = PI_THINKING_LEVELS
+        .filter((level) => !isLevelExcluded(level, thinkingLevelMap))
+        .map((level) => ({
+            value: level,
+            label: PI_THINKING_LEVEL_LABELS[level]
+        }))
 
-    // Include current level if it's non-standard (custom)
+    // Include current level if it's non-standard (e.g. ultra) and sort by
+    // canonical intensity so it lands in its natural slot instead of before `off`.
     if (
         normalizedCurrentLevel
         && !(PI_THINKING_LEVELS as readonly string[]).includes(normalizedCurrentLevel)
@@ -44,15 +50,7 @@ export function getPiThinkingLevelOptions(
         })
     }
 
-    options.push(...PI_THINKING_LEVELS
-        .filter((level) => !isLevelExcluded(level, thinkingLevelMap))
-        .map((level) => ({
-            value: level,
-            label: PI_THINKING_LEVEL_LABELS[level]
-        }))
-    )
-
-    return options
+    return sortEffortOptions(options)
 }
 
 /** Check whether a thinking level is supported by the model's thinkingLevelMap */

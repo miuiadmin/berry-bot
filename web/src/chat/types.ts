@@ -132,6 +132,20 @@ export type GeneratedImageContent = {
     source?: InlineMediaSource
 }
 
+export type DeliveredFileContent = {
+    type: 'delivered-file'
+    fileId: string
+    fileName: string
+    mimeType: string
+    size: number
+    sha256: string | null
+    title: string | null
+    caption: string | null
+    expiresAt: number | null
+    uuid: string
+    parentUUID: string | null
+}
+
 export type CodexReviewFinding = {
     title: string
     body: string
@@ -167,6 +181,7 @@ export type NormalizedAgentContent =
     | ToolUse
     | ToolResult
     | GeneratedImageContent
+    | DeliveredFileContent
     | {
         type: 'codex-review'
         review: CodexReview
@@ -361,6 +376,24 @@ export type GeneratedImageBlock = {
     meta?: unknown
 }
 
+export type DeliveredFileBlock = {
+    kind: 'delivered-file'
+    id: string
+    localId: string | null
+    createdAt: number
+    invokedAt?: number | null
+    fileId: string
+    fileName: string
+    mimeType: string
+    size: number
+    sha256: string | null
+    title: string | null
+    caption: string | null
+    expiresAt: number | null
+    roundSummary?: RoundSummary
+    meta?: unknown
+}
+
 export type AgentEventBlock = {
     kind: 'agent-event'
     id: string
@@ -388,4 +421,4 @@ export type ToolCallBlock = {
     meta?: unknown
 }
 
-export type ChatBlock = UserTextBlock | AgentTextBlock | AgentReasoningBlock | CodexReviewBlock | CliOutputBlock | ToolCallBlock | GeneratedImageBlock | AgentEventBlock
+export type ChatBlock = UserTextBlock | AgentTextBlock | AgentReasoningBlock | CodexReviewBlock | CliOutputBlock | ToolCallBlock | GeneratedImageBlock | DeliveredFileBlock | AgentEventBlock

@@ -916,6 +916,10 @@ pub enum StateChange {
         call_id: Option<String>,
         path: Option<String>,
     },
+    ArtifactFile {
+        session_id: String,
+        file_id: String,
+    },
     PromptUpdated {
         session_id: String,
         key: String,

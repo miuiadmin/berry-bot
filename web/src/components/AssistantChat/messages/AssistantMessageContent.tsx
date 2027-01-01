@@ -57,20 +57,35 @@ function WorkSummaryGroup({
     tools,
     metadata,
     memoryKey,
+    defaultOpen = true,
+    autoCollapse = false,
     children,
 }: {
     tools: readonly ToolCallBlock[]
     metadata: SessionMetadataSummary | null
     memoryKey?: string | null
+    /** Initial expanded state when no reader preference is stored. */
+    defaultOpen?: boolean
+    /** When true (e.g. continuation run without outer TurnWorkHeader), auto-collapse once completed. */
+    autoCollapse?: boolean
     children: ReactNode
 }) {
     const { t } = useTranslation()
-    const [open, setOpenState] = useState(() => rememberedOpen(memoryKey) ?? true)
+    const [open, setOpenState] = useState(() => rememberedOpen(memoryKey) ?? defaultOpen)
+    const userToggledRef = useRef(rememberedOpen(memoryKey) !== undefined)
     useEffect(() => {
         const remembered = rememberedOpen(memoryKey)
-        if (remembered !== undefined) setOpenState(remembered)
+        if (remembered !== undefined) {
+            userToggledRef.current = true
+            setOpenState(remembered)
+        }
     }, [memoryKey])
+    useEffect(() => {
+        if (!autoCollapse || userToggledRef.current) return
+        setOpenState(defaultOpen)
+    }, [autoCollapse, defaultOpen])
     const setOpen = (next: boolean) => {
+        userToggledRef.current = true
         setOpenState(next)
         rememberOpen(memoryKey, next)
     }
@@ -143,12 +158,13 @@ export function AssistantMessageContent(props: {
 }) {
     const { t, locale } = useTranslation()
     const chatContext = useOptionalHappyChatContext()
-    const partTypesKey = useAuiState((state) => state.message.parts.map((part) => part.type).join('\u0000'))
+    const parts = useAuiState((state) => state.message.parts)
     const messageId = useAuiState((state) => state.message.id)
-    const types = useMemo(() => (partTypesKey ? partTypesKey.split('\u0000') : []), [partTypesKey])
+    const types = useMemo(() => parts.map((part) => part.type), [parts])
     const total = types.length
     const hasFinalText = types.includes('text')
     const running = props.workHeader?.running === true
+    const showClock = props.workHeader?.showClock !== false
     const sessionId = chatContext?.sessionId ?? null
     const workMemoryKey = sessionId ? `${sessionId}:${messageId}:work` : null
     const [workOpen, setWorkOpenState] = useState(
@@ -259,11 +275,76 @@ export function AssistantMessageContent(props: {
         return rendered
     }
 
-    const workTools = props.workHeader?.tools ?? []
-    const workSliceIsPureWork = !types.slice(0, workEnd).some((type) => type !== 'reasoning' && type !== 'tool-call')
-    const showWorkSummary = workTools.length > 0
-        && props.workHeader?.hasGroupedTools !== true
-        && workSliceIsPureWork
+    /**
+     * Partition `[0, workEnd)` into contiguous foldable work segments
+     * (`reasoning` + standalone `tool-call` rows) separated by already-grouped
+     * `ToolGroupBlock`s, deliverables (`generated-image` / `delivered-file`),
+     * or intermediate `text` parts. Any segment that carries standalone tools
+     * wraps cleanly in `WorkSummaryGroup`, even when the same run also contains
+     * a `ToolGroupBlock` or intermediate text, or when this run is a
+     * continuation run (`showClock === false`) after a system/workflow card.
+     */
+    const renderWorkRegion = (from: number, to: number, continuationMode: boolean): ReactNode[] => {
+        const standaloneToolAt = (partIndex: number): ToolCallBlock | null => {
+            const part = parts[partIndex]
+            if (!part || part.type !== 'tool-call') return null
+            const artifact = (part as { artifact?: unknown }).artifact
+            if (artifact && typeof artifact === 'object' && (artifact as { kind?: unknown }).kind === 'tool-call') {
+                return artifact as ToolCallBlock
+            }
+            return null
+        }
+        const isFoldableWorkPart = (partIndex: number): boolean => {
+            const part = parts[partIndex]
+            if (!part) return false
+            if (part.type === 'reasoning') return true
+            return standaloneToolAt(partIndex) !== null
+        }
+
+        const rendered: ReactNode[] = []
+        let cursor = from
+        let segmentIndex = 0
+        while (cursor < to) {
+            if (isFoldableWorkPart(cursor)) {
+                const segStart = cursor
+                const segTools: ToolCallBlock[] = []
+                while (cursor < to && isFoldableWorkPart(cursor)) {
+                    const tool = standaloneToolAt(cursor)
+                    if (tool) segTools.push(tool)
+                    cursor += 1
+                }
+                const segEnd = cursor
+                if (segTools.length > 0) {
+                    const segMemoryKey = workMemoryKey
+                        ? (segmentIndex === 0 ? `${workMemoryKey}:summary` : `${workMemoryKey}:summary:${segmentIndex}`)
+                        : null
+                    const segDefaultOpen = continuationMode
+                        ? (running || !hasFinalText || Boolean(props.expandForTarget))
+                        : true
+                    rendered.push(
+                        <WorkSummaryGroup
+                            key={`work-seg-${segStart}`}
+                            tools={segTools}
+                            metadata={chatContext?.metadata ?? null}
+                            memoryKey={segMemoryKey}
+                            defaultOpen={segDefaultOpen}
+                            autoCollapse={continuationMode}
+                        >
+                            {renderRange(segStart, segEnd)}
+                        </WorkSummaryGroup>,
+                    )
+                    segmentIndex += 1
+                } else {
+                    rendered.push(...renderRange(segStart, segEnd))
+                }
+            } else {
+                const plainStart = cursor
+                while (cursor < to && !isFoldableWorkPart(cursor)) cursor += 1
+                rendered.push(...renderRange(plainStart, cursor))
+            }
+        }
+        return rendered
+    }
 
     const workStartedAt = props.workHeader?.startedAt ?? null
     const runningDuration = formatRunningWorkDuration(
@@ -277,6 +358,28 @@ export function AssistantMessageContent(props: {
         : completedDuration
             ? t('chat.history.workedFor', { duration: completedDuration })
             : t('chat.history.worked')
+
+    // Continuation run inside the same user turn (split by a system/workflow/
+    // steered row): keep the single unified turn clock on the first run only,
+    // while still wrapping this run's thinking & tool activity in collapsible
+    // WorkSummaryGroup containers so nothing spills raw to the top-level chat.
+    if (!showClock) {
+        return (
+            <>
+                <div
+                    data-testid="turn-work-continuation"
+                    className="zcode-work-rows zcode-work-list flex min-w-0 flex-col gap-2"
+                >
+                    {renderWorkRegion(0, workEnd, true)}
+                </div>
+                {workEnd < total ? (
+                    <div className="flex min-w-0 flex-col gap-1 pt-5">
+                        {renderRange(workEnd, total)}
+                    </div>
+                ) : null}
+            </>
+        )
+    }
 
     return (
         <>
@@ -307,15 +410,7 @@ export function AssistantMessageContent(props: {
                 >
                     <div className="zcode-collapse-inner">
                         <div className="zcode-work-rows zcode-work-list flex min-w-0 flex-col gap-2 pt-2">
-                            {showWorkSummary ? (
-                                <WorkSummaryGroup
-                                    tools={workTools}
-                                    metadata={chatContext?.metadata ?? null}
-                                    memoryKey={workMemoryKey ? `${workMemoryKey}:summary` : null}
-                                >
-                                    {renderRange(0, workEnd)}
-                                </WorkSummaryGroup>
-                            ) : renderRange(0, workEnd)}
+                            {renderWorkRegion(0, workEnd, false)}
                         </div>
                     </div>
                 </div>

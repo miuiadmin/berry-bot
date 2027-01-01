@@ -31,6 +31,7 @@ export const TRANSCRIPT_EVENT_TYPES: ReadonlySet<string> = new Set([
     'command.completed',
     'artifact.image',
     'artifact.diff',
+    'artifact.file',
     'error.occurred',
     'context.compaction.started',
     'context.compaction.summary',

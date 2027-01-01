@@ -794,6 +794,35 @@ impl SessionState {
                     path: path.clone(),
                 });
             }
+            ArtifactFile {
+                file_id,
+                filename,
+                mime_type,
+                size,
+                sha256,
+                title,
+                caption,
+                expires_at,
+                call_id,
+            } => {
+                self.files.push(FileArtifact {
+                    file_id: file_id.clone(),
+                    filename: filename.clone(),
+                    mime_type: mime_type.clone(),
+                    size: *size,
+                    sha256: sha256.clone(),
+                    title: title.clone(),
+                    caption: caption.clone(),
+                    expires_at: *expires_at,
+                    call_id: call_id.clone(),
+                    timestamp: ts_opt(event.timestamp),
+                    turn_id: event.turn_id.clone(),
+                });
+                changes.push(StateChange::ArtifactFile {
+                    session_id: self.session_id.clone(),
+                    file_id: file_id.clone(),
+                });
+            }
 
             // ---- prompt delivery / queue --------------------------------
             PromptQueued {

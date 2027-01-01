@@ -486,7 +486,7 @@ async fn maintenance_status_and_expired_upload_prune() {
             mime: "text/plain".into(),
             size: 5,
             sha256: "a".repeat(64),
-            metadata: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -502,6 +502,7 @@ async fn maintenance_status_and_expired_upload_prune() {
             sha256: None,
             chunk_size: 4,
             total_chunks: Some(3),
+            ..Default::default()
         })
         .await
         .unwrap();

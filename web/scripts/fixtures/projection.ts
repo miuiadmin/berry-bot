@@ -106,6 +106,13 @@ export function projectChatBlock(block: ChatBlock): JsonObject {
             projected.fileName = block.fileName
             projected.mimeType = block.mimeType
             return projected
+        case 'delivered-file':
+            projected.localId = block.localId
+            projected.fileId = block.fileId
+            projected.fileName = block.fileName
+            projected.mimeType = block.mimeType
+            projected.size = block.size
+            return projected
         case 'agent-event':
             // Normalized AgentEvent objects are wire-semantic by construction:
             // carried verbatim (type + typed payload fields).

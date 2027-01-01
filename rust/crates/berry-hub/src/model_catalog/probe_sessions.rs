@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use berry_protocol::{
-    CLAUDE_LAUNCH_ENV_KEYS, CODEX_DEFAULT_PROTOCOL, CatalogSourceClaude, CollectedClaudeSetup,
-    DSH_DEFAULT_PROTOCOL, MachineClaude, ModelCatalogMachine, ModelCatalogModel,
-    ModelCatalogSource, ModelLaunchPlan, ProbeModelSourcesRequest, ProbeModelSourcesResponse,
-    ProbeResult, ProbeSource, RELAY_AGENTS, ReachabilityView, RelayGrant, is_loopback_gateway,
-    normalize_gateway_url, strip_claude_1m_suffix,
+    CLAUDE_LAUNCH_ENV_KEYS, CODEX_DEFAULT_PROTOCOL, CatalogSourceClaude, CatalogSourceCodex,
+    CatalogSourceDsh, CollectedClaudeSetup, CollectedGateway, DSH_DEFAULT_PROTOCOL, MachineClaude,
+    ModelCatalogMachine, ModelCatalogModel, ModelCatalogSource, ModelLaunchPlan,
+    ProbeModelSourcesRequest, ProbeModelSourcesResponse, ProbeResult, ProbeSource, RELAY_AGENTS,
+    ReachabilityView, RelayGrant, is_loopback_gateway, normalize_gateway_url,
+    strip_claude_1m_suffix,
 };
 use berry_store::{NewRelayToken, RelayTokenRow};
 use futures_util::StreamExt;
@@ -24,43 +25,6 @@ use super::{
 use crate::model_keys::KeyCipher;
 
 impl ModelCatalog {
-    /// The models a reachable gateway listed join the catalog, one row per
-    /// model it does not have, for the agents the gateway serves.
-    pub(super) async fn absorb_listing(
-        &self,
-        source_id: &str,
-        agents: &[String],
-        listed: &[String],
-    ) -> Result<usize, CatalogError> {
-        let (_, added) = self
-            .mutate(|snap| {
-                let mut added = 0;
-                for model_id in listed {
-                    if snap
-                        .models
-                        .iter()
-                        .any(|model| model.source_id == *source_id && model.model == *model_id)
-                    {
-                        continue;
-                    }
-                    let id = fresh_id("m_", |candidate| snap.model(candidate).is_some());
-                    snap.models.push(ModelCatalogModel {
-                        id,
-                        source_id: source_id.to_string(),
-                        model: model_id.clone(),
-                        agents: agents.to_vec(),
-                        shown_in_picker: false,
-                        origin: Some("discovered".into()),
-                        ..Default::default()
-                    });
-                    added += 1;
-                }
-                Ok(added)
-            })
-            .await?;
-        Ok(added)
-    }
-
     /// Whether this machine's probes are due: it has none, or they are older
     /// than [`PROBE_EVERY_MS`], or a gateway lies within its reach that it has
     /// not been asked about yet (one added since it was last probed, one
@@ -88,8 +52,8 @@ impl ModelCatalog {
     /// reaches it — the hub's own where it holds one, the machine's own
     /// elsewhere, which `ask_runner` gets from the machine (`capable` says it
     /// can be asked; otherwise those are `skipped`). What came of it is kept
-    /// for the settings page, and the models a reachable gateway listed join
-    /// the catalog. Whether the probes are due is the caller's to say
+    /// for the settings page — connectivity only, never a model listing
+    /// (`2.2-W1-08` / P10). Whether the probes are due is the caller's to say
     /// ([`Self::probe_is_due`]); one machine is probed once at a time, and an
     /// ask that comes meanwhile counts as answered by the one under way.
     pub async fn probe_machine<F, Fut>(
@@ -277,45 +241,12 @@ impl ModelCatalog {
             }
         }
 
-        // What a reachable gateway listed joins the catalog.
-        let mut added = 0;
-        for entry in &snap.sources {
-            if entry.source.disabled {
-                continue;
-            }
-            let Some(view) = views.get(&entry.source.id) else {
-                continue;
-            };
-            let agents = agents_of(entry);
-            let probes = [
-                ("claude", Some(&view.claude)),
-                ("dsh", Some(&view.dsh)),
-                ("codex", view.codex.as_ref()),
-            ];
-            for (agent, result) in probes {
-                if !agents.iter().any(|a| a == agent) {
-                    continue;
-                }
-                let Some(result) = result else {
-                    continue;
-                };
-                if result.state == "reachable"
-                    && let Some(listed) = &result.listed_model_ids
-                {
-                    added += self
-                        .absorb_listing(&entry.source.id, &agents, listed)
-                        .await?;
-                    break;
-                }
-            }
-        }
-
         let mut reachability = self.reachability.lock().await;
         reachability
             .by_machine
             .insert(machine_id.to_string(), views);
         reachability.offline_since.remove(machine_id);
-        Ok((added, 0))
+        Ok((0, 0))
     }
 
     /// Called now and then with the machines that are away: one away for ten
@@ -748,6 +679,7 @@ pub(super) fn merge_claude(
                 base_url: base_url.clone(),
                 machine_id: loopback.then(|| machine_id.to_string()),
                 relay_machine_id: None,
+                serving_runtime_id: Some(machine_id.to_string()),
                 former_ids: Vec::new(),
                 claude_former_ids: former,
                 dsh_former_ids: Vec::new(),
@@ -780,6 +712,9 @@ pub(super) fn merge_claude(
         entry_index = Some(snap.sources.len() - 1);
     }
     let index = entry_index.unwrap_or_default();
+    if snap.sources[index].source.serving_runtime_id.is_none() {
+        snap.sources[index].source.serving_runtime_id = Some(machine_id.to_string());
+    }
     let source_id = snap.sources[index].source.id.clone();
     if let Some(key) = setup.key.as_deref().filter(|key| !key.trim().is_empty())
         && !snap.sources[index].holds_key()
@@ -816,6 +751,211 @@ pub(super) fn merge_claude(
             source_id: source_id.clone(),
             model: bare.to_string(),
             agents: vec!["claude".into()],
+            shown_in_picker: true,
+            origin: Some("machine".into()),
+            ..Default::default()
+        });
+    }
+}
+
+/// File one gateway a machine's agent platform (Codex / dsh / Claude Code)
+/// is configured with (2.2-W1-08 / P10).
+///
+/// The gateway is filed under a source matching the same address and the
+/// same platform facet (so two dsh routes on one gateway stay two channels);
+/// the first machine to report a source becomes its serving runtime. The key
+/// reported with it is sealed into the hub (all keys are kept centrally) and
+/// replaces the stored one when it differs. The models are exactly the ones
+/// the platform config declares; new rows start shown (`shown_in_picker =
+/// true`) while an owner's explicit tick survives re-collection.
+pub(super) fn merge_collected_gateway(
+    snap: &mut Snapshot,
+    machine_id: &str,
+    gateway: &CollectedGateway,
+    cipher: &KeyCipher,
+    gained: &mut Vec<String>,
+) {
+    let platform = gateway.platform.trim();
+    // ACP-family platforms (Pi, OpenCode, Cursor, Copilot, Agy) speak one of
+    // the four protocols; they file under the generic gateway facet and keep
+    // their platform name for the settings view (`2.2-W1-08` / P10).
+    let facet_platform = match platform {
+        "claude" => "claude",
+        "codex" => "codex",
+        "dsh" => "dsh",
+        "pi" | "cursor" | "opencode" | "copilot" | "agy" => "dsh",
+        _ => return,
+    };
+    let Some(base_url) = gateway
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    else {
+        return;
+    };
+    let normalized = normalize_gateway_url(base_url);
+    let channel = gateway.channel.trim();
+    let index = snap
+        .sources
+        .iter()
+        .position(|entry| {
+            normalize_gateway_url(&entry.source.base_url) == normalized
+                && match facet_platform {
+                    "claude" => entry.source.claude.is_some(),
+                    "codex" => entry.source.codex.is_some(),
+                    "dsh" => entry.source.dsh.as_ref().is_some_and(|dsh| {
+                        dsh.route_name.as_deref().map(str::trim).unwrap_or("") == channel
+                    }),
+                    _ => false,
+                }
+        })
+        .unwrap_or_else(|| {
+            let id = fresh_id("src_", |candidate| {
+                snap.sources
+                    .iter()
+                    .any(|entry| entry.source.id == candidate)
+            });
+            let name = gateway
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .or_else(|| (!channel.is_empty()).then(|| channel.to_string()))
+                .unwrap_or_else(|| host_name_of(base_url));
+            let loopback = is_loopback_gateway(base_url);
+            snap.sources.push(SourceEntry {
+                source: ModelCatalogSource {
+                    id: id.clone(),
+                    name,
+                    base_url: base_url.to_string(),
+                    machine_id: loopback.then(|| machine_id.to_string()),
+                    relay_machine_id: None,
+                    serving_runtime_id: Some(machine_id.to_string()),
+                    former_ids: Vec::new(),
+                    claude_former_ids: Vec::new(),
+                    dsh_former_ids: Vec::new(),
+                    dsh_route: (facet_platform == "dsh" && !channel.is_empty())
+                        .then(|| channel.to_string()),
+                    claude: None,
+                    dsh: None,
+                    codex: None,
+                    disabled: false,
+                    discovered_at: Some(now_ms()),
+                    has_key: false,
+                    extra: BTreeMap::new(),
+                },
+                sealed_key: None,
+                created_at: now_ms(),
+            });
+            snap.sources.len() - 1
+        });
+    if snap.sources[index].source.serving_runtime_id.is_none() {
+        snap.sources[index].source.serving_runtime_id = Some(machine_id.to_string());
+    }
+    if facet_platform != platform || platform != "dsh" {
+        snap.sources[index]
+            .source
+            .extra
+            .entry("collectedPlatform".to_string())
+            .or_insert_with(|| serde_json::Value::String(platform.to_string()));
+    }
+    match facet_platform {
+        "codex" => {
+            let entry = snap.sources[index]
+                .source
+                .codex
+                .get_or_insert_with(CatalogSourceCodex::default);
+            if entry.protocol.is_none() {
+                entry.protocol = gateway
+                    .protocol
+                    .clone()
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .or_else(|| Some(CODEX_DEFAULT_PROTOCOL.to_string()));
+            }
+        }
+        "dsh" => {
+            let entry = snap.sources[index]
+                .source
+                .dsh
+                .get_or_insert_with(CatalogSourceDsh::default);
+            if entry.route_name.is_none() && !channel.is_empty() {
+                entry.route_name = Some(channel.to_string());
+            }
+            if entry.protocol.is_none() {
+                entry.protocol = gateway
+                    .protocol
+                    .clone()
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty());
+            }
+        }
+        "claude" => {
+            snap.sources[index]
+                .source
+                .claude
+                .get_or_insert_with(|| CatalogSourceClaude {
+                    auth_env_name: gateway
+                        .api_key_env
+                        .clone()
+                        .filter(|name| {
+                            name == "ANTHROPIC_AUTH_TOKEN" || name == "ANTHROPIC_API_KEY"
+                        })
+                        .unwrap_or_else(|| "ANTHROPIC_AUTH_TOKEN".to_string()),
+                    fast_model: None,
+                    context_1m: false,
+                    extra: BTreeMap::new(),
+                });
+        }
+        _ => {}
+    }
+    if let Some(key) = gateway
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        && let Ok(sealed) = cipher.seal(key.as_bytes())
+    {
+        snap.sources[index].sealed_key = Some(Arc::new(sealed));
+        snap.sources[index].source.has_key = true;
+        gained.push(snap.sources[index].source.id.clone());
+    }
+    let source_id = snap.sources[index].source.id.clone();
+    for raw in &gateway.models {
+        let model = raw.trim();
+        if model.is_empty()
+            || model.chars().count() > 256
+            || (facet_platform == "claude"
+                && CLAUDE_ALIASES
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(model)))
+        {
+            continue;
+        }
+        if let Some(existing) = snap
+            .models
+            .iter_mut()
+            .find(|row| row.source_id == source_id && row.model == model)
+        {
+            if !existing.agents.iter().any(|agent| agent == facet_platform) {
+                existing.agents.push(facet_platform.to_string());
+            }
+            if existing.tick_chosen.is_none() {
+                existing.shown_in_picker = true;
+            }
+            if existing.missing == Some(true) {
+                existing.missing = None;
+            }
+            continue;
+        }
+        let id = fresh_id("m_", |candidate| snap.model(candidate).is_some());
+        snap.models.push(ModelCatalogModel {
+            id,
+            source_id: source_id.clone(),
+            model: model.to_string(),
+            agents: vec![facet_platform.to_string()],
             shown_in_picker: true,
             origin: Some("machine".into()),
             ..Default::default()
@@ -870,15 +1010,6 @@ impl ProbeAgent {
                 .get_or_insert_with(|| berry_probe::skipped("no-key")),
         }
     }
-}
-
-/// The agents a gateway is spoken to for.
-pub(super) fn agents_of(entry: &SourceEntry) -> Vec<String> {
-    RELAY_AGENTS
-        .iter()
-        .filter(|agent| entry.source.serves(agent))
-        .map(|agent| (*agent).to_string())
-        .collect()
 }
 
 /// How a gateway is probed for an agent: its address, the protocol that
@@ -938,4 +1069,125 @@ pub(super) fn dsh_key_env_of(
         .iter()
         .filter(|route| route.source_id.as_deref() == Some(source_id))
         .find_map(|route| key_env(&route.config))
+}
+
+#[cfg(test)]
+mod collected_gateway_tests {
+    use super::*;
+
+    #[test]
+    fn a_collected_gateway_files_its_models_and_seals_its_key() {
+        let mut snap = Snapshot::default();
+        let cipher = KeyCipher::from_secret(Some("test-secret-key"));
+        let gateway = CollectedGateway {
+            platform: "codex".to_string(),
+            channel: "custom".to_string(),
+            display_name: Some("custom".to_string()),
+            base_url: Some("https://code.example.com/v1".to_string()),
+            protocol: Some(CODEX_DEFAULT_PROTOCOL.to_string()),
+            api_key: Some("sk-codex".to_string()),
+            api_key_env: None,
+            models: vec!["gpt-5.5".to_string(), "gpt-5.3-codex".to_string()],
+            default_model: Some("gpt-5.5".to_string()),
+            extra: BTreeMap::new(),
+        };
+        let mut gained = Vec::new();
+        merge_collected_gateway(&mut snap, "mach-1", &gateway, &cipher, &mut gained);
+        assert_eq!(snap.sources.len(), 1);
+        let source = &snap.sources[0].source;
+        assert_eq!(source.name, "custom");
+        assert_eq!(source.serving_runtime_id.as_deref(), Some("mach-1"));
+        assert!(source.codex.is_some());
+        assert!(source.has_key);
+        assert_eq!(gained, vec![source.id.clone()]);
+        let sealed = snap.sources[0].sealed_key.as_ref().unwrap();
+        assert_eq!(cipher.open(sealed).unwrap(), b"sk-codex");
+        assert_eq!(
+            snap.models
+                .iter()
+                .map(|m| m.model.as_str())
+                .collect::<Vec<_>>(),
+            vec!["gpt-5.5", "gpt-5.3-codex"]
+        );
+        assert!(
+            snap.models
+                .iter()
+                .all(|m| m.shown_in_picker && m.origin.as_deref() == Some("machine"))
+        );
+        assert!(
+            snap.models
+                .iter()
+                .all(|m| m.agents == vec!["codex".to_string()])
+        );
+
+        // Re-collecting updates the key without duplicating the source or rows.
+        let mut again = gateway.clone();
+        again.api_key = Some("sk-codex-2".to_string());
+        merge_collected_gateway(&mut snap, "mach-2", &again, &cipher, &mut gained);
+        assert_eq!(snap.sources.len(), 1);
+        assert_eq!(snap.models.len(), 2);
+        assert_eq!(
+            snap.sources[0].source.serving_runtime_id.as_deref(),
+            Some("mach-1")
+        );
+        let sealed = snap.sources[0].sealed_key.as_ref().unwrap();
+        assert_eq!(cipher.open(sealed).unwrap(), b"sk-codex-2");
+    }
+
+    #[test]
+    fn two_dsh_routes_on_one_gateway_stay_two_channels() {
+        let mut snap = Snapshot::default();
+        let cipher = KeyCipher::from_secret(Some("test-secret-key"));
+        let mut gained = Vec::new();
+        for (route, protocol, model) in [
+            ("gpt", "openai-responses", "gpt-5.6"),
+            ("claude", "anthropic-messages", "glm-5.4"),
+        ] {
+            let gateway = CollectedGateway {
+                platform: "dsh".to_string(),
+                channel: route.to_string(),
+                display_name: Some(format!("模型网关-{route}")),
+                base_url: Some("https://gw.oppoer.example/v1".to_string()),
+                protocol: Some(protocol.to_string()),
+                api_key: None,
+                api_key_env: Some(format!("KEY_{route}")),
+                models: vec![model.to_string()],
+                default_model: None,
+                extra: BTreeMap::new(),
+            };
+            merge_collected_gateway(&mut snap, "mach-1", &gateway, &cipher, &mut gained);
+        }
+        assert_eq!(snap.sources.len(), 2);
+        assert_eq!(
+            snap.sources[0]
+                .source
+                .dsh
+                .as_ref()
+                .unwrap()
+                .route_name
+                .as_deref(),
+            Some("gpt")
+        );
+        assert_eq!(
+            snap.sources[1]
+                .source
+                .dsh
+                .as_ref()
+                .unwrap()
+                .route_name
+                .as_deref(),
+            Some("claude")
+        );
+        assert_eq!(
+            snap.sources[1]
+                .source
+                .dsh
+                .as_ref()
+                .unwrap()
+                .protocol
+                .as_deref(),
+            Some("anthropic-messages")
+        );
+        assert_eq!(snap.models.len(), 2);
+    }
 }

@@ -719,6 +719,32 @@ impl SessionStateProjection {
                 });
                 truncate_front(&mut self.diffs, MAX_PROJECTED_ARTIFACTS);
             }
+            ArtifactFile {
+                file_id,
+                filename,
+                mime_type,
+                size,
+                sha256,
+                title,
+                caption,
+                expires_at,
+                call_id,
+            } => {
+                self.files.push(FileEntry {
+                    file_id: file_id.clone(),
+                    filename: filename.clone(),
+                    mime_type: mime_type.clone(),
+                    size: *size,
+                    sha256: sha256.clone(),
+                    title: title.clone(),
+                    caption: caption.clone(),
+                    expires_at: *expires_at,
+                    call_id: call_id.clone(),
+                    timestamp: ts_opt(event.timestamp),
+                    turn_id: event.turn_id.clone(),
+                });
+                truncate_front(&mut self.files, MAX_PROJECTED_ARTIFACTS);
+            }
 
             // ---- tools ----------------------------------------------------
             // Answered before this match (`tool_reading`).

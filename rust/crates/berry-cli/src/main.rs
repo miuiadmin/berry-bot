@@ -126,6 +126,24 @@ enum Commands {
         #[arg(long)]
         title: Option<String>,
     },
+    /// Upload and deliver a local file to the human user as a chat download card (`send_file`).
+    SendFile {
+        /// Path to the local file to deliver.
+        path: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        caption: Option<String>,
+        #[arg(long)]
+        filename: Option<String>,
+        #[arg(long)]
+        ttl_seconds: Option<i64>,
+    },
+    /// Cross-runtime / cross-machine file relay commands (`file_put`, `file_get`, `file_ls`).
+    File {
+        #[command(subcommand)]
+        action: FileCommands,
+    },
     /// Search workspace file paths locally via Runner (`local/search_files`).
     Find {
         query: String,
@@ -137,6 +155,35 @@ enum Commands {
         query: String,
         #[arg(long)]
         limit: Option<u64>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum FileCommands {
+    /// Upload a local file as a relay blob and print its fileId (`file_put`).
+    Put {
+        path: String,
+        #[arg(long)]
+        filename: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        ttl_seconds: Option<i64>,
+    },
+    /// Download a relayed/shared file by fileId to local disk (`file_get`).
+    Get {
+        file_id: String,
+        #[arg(long)]
+        out: Option<String>,
+    },
+    /// List available files in this session's namespace (`file_ls`).
+    Ls {
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        purpose: Option<String>,
+        #[arg(long)]
+        limit: Option<i64>,
     },
 }
 
@@ -677,6 +724,72 @@ async fn main() -> ExitCode {
             }
             invoke_tool(&cli, "display_image", args, None).await
         }
+        Commands::SendFile {
+            path,
+            title,
+            caption,
+            filename,
+            ttl_seconds,
+        } => {
+            let mut args = json!({ "path": path });
+            if let Some(t) = title {
+                args["title"] = json!(t);
+            }
+            if let Some(c) = caption {
+                args["caption"] = json!(c);
+            }
+            if let Some(f) = filename {
+                args["filename"] = json!(f);
+            }
+            if let Some(ttl) = ttl_seconds {
+                args["ttlSeconds"] = json!(ttl);
+            }
+            invoke_tool(&cli, "local/send_file", args, None).await
+        }
+        Commands::File { action } => match action {
+            FileCommands::Put {
+                path,
+                filename,
+                title,
+                ttl_seconds,
+            } => {
+                let mut args = json!({ "path": path });
+                if let Some(f) = filename {
+                    args["filename"] = json!(f);
+                }
+                if let Some(t) = title {
+                    args["title"] = json!(t);
+                }
+                if let Some(ttl) = ttl_seconds {
+                    args["ttlSeconds"] = json!(ttl);
+                }
+                invoke_tool(&cli, "local/file_put", args, None).await
+            }
+            FileCommands::Get { file_id, out } => {
+                let mut args = json!({ "fileId": file_id });
+                if let Some(o) = out {
+                    args["out"] = json!(o);
+                }
+                invoke_tool(&cli, "local/file_get", args, None).await
+            }
+            FileCommands::Ls {
+                session_id,
+                purpose,
+                limit,
+            } => {
+                let mut args = json!({});
+                if let Some(s) = session_id {
+                    args["sessionId"] = json!(s);
+                }
+                if let Some(p) = purpose {
+                    args["purpose"] = json!(p);
+                }
+                if let Some(l) = limit {
+                    args["limit"] = json!(l);
+                }
+                invoke_tool(&cli, "local/file_ls", args, None).await
+            }
+        },
         Commands::Find { query, limit } => {
             invoke_tool(
                 &cli,

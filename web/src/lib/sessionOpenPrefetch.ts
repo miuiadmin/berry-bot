@@ -1,4 +1,5 @@
 import type { ApiClient } from '@/api/client'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 import { INITIAL_PAGE_SIZE, getReconcileManifestEpoch, noteSessionTap } from '@/lib/windowStoreBridge'
 import { noteWarmupTap } from '@/lib/sessionPageWarmup'
 import { prepareSessionOpenResourceTimings } from '@/lib/sessionOpenTrace'
@@ -33,6 +34,10 @@ export function prefetchSessionOpenPage(api: ApiClient | null, sessionId: string
     // request log after it.
     prepareSessionOpenResourceTimings()
     api.prefetchMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
+    // Core mode's Rust Hub does not implement legacy rowHash manifests; firing
+    // prefetchReconcileManifest there raced a full 200-row /timeline + /tasks
+    // against the 20-row first-paint page on tap.
+    if (isCoreModeEnabled()) return
     if (typeof api.prefetchReconcileManifest !== 'function') return
     const epoch = getReconcileManifestEpoch(sessionId)
     if (epoch !== null) {

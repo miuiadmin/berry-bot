@@ -1204,4 +1204,80 @@ export class ApiClientMessages extends ApiClientBase {
         }
     }
 
+    /**
+     * Exchange authenticated credentials for a 120-second single-file download
+     * ticket (`POST /api/v1/files/{id}/download-ticket`) so the browser or
+     * mobile OS download manager can stream the file directly without putting
+     * a bearer token in the URL or buffering large files in JS memory.
+     */
+    async createFileDownloadTicket(fileId: string): Promise<{
+        fileId: string
+        ticket: string
+        expiresAt: number
+        downloadUrl: string
+        inlineUrl: string
+    }> {
+        const headers = new Headers({ 'content-type': 'application/json' })
+        const liveToken = this.getToken ? this.getToken() : null
+        const authToken = liveToken ?? this.token
+        if (authToken) {
+            headers.set('authorization', `Bearer ${authToken}`)
+        }
+        const base = isCoreModeEnabled()
+            ? resolveCoreConfig().httpBase.replace(/\/+$/, '')
+            : (this.getActiveTransportOrigin() ?? '').replace(/\/+$/, '')
+        const url = `${base}/api/v1/files/${encodeURIComponent(fileId)}/download-ticket`
+        const res = await fetchThroughAuthProxy(url, { method: 'POST', headers })
+        if (!res.ok) {
+            const body = await res.text().catch(() => undefined)
+            const code = body ? parseErrorCode(body) : undefined
+            throw new ApiError(`HTTP ${res.status}`, res.status, code, body)
+        }
+        const data = await res.json() as {
+            fileId: string
+            ticket: string
+            expiresAt: number
+            downloadUrl: string
+            inlineUrl: string
+        }
+        const resolveRel = (path: string) => (path.startsWith('http://') || path.startsWith('https://'))
+            ? path
+            : `${base}${path.startsWith('/') ? '' : '/'}${path}`
+        return {
+            ...data,
+            downloadUrl: resolveRel(data.downloadUrl),
+            inlineUrl: resolveRel(data.inlineUrl),
+        }
+    }
+
+    /**
+     * Update mutable file metadata such as `pinned` (`PATCH /api/v1/files/{id}`).
+     */
+    async patchFile(
+        fileId: string,
+        patch: { pinned?: boolean; title?: string; expiresAt?: number | null }
+    ): Promise<{ file: Record<string, unknown> }> {
+        const headers = new Headers({ 'content-type': 'application/json' })
+        const liveToken = this.getToken ? this.getToken() : null
+        const authToken = liveToken ?? this.token
+        if (authToken) {
+            headers.set('authorization', `Bearer ${authToken}`)
+        }
+        const base = isCoreModeEnabled()
+            ? resolveCoreConfig().httpBase.replace(/\/+$/, '')
+            : (this.getActiveTransportOrigin() ?? '').replace(/\/+$/, '')
+        const url = `${base}/api/v1/files/${encodeURIComponent(fileId)}`
+        const res = await fetchThroughAuthProxy(url, {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify(patch),
+        })
+        if (!res.ok) {
+            const body = await res.text().catch(() => undefined)
+            const code = body ? parseErrorCode(body) : undefined
+            throw new ApiError(`HTTP ${res.status}`, res.status, code, body)
+        }
+        return await res.json() as { file: Record<string, unknown> }
+    }
+
 }

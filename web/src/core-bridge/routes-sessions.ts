@@ -26,7 +26,7 @@
  *     (`model_unavailable`, `reasonCode`) reaches the page as it came.
  */
 
-import { CREATABLE_AGENT_FLAVORS } from '@berry/protocol'
+import { CREATABLE_AGENT_FLAVORS, effortIntensityRank } from '@berry/protocol'
 import { isCoreBridgeError, isRecord } from './index'
 import {
     badRequest,
@@ -208,7 +208,11 @@ function handleMachineListDirectory(): HandlerResult {
 
 function modelEfforts(model: Record<string, unknown>): string[] {
     if (!Array.isArray(model.reasoningEffortOptions)) return []
-    return model.reasoningEffortOptions.filter((value): value is string => typeof value === 'string' && value.length > 0)
+    return model.reasoningEffortOptions
+        .filter((value): value is string => typeof value === 'string' && value.length > 0)
+        .map((value, index) => ({ value, index, rank: effortIntensityRank(value) }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+        .map((entry) => entry.value)
 }
 
 function modelName(model: Record<string, unknown>, id: string): string {
@@ -239,6 +243,8 @@ function catalogAccess(model: Record<string, unknown>): Record<string, unknown> 
         available,
         ...(typeof model.sourceId === 'string' && model.sourceId ? { sourceId: model.sourceId } : {}),
         ...(typeof model.sourceName === 'string' && model.sourceName ? { sourceName: model.sourceName } : {}),
+        ...(typeof model.sourceRuntime === 'string' && model.sourceRuntime ? { sourceRuntime: model.sourceRuntime } : {}),
+        ...(typeof model.sourceProtocol === 'string' && model.sourceProtocol ? { sourceProtocol: model.sourceProtocol } : {}),
         ...(available ? {} : { unavailableReason: typeof model.unavailableReason === 'string' ? model.unavailableReason : 'unavailable' }),
         ...(model.isCurrent === true ? { isCurrent: true } : {})
     }
@@ -364,6 +370,8 @@ function projectModelList(
                     modelId: id,
                     name: modelName(model, id),
                     ...(typeof model.contextWindow === 'number' ? { contextWindow: model.contextWindow } : {}),
+                    ...(typeof model.sourceRuntime === 'string' && model.sourceRuntime ? { sourceRuntime: model.sourceRuntime } : {}),
+                    ...(typeof model.sourceProtocol === 'string' && model.sourceProtocol ? { sourceProtocol: model.sourceProtocol } : {}),
                     reasoning: efforts.length > 0
                 }
             })

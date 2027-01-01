@@ -147,6 +147,7 @@ mod tests {
             }),
             keeps_turns: false,
             relays: false,
+            gateway_routes: false,
             local: false,
             steers: false,
             awaits_prompt_receipt: false,

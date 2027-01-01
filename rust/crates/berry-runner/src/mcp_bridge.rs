@@ -392,7 +392,7 @@ pub(crate) async fn handle(message: &Value, launch: &Launch) -> Option<Value> {
                 // names (list_peers, ping_peer, ...) are shared with the bot's,
                 // and here they are the session's, served with its token.
                 (None, Some(hub), name) if session_tools::is_session_tool(name) => {
-                    session_tools::call(hub, name, &arguments).await
+                    session_tools::call_with_cwd(hub, name, &arguments, &launch.cwd).await
                 }
                 (None, _, name) if bot_tools::is_bot_tool(name) => fail(format!(
                     "Unknown tool: {name} (the bot's tools are served only to a bot's home chat)"
@@ -534,19 +534,23 @@ mod tests {
         .await
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 14);
         assert_eq!(tools[3]["name"], "change_title");
         assert_eq!(
             tools[3]["description"],
             session_tools::CHANGE_TITLE_DESCRIPTION_PER_TURN
         );
-        // The peer tools (P2) ride the same session token.
+        // The peer & file relay tools (P2 / P10) ride the same session token.
         assert_eq!(tools[4]["name"], "list_peers");
         assert_eq!(tools[5]["name"], "inspect_peer");
         assert_eq!(tools[6]["name"], "ping_peer");
         assert_eq!(tools[7]["name"], "session_job");
         assert_eq!(tools[8]["name"], "notify");
         assert_eq!(tools[9]["name"], "spawn_peer");
+        assert_eq!(tools[10]["name"], "send_file");
+        assert_eq!(tools[11]["name"], "file_put");
+        assert_eq!(tools[12]["name"], "file_get");
+        assert_eq!(tools[13]["name"], "file_ls");
         let stock = handle(
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
             &with_tools(false),

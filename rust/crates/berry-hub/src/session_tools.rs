@@ -41,6 +41,19 @@ pub fn router() -> Router<AppState> {
         // to its owner. Self-only — the caller is the session its token names.
         .route("/api/v1/session-tools/jobs", get(list_jobs))
         .route("/api/v1/session-tools/notify", post(send_notify))
+        // Session file delivery & relay tools (P10 / 2.2-W2-07).
+        .route(
+            "/api/v1/session-tools/files",
+            get(crate::files::list_session_files),
+        )
+        .route(
+            "/api/v1/session-tools/files/deliver",
+            post(crate::files::deliver_file),
+        )
+        .route(
+            "/api/v1/session-tools/files/{id}/grant",
+            post(crate::files::grant_file),
+        )
         // The session's peer tools (P2) ride the same router, so the hub's
         // main router needs no new line.
         .merge(crate::peer_tools::router())

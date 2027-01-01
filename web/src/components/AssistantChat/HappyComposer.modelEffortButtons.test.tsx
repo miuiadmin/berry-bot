@@ -251,7 +251,7 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(onServiceTierChange).toHaveBeenCalledWith('standard')
     })
 
-    it('selects Pi models by provider and model id from provider-grouped rows', () => {
+    it('shows the current channel in the model popup and switches channel then model on the channel page', () => {
         const onModelChange = vi.fn()
         renderComposer('pi', {
             model: 'pi-model',
@@ -264,6 +264,15 @@ describe('HappyComposer combined model and thought-strength picker', () => {
             piSelectedModel: { provider: 'pi', modelId: 'pi-model' },
         })
         fireEvent.click(screen.getByRole('button', { name: /^Pi model/ }))
+        // The popup's first screen lists the current channel's models only.
+        expect(screen.getByRole('option', { name: 'Pi model' })).toBeInTheDocument()
+        expect(screen.queryByRole('option', { name: 'Other model' })).toBeNull()
+        // The channel switch page groups channels; a group expands to its models.
+        fireEvent.click(screen.getByTestId('composer-model-provider-header'))
+        const providerRows = screen.getAllByTestId('composer-model-provider-option')
+        const otherRow = providerRows.find((row) => row.textContent?.includes('Other'))
+        expect(otherRow).toBeTruthy()
+        fireEvent.click(otherRow!)
         fireEvent.click(screen.getByRole('option', { name: 'Other model' }))
         expect(onModelChange).toHaveBeenCalledWith({ provider: 'other', modelId: 'other-model' })
     })
@@ -328,20 +337,35 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(runtime.cancelRun).not.toHaveBeenCalled()
     })
 
-    it('groups rows by gateway and folds an unreachable group to its name and reason', () => {
+    it('shows the current channel models in the popup and channel groups with runtime/protocol on the channel page', () => {
         const longOptions = Array.from({ length: 14 }, (_, index) => ({
             value: `model-${index}`,
             label: `Model ${index}`,
             group: index < 12 ? 'Reachable' : 'Folded',
-            ...(index >= 12 ? { disabled: true, disabledReason: 'offline' } : {}),
+            ...(index < 12
+                ? { sourceRuntime: 'Host A', sourceProtocol: 'anthropic-messages' }
+                : { sourceRuntime: 'Host B', sourceProtocol: 'openai-responses', disabled: true, disabledReason: 'offline' }),
         }))
         longOptions[0] = { ...longOptions[0], value: 'claude-sonnet-4', label: 'Sonnet 4' } as typeof longOptions[0]
         renderComposer('claude', { availableModelOptions: longOptions })
         fireEvent.click(screen.getByTestId('composer-model-trigger'))
+        // First screen: the current channel's models, expanded.
         expect(screen.getAllByText('Reachable').length).toBeGreaterThan(0)
-        expect(screen.getByRole('button', { name: /Folded/ })).toBeInTheDocument()
+        expect(screen.getByRole('option', { name: 'Model 1' })).toBeInTheDocument()
         expect(screen.queryByRole('option', { name: 'Model 12' })).toBeNull()
-        fireEvent.click(screen.getByRole('button', { name: /Folded/ }))
-        expect(screen.getByText('Model 12').closest('button')).toBeDisabled()
+        // The channel switch page: groups with runtime, protocol and channel name, expandable to models.
+        fireEvent.click(screen.getByTestId('composer-model-provider-header'))
+        const reachableRow = screen.getAllByTestId('composer-model-provider-option')
+            .find((row) => row.textContent?.includes('Reachable'))
+        const foldedRow = screen.getAllByTestId('composer-model-provider-option')
+            .find((row) => row.textContent?.includes('Folded'))
+        expect(reachableRow).toBeTruthy()
+        expect(foldedRow).toBeTruthy()
+        expect(reachableRow!.textContent).toContain('Host A')
+        expect(reachableRow!.textContent).toContain('anthropic-messages')
+        expect(foldedRow!.textContent).toContain('Host B')
+        expect(foldedRow!.textContent).toContain('openai-responses')
+        fireEvent.click(foldedRow!)
+        expect(screen.getByRole('option', { name: 'Model 12' })).toBeDisabled()
     })
 })

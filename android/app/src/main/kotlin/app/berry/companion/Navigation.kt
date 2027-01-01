@@ -107,7 +107,6 @@ import app.berry.companion.feature.settings.ShortcutsViewModel
 import app.berry.companion.feature.settings.SettingsVoiceScreen
 import app.berry.companion.feature.settings.SettingsVoiceVoicesScreen
 import app.berry.companion.feature.settings.VoiceSettingsViewModel
-import app.berry.companion.feature.settings.isOwnerNamespace
 import app.berry.companion.feature.chat.composer.MediaRecorderDictation
 import app.berry.companion.feature.files.ApiFilesGateway
 import app.berry.companion.feature.files.MissingFileViewerScreen
@@ -1019,7 +1018,7 @@ fun BerryNavigation() {
                         // This auxiliary badge is hidden when the query fails (web: no retry).
                         emptyMap()
                     }
-                    isOwner = isOwnerNamespace(settingsAuthValue(hubGraph))
+                    isOwner = settingsIsOwner(hubGraph)
                     // A run another page left going in this namespace is one this page keeps watching.
                     holder.viewModel.restart.resumeCurrentRun()
                 }
@@ -1947,7 +1946,7 @@ fun BerryNavigation() {
     if (wideSettingsCategory != null && wideHubGraph != null && wideHubGraph.hubUrl == wideHubUrl) {
         var isOwner by remember(wideHubGraph) { mutableStateOf(false) }
         LaunchedEffect(wideHubGraph) {
-            isOwner = isOwnerNamespace(settingsAuthValue(wideHubGraph))
+            isOwner = settingsIsOwner(wideHubGraph)
         }
         val topLevel = currentRoute == Routes.SETTINGS || currentRoute == wideSettingsCategory
         fun backFromWideSettings() {
@@ -2739,7 +2738,7 @@ private class ChatViewModelHolder(
      * — read where the settings pages read it (off the UI thread, a fresh
      * token first), null-when-failing as there.
      */
-    catalogEditor: (suspend () -> Boolean)? = { settingsAuthValue(hubGraph)?.let(::isOwnerNamespace) == true },
+    catalogEditor: (suspend () -> Boolean)? = { settingsIsOwner(hubGraph) },
 ) : ViewModel() {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + holderExceptionHandler("ChatViewModelHolder"),
@@ -3090,12 +3089,7 @@ private class VoiceSettingsViewModelHolder(graph: AppGraph, hubGraph: HubGraph) 
         isOwner = false,
         scope = scope,
         previewPlayer = player,
-        resolveIsOwner = {
-            withContext(Dispatchers.IO) {
-                val jwt = hubGraph.session.authenticator.currentJwt() ?: hubGraph.session.ensureFreshToken()
-                isOwnerNamespace(jwt)
-            }
-        },
+        resolveIsOwner = { settingsIsOwner(hubGraph) },
     )
 
     override fun onCleared() {
@@ -3193,6 +3187,23 @@ private suspend fun settingsAuthValue(hubGraph: HubGraph): String? = withContext
     }
 }
 
+/**
+ * Owner gate for owner-only settings entries: a fresh token first (in core
+ * mode that runs `/api/v1/auth/me` once to fill the opaque bearer's identity),
+ * then the authenticator's identity check (persisted `owner` first, legacy JWT
+ * `ns` fallback).
+ */
+private suspend fun settingsIsOwner(hubGraph: HubGraph): Boolean = withContext(Dispatchers.IO) {
+    try {
+        hubGraph.session.ensureFreshToken()
+        hubGraph.session.authenticator.isOwnerNamespace()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+}
+
 private class SettingsViewModelHolder(
     graph: AppGraph,
     hubGraph: HubGraph,
@@ -3208,6 +3219,7 @@ private class SettingsViewModelHolder(
         languagePrefs = graph.languagePrefs,
         hubUrl = hubGraph.hubUrl,
         authValueProvider = { settingsAuthValue(hubGraph) },
+        ownerProvider = { settingsIsOwner(hubGraph) },
         fetchHealth = { hubGraph.session.api.health() },
         fetchHubSettings = { hubGraph.session.api.getHubSettings() },
         putHubSettings = { request -> hubGraph.session.api.updateHubSettings(request) },

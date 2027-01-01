@@ -300,10 +300,8 @@ export default function SettingsModelsPage() {
                             <ModelCatalogGatewayCard
                                 source={source}
                                 machines={machines}
-                                disabled={mutations.updateSource.isPending || mutations.discover.isPending}
-                                discovering={mutations.discover.isPending && mutations.discover.variables === source.id}
+                                disabled={mutations.updateSource.isPending}
                                 onChange={(patch) => mutations.updateSource.mutateAsync({ sourceId: source.id, patch })}
-                                onDiscover={() => mutations.discover.mutateAsync(source.id)}
                                 onSetAddress={(baseUrl) => mutations.setSourceAddress.mutateAsync({ sourceId: source.id, baseUrl })}
                                 onDelete={() => setDeleteTarget({ kind: 'source', source })}
                             />

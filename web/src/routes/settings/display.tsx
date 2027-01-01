@@ -293,16 +293,16 @@ function SessionListViewToggles() {
             <SmoothIndicatorsControl />
             <SettingsChoiceGroup
                 label={t('sessions.view.eagerLoadingGroup')}
-                columns={3}
-                value={view.baselineMode ? 'baseline' : view.eagerLoading ? 'eager' : 'standard'}
-                description={view.baselineMode ? t('settings.display.baselineMode.desc')
-                    : view.eagerLoading ? t('settings.display.eagerLoading.desc') : t('settings.display.standardLoading.desc')}
+                columns={2}
+                value={(view.baselineMode || view.eagerLoading) ? 'eager' : 'standard'}
+                description={(view.baselineMode || view.eagerLoading)
+                    ? t('settings.display.eagerLoading.desc')
+                    : t('settings.display.standardLoading.desc')}
                 options={[
                     { value: 'standard', label: t('sessions.view.standardLoading') },
                     { value: 'eager', label: t('sessions.view.eagerLoading') },
-                    { value: 'baseline', label: t('sessions.view.baselineMode') },
                 ]}
-                onChange={mode => setView({ eagerLoading: mode === 'eager', baselineMode: mode === 'baseline' })}
+                onChange={mode => setView({ eagerLoading: mode === 'eager', baselineMode: false })}
             />
             {(view.baselineMode || view.eagerLoading) && <WarmInventory />}
         </>

@@ -82,6 +82,16 @@ pub struct RouteConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub api_key_file: Option<String>,
+    /// Or the key pushed by the hub for a channel bound to this runtime
+    /// (`hub.gateway.configure`, 2.2-W1-08 / P10). Lives in memory only; it
+    /// is never written to the routes file nor logged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    /// Catalog source id / channel this route came from (hub-managed routes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
 }
 
 /// The gateway's routes file.
@@ -179,6 +189,14 @@ fn is_loopback_bind(bind: &str) -> bool {
 /// Whether a route's upstream API key is present (env var set or file
 /// readable and non-empty) — for startup diagnostics only; never logs a key.
 fn route_key_present(route: &RouteConfig) -> bool {
+    if route
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|key| !key.is_empty())
+    {
+        return true;
+    }
     if let Some(name) = route.api_key_env.as_deref()
         && std::env::var(name)
             .map(|value| !value.trim().is_empty())
@@ -199,7 +217,7 @@ fn route_key_present(route: &RouteConfig) -> bool {
 /// Start the embedded gateway beside the runner when the environment asks
 /// for it (the default). Never blocks or fails the runner: a bind error is a
 /// warning, and the rest of the runtime goes on.
-pub fn spawn_in_background(state_dir: Option<&Path>) {
+pub fn spawn_in_background(state_dir: Option<&Path>) -> Option<std::sync::Arc<GatewayState>> {
     let bind = std::env::var("BERRY_RUNNER_MODEL_GATEWAY_BIND")
         .ok()
         .map(|value| value.trim().to_string())
@@ -210,7 +228,7 @@ pub fn spawn_in_background(state_dir: Option<&Path>) {
         "off" | "0" | "false" | "no"
     ) {
         tracing::info!("embedded model gateway disabled by BERRY_RUNNER_MODEL_GATEWAY_BIND");
-        return;
+        return None;
     }
     let routes_path = std::env::var("BERRY_RUNNER_MODEL_GATEWAY_ROUTES")
         .ok()
@@ -249,7 +267,7 @@ pub fn spawn_in_background(state_dir: Option<&Path>) {
             bind = %bind,
             "embedded model gateway refuses a non-loopback bind without a token"
         );
-        return;
+        return None;
     }
     let missing_keys: Vec<&str> = config
         .routes
@@ -264,10 +282,10 @@ pub fn spawn_in_background(state_dir: Option<&Path>) {
         Ok(state) => std::sync::Arc::new(state),
         Err(err) => {
             tracing::warn!(error = %err, "embedded model gateway could not start");
-            return;
+            return None;
         }
     };
-    let route_count = state.config.routes.len();
+    let route_count = state.routes_len();
     tracing::info!(
         bind = %bind,
         routes = route_count,
@@ -280,14 +298,16 @@ pub fn spawn_in_background(state_dir: Option<&Path>) {
             "embedded model gateway has no routes; every model call will return 404"
         );
     }
+    let serve_state = state.clone();
     tokio::spawn(async move {
-        match serve(&bind, state).await {
+        match serve(&bind, serve_state).await {
             Ok(()) => tracing::info!(bind = %bind, "embedded model gateway stopped"),
             Err(err) => {
                 tracing::warn!(bind = %bind, error = %err, "embedded model gateway could not listen")
             }
         }
     });
+    Some(state)
 }
 
 /// Parse a JSON value as `RoutesConfig` (tests/CLI).

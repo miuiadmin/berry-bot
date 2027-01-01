@@ -217,6 +217,14 @@ pub struct ModelInfo {
     pub source_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
+    /// The Agent Runtime machine serving the source (`2.2-W1-08` / P10): the
+    /// machine whose embedded model gateway calls this channel's upstream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_runtime: Option<String>,
+    /// The upstream protocol of the source (`anthropic-messages`,
+    /// `openai-responses`, `openai-completions`, `google-generative-ai`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_protocol: Option<String>,
     /// Whether the machine the list was asked for can use the model just now
     /// (`false` carries `unavailable_reason`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

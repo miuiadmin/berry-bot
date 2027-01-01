@@ -9,6 +9,7 @@ import {
     getMessageWindowLoadStatus,
     getMessageWindowState,
     getTimelineView,
+    INITIAL_PAGE_SIZE,
     loadMessageContext,
     setMessageWindowTargetLock,
     retryTailSyncMessages,
@@ -219,6 +220,12 @@ export function useMessages(
             beginSessionOpenTrace(sessionId, getMessageWindowState(sessionId).messages.length > 0)
         }
         void (async () => {
+            // Overlap network with IndexedDB hydration on deep-link / cold opens:
+            // kick off the lightweight first-page REST prefetch BEFORE awaiting
+            // IDB so the latest messages are already in flight immediately.
+            if (typeof api.prefetchMessages === 'function') {
+                api.prefetchMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
+            }
             // Let the persisted window land before the first network page:
             // otherwise the page is applied to an empty state and replaces the
             // cached rows (the re-entry flash).
@@ -420,7 +427,9 @@ export function useMessages(
             // context is applied it remains true as a marker for the next
             // tail activation, but the current history view must still be
             // renderable and searchable.
-            || (state.requiresLatestReset && state.viewMode === 'tail')
+            // Gate with `!state.loadFailed` so a failed tail reset surfaces the
+            // retryable error state instead of freezing on an infinite spinner.
+            || (state.requiresLatestReset && state.viewMode === 'tail' && !state.loadFailed)
             || (initialSyncKey !== null && initialSyncReadyKey !== initialSyncKey),
         // The store deliberately keeps `preferLatestOnActivation` across a failed
         // re-entry sync so the next retry still opens on the newest page instead

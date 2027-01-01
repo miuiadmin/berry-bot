@@ -25,7 +25,8 @@ mod sources;
 
 pub use probe_sessions::runner_reads_its_setup;
 use probe_sessions::{
-    agents_of, fresh_id, machines_holding, machines_using_model, merge_claude, probe_of, set_key,
+    fresh_id, machines_holding, machines_using_model, merge_claude, merge_collected_gateway,
+    set_key,
 };
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -34,17 +35,15 @@ use std::time::Duration;
 
 use berry_probe::Prober;
 use berry_protocol::{
-    CODEX_DEFAULT_PROTOCOL, CollectModelSetupResponse, DSH_DEFAULT_PROTOCOL, MachineAgentView,
-    MachineReadError, ModelCallAuditResponse, ModelCatalogGroupView, ModelCatalogMachine,
-    ModelCatalogMachineStatus, ModelCatalogModel, ModelCatalogSource, ModelCatalogStatusResponse,
-    ModelCatalogView, ProbeResult, ProbeSource, RELAY_AGENTS, RELAY_AUDIT_DAYS,
-    RELAY_TOKEN_IDLE_MS, ReachabilityView, UpdateModelCatalogModelRequest,
+    CollectModelSetupResponse, MachineAgentView, MachineReadError, ModelCallAuditResponse,
+    ModelCatalogGroupView, ModelCatalogMachine, ModelCatalogMachineStatus, ModelCatalogModel,
+    ModelCatalogSource, ModelCatalogStatusResponse, ModelCatalogView, RELAY_AGENTS,
+    RELAY_AUDIT_DAYS, RELAY_TOKEN_IDLE_MS, ReachabilityView, UpdateModelCatalogModelRequest,
 };
 use berry_store::{
     CatalogData, CatalogMachineRow, CatalogModelRow, CatalogSourceRow, CatalogState, MachineRow,
     Store,
 };
-use futures_util::StreamExt;
 use rand::RngCore;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -347,6 +346,26 @@ impl ModelCatalog {
     }
 
     /// The sealed key of a gateway, opened for the moment of a call.
+    /// The relay token a runtime's embedded gateway accepts from the hub
+    /// (`hub.gateway.configure`), derived from the hub secret. `None` when
+    /// no secret is configured (the hub seals no keys then either).
+    pub fn gateway_relay_token(&self, runtime_id: &str) -> Option<String> {
+        self.cipher
+            .derive_token(&format!("gateway-relay:{runtime_id}"))
+    }
+
+    /// A loopback URL that is the embedded gateway itself (the default
+    /// `127.0.0.1:18790`) — a legacy engine source pointing there is served
+    /// by that gateway's own configured routes, never re-dispatched to it.
+    pub fn is_embedded_gateway_url(url: &str) -> bool {
+        reqwest::Url::parse(url.trim()).ok().is_some_and(|parsed| {
+            parsed.port() == Some(18790)
+                && parsed
+                    .host_str()
+                    .is_some_and(|host| matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]"))
+        })
+    }
+
     pub fn open_key(&self, snapshot: &Snapshot, source_id: &str) -> Option<Vec<u8>> {
         let sealed = snapshot
             .sources
@@ -1043,6 +1062,12 @@ impl ModelCatalog {
                     );
                 }
 
+                // Every gateway the machine's agent platforms (Codex, dsh,
+                // Claude Code, ...) are configured with (2.2-W1-08 / P10).
+                for gateway in &answer.gateways {
+                    merge_collected_gateway(snap, machine_id, gateway, &cipher, &mut gained);
+                }
+
                 // dsh: every route (any machine's) whose key variable this
                 // machine holds a value for.
                 let mut routes_by_env: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1144,85 +1169,5 @@ impl ModelCatalog {
         })
         .await?;
         Ok(())
-    }
-
-    /// Ask the gateways for their model lists with the hub's own keys
-    /// (discovery used to need a machine that holds the key).
-    /// `POST /api/v1/model-catalog/sources/{id}/discover`: ask the gateways
-    /// the hub holds a key for what models they have, and add the ones the
-    /// catalog does not. `(added, not reached)`.
-    pub async fn discover(&self, source_ids: &[String]) -> Result<(usize, usize), CatalogError> {
-        let snap = self.snapshot().await;
-        let probes = self.probe_sources(&snap, source_ids).await;
-        let mut added = 0;
-        let mut unreachable = 0;
-        for (source_id, agents, result) in &probes {
-            match result.listed_model_ids.as_ref() {
-                Some(listed) if result.state == "reachable" => {
-                    added += self.absorb_listing(source_id, agents, listed).await?;
-                }
-                Some(_) => {}
-                None => unreachable += 1,
-            }
-        }
-        Ok((added, unreachable))
-    }
-
-    /// Probe the gateways `source_ids` with the keys the hub holds, as the
-    /// agent each is asked for (Claude Code's side when it has one, else
-    /// dsh's). A gateway the hub holds no key for comes to nothing.
-    async fn probe_sources(
-        &self,
-        snap: &Snapshot,
-        source_ids: &[String],
-    ) -> Vec<(String, Vec<String>, ProbeResult)> {
-        let targets: Vec<(String, Vec<String>, ProbeSource, Vec<u8>)> = source_ids
-            .iter()
-            .filter_map(|source_id| {
-                let entry = snap
-                    .source_of(source_id, "claude")
-                    .or_else(|| snap.source_of(source_id, "dsh"))
-                    .or_else(|| snap.source_of(source_id, "codex"))?;
-                if entry.source.disabled {
-                    return None;
-                }
-                let key = self.open_key(snap, &entry.source.id)?;
-                let agent = if entry.source.claude.is_some() {
-                    "claude"
-                } else if entry.source.dsh.is_some() {
-                    "dsh"
-                } else {
-                    "codex"
-                };
-                Some((
-                    entry.source.id.clone(),
-                    agents_of(entry),
-                    probe_of(snap, entry, agent, None),
-                    key,
-                ))
-            })
-            .collect();
-        futures_util::stream::iter(targets)
-            .map(|(id, agents, probe, key)| async move {
-                let default_protocol = if probe.protocol.as_deref() == Some(CODEX_DEFAULT_PROTOCOL)
-                {
-                    CODEX_DEFAULT_PROTOCOL
-                } else {
-                    DSH_DEFAULT_PROTOCOL
-                };
-                let result = self
-                    .prober
-                    .probe(
-                        &probe.base_url,
-                        Some(&String::from_utf8_lossy(&key)),
-                        probe.probe_model.as_deref(),
-                        probe.protocol.as_deref().unwrap_or(default_protocol),
-                    )
-                    .await;
-                (id, agents, result)
-            })
-            .buffer_unordered(PROBE_CONCURRENCY)
-            .collect()
-            .await
     }
 }

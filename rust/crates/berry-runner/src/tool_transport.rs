@@ -428,6 +428,57 @@ async fn dispatch_request(
                     }),
                 };
             }
+            if matches!(
+                tool.as_str(),
+                "local/send_file"
+                    | "send_file"
+                    | "local/file_put"
+                    | "file_put"
+                    | "local/file_get"
+                    | "file_get"
+                    | "local/file_ls"
+                    | "file_ls"
+            ) {
+                let cwd = cfg
+                    .cwd
+                    .as_deref()
+                    .unwrap_or_else(|| std::path::Path::new("."));
+                let short = tool.strip_prefix("local/").unwrap_or(&tool);
+                let result = match short {
+                    "send_file" => {
+                        crate::file_transfer::tool_send_file(
+                            hub,
+                            &cfg.session_token,
+                            cwd,
+                            &req.args,
+                        )
+                        .await
+                    }
+                    "file_put" => {
+                        crate::file_transfer::tool_file_put(hub, &cfg.session_token, cwd, &req.args)
+                            .await
+                    }
+                    "file_get" => {
+                        crate::file_transfer::tool_file_get(hub, &cfg.session_token, cwd, &req.args)
+                            .await
+                    }
+                    _ => {
+                        crate::file_transfer::tool_file_ls(hub, &cfg.session_token, &req.args).await
+                    }
+                };
+                let ok_flag = !result
+                    .get("isError")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                return SocketResponse {
+                    http_status: if ok_flag { 200 } else { 400 },
+                    body: json!({
+                        "status": if ok_flag { "ok" } else { "error" },
+                        "site": "local",
+                        "result": result,
+                    }),
+                };
+            }
             if tool == "local/ask_user_question" || tool == "ask_user_question" {
                 return handle_local_ask_user_question(&req.args, cfg).await;
             }

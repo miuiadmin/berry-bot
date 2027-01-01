@@ -213,6 +213,7 @@ pub struct AlertMemory {
     offline_since: HashMap<String, i64>,
     offline_alerted: HashSet<String>,
     last_sent: HashMap<String, i64>,
+    pool_exhausted_streak: u32,
 }
 
 impl AlertMemory {
@@ -231,12 +232,48 @@ impl AlertMemory {
 /// `memory` remembers the offline episodes and the cooldowns.
 pub async fn evaluate(state: &AppState, memory: &mut AlertMemory, now: i64) -> Vec<Alert> {
     let mut alerts = Vec::new();
+    // Zero-SQL pure-memory pool saturation check runs FIRST so alerts still
+    // fire immediately even when MySQL pools are completely wedged.
+    db_pool_exhausted(state, memory, now, &mut alerts);
     offline_runners(state, memory, now, &mut alerts).await;
     prompts_never_taken(state, memory, now, &mut alerts).await;
     unpaired_turns(state, memory, now, &mut alerts).await;
     ingestion_lag(state, memory, now, &mut alerts).await;
     http_5xx(state, memory, now, &mut alerts);
     alerts
+}
+
+fn db_pool_exhausted(
+    state: &AppState,
+    memory: &mut AlertMemory,
+    now: i64,
+    alerts: &mut Vec<Alert>,
+) {
+    let snap = state.store.pool_snapshot();
+    let write_full = snap.write.size >= snap.write.max && snap.write.idle == 0;
+    let read_full = snap.read.size >= snap.read.max && snap.read.idle == 0;
+    if write_full || read_full {
+        memory.pool_exhausted_streak = memory.pool_exhausted_streak.saturating_add(1);
+        if memory.pool_exhausted_streak >= 2 && memory.cooled("db_pool_exhausted", now, 10 * 60_000)
+        {
+            alerts.push(Alert {
+                key: "db_pool_exhausted".to_string(),
+                title: "Berry 中枢数据库连接池耗尽".to_string(),
+                body: format!(
+                    "MySQL 连接池持续满载（write={}/{}/{}, read={}/{}/{}，连续 {} 次巡检）。进程看门狗将在持续异常时自动重启恢复。",
+                    snap.write.idle,
+                    snap.write.size,
+                    snap.write.max,
+                    snap.read.idle,
+                    snap.read.size,
+                    snap.read.max,
+                    memory.pool_exhausted_streak,
+                ),
+            });
+        }
+    } else {
+        memory.pool_exhausted_streak = 0;
+    }
 }
 
 async fn offline_runners(
@@ -321,7 +358,7 @@ async fn prompts_never_taken(
          ORDER BY c.created_at ASC LIMIT 20",
     )
     .bind(now - PROMPT_UNTAKEN_MS)
-    .fetch_all(state.store.pool())
+    .fetch_all(state.store.read_pool())
     .await
     {
         Ok(rows) => rows,
@@ -373,7 +410,7 @@ async fn unpaired_turns(
          ) x ORDER BY x.started_at ASC LIMIT 50",
     )
     .bind(now - TURN_ORPHAN_WINDOW_MS)
-    .fetch_all(state.store.pool())
+    .fetch_all(state.store.read_pool())
     .await
     {
         Ok(rows) => rows,
@@ -442,7 +479,7 @@ async fn ingestion_lag(
     .bind(since)
     .bind(since)
     .bind(INGEST_LAG_MS)
-    .fetch_one(state.store.pool())
+    .fetch_one(state.store.read_pool())
     .await
     {
         Ok(row) => row,

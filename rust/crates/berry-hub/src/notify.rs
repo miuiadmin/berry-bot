@@ -29,8 +29,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::routing::get;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use crate::auth::require_admin;
@@ -731,6 +731,15 @@ fn sanitize_notification(message: &NotificationMessage) -> NotificationMessage {
     sanitized
 }
 
+/// What the sinks of one message did, for callers (the outbox worker) that
+/// need this message's own result rather than a shared tally delta.
+#[derive(Debug, Default, Clone, Copy)]
+struct DeliverySummary {
+    taken: bool,
+    failed: u32,
+    refused: u32,
+}
+
 async fn send_notification_message(
     client: &reqwest::Client,
     config: &NotifyConfig,
@@ -739,7 +748,7 @@ async fn send_notification_message(
     hub: Option<&AppState>,
     message: &NotificationMessage,
     sinks: Sinks,
-) {
+) -> DeliverySummary {
     let serverchan = sinks == Sinks::All;
     let (webhook, telegram, serverchan) = tokio::join!(
         send_webhook(client, config, message),
@@ -775,6 +784,7 @@ async fn send_notification_message(
         },
     );
     let now = crate::state::now_ms();
+    let mut summary = DeliverySummary::default();
     let mut tallies = tallies
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -784,9 +794,16 @@ async fn send_notification_message(
         (SERVERCHAN, serverchan),
     ] {
         if let Some(outcome) = outcome {
+            match outcome {
+                SinkOutcome::Taken => summary.taken = true,
+                SinkOutcome::Failed => summary.failed += 1,
+                SinkOutcome::Refused => summary.refused += 1,
+                SinkOutcome::Held => {}
+            }
             tallies[index].note(outcome, now);
         }
     }
+    summary
 }
 
 impl Notifier {
@@ -1152,21 +1169,9 @@ impl Notifier {
             text: truncate_chars(text, MAX_TEXT_CHARS),
             timestamp: now,
         };
-        let tallies = |this: &Self| {
-            let guard = this
-                .tallies
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (
-                guard.iter().map(|t| u64::from(t.taken)).sum::<u64>(),
-                guard.iter().map(|t| u64::from(t.failed)).sum::<u64>(),
-                guard.iter().map(|t| u64::from(t.refused)).sum::<u64>(),
-            )
-        };
-        let (before_taken, before_failed, before_refused) = tallies(self);
         let sanitized = sanitize_notification(&message);
         let hub = self.hub();
-        send_notification_message(
+        let summary = send_notification_message(
             &self.client,
             &self.config,
             &self.serverchan_budget,
@@ -1176,13 +1181,10 @@ impl Notifier {
             sinks,
         )
         .await;
-        let (after_taken, after_failed, after_refused) = tallies(self);
-        let delta_taken = after_taken.saturating_sub(before_taken);
-        let delta_failed = after_failed.saturating_sub(before_failed);
-        let delta_refused = after_refused.saturating_sub(before_refused);
-        if delta_taken == 0 && (delta_failed > 0 || delta_refused > 0) {
+        if !summary.taken && (summary.failed > 0 || summary.refused > 0) {
             return Err(format!(
-                "notification sink delivery failed ({delta_failed} failed, {delta_refused} refused, 0 delivered)"
+                "notification sink delivery failed ({} failed, {} refused, 0 delivered)",
+                summary.failed, summary.refused
             ));
         }
         Ok(())
@@ -1266,7 +1268,58 @@ pub async fn notify_status(state: &AppState) -> NotifyStatus {
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/v1/notify/status", get(status))
+    Router::new()
+        .route("/api/v1/notify/status", get(status))
+        .route("/api/v1/notify/host-alert", post(host_alert))
+}
+
+/// A host-side watchdog alert (`hub-alert.sh`): delivered through the hub's
+/// configured non-ServerChan sinks (Telegram / webhook), so a spent ServerChan
+/// daily quota cannot silence unit or SLA failure alerts while the hub is up.
+async fn host_alert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    require_admin(&caller)?;
+    let text = body
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| ApiError::bad_request("invalid_request", "text is required"))?;
+    let title = body
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("Berry 主机告警");
+    let Some(notifier) = state.notifier.as_ref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_notify_sink",
+            "no notification sink is configured",
+        ));
+    };
+    if !notifier.config().has_sink(Sinks::NoServerChan) {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_notify_sink",
+            "no non-ServerChan notification sink is configured",
+        ));
+    }
+    notifier
+        .deliver_notice(Sinks::NoServerChan, "host", "host.alert", title, text)
+        .await
+        .map_err(|err| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "host_alert_failed",
+                format!("host alert delivery failed: {err}"),
+            )
+        })?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn status(

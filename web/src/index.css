@@ -1444,7 +1444,7 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
 }
 
 .zcode-collapse-panel > .zcode-collapse-inner {
-  overflow: hidden;
+  overflow: clip;
   opacity: 0;
   transition: opacity 300ms ease-in-out;
   min-height: 0;

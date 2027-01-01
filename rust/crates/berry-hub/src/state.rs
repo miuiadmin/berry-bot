@@ -76,6 +76,9 @@ pub struct RunnerHandle {
     /// The agents whose adapter can steer (`capabilities.steeringAgents`),
     /// when the runner said; `None` for an older runner (DSH only).
     pub steering_agents: Option<Vec<String>>,
+    /// Whether the runner takes pushed embedded model gateway routes
+    /// (`hub.gateway.configure`, 2.2-W1-08 / P10).
+    pub gateway_routes: bool,
     /// Whether the runner sends an `accepted` receipt when it takes a prompt
     /// (`capabilities.acceptedReceipt`): until it arrives the prompt's message
     /// stays `sent`, not `dispatched`.
@@ -276,6 +279,9 @@ pub struct AppState {
     /// Grants with which runners fetch the attachments of the prompts they
     /// were sent, by the hash of the token (in memory; they live minutes).
     pub file_grants: Arc<std::sync::Mutex<HashMap<String, crate::files::FileGrant>>>,
+    /// Short-lived single-file download tickets for native browser/mobile
+    /// downloads without passing bearer tokens in query strings (P10).
+    pub download_tickets: Arc<std::sync::Mutex<HashMap<String, crate::files::DownloadTicket>>>,
     /// Grants with which runners fetch the builds of themselves they were sent
     /// to, by the hash of the token (in memory; they live minutes).
     pub build_grants: Arc<std::sync::Mutex<HashMap<String, crate::runner_builds::BuildGrant>>>,
@@ -492,6 +498,7 @@ impl AppState {
             turn_first_live_seen: Arc::new(std::sync::Mutex::new(HashMap::new())),
             client_stopped_turns: Arc::new(std::sync::Mutex::new(HashMap::new())),
             file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            download_tickets: Arc::new(std::sync::Mutex::new(HashMap::new())),
             build_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             queue_gate: Arc::new(Mutex::new(())),
             shutdown: Arc::new(tokio::sync::watch::channel(false).0),

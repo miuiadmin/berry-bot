@@ -1023,6 +1023,37 @@ export function normalizeAgentRecord(
             }
         }
 
+        if (data.type === 'delivered-file') {
+            const fileId = asString(data.fileId ?? data.file_id)
+            if (!fileId) return null
+            const uuid = asString(data.id) ?? messageId
+            const rawSize = data.size
+            const size = typeof rawSize === 'number' && Number.isFinite(rawSize) ? Math.max(0, Math.trunc(rawSize)) : 0
+            const rawExpires = data.expiresAt ?? data.expires_at
+            const expiresAt = typeof rawExpires === 'number' && Number.isFinite(rawExpires) ? rawExpires : null
+            return {
+                id: messageId,
+                localId,
+                createdAt,
+                role: 'agent',
+                isSidechain: false,
+                content: [{
+                    type: 'delivered-file',
+                    fileId,
+                    fileName: asString(data.fileName ?? data.file_name ?? data.filename) ?? fileId,
+                    mimeType: asString(data.mimeType ?? data.mime_type) ?? 'application/octet-stream',
+                    size,
+                    sha256: asString(data.sha256),
+                    title: asString(data.title),
+                    caption: asString(data.caption),
+                    expiresAt,
+                    uuid,
+                    parentUUID: null,
+                }],
+                meta
+            }
+        }
+
         if (data.type === 'error' && typeof data.message === 'string') {
             return {
                 id: messageId,

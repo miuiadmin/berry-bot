@@ -48,6 +48,11 @@ pub mod methods {
     /// cancel-and-prompt.
     pub const HUB_STEER: &str = "hub.steer";
     pub const HUB_PROBE: &str = "hub.probe";
+    /// hub -> runner request: replace the routes of this runtime's embedded
+    /// model gateway with the channels bound to it (`GatewayConfigureParams`
+    /// → `GatewayConfigureResponse`). Keys travel only in this frame, sealed
+    /// at rest in the hub.
+    pub const HUB_GATEWAY_CONFIGURE: &str = "hub.gateway.configure";
     /// hub -> runner request: make a model call to a gateway on the hub's
     /// behalf, from this machine — for a gateway the hub itself cannot reach
     /// (`RunnerRelayOpenParams` → `RunnerRelayHead`). The answer follows in
@@ -1383,6 +1388,8 @@ mod tests {
             deprecated: Some(false),
             source_id: None,
             source_name: None,
+            source_runtime: None,
+            source_protocol: None,
             available: None,
             unavailable_reason: None,
             is_current: None,
@@ -2201,6 +2208,11 @@ mod tests {
             sha256: "a".repeat(64),
             status: "complete".into(),
             url: "/api/v1/files/file_abc/content".into(),
+            purpose: None,
+            source_machine_id: None,
+            title: None,
+            expires_at: None,
+            pinned: false,
             metadata: None,
             created_at: 1000,
         };
@@ -2217,6 +2229,9 @@ mod tests {
             size: Some(10),
             sha256: None,
             session_id: None,
+            purpose: None,
+            title: None,
+            ttl_seconds: None,
         };
         let v = serde_json::to_value(&init).unwrap();
         assert_eq!(v["filename"], "a.bin");

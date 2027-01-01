@@ -494,12 +494,18 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
     }
 
     let hash = sha256_hex(token);
+    if let Ok(guard) = auth_token_cache().lock()
+        && let Some((cached, at)) = guard.get(&hash)
+        && at.elapsed() < AUTH_CACHE_TTL
+    {
+        return Ok(cached.clone());
+    }
     let row = match state.store.find_valid_token(&hash).await {
         Ok(Some(row)) => row,
         Ok(None) => return Err(ApiError::unauthorized("invalid or missing bearer token")),
         Err(err) => {
             tracing::error!(error = %err, "auth token lookup failed");
-            return Err(ApiError::internal("internal store error"));
+            return Err(ApiError::from_store(err));
         }
     };
     if row.subject_kind == "session" {
@@ -510,7 +516,7 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
             Ok(_) => return Err(ApiError::unauthorized("invalid or missing bearer token")),
             Err(err) => {
                 tracing::error!(error = %err, "auth session lookup failed");
-                return Err(ApiError::internal("internal store error"));
+                return Err(ApiError::from_store(err));
             }
         };
         // The scopes are the token row's own: a bot's token (`bot-tools`) or
@@ -523,12 +529,19 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
         } else {
             SESSION_TOKEN_SCOPES
         };
-        return Ok(Caller::User {
+        let caller = Caller::User {
             user_id: format!("session:{}", session.id),
             namespace: session.namespace,
             scopes: scopes.to_string(),
             token_id: row.id,
-        });
+        };
+        if let Ok(mut guard) = auth_token_cache().lock() {
+            if guard.len() >= AUTH_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+            guard.insert(hash, (caller.clone(), std::time::Instant::now()));
+        }
+        return Ok(caller);
     }
     if row.subject_kind != "user" {
         return Err(ApiError::unauthorized("invalid or missing bearer token"));
@@ -538,15 +551,22 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
         Ok(None) => return Err(ApiError::unauthorized("invalid or missing bearer token")),
         Err(err) => {
             tracing::error!(error = %err, "auth user lookup failed");
-            return Err(ApiError::internal("internal store error"));
+            return Err(ApiError::from_store(err));
         }
     };
-    Ok(Caller::User {
+    let caller = Caller::User {
         user_id: user.id,
         namespace: user.namespace,
         scopes: row.scopes,
         token_id: row.id,
-    })
+    };
+    if let Ok(mut guard) = auth_token_cache().lock() {
+        if guard.len() >= AUTH_CACHE_MAX_ENTRIES {
+            guard.clear();
+        }
+        guard.insert(hash, (caller.clone(), std::time::Instant::now()));
+    }
+    Ok(caller)
 }
 
 #[cfg(test)]
@@ -663,3 +683,20 @@ mod tests {
         assert!(limiter.check_at("login", "x", 11).is_ok());
     }
 }
+fn auth_token_cache()
+-> &'static std::sync::Mutex<std::collections::HashMap<String, (Caller, std::time::Instant)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (Caller, std::time::Instant)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Clear the short-TTL in-memory token auth cache (called on logout/revoke).
+pub fn invalidate_auth_cache() {
+    if let Ok(mut guard) = auth_token_cache().lock() {
+        guard.clear();
+    }
+}
+
+const AUTH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const AUTH_CACHE_MAX_ENTRIES: usize = 1024;

@@ -5,12 +5,12 @@ describe('getClaudeComposerEffortOptions', () => {
     it('includes the active non-preset Claude effort in the options list', () => {
         expect(getClaudeComposerEffortOptions('ultra')).toEqual([
             { value: null, label: 'Default' },
-            { value: 'ultra', label: 'Ultra' },
             { value: 'low', label: 'Low' },
             { value: 'medium', label: 'Medium' },
             { value: 'high', label: 'High' },
             { value: 'xhigh', label: 'XHigh' },
             { value: 'max', label: 'Max' },
+            { value: 'ultra', label: 'Ultra' },
         ])
     })
 
@@ -44,8 +44,8 @@ describe('getClaudeComposerEffortOptions with the model\'s levels', () => {
     it('still shows an active effort the model does not list', () => {
         expect(getClaudeComposerEffortOptions('xhigh', ['low'])).toEqual([
             { value: null, label: 'Default' },
-            { value: 'xhigh', label: 'XHigh' },
             { value: 'low', label: 'Low' },
+            { value: 'xhigh', label: 'XHigh' },
         ])
     })
 })

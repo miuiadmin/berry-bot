@@ -121,6 +121,7 @@ async fn logout_all(
                 .await
                 .map_err(ApiError::from_store)?;
             let r = state.model_catalog.revoke_namespace(namespace).await;
+            crate::auth::invalidate_auth_cache();
             (u, s, r)
         }
         _ => (0, 0, 0),
@@ -395,6 +396,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Sta
             .revoke_token(&token_id)
             .await
             .map_err(ApiError::from_store)?;
+        crate::auth::invalidate_auth_cache();
     }
     Ok(StatusCode::NO_CONTENT)
 }

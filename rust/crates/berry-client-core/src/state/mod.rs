@@ -549,6 +549,29 @@ pub struct DiffArtifact {
     pub turn_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileArtifact {
+    pub file_id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size: i64,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    #[serde(default)]
+    pub call_id: Option<String>,
+    #[serde(default)]
+    pub timestamp: Option<i64>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptStatus {
@@ -750,6 +773,8 @@ pub struct SessionState {
     pub images: Vec<ImageArtifact>,
     #[serde(default)]
     pub diffs: Vec<DiffArtifact>,
+    #[serde(default)]
+    pub files: Vec<FileArtifact>,
 
     // prompt delivery / queue wait
     #[serde(default)]
@@ -819,6 +844,7 @@ impl SessionState {
         self.compactions.clear();
         self.images.clear();
         self.diffs.clear();
+        self.files.clear();
         self.prompts.clear();
         self.commands.clear();
         self.waiting = None;

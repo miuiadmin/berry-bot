@@ -190,10 +190,10 @@ async fn ok_handler() -> Response {
 }
 
 /// A hub that died between claiming an outbox row (`held`) and delivering it
-/// leaves the row behind; on the next start the expired lease is reclaimed and
-/// the notice is delivered. This models the SIGKILL recovery path.
+/// leaves the row behind; on the next start the orphaned claim is reclaimed at
+/// once (even with a fresh lease) and the notice is delivered.
 #[tokio::test]
-async fn expired_held_row_is_reclaimed_and_delivered_after_restart() {
+async fn held_row_is_reclaimed_immediately_on_restart() {
     let Some(db) = TempDb::new().await else {
         eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
         return;
@@ -249,11 +249,13 @@ async fn expired_held_row_is_reclaimed_and_delivered_after_restart() {
         .await
         .expect("enqueue");
     // Simulate a worker that claimed the row and was SIGKILLed mid-send:
-    // state=held with a lease timestamp far in the past.
+    // state=held with a fresh lease timestamp (the restart must reclaim it
+    // immediately, without waiting out the 5-minute lease).
     sqlx::query(
-        "UPDATE notice_outbox SET state = 'held', attempts = 1, next_attempt_at = 1 \
+        "UPDATE notice_outbox SET state = 'held', attempts = 1, next_attempt_at = ? \
          WHERE notice_id = ?",
     )
+    .bind(berry_hub::state::now_ms())
     .bind(&notice_id)
     .execute(db.store.pool())
     .await

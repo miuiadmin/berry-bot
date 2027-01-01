@@ -80,7 +80,22 @@ export function scheduleTailSyncRetry(sessionId: string): void {
         retry.timer = null
         const state = states.get(sessionId)
         if (!state || !state.loadFailed || state.isSyncingTail) return
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            // Tab was backgrounded when backoff fired: resume immediately when
+            // the user returns instead of dropping the retry chain permanently.
+            const onVisible = () => {
+                if (document.visibilityState !== 'visible') return
+                document.removeEventListener('visibilitychange', onVisible)
+                const current = states.get(sessionId)
+                if (!current || !current.loadFailed || current.isSyncingTail) return
+                const activeController = tailSyncControllers.get(sessionId)
+                if (activeController) {
+                    void syncTailMessages(activeController.api, sessionId)
+                }
+            }
+            document.addEventListener('visibilitychange', onVisible)
+            return
+        }
         void syncTailMessages(controller.api, sessionId)
     }, Math.min(TAIL_SYNC_RETRY_BASE_MS * 2 ** (failures - 1), TAIL_SYNC_RETRY_MAX_MS))
 }
@@ -356,7 +371,7 @@ export async function runTailSync(api: ApiClient, sessionId: string): Promise<vo
                     oldestPositionAt: context.page.nextBeforeAt,
                     oldestPositionSeq: context.page.nextBeforeSeq
                 })
-            })
+            }, true)
             if (armReconcile) {
                 for (const message of response.messages) heldIds.add(message.id)
                 openReconciles.set(sessionId, { requested: false, cursor: initialCursor, epochChanged, epoch: response.page.epoch, heldIds })

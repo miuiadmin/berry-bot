@@ -880,6 +880,7 @@ function AppInner() {
                                         : (!isOnline
                                             ? t('reconnecting.reason.offline')
                                             : (streamConnected ? null : connectionDetail))}
+                                    onRetry={isOnline ? () => window.location.reload() : undefined}
                                 />
                             )
                             : null,

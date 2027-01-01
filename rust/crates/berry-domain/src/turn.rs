@@ -332,8 +332,8 @@ impl CommutativeTurnEndReading {
                     *self = Self::Text;
                 }
             }
-            // An image is a visible reply.
-            BerryEventPayload::ArtifactImage { .. } => {
+            // An image or delivered file is a visible reply.
+            BerryEventPayload::ArtifactImage { .. } | BerryEventPayload::ArtifactFile { .. } => {
                 *self = Self::Text;
             }
             BerryEventPayload::ThinkingDelta { delta, .. } => {

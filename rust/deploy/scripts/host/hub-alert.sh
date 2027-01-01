@@ -6,6 +6,9 @@
 # 推送走哪条由 /etc/berry/alert.env 决定（都不设 = 只记日志；设了几条就各发一份）：
 #   BERRY_ALERT_SERVERCHAN_SENDKEY=…   Server酱 Turbo（推到微信）。主机在大陆：Telegram 不通，这个通。
 #                                      免费档每天 5 条、按 SendKey 计，和中枢自己的 BERRY_SERVERCHAN_SENDKEY 共用这份额度。
+#   BERRY_ALERT_HUB_URL=…               本机 Hub 地址（默认 http://127.0.0.1:8787）；配好后告警也走
+#                                       Hub 已配置的非 ServerChan 通道（Telegram/webhook），并读取
+#                                       /etc/berry/hub.env 的 BERRY_CLIENT_TOKEN 鉴权（不打印 token）。
 #   BERRY_ALERT_WEBHOOK_URL=…          任何接收 POST {"text": "…"} 的地址
 #   BERRY_ALERT_TELEGRAM_BOT_TOKEN=…   Telegram Bot API，和 BERRY_ALERT_TELEGRAM_CHAT_ID 一起设。
 #                                      主机直连 api.telegram.org 不通，要再把 BERRY_ALERT_TELEGRAM_API_BASE
@@ -25,8 +28,17 @@ STATE="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}"      # 「down 自 <epo
 COUNT_DIR="${BERRY_ALERT_COUNT_DIR:-/var/lib/berry-hub-alert}"  # serverchan.<YYYYMMDD>：这一天从这台主机发出去几条
 COOL_DISK="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.disk"
 COOL_BACKUP="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.backup"
+COOL_UNIT_DIR="${BERRY_ALERT_UNIT_COOL_DIR:-/run/berry-hub-alert-unit-cool}"
+UNIT_COOLDOWN_SECS="${BERRY_ALERT_UNIT_COOLDOWN_SECS:-3600}"
+FAIL_WINDOW_FILE="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.window"
+FAIL_WINDOW_SECS="${BERRY_ALERT_WINDOW_SECS:-300}"
+FAIL_WINDOW_THRESHOLD="${BERRY_ALERT_WINDOW_THRESHOLD:-3}"
 ALERT_AFTER_SECS="${BERRY_ALERT_AFTER_SECS:-120}"
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
+hub_token="${BERRY_ALERT_HUB_TOKEN:-}"
+if [ -z "$hub_token" ] && [ -r /etc/berry/hub.env ]; then
+  hub_token="$(sed -n 's/^BERRY_CLIENT_TOKEN=//p' /etc/berry/hub.env | tail -1 | tr -d '\r')"
+fi
 
 say() { logger -t berry-hub-alert -- "$*" 2>/dev/null || true; echo "berry-hub-alert: $*"; }
 serverchan_today() {  # 今天（北京时间）这台主机发出去几条；serverchan_today inc 再记一条
@@ -57,6 +69,14 @@ if code:
     sys.stderr.write("Server酱拒收：code %s %s\n" % (code, reply.get("message", "")))
     sys.exit(1)' <<<"$body"
 }
+send_hub() {  # send_hub <text>：经本机 Hub 的非 ServerChan 通道发（Token 从 hub.env 读，不打印）
+  [ -n "${hub_token:-}" ] || return 1
+  local payload
+  payload="$(python3 -c 'import json,sys; print(json.dumps({"title":"Berry 中枢","text":sys.argv[1]}))' "$1")" || return 1
+  curl -fsS --max-time 25 -X POST "${BERRY_ALERT_HUB_URL:-http://127.0.0.1:8787}/api/v1/notify/host-alert" \
+    -H "Authorization: Bearer $hub_token" -H 'content-type: application/json' \
+    -d "$payload" >/dev/null 2>&1
+}
 send_telegram() {  # send_telegram <text>：0 = Telegram 收下了
   local body
   body="$(curl -fsS --max-time 10 -X POST \
@@ -75,6 +95,9 @@ if not reply.get("ok"):
 SENT=0
 send() {  # send <text>：各通道各发一份；SENT = 1 表示至少有一条发出去了
   local text="$1" sent=0
+  if [ -n "${hub_token:-}" ]; then
+    send_hub "$text" && sent=1 || say "Hub 告警通道没发出去（$ENV_FILE / /etc/berry/hub.env）"
+  fi
   if [ -n "${BERRY_ALERT_SERVERCHAN_SENDKEY:-}" ]; then
     if send_serverchan "$text"; then
       sent=1
@@ -104,6 +127,13 @@ if [ "${1:-}" = "--test" ]; then
   [ "$SENT" = 1 ] && exit 0 || exit 1
 fi
 
+if [ "${1:-}" = "--message" ]; then
+  MSG="${2:-}"
+  [ -n "$MSG" ] || { echo "berry-hub-alert: --message requires text" >&2; exit 2; }
+  send "$MSG"
+  [ "$SENT" = 1 ] && exit 0 || exit 1
+fi
+
 if [ "${1:-}" = "--unit" ]; then
   UNIT="${2:-}"
   case "$UNIT" in
@@ -116,39 +146,61 @@ if [ "${1:-}" = "--unit" ]; then
     *.service|*.timer|*.target|*.socket) ;;
     *) UNIT="$UNIT.service" ;;
   esac
+  mkdir -p "$COOL_UNIT_DIR" 2>/dev/null || true
+  unit_cool="$COOL_UNIT_DIR/$UNIT"
+  if ! is_cooled "$unit_cool" "$UNIT_COOLDOWN_SECS"; then
+    say "unit alert suppressed by ${UNIT_COOLDOWN_SECS}s cooldown: $UNIT"
+    exit 0
+  fi
   detail="$(systemctl show "$UNIT" -p ActiveState -p Result -p ExecMainStatus -p NRestarts --no-pager 2>/dev/null | tr '\n' ' ')"
   tail_log="$(journalctl -u "$UNIT" -n 8 --no-pager -o short-iso 2>/dev/null | cut -c1-220)"
   send "🔴 单元失败：$UNIT
 ${detail:-systemctl show returned no detail}
 ${tail_log:-journalctl returned no log}"
-  [ "$SENT" = 1 ] && exit 0 || exit 1
+  if [ "$SENT" = 1 ]; then
+    touch "$unit_cool" 2>/dev/null || true
+    exit 0
+  fi
+  exit 1
 fi
 
 now=$(date +%s)
-if curl -fsS -m 10 "$URL/health" 2>/dev/null | grep -q '"status":"ok"'; then
+health_resp=$(curl -sS -m 6 -w $'\n%{http_code}' "$URL/health" 2>/dev/null || printf '\n000')
+health_code=$(printf '%s' "$health_resp" | tail -n 1)
+health_body=$(printf '%s' "$health_resp" | sed '$d')
+if [ "$health_code" = "200" ] && printf '%s' "$health_body" | grep -q '"status":"ok"'; then
   if [ -f "$STATE" ]; then
     read -r since alerted < "$STATE"
     mins=$(( (now - since) / 60 ))
     [ "$alerted" = 1 ] && send "✅ 恢复：$URL/health 又通了，中断约 $mins 分钟。"
-    rm -f "$STATE"; say "recovered after ${mins} min"
+    rm -f "$STATE" "$FAIL_WINDOW_FILE"; say "recovered after ${mins} min"
   fi
 else
+  # Sliding 5-minute failure window so intermittent pool saturation / fluke 200s
+  # cannot erase an active outage incident.
+  tmp_win="${FAIL_WINDOW_FILE}.tmp.$$"
+  {
+    awk -v cutoff=$((now - FAIL_WINDOW_SECS)) '$1 >= cutoff {print}' "$FAIL_WINDOW_FILE" 2>/dev/null || true
+    echo "$now"
+  } > "$tmp_win" 2>/dev/null && mv -f "$tmp_win" "$FAIL_WINDOW_FILE" 2>/dev/null || rm -f "$tmp_win"
+  win_fails=$(wc -l < "$FAIL_WINDOW_FILE" 2>/dev/null | tr -dc '0-9')
+  win_fails=${win_fails:-1}
   if [ ! -f "$STATE" ]; then
-    echo "$now 0" > "$STATE"; say "$URL/health did not answer; counting"
-  else
-    read -r since alerted < "$STATE"
-    if [ "$alerted" != 1 ] && [ $(( now - since )) -ge "$ALERT_AFTER_SECS" ]; then
-      send "🔴 不通：$URL/health 已经 $(( (now - since) / 60 )) 分钟没有应答。
-nginx=$(systemctl is-active nginx)　中枢=$(systemctl is-active berry-rust-hub)（重启 $(systemctl show berry-rust-hub -p NRestarts --value) 次）　根分区剩余 $(df -h / | awk 'NR==2{print $4}')
-Server酱：今天这台主机已发 $(serverchan_today) 条（免费档一天 5 条，这一条算下一条）
-$(journalctl -t berry-hub-rescue --no-pager -o short-iso -n 3 2>/dev/null | cut -c1-170)"
-      mins=$(( (now - since) / 60 ))
-      if [ "$SENT" = 1 ]; then
-        echo "$since 1" > "$STATE"
-        say "alert pushed: down for $mins min"
-      else
-        say "alert NOT pushed — no channel took it, will retry next tick: down for $mins min"
-      fi
+    echo "$now 0" > "$STATE"; say "$URL/health degraded/unreachable (HTTP $health_code); window_fails=$win_fails"
+  fi
+  read -r since alerted < "$STATE"
+  if [ "$alerted" != 1 ] && { [ $(( now - since )) -ge "$ALERT_AFTER_SECS" ] || [ "$win_fails" -ge "$FAIL_WINDOW_THRESHOLD" ]; }; then
+    mysql_state="$(mysqladmin --connect-timeout=2 ping >/dev/null 2>&1 && echo alive || echo down)"
+    send "🔴 不通：$URL/health 异常（HTTP ${health_code}，${FAIL_WINDOW_SECS}s 内失败 ${win_fails} 次，持续 $(( (now - since) / 60 )) 分钟）。
+nginx=$(systemctl is-active nginx)　中枢=$(systemctl is-active berry-rust-hub)（重启 $(systemctl show berry-rust-hub -p NRestarts --value) 次）　MySQL=${mysql_state}　根分区剩余 $(df -h / | awk 'NR==2{print $4}')
+健康摘要：$(printf '%s' "$health_body" | tr '\n' ' ' | cut -c1-220)
+$(journalctl -t berry-hub-watch -t berry-hub-rescue --no-pager -o short-iso -n 4 2>/dev/null | cut -c1-170)"
+    mins=$(( (now - since) / 60 ))
+    if [ "$SENT" = 1 ]; then
+      echo "$since 1" > "$STATE"
+      say "alert pushed: HTTP $health_code, window_fails=$win_fails, down ${mins}m"
+    else
+      say "alert NOT pushed — no channel took it, will retry next tick: HTTP $health_code"
     fi
   fi
 fi

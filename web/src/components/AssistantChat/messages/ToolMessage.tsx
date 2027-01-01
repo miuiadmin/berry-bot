@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { ToolCallMessagePartProps } from '@assistant-ui/react'
 import type { ChatBlock } from '@/chat/types'
-import type { GeneratedImageBlock, ToolCallBlock } from '@/chat/types'
+import type { DeliveredFileBlock, GeneratedImageBlock, ToolCallBlock } from '@/chat/types'
+import { DeliveredFileCard } from '@/components/AssistantChat/messages/DeliveredFileCard'
 import type { ToolGroupBlock } from '@/chat/toolGroups'
 import { isObject, safeStringify } from '@berry/protocol'
 import { ApiError, ApiTimeoutError, apiErrorMessage } from '@/api/client'
@@ -54,6 +55,15 @@ function isGeneratedImageBlock(value: unknown): value is GeneratedImageBlock {
     if (typeof value.imageId !== 'string') return false
     if (typeof value.fileName !== 'string') return false
     if (value.mimeType !== null && typeof value.mimeType !== 'string') return false
+    return true
+}
+
+function isDeliveredFileBlock(value: unknown): value is DeliveredFileBlock {
+    if (!isObject(value)) return false
+    if (value.kind !== 'delivered-file') return false
+    if (typeof value.id !== 'string') return false
+    if (typeof value.fileId !== 'string') return false
+    if (typeof value.fileName !== 'string') return false
     return true
 }
 
@@ -399,6 +409,14 @@ function HappyNestedBlockList(props: {
                     )
                 }
 
+                if (block.kind === 'delivered-file') {
+                    return (
+                        <div key={`delivered-file:${block.id}`} className="px-1">
+                            <DeliveredFileCard block={block} />
+                        </div>
+                    )
+                }
+
                 if (block.kind === 'agent-event') {
                     const at = new Date(block.createdAt)
                     return (
@@ -565,6 +583,14 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
         return (
             <div className="py-1 min-w-0 max-w-full overflow-x-clip">
                 <GeneratedImageCard block={artifact} />
+            </div>
+        )
+    }
+
+    if (isDeliveredFileBlock(artifact)) {
+        return (
+            <div className="py-1 min-w-0 max-w-full overflow-x-clip">
+                <DeliveredFileCard block={artifact} />
             </div>
         )
     }

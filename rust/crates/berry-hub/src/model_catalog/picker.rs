@@ -34,14 +34,39 @@ pub struct PickerRow {
     pub efforts: Vec<String>,
 }
 
+fn effort_intensity_rank(value: &str) -> i32 {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "default" | "auto" | "" => -1,
+        "off" | "none" | "disabled" => 0,
+        "minimal" | "min" => 1,
+        "low" => 2,
+        "medium" | "med" | "normal" => 3,
+        "high" => 4,
+        "xhigh" | "extra_high" | "extra-high" => 5,
+        "max" | "maximum" => 6,
+        "ultra" => 7,
+        _ => 100,
+    }
+}
+
 pub(crate) fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
-    model
+    let mut out: Vec<String> = model
         .dsh_model
         .as_ref()
         .and_then(|dsh| dsh.get("reasoningEfforts"))
         .and_then(serde_json::Value::as_object)
         .map(|efforts| efforts.keys().cloned().collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // `serde_json::Map` iterates keys in alphabetical BTreeMap order
+    // (`high`, `low`, `max`, `medium`, `xhigh`); sort strictly by canonical
+    // ascending intensity so `max` always sits above `xhigh` and below `ultra`.
+    out.sort_by(|a, b| {
+        let ra = effort_intensity_rank(a);
+        let rb = effort_intensity_rank(b);
+        ra.cmp(&rb)
+            .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+    });
+    out
 }
 
 /// The rows with a value seen before left out. A model is filed in the

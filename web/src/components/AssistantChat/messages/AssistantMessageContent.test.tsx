@@ -147,6 +147,122 @@ describe('AssistantMessageContent part window', () => {
         expect(screen.getByText('hidden thinking')).toBeTruthy()
     })
 
+    it('keeps a single turn clock while folding continuation thinking and tool rows after a system event', () => {
+        const makeBash = (id: string, createdAt: number, command: string) => ({
+            kind: 'tool-call',
+            id,
+            localId: 'L1',
+            createdAt,
+            invokedAt: 1_000,
+            tool: {
+                id,
+                name: 'Bash',
+                state: 'completed',
+                input: { command },
+                createdAt,
+                startedAt: createdAt,
+                completedAt: createdAt + 50,
+                execStartedAt: null,
+                execCompletedAt: null,
+                description: null,
+                result: 'ok',
+            },
+            children: [],
+        })
+        const blocks = [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            { kind: 'agent-reasoning', id: 'r1', localId: 'L1', createdAt: 1_100, invokedAt: 1_000, text: 'first thought' },
+            makeBash('b1', 1_200, 'git status'),
+            { kind: 'agent-event', id: 'ev1', localId: null, createdAt: 1_300, invokedAt: 1_000, event: { type: 'error', message: 'unknown' } },
+            { kind: 'agent-reasoning', id: 'r2', localId: 'L1', createdAt: 1_400, invokedAt: 1_000, text: 'after event thought' },
+            makeBash('b2', 1_500, 'ls -la'),
+            { kind: 'agent-reasoning', id: 'r3', localId: 'L1', createdAt: 1_600, invokedAt: 1_000, text: 'second after event thought' },
+            makeBash('b3', 1_700, 'pwd'),
+        ]
+
+        // While the turn is running (no final answer yet): only ONE turn clock
+        // header renders, and the post-event thinking/tool rows still wrap inside
+        // a collapsible WorkSummaryGroup with a guide rail instead of spilling raw.
+        const view = render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
+        expect(screen.getAllByTestId('turn-work-header')).toHaveLength(1)
+        expect(screen.getByTestId('turn-work-continuation')).toBeTruthy()
+        const toggles = screen.getAllByTestId('work-summary-toggle')
+        expect(toggles).toHaveLength(2)
+        expect(toggles[1]).toHaveAttribute('aria-expanded', 'true')
+        // Reader can collapse the continuation work group at any time.
+        fireEvent.click(toggles[1]!)
+        expect(toggles[1]).toHaveAttribute('aria-expanded', 'false')
+
+        // Re-render a completed turn with a final reply: continuation group
+        // auto-collapses once the final answer lands (keeping the answer visible).
+        view.unmount()
+        render(<Harness thinking={false} activeTurnStartedAt={null} blocks={[
+            ...blocks.map((b, idx) => ({ ...b, id: `${b.id}-done-${idx}` })),
+            { kind: 'agent-text', id: 'final-done', localId: 'L1', createdAt: 2_000, invokedAt: 1_000, text: 'all finished' },
+        ] as never} />)
+        expect(screen.getAllByTestId('turn-work-header')).toHaveLength(1)
+        expect(screen.getByTestId('turn-work-continuation')).toBeTruthy()
+        const doneContinuationToggle = screen.getByTestId('turn-work-continuation').querySelector('[data-testid="work-summary-toggle"]')
+        expect(doneContinuationToggle).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getByText('all finished')).toBeTruthy()
+    })
+
+    it('wraps standalone interleaved tool rows even when the same run also contains a ToolGroupBlock', () => {
+        const makeBash = (id: string, createdAt: number, command: string) => ({
+            kind: 'tool-call',
+            id,
+            localId: 'L1',
+            createdAt,
+            invokedAt: 1_000,
+            tool: {
+                id,
+                name: 'Bash',
+                state: 'completed',
+                input: { command },
+                createdAt,
+                startedAt: createdAt,
+                completedAt: createdAt + 50,
+                execStartedAt: null,
+                execCompletedAt: null,
+                description: null,
+                result: 'ok',
+            },
+            children: [],
+        })
+        const groupTool = makeBash('g1', 1_100, 'echo hi')
+        const blocks = [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            {
+                kind: 'tool-group',
+                id: 'tg-1',
+                createdAt: 1_100,
+                invokedAt: 1_000,
+                firstToolId: 'g1',
+                lastToolId: 'g1',
+                tools: [groupTool],
+                defaultOpen: false,
+                historyState: 'complete',
+                needsOlderHistory: false,
+                summary: {
+                    totalTools: 1,
+                    countsByKind: { read: 0, search: 0, command: 1, mutation: 0, web: 0, other: 0 },
+                    fileTargets: [],
+                    commandTargets: ['echo hi'],
+                    searchTargets: [],
+                    urlTargets: [],
+                    otherTargets: [],
+                    errorCount: 0,
+                    runningCount: 0,
+                    pendingCount: 0,
+                },
+            },
+            { kind: 'agent-reasoning', id: 'r-mixed', localId: 'L1', createdAt: 1_200, invokedAt: 1_000, text: 'thinking between tools' },
+            makeBash('b-mixed', 1_300, 'git diff'),
+        ]
+        render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
+        expect(screen.getByTestId('work-summary-group')).toBeTruthy()
+        expect(screen.getByTestId('work-summary-toggle')).toHaveTextContent('Ran 1 command')
+    })
     it('opens a work-only turn (no final reply text) by default, like ZCode', () => {
         render(<Harness blocks={[
             { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },

@@ -105,8 +105,8 @@ pub use sse_client::{
 };
 pub use state::{
     ClientState, CompactionItem, ConnectionState, ConnectionStatus, DiffArtifact, ErrorEntry,
-    ErrorRetryInfo, GoalCommandInfo, ImageArtifact, MAX_SEEN_EVENT_IDS, MessageKind, MessageRole,
-    NoticeItem, PermissionResolution, PromptState, PromptStatus, PromptWaitState,
+    ErrorRetryInfo, FileArtifact, GoalCommandInfo, ImageArtifact, MAX_SEEN_EVENT_IDS, MessageKind,
+    MessageRole, NoticeItem, PermissionResolution, PromptState, PromptStatus, PromptWaitState,
     QuestionResolution, ResolvedPermission, ResolvedQuestion, SessionModeInfo, SessionSnapshot,
     SessionState, StateChange, StreamBuffer, TimelineMessage, TurnState, append_local_user_message,
     append_local_user_message_at, apply_event, apply_snapshot, handle_snapshot_required, now_ms,

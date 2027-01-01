@@ -14,6 +14,7 @@ pub const CONTENT_EVENT_TYPES: &[&str] = &[
     "command.completed",
     "artifact.image",
     "artifact.diff",
+    "artifact.file",
     "error.occurred",
     "context.compaction.started",
     "context.compaction.summary",

@@ -221,6 +221,17 @@ impl Store {
         Ok(result.rows_affected())
     }
 
+    /// Reclaim every `held` row at hub startup. `hub-swap.sh` stops the old
+    /// process before starting the new one, so no other worker can still own
+    /// these claims; waiting out the 5-minute lease would leave P0 notices
+    /// undelivered after a crash/restart.
+    pub async fn reclaim_all_held_notice_outbox(&self) -> Result<u64> {
+        let result = sqlx::query("UPDATE notice_outbox SET state = 'pending' WHERE state = 'held'")
+            .execute(self.pool())
+            .await?;
+        Ok(result.rows_affected())
+    }
+
     pub async fn mark_notice_outbox_sent(&self, id: i64, now: i64) -> Result<()> {
         sqlx::query(
             "UPDATE notice_outbox SET state = 'sent', sent_at = ?, last_error = NULL WHERE id = ?",

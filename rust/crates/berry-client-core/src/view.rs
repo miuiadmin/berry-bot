@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::state::{
-    ClientState, CompactionItem, ConnectionState, DiffArtifact, ErrorEntry, GoalCommandInfo,
-    ImageArtifact, NoticeItem, PromptState, PromptWaitState, SessionModeInfo, SessionState,
-    StreamBuffer, TimelineMessage, TurnState,
+    ClientState, CompactionItem, ConnectionState, DiffArtifact, ErrorEntry, FileArtifact,
+    GoalCommandInfo, ImageArtifact, NoticeItem, PromptState, PromptWaitState, SessionModeInfo,
+    SessionState, StreamBuffer, TimelineMessage, TurnState,
 };
 
 /// Read-only view of one session. Fields are deterministically ordered:
@@ -100,6 +100,8 @@ pub struct SessionView {
     pub images: Vec<ImageArtifact>,
     #[serde(default)]
     pub diffs: Vec<DiffArtifact>,
+    #[serde(default)]
+    pub files: Vec<FileArtifact>,
     /// Unified derived session status (W5-6): summary line, counts, active
     /// items, waiting and active notices.
     #[serde(default)]
@@ -202,6 +204,7 @@ impl SessionState {
             waiting: self.waiting.clone(),
             images: self.images.clone(),
             diffs: self.diffs.clone(),
+            files: self.files.clone(),
             status: self.status_state.snapshot(),
             notice_records: {
                 let mut records = self.status_state.notices.all_records();

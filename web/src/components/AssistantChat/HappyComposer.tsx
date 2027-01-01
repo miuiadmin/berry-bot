@@ -38,7 +38,7 @@ import {usePlatform} from '@/hooks/usePlatform'
 
 import {usePWAInstall} from '@/hooks/usePWAInstall'
 
-import {usesModelReasoningEffort} from '@berry/protocol'
+import {sortEffortOptions, usesModelReasoningEffort} from '@berry/protocol'
 
 import {markSkillUsed} from '@/lib/recent-skills'
 
@@ -883,14 +883,16 @@ export function HappyComposer(props: HappyComposerProps) {
     const claudeEffortOptions = useMemo(
         () => agentFlavor === 'pi'
             ? getPiThinkingLevelOptions(effort, selectedPiModel?.thinkingLevelMap)
-            : (agentFlavor === 'grok' || agentFlavor === 'agy' || agentFlavor === 'kimi' || agentFlavor === 'copilot') && availableEffortOptions && availableEffortOptions.length > 0
-                ? [
-                    { value: null, label: 'Default' },
-                    ...availableEffortOptions.map((option) => ({
-                        value: option.value,
-                        label: option.name ?? option.value
-                    }))
-                ]
+            : (agentFlavor === 'grok' || agentFlavor === 'agy' || agentFlavor === 'kimi' || agentFlavor === 'copilot')
+                ? (availableEffortOptions && availableEffortOptions.length > 0
+                    ? [
+                        { value: null, label: 'Default' },
+                        ...sortEffortOptions(availableEffortOptions.map((option) => ({
+                            value: option.value,
+                            label: option.name ?? option.value
+                        })))
+                    ]
+                    : [])
             : getClaudeComposerEffortOptions(effort, availableEffortOptions?.map((option) => option.value)),
         [agentFlavor, effort, selectedPiModel, availableEffortOptions]
     )

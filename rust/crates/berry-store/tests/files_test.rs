@@ -19,7 +19,7 @@ fn new_file(id: &str, namespace: &str, sha: &str, session: Option<&str>) -> NewF
         mime: "application/octet-stream".to_string(),
         size: 5,
         sha256: sha.to_string(),
-        metadata: None,
+        ..Default::default()
     }
 }
 
@@ -63,8 +63,8 @@ async fn file_rows_insert_get_list_delete_and_refcount() {
     let alpha = store
         .list_files(&FileFilter {
             namespace: Some("alpha".to_string()),
-            session_id: None,
             limit: 50,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -76,6 +76,7 @@ async fn file_rows_insert_get_list_delete_and_refcount() {
             namespace: Some("alpha".to_string()),
             session_id: Some("sess_1".to_string()),
             limit: 50,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -85,6 +86,7 @@ async fn file_rows_insert_get_list_delete_and_refcount() {
             namespace: Some("alpha".to_string()),
             session_id: Some("sess_x".to_string()),
             limit: 50,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -94,9 +96,8 @@ async fn file_rows_insert_get_list_delete_and_refcount() {
     // still applies.
     let all = store
         .list_files(&FileFilter {
-            namespace: None,
-            session_id: None,
             limit: 50,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -104,8 +105,8 @@ async fn file_rows_insert_get_list_delete_and_refcount() {
     let beta = store
         .list_files(&FileFilter {
             namespace: Some("beta".to_string()),
-            session_id: None,
             limit: 50,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -172,6 +173,7 @@ async fn chunked_upload_lifecycle_progress_complete_and_abort() {
             sha256: None,
             chunk_size: 4,
             total_chunks: Some(3),
+            ..Default::default()
         })
         .await
         .expect("insert upload");
@@ -235,7 +237,7 @@ async fn chunked_upload_lifecycle_progress_complete_and_abort() {
                 mime: "application/octet-stream".to_string(),
                 size: 8,
                 sha256: sha.clone(),
-                metadata: None,
+                ..Default::default()
             },
         )
         .await
@@ -273,6 +275,7 @@ async fn chunked_upload_lifecycle_progress_complete_and_abort() {
             sha256: None,
             chunk_size: 4,
             total_chunks: Some(1),
+            ..Default::default()
         })
         .await
         .unwrap();

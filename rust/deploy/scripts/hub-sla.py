@@ -177,6 +177,22 @@ def evaluate_metrics(
         print(f"[metrics] ping send-wait p95<={le}s count={count} (budget <= 50ms)")
         if le == "+Inf" or float(le) * 1000.0 > 50.0:
             failures.append(f"ping send-wait p95 bucket {le}s > 50ms")
+    # Check pure-memory MySQL pool saturation (size > 0 and idle == 0).
+    pool_vals: dict[tuple[str, str], float] = {}
+    for line in metrics_text.splitlines():
+        if line.startswith("berry_hub_db_pool_connections{"):
+            try:
+                labels_str, val_str = line.split("}", 1)
+                pool_name = labels_str.split('pool="', 1)[1].split('"', 1)[0]
+                state_name = labels_str.split('state="', 1)[1].split('"', 1)[0]
+                pool_vals[(pool_name, state_name)] = float(val_str.strip())
+            except (IndexError, ValueError):
+                pass
+    for pool_name in ("write", "read"):
+        size = pool_vals.get((pool_name, "size"), 0.0)
+        idle = pool_vals.get((pool_name, "idle"), 1.0)
+        if size > 0 and idle <= 0:
+            failures.append(f"db {pool_name} pool saturated (size={int(size)}, idle=0)")
     return failures
 
 
@@ -225,50 +241,60 @@ def main() -> int:
     hub = args.hub.rstrip("/")
     failures: list[str] = []
 
-    health, _ = get_json(f"{hub}/health")
-    print(f"[health] status={health.get('status')} dbOk={health.get('dbOk')} build={health.get('build')}")
-    if health.get("status") != "ok" or not health.get("dbOk"):
-        failures.append("health check not ok")
+    health: dict = {}
+    try:
+        health, _ = get_json(f"{hub}/health")
+        print(f"[health] status={health.get('status')} dbOk={health.get('dbOk')} build={health.get('build')}")
+        if health.get("status") != "ok" or not health.get("dbOk"):
+            failures.append("health check not ok")
+    except Exception as exc:  # noqa: BLE001
+        failures.append(f"health check failed: {exc}")
 
     if token:
-        machines, _ = get_json(f"{hub}/api/v1/machines", token)
-        for m in machines.get("machines", []):
-            caps = m.get("capabilities") or {}
+        try:
+            machines, _ = get_json(f"{hub}/api/v1/machines", token)
+            for m in machines.get("machines", []):
+                caps = m.get("capabilities") or {}
+                print(
+                    f"[machine] {m.get('name')} ({str(m.get('id',''))[:8]}) "
+                    f"state={m.get('onlineState')} build={caps.get('buildLabel')} "
+                    f"sha={str(caps.get('buildSha256',''))[:8]}"
+                )
+                if m.get("onlineState") != "online":
+                    failures.append(f"machine {m.get('name')} offline")
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"machines check failed: {exc}")
+
+        try:
+            notify, _ = get_json(f"{hub}/api/v1/notify/status", token)
+            tg = notify.get("telegram") or {}
+            sc = notify.get("serverChan") or {}
+            wh = notify.get("webhook") or {}
             print(
-                f"[machine] {m.get('name')} ({str(m.get('id',''))[:8]}) "
-                f"state={m.get('onlineState')} build={caps.get('buildLabel')} "
-                f"sha={str(caps.get('buildSha256',''))[:8]}"
+                f"[notify] turnEnd={notify.get('turnEnd')} "
+                f"telegram={{configured={tg.get('configured')}, taken={tg.get('taken', 0)}, refused={tg.get('refused', 0)}, failed={tg.get('failed', 0)}}} "
+                f"serverChan={{configured={sc.get('configured')}, taken={sc.get('taken', 0)}, refused={sc.get('refused', 0)}, failed={sc.get('failed', 0)}, stoppedBy={sc.get('stoppedBy')}}} "
+                f"webhook={{configured={wh.get('configured')}, taken={wh.get('taken', 0)}, refused={wh.get('refused', 0)}, failed={wh.get('failed', 0)}}}"
             )
-            if m.get("onlineState") != "online":
-                failures.append(f"machine {m.get('name')} offline")
+            # Note: notify failed/refused counters are process-lifetime cumulative
+            # metrics (e.g. a single ServerChan 40001 daily cap hit). Reporting
+            # them as perpetual SLA failures every 15 min caused a quota-suicide
+            # loop via OnFailure -> hub-alert.sh --unit; keep them informational.
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"notify status check failed: {exc}")
 
-        notify, _ = get_json(f"{hub}/api/v1/notify/status", token)
-        tg = notify.get("telegram") or {}
-        sc = notify.get("serverChan") or {}
-        wh = notify.get("webhook") or {}
-        print(
-            f"[notify] turnEnd={notify.get('turnEnd')} "
-            f"telegram={{configured={tg.get('configured')}, taken={tg.get('taken', 0)}, refused={tg.get('refused', 0)}, failed={tg.get('failed', 0)}}} "
-            f"serverChan={{configured={sc.get('configured')}, taken={sc.get('taken', 0)}, refused={sc.get('refused', 0)}, failed={sc.get('failed', 0)}, stoppedBy={sc.get('stoppedBy')}}} "
-            f"webhook={{configured={wh.get('configured')}, taken={wh.get('taken', 0)}, refused={wh.get('refused', 0)}, failed={wh.get('failed', 0)}}}"
-        )
-        for name, sink in (("telegram", tg), ("serverChan", sc), ("webhook", wh)):
-            if not sink.get("configured"):
-                continue
-            if int(sink.get("failed") or 0) > 0:
-                failures.append(f"notify {name} failed={sink.get('failed')}")
-            if int(sink.get("refused") or 0) > 0:
-                failures.append(f"notify {name} refused={sink.get('refused')}")
-
-        sessions, _ = get_json(f"{hub}/api/v1/sessions?limit=5", token)
-        rows = sessions.get("sessions", [])
-        if rows:
-            sid = rows[0]["id"]
-            _, light_bytes = get_json(f"{hub}/api/v1/sessions/{sid}/snapshot?light=1", token)
-            light_kb = light_bytes / 1024.0
-            print(f"[snapshot?light=1] session={sid[:8]} size={light_kb:.1f} KB (budget <= {args.max_light_snapshot_kb} KB)")
-            if light_kb > args.max_light_snapshot_kb:
-                failures.append(f"light snapshot {light_kb:.1f} KB > {args.max_light_snapshot_kb} KB")
+        try:
+            sessions, _ = get_json(f"{hub}/api/v1/sessions?limit=5", token)
+            rows = sessions.get("sessions", [])
+            if rows:
+                sid = rows[0]["id"]
+                _, light_bytes = get_json(f"{hub}/api/v1/sessions/{sid}/snapshot?light=1", token)
+                light_kb = light_bytes / 1024.0
+                print(f"[snapshot?light=1] session={sid[:8]} size={light_kb:.1f} KB (budget <= {args.max_light_snapshot_kb} KB)")
+                if light_kb > args.max_light_snapshot_kb:
+                    failures.append(f"light snapshot {light_kb:.1f} KB > {args.max_light_snapshot_kb} KB")
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"sessions/snapshot check failed: {exc}")
 
         try:
             metrics_text = get_text(f"{hub}/metrics", token)

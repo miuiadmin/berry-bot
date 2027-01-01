@@ -93,6 +93,8 @@ function formatAgentContentBlock(block: NormalizedAgentContent): string | null {
         }
         case 'generated-image':
             return `- Generated image: ${block.fileName}`
+        case 'delivered-file':
+            return `- Delivered file: ${block.title ?? block.fileName} (${block.size} bytes)`
         case 'codex-review':
             return `- Codex review: ${block.review.overallCorrectness ?? 'review'} (${block.review.findings.length} findings)`
         case 'summary':

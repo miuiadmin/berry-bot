@@ -37,6 +37,12 @@ impl ModelCatalog {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
+        let serving_runtime_id = req
+            .serving_runtime_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         let mut claude = req.claude;
         if let Some(facet) = claude.as_mut() {
             normalize_claude_facet(facet)?;
@@ -97,6 +103,16 @@ impl ModelCatalog {
                         "relayMachineId {machine_id} names no machine in the catalog"
                     )));
                 }
+                if let Some(machine_id) = serving_runtime_id.as_deref()
+                    && !snap
+                        .machines
+                        .iter()
+                        .any(|machine| machine.machine_id == machine_id)
+                {
+                    return Err(CatalogError::BadRequest(format!(
+                        "servingRuntimeId {machine_id} names no machine in the catalog"
+                    )));
+                }
                 if snap.sources.iter().any(|other| other.source.name == name) {
                     return Err(CatalogError::conflict(
                         "name-taken",
@@ -139,6 +155,7 @@ impl ModelCatalog {
                     base_url: base_url.clone(),
                     machine_id: None,
                     relay_machine_id,
+                    serving_runtime_id,
                     former_ids: Vec::new(),
                     claude_former_ids: Vec::new(),
                     dsh_former_ids: Vec::new(),
@@ -231,6 +248,26 @@ impl ModelCatalog {
                     Some(None) => Some(None),
                     None => None,
                 };
+                let next_serving_runtime = match &req.serving_runtime_id {
+                    Some(Some(value)) => {
+                        let machine_id = value.trim();
+                        if machine_id.is_empty() {
+                            Some(None)
+                        } else if !snap
+                            .machines
+                            .iter()
+                            .any(|machine| machine.machine_id == machine_id)
+                        {
+                            return Err(CatalogError::BadRequest(format!(
+                                "servingRuntimeId {machine_id} names no machine in the catalog"
+                            )));
+                        } else {
+                            Some(Some(machine_id.to_string()))
+                        }
+                    }
+                    Some(None) => Some(None),
+                    None => None,
+                };
                 let effective_relay_machine = match &next_relay_machine {
                     Some(Some(machine_id)) => Some(machine_id.as_str()),
                     Some(None) => None,
@@ -282,6 +319,9 @@ impl ModelCatalog {
                 }
                 if let Some(next) = next_relay_machine {
                     entry.source.relay_machine_id = next;
+                }
+                if let Some(next) = next_serving_runtime {
+                    entry.source.serving_runtime_id = next;
                 }
                 if let Some(disabled) = req.disabled {
                     entry.source.disabled = disabled;
