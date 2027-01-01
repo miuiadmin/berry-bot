@@ -207,11 +207,17 @@ fn files_router() -> Router<AppState> {
         )
         .route(
             "/api/v1/files/{id}",
-            get(crate::files::get_file).delete(crate::files::delete_file),
+            get(crate::files::get_file)
+                .patch(crate::files::patch_file)
+                .delete(crate::files::delete_file),
         )
         .route(
             "/api/v1/files/{id}/content",
             get(crate::files::download_file),
+        )
+        .route(
+            "/api/v1/files/{id}/download-ticket",
+            post(crate::files::create_download_ticket),
         )
         .route("/api/v1/files/uploads", post(crate::files::init_upload))
         .route(

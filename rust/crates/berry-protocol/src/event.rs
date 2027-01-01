@@ -699,6 +699,23 @@ pub enum BerryEventPayload {
         #[serde(default)]
         diff: Option<String>,
     },
+    #[serde(rename = "artifact.file")]
+    ArtifactFile {
+        file_id: String,
+        filename: String,
+        mime_type: String,
+        size: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call_id: Option<String>,
+    },
 
     // ---- prompt delivery / queue ----------------------------------------
     #[serde(rename = "prompt.queued")]
@@ -878,6 +895,7 @@ impl BerryEventPayload {
             CompactionFailed { .. } => "context.compaction.failed",
             ArtifactImage { .. } => "artifact.image",
             ArtifactDiff { .. } => "artifact.diff",
+            ArtifactFile { .. } => "artifact.file",
             PromptQueued { .. } => "prompt.queued",
             PromptConsumed { .. } => "prompt.consumed",
             PromptSteered { .. } => "prompt.steered",
@@ -970,6 +988,7 @@ impl BerryEventPayload {
 
             ArtifactImage { .. }
             | ArtifactDiff { .. }
+            | ArtifactFile { .. }
             | PromptQueued { .. }
             | PromptConsumed { .. }
             | PromptSteered { .. }
@@ -1079,6 +1098,7 @@ impl BerryEventPayload {
             }
             ArtifactImage { image_id, .. } => Some(image_id.as_str()),
             ArtifactDiff { call_id, .. } => call_id.as_deref(),
+            ArtifactFile { file_id, .. } => Some(file_id.as_str()),
             PromptQueued {
                 client_message_id,
                 local_id,

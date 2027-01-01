@@ -572,6 +572,7 @@ export class CoreEventHub {
                     return
                 case 'artifact.image':
                 case 'artifact.diff':
+                case 'artifact.file':
                     this.handleArtifactEvent(sessionId, payload, event)
                     return
                 case 'notice':

@@ -4,6 +4,7 @@ import type {
     AgentReasoningBlock,
     AgentTextBlock,
     ChatBlock,
+    DeliveredFileBlock,
     GeneratedImageBlock,
     CliOutputBlock,
     CodexReviewBlock,
@@ -209,6 +210,21 @@ function areCodexReviewBlocksEqual(left: CodexReviewBlock, right: CodexReviewBlo
         && areRoundSummariesEqual(left.roundSummary, right.roundSummary)
 }
 
+function areDeliveredFileBlocksEqual(left: DeliveredFileBlock, right: DeliveredFileBlock): boolean {
+    return left.fileId === right.fileId
+        && left.fileName === right.fileName
+        && left.mimeType === right.mimeType
+        && left.size === right.size
+        && left.sha256 === right.sha256
+        && left.title === right.title
+        && left.caption === right.caption
+        && left.expiresAt === right.expiresAt
+        && left.localId === right.localId
+        && left.createdAt === right.createdAt
+        && left.meta === right.meta
+        && areRoundSummariesEqual(left.roundSummary, right.roundSummary)
+}
+
 function areAgentEventBlocksEqual(left: AgentEventBlock, right: AgentEventBlock): boolean {
     return left.createdAt === right.createdAt
         && left.meta === right.meta
@@ -296,6 +312,11 @@ function reconcileBlock(block: ChatBlock, prevById: ChatBlocksById): ChatBlock {
     if (block.kind === 'generated-image') {
         const prevBlock = prev as GeneratedImageBlock
         return areGeneratedImageBlocksEqual(prevBlock, block) ? prevBlock : block
+    }
+
+    if (block.kind === 'delivered-file') {
+        const prevBlock = prev as DeliveredFileBlock
+        return areDeliveredFileBlocksEqual(prevBlock, block) ? prevBlock : block
     }
 
     if (block.kind === 'codex-review') {

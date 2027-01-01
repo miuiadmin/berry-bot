@@ -47,8 +47,71 @@ pub struct FileDto {
     pub status: String,
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_machine_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
     pub created_at: i64,
+}
+
+/// `POST /api/v1/files/{id}/download-ticket` response: short-lived single-file
+/// ticket for native browser / mobile downloads without exposing a bearer token.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadTicketResponse {
+    pub file_id: String,
+    pub ticket: String,
+    pub expires_at: i64,
+    pub download_url: String,
+    pub inline_url: String,
+}
+
+/// `PATCH /api/v1/files/{id}` request body.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchFileRequest {
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+/// `POST /api/v1/session-tools/files/deliver` request body.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliverFileRequest {
+    pub file_id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub call_id: Option<String>,
+    #[serde(default)]
+    pub ttl_seconds: Option<i64>,
+}
+
+/// `POST /api/v1/session-tools/files/{id}/grant` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileGrantResponse {
+    pub file_id: String,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+    pub download_url: String,
+    pub download_token: String,
+    pub expires_at: i64,
 }
 
 /// `GET /api/v1/files` response.
@@ -74,6 +137,12 @@ pub struct InitFileUploadRequest {
     pub sha256: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub purpose: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub ttl_seconds: Option<i64>,
 }
 
 /// `POST /api/v1/files/uploads` 201 response.

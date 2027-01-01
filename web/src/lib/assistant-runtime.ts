@@ -391,6 +391,10 @@ function blockHasWork(block: VisibleChatBlock): boolean {
  * reasoning/tool work. Header data rides on the group's first block; when
  * assistant-ui joins the group into one message its metadata survives.
  */
+function positiveStartValue(value: number | null | undefined): number | null {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
 export function computeTurnWorkHeaders(
     blocks: readonly VisibleChatBlock[],
     isRunning: boolean,
@@ -425,18 +429,18 @@ export function computeTurnWorkHeaders(
     for (const block of blocks) {
         const role = visibleBlockRole(block)
         if (role !== 'assistant') {
-            if (role === 'user' || block.kind === 'user-text') {
+            // A steer message rides inside the running turn: it splits the
+            // contiguous assistant message run, not the work turn.
+            if (block.kind === 'user-text' && block.steered !== true) {
                 // A new prompt starts a new turn. Everything the previous turn
                 // did (even across system/event rows) stays one turn with one
                 // work clock.
                 flushTurn()
-                if (block.kind === 'user-text') {
-                    latestUserInvokedAt = block.invokedAt ?? block.createdAt
-                }
+                latestUserInvokedAt = block.invokedAt ?? block.createdAt
             } else {
-                // System / event rows split assistant-ui's contiguous messages
-                // but not the turn: the next assistant message is a continuation
-                // of the same task and shares its single work header.
+                // System / event / steered rows split assistant-ui's contiguous
+                // messages but not the turn: the next assistant message is a
+                // continuation of the same task and shares its single work header.
                 runOpen = false
             }
             continue
@@ -511,8 +515,13 @@ export function computeTurnWorkHeaders(
         if (durationMs === undefined && turn.startedAt !== null && turn.endedAt !== null && turn.endedAt >= turn.startedAt) {
             durationMs = turn.endedAt - turn.startedAt
         }
+        // While the turn runs, both the work header and the bottom working
+        // indicator count from the session's active-turn start (hub dispatch
+        // stamp), so the two clocks never show different elapsed values.
+        const activeStart = positiveStartValue(activeTurnStartedAt)
+        const startedAt = running && activeStart !== null ? activeStart : turn.startedAt
         headers.set(headerRun.firstId, {
-            startedAt: turn.startedAt,
+            startedAt,
             endedAt: turn.endedAt,
             durationMs,
             running,
@@ -607,7 +616,7 @@ function getSourceMessageIdsForBlock(block: VisibleChatBlock): string[] {
         return [separator > 0 ? block.id.slice(0, separator) : block.id]
     }
 
-    if (block.kind === 'codex-review' || block.kind === 'generated-image') {
+    if (block.kind === 'codex-review' || block.kind === 'generated-image' || block.kind === 'delivered-file') {
         const separator = block.id.lastIndexOf(':')
         return [separator > 0 ? block.id.slice(0, separator) : block.id]
     }
@@ -883,6 +892,28 @@ function toThreadMessageLike(
                 type: 'tool-call',
                 toolCallId: block.id,
                 toolName: 'GeneratedImage',
+                argsText: '',
+                artifact: block
+            }],
+            metadata: {
+                custom: {
+                    kind: 'tool',
+                    toolCallId: block.id,
+                    invokedAt: block.invokedAt ?? null
+                } satisfies HappyChatMessageMetadata
+            }
+        }
+    }
+
+    if (block.kind === 'delivered-file') {
+        return {
+            role: 'assistant',
+            id: threadMessageId,
+            createdAt: new Date(timestamp),
+            content: [{
+                type: 'tool-call',
+                toolCallId: block.id,
+                toolName: 'DeliveredFile',
                 argsText: '',
                 artifact: block
             }],

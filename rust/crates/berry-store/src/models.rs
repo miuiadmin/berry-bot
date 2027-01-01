@@ -378,6 +378,11 @@ pub struct FileRow {
     pub sha256: String,
     pub storage_key: Option<String>,
     pub status: String,
+    pub purpose: String,
+    pub source_machine_id: Option<String>,
+    pub title: Option<String>,
+    pub expires_at: Option<i64>,
+    pub pinned: bool,
     pub metadata: Option<Value>,
     pub created_at: i64,
 }
@@ -395,6 +400,11 @@ impl FileRow {
             sha256: self.sha256.clone(),
             status: self.status.clone(),
             url: format!("/api/v1/files/{}/content", self.id),
+            purpose: Some(self.purpose.clone()),
+            source_machine_id: self.source_machine_id.clone(),
+            title: self.title.clone(),
+            expires_at: self.expires_at,
+            pinned: self.pinned,
             metadata: self.metadata.clone(),
             created_at: self.created_at,
         }
@@ -402,7 +412,7 @@ impl FileRow {
 }
 
 /// Input for inserting a completed file record.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NewFile {
     pub id: String,
     pub namespace: String,
@@ -412,6 +422,10 @@ pub struct NewFile {
     pub mime: String,
     pub size: i64,
     pub sha256: String,
+    pub purpose: String,
+    pub source_machine_id: Option<String>,
+    pub title: Option<String>,
+    pub expires_at: Option<i64>,
     pub metadata: Option<Value>,
 }
 
@@ -421,6 +435,7 @@ pub struct NewFile {
 pub struct FileFilter {
     pub namespace: Option<String>,
     pub session_id: Option<String>,
+    pub purpose: Option<String>,
     pub limit: i64,
 }
 
@@ -441,12 +456,16 @@ pub struct FileUploadRow {
     pub received_chunks: i64,
     pub received_bytes: i64,
     pub status: String,
+    pub purpose: String,
+    pub source_machine_id: Option<String>,
+    pub title: Option<String>,
+    pub expires_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
 /// Input for [`crate::Store::insert_file_upload`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NewFileUpload {
     pub id: String,
     pub namespace: String,
@@ -458,6 +477,10 @@ pub struct NewFileUpload {
     pub sha256: Option<String>,
     pub chunk_size: i64,
     pub total_chunks: Option<i64>,
+    pub purpose: String,
+    pub source_machine_id: Option<String>,
+    pub title: Option<String>,
+    pub expires_at: Option<i64>,
 }
 
 /// One `file_upload_chunks` row.

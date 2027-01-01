@@ -229,7 +229,9 @@ async fn store_image(
                     mime: mime.to_string(),
                     size: bytes.len() as i64,
                     sha256: sha256.clone(),
+                    purpose: "inline_media".to_string(),
                     metadata: Some(metadata),
+                    ..Default::default()
                 };
                 match state.store.insert_file(new).await {
                     Ok(_) => {}

@@ -44,6 +44,8 @@ struct MessageBody {
     message: String,
     #[serde(rename = "commandId")]
     command_id: Option<String>,
+    #[serde(default)]
+    attachments: Vec<berry_protocol::AttachmentRef>,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +56,8 @@ struct SpawnBody {
     model: Option<String>,
     cwd: Option<String>,
     machine: Option<String>,
+    #[serde(default)]
+    attachments: Vec<berry_protocol::AttachmentRef>,
 }
 
 /// A slim peer row: enough to choose a session to talk to, not its transcript.
@@ -272,7 +276,7 @@ async fn message_peer(
         message,
         req.command_id.as_deref(),
         None,
-        &[],
+        &req.attachments,
     )
     .await?;
     Ok(Json(json!({
@@ -352,8 +356,16 @@ async fn spawn_peer(
         .await
         .map_err(ApiError::from_store)?;
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
-    let resp =
-        crate::http::dispatch_prompt(&state, &caller, &row.id, message, None, None, &[]).await?;
+    let resp = crate::http::dispatch_prompt(
+        &state,
+        &caller,
+        &row.id,
+        message,
+        None,
+        None,
+        &req.attachments,
+    )
+    .await?;
     Ok(Json(json!({
         "session": row.id,
         "name": row.title,

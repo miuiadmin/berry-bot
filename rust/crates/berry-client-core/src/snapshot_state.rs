@@ -32,9 +32,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::state::{
-    ClientState, CompactionItem, DiffArtifact, ErrorEntry, GoalCommandInfo, ImageArtifact,
-    NoticeItem, PromptState, PromptStatus, PromptWaitState, SessionModeInfo, SessionState,
-    StateChange, StreamBuffer, TurnState, apply_event, reset_session_for_resync,
+    ClientState, CompactionItem, DiffArtifact, ErrorEntry, FileArtifact, GoalCommandInfo,
+    ImageArtifact, NoticeItem, PromptState, PromptStatus, PromptWaitState, SessionModeInfo,
+    SessionState, StateChange, StreamBuffer, TurnState, apply_event, reset_session_for_resync,
 };
 
 /// Authoritative session snapshot returned by
@@ -330,6 +330,8 @@ pub struct SnapshotState {
     pub images: Vec<ImageArtifact>,
     #[serde(default)]
     pub diffs: Vec<DiffArtifact>,
+    #[serde(default)]
+    pub files: Vec<FileArtifact>,
 }
 
 fn normalized_mode(mode: &SessionModeInfo) -> Option<SessionModeInfo> {
@@ -408,6 +410,7 @@ impl SessionState {
         }
         self.images = snapshot.images.clone();
         self.diffs = snapshot.diffs.clone();
+        self.files = snapshot.files.clone();
         self.prompts.clear();
         for entry in &snapshot.prompts {
             if entry.key.is_empty() {

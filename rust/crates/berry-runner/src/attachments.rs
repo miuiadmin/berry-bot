@@ -20,8 +20,6 @@ pub struct PromptAttachment {
 
 /// The largest attachment fetched when the hub did not say its size.
 const MAX_ATTACHMENT_BYTES: usize = 64 * 1024 * 1024;
-/// How long one fetch may take.
-const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The image kinds an ACP agent takes as a content block.
 pub fn is_inline_image(mime: &str) -> bool {
@@ -167,63 +165,34 @@ pub async fn fetch(
             "{origin}/api/v1/files/{}/content",
             urlencode(&attachment.file_id)
         );
-        let fetched = match tokio::time::timeout(
-            FETCH_TIMEOUT,
-            client
-                .get(&url)
-                .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
-                .send(),
-        )
-        .await
-        {
-            Ok(Ok(response)) => response,
-            Ok(Err(err)) => {
-                missed.push(missed_one(format!("could not be fetched: {}", short(&err))));
-                continue;
-            }
-            Err(_) => {
-                missed.push(missed_one("could not be fetched in time".into()));
-                continue;
-            }
-        };
-        if !fetched.status().is_success() {
-            missed.push(missed_one(format!(
-                "could not be fetched (HTTP {})",
-                fetched.status().as_u16()
-            )));
-            continue;
-        }
         let cap = attachment
             .size
             .filter(|size| *size > 0)
-            .map(|size| size as usize + 1)
-            .unwrap_or(MAX_ATTACHMENT_BYTES);
-        if fetched.content_length().is_some_and(|len| len > cap as u64) {
-            missed.push(missed_one("is larger than the hub said it is".into()));
-            continue;
-        }
-        let bytes = match fetched.bytes().await {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                missed.push(missed_one(format!("could not be read: {}", short(&err))));
+            .map(|size| size as u64 + 1)
+            .unwrap_or(MAX_ATTACHMENT_BYTES as u64);
+        let path = dir.join(format!("{index:02}-{}", safe_component(&name)));
+        let (written, _sha) = match crate::file_transfer::download_stream_to_file(
+            &client,
+            &url,
+            token,
+            &path,
+            Some(cap),
+            None,
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(why) => {
+                missed.push(missed_one(why));
                 continue;
             }
         };
-        if bytes.len() > cap {
-            missed.push(missed_one("is larger than the hub said it is".into()));
-            continue;
-        }
-        let path = dir.join(format!("{index:02}-{}", safe_component(&name)));
-        if let Err(err) = tokio::fs::write(&path, &bytes).await {
-            missed.push(missed_one(format!("could not be kept: {err}")));
-            continue;
-        }
         tracing::info!(
             session_id,
             turn_id,
             file_id = %attachment.file_id,
-            bytes = bytes.len(),
-            "attachment fetched for the turn"
+            bytes = written,
+            "attachment streamed for the turn"
         );
         had.push(PromptAttachment {
             path,
@@ -259,13 +228,4 @@ fn urlencode(raw: &str) -> String {
         }
     }
     out
-}
-
-/// An error's first line, without its source chain.
-fn short(err: &reqwest::Error) -> String {
-    err.to_string()
-        .lines()
-        .next()
-        .unwrap_or("the hub could not be reached")
-        .to_string()
 }
