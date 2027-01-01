@@ -462,5 +462,21 @@ mod tests {
             "/api/v1/sessions/read_state"
         );
         assert_eq!(route_template("/"), "/");
+        // Long opaque ids and arbitrary dynamic routes normalize to one shape.
+        assert_eq!(
+            route_template("/api/v1/sessions/sess_abcdef0123456789/timeline"),
+            "/api/v1/sessions/:id/timeline"
+        );
+        assert_eq!(
+            route_template("/api/v1/models/openrouter/anthropic/claude-3-5-sonnet-20241022"),
+            "/api/v1/models/openrouter/anthropic/:id"
+        );
+        // Overlong paths are capped instead of creating unbounded label values.
+        let long = format!("/{}", vec!["segment"; 30].join("/"));
+        assert!(
+            route_template(&long).ends_with("/…"),
+            "{}",
+            route_template(&long)
+        );
     }
 }

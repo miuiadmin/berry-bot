@@ -537,3 +537,40 @@ pub fn spawn(state: AppState) {
         }
     });
 }
+
+#[cfg(test)]
+mod histogram_cardinality_tests {
+    use super::*;
+
+    #[test]
+    fn route_histogram_series_are_bounded_at_max() {
+        let metrics = HttpMetrics::default();
+        for index in 0..(MAX_HTTP_HISTOGRAM_SERIES + 40) {
+            metrics.observe_at(
+                "GET",
+                &format!("/api/v1/sessions/:id/route{index}"),
+                200,
+                0.02,
+                100,
+            );
+        }
+        let snapshots = metrics.histogram_snapshots();
+        assert_eq!(
+            snapshots.len(),
+            MAX_HTTP_HISTOGRAM_SERIES + 1,
+            "bounded series: cap plus the single overflow bucket"
+        );
+        let other = snapshots
+            .iter()
+            .find(|series| series.route == "other")
+            .expect("overflow series");
+        assert_eq!(other.count, 40);
+        assert!(
+            snapshots
+                .iter()
+                .filter(|series| series.route != "other")
+                .count()
+                <= MAX_HTTP_HISTOGRAM_SERIES
+        );
+    }
+}
