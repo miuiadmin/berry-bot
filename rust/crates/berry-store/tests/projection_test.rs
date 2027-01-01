@@ -480,6 +480,8 @@ async fn session_state_projects_full_event_stream() {
             turn_started_at: Some(1_100),
             last_progress_at: Some(1_200),
             attempts: None,
+            machine_busy: None,
+            machine_capacity: None,
         },
     )
     .await;

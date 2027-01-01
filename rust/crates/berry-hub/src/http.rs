@@ -1120,8 +1120,30 @@ pub(crate) async fn dispatch_prompt_in(
                     .is_some_and(|m| state.is_machine_draining(m)))
     });
 
-    let response = if !ready || crate::queue::active_turn(state, session_id).await.is_some() {
-        crate::queue::enqueue_prompt_locked(
+    // Hub-owned machine admission: a prompt stays in the durable queue
+    // while every turn slot on the machine is in use, so waiting is visible
+    // (`prompt.wait_changed` -> machine_capacity) instead of disappearing
+    // into a runner's private permit FIFO. A session whose queue is non-empty
+    // also queues behind its head instead of jumping ahead of it.
+    let queue_has_waiting = match state.store.count_queued_prompts(session_id).await {
+        Ok(count) => count > 0,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to check the session prompt queue");
+            true
+        }
+    };
+    let machine_has_slot = match machine_id {
+        Some(machine_id) if online_runner.is_some() => {
+            crate::machine_admission::machine_can_admit(state, machine_id).await
+        }
+        _ => false,
+    };
+    let queued = !ready
+        || queue_has_waiting
+        || !machine_has_slot
+        || crate::queue::active_turn(state, session_id).await.is_some();
+    let response = if queued {
+        let response = crate::queue::enqueue_prompt_locked(
             state,
             &session,
             prompt,
@@ -1130,7 +1152,14 @@ pub(crate) async fn dispatch_prompt_in(
             cwd.as_deref(),
             &resolved_attachments,
         )
-        .await?
+        .await?;
+        // The queue may already have a dispatchable head (for example a
+        // prompt left behind while the machine was full, or a slot that
+        // just freed). The scheduler picks the machine-wide fairest head.
+        if let Some(machine_id) = machine_id {
+            crate::machine_admission::schedule_machine_locked(state, machine_id).await;
+        }
+        response
     } else {
         let runner = online_runner.expect("a runner that takes prompts was checked above");
         let command_id = match command_id {
@@ -1173,7 +1202,11 @@ pub(crate) async fn dispatch_prompt_in(
                     // before the runner's first event, and the runner will
                     // echo it on `turn.started` / `turn.ended`.
                     turn_id: Some(turn_id),
-                    started_at_ms: now,
+                    // Dispatch time is not turn start time: `turn.started`
+                    // writes the real start; until then this is 0 and the
+                    // session is a brief starting placeholder, not running.
+                    started_at_ms: 0,
+                    machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                     command_id: Some(command_id.clone()),
                     prompt_message_id: Some(msg_id.clone()),
                     started: false,
@@ -1251,6 +1284,9 @@ pub(crate) async fn dispatch_prompt_in(
 
         record_command(state, &command_id, session_id, "prompt").await;
         crate::list_changes::note(state, &session.namespace, session_id, "turn").await;
+        if let Some(machine_id) = machine_id {
+            crate::machine_admission::note_machine_slot_changed(state, machine_id);
+        }
         CommandResponse {
             command_id,
             state: "dispatched".to_string(),

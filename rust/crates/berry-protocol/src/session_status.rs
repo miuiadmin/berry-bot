@@ -208,6 +208,12 @@ pub struct PromptWaitView {
     /// `dispatching`: how many times the hub handed the prompt over again.
     #[serde(default)]
     pub attempts: Option<u32>,
+    /// `machine_capacity`: how many turn slots on the machine are in use,
+    /// and how many the machine offers.
+    #[serde(default)]
+    pub machine_busy: Option<u32>,
+    #[serde(default)]
+    pub machine_capacity: Option<u32>,
     #[serde(default)]
     pub session_id: Option<String>,
 }

@@ -351,13 +351,15 @@ object CoreProjection {
         val waiting = view?.waiting ?: return null
         if (waiting.bool("waiting") == false) return null
         val reason = waiting.nonEmpty("reason") ?: if (view.activeTurn != null) "agent_turn" else "agent_offline"
-        val since = waiting.num("timestamp") ?: dto.updatedAt
+        val since = waiting.num("since") ?: waiting.num("timestamp") ?: dto.updatedAt
         return PromptWait(
             reason = reason,
             since = since,
             turnStartedAt = waiting.num("turnStartedAt"),
             lastProgressAt = waiting.num("lastProgressAt"),
             attempts = waiting.num("attempts")?.toInt(),
+            machineBusy = waiting.num("machineBusy")?.toInt(),
+            machineCapacity = waiting.num("machineCapacity")?.toInt(),
         )
     }
 

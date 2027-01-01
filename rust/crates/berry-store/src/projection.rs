@@ -849,6 +849,8 @@ impl SessionStateProjection {
                 turn_started_at,
                 last_progress_at,
                 attempts,
+                machine_busy,
+                machine_capacity,
             } => {
                 self.waiting = Some(WaitEntry {
                     waiting: waiting.unwrap_or(false),
@@ -857,6 +859,8 @@ impl SessionStateProjection {
                     turn_started_at: *turn_started_at,
                     last_progress_at: *last_progress_at,
                     attempts: *attempts,
+                    machine_busy: *machine_busy,
+                    machine_capacity: *machine_capacity,
                     session_id: session_id
                         .clone()
                         .or_else(|| Some(event.session_id.clone())),
@@ -1460,6 +1464,8 @@ pub fn status_summary(projection: &SessionStateProjection) -> berry_protocol::Se
         turn_started_at: wait.turn_started_at,
         last_progress_at: wait.last_progress_at,
         attempts: wait.attempts,
+        machine_busy: wait.machine_busy,
+        machine_capacity: wait.machine_capacity,
         session_id: wait.session_id.clone(),
     });
     if let Some(turn) = &projection.active_turn {

@@ -102,16 +102,17 @@ describe('sessionSeedFromSummary', () => {
         expect(sessionSeedFromSummary(row).metadata).toBeNull()
     })
 
-    it('seeds the running turn clock from the list row instead of restarting at zero', () => {
+    it('seeds the running turn clock only from the hub turn start, never from presence or a prompt time', () => {
         const fromExplicit = sessionSeedFromSummary({ ...fullRow(), activeTurnStartedAt: 1_200 } as SessionSummary)
         expect(fromExplicit.activeTurnStartedAt).toBe(1_200)
         expect(fromExplicit.thinkingAt).toBe(1_200)
-        // Older rows without the explicit field fall back to their active start
-        // (or the latest user message).
+        // `activeAt` is presence and `lastUserMessageAt` includes queue wait:
+        // neither is a turn start, so without the explicit field there is no timer.
         const fromActiveAt = sessionSeedFromSummary({ ...fullRow(), activeTurnStartedAt: undefined, activeAt: 1_500 } as SessionSummary)
-        expect(fromActiveAt.activeTurnStartedAt).toBe(1_500)
+        expect(fromActiveAt.activeTurnStartedAt).toBeNull()
+        expect(fromActiveAt.thinkingAt).toBe(0)
         const fromUserMessage = sessionSeedFromSummary({ ...fullRow(), activeTurnStartedAt: undefined, activeAt: 0, lastUserMessageAt: 1_600 } as SessionSummary)
-        expect(fromUserMessage.activeTurnStartedAt).toBe(1_600)
+        expect(fromUserMessage.activeTurnStartedAt).toBeNull()
         const stopped = sessionSeedFromSummary({ ...fullRow(), thinking: false, activeAt: 1_700 } as SessionSummary)
         expect(stopped.activeTurnStartedAt).toBeNull()
     })

@@ -12,8 +12,7 @@ use sqlx::Row;
 use crate::error::ApiError;
 use crate::http::session_cwd;
 use crate::queue::{
-    UNTAKEN_PROMPT_MAX_AGE_MS, dispatch_next_queued, dispatch_next_queued_locked,
-    record_prompt_cancelled_as, sync_active_turn,
+    UNTAKEN_PROMPT_MAX_AGE_MS, dispatch_next_queued, record_prompt_cancelled_as, sync_active_turn,
 };
 use crate::state::{ActiveTurn, AppState, broadcast_event, now_ms};
 
@@ -321,6 +320,7 @@ pub async fn dispatch_queue_for_machine(
                 turn_id: Some(turn.turn_id.clone()),
                 // The runner's clock, taken at its word unless it is ahead.
                 started_at_ms,
+                machine_id: Some(machine_id.to_string()),
                 command_id: None,
                 // The message it runs, so a `turn.started` the hub hears
                 // only now still notes when the agent took it.
@@ -344,9 +344,9 @@ pub async fn dispatch_queue_for_machine(
             tracing::warn!(error = %err, session_id = %turn.session_id, "failed to persist the turn the runner reported");
         }
     }
-    for session_id in &session_ids {
-        dispatch_next_queued_locked(state, session_id).await;
-    }
+    // One machine-wide admission pass: a runner with capacity gets at most
+    // its free slots' worth of prompts, chosen fairly across sessions.
+    crate::machine_admission::schedule_machine_locked(state, machine_id).await;
 }
 
 pub(crate) async fn machine_session_ids(state: &AppState, machine_id: &str) -> Vec<String> {
@@ -404,17 +404,40 @@ pub(crate) async fn observe_turn_event(
             } else {
                 now_ms()
             };
+            // Usually a dispatch placeholder already names the machine; a
+            // turn first heard of from an event gets it from the session.
+            let machine_id = state
+                .active_turns
+                .read()
+                .await
+                .get(session_id)
+                .and_then(|turn| turn.machine_id.clone());
+            let machine_id = match machine_id {
+                Some(machine_id) => Some(machine_id),
+                None => state
+                    .store
+                    .get_session(session_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|session| session.machine_id)
+                    .filter(|machine| !machine.trim().is_empty()),
+            };
             let mut guard = state.active_turns.write().await;
             let entry = guard
                 .entry(session_id.to_string())
                 .or_insert_with(|| ActiveTurn {
                     turn_id: None,
                     started_at_ms: started,
+                    machine_id: machine_id.clone(),
                     command_id: None,
                     prompt_message_id: None,
                     started: false,
                     conn_id: None,
                 });
+            if entry.machine_id.is_none() {
+                entry.machine_id = machine_id;
+            }
             entry.turn_id = turn_id.clone();
             entry.started_at_ms = started;
             entry.started = true;

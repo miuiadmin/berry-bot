@@ -770,6 +770,11 @@ async fn run_once_inner(
                     // spool replay, so the hub can settle unreported turns
                     // and background tasks at that signal.
                     spool_drained: true,
+                    // Hub-owned admission: the hub keeps prompts in its
+                    // durable queue while this many turns are running instead
+                    // of handing over one that would wait invisibly here.
+                    max_concurrent_turns: (config.max_concurrent_turns > 0)
+                        .then_some(config.max_concurrent_turns as u32),
                     platform: Some(
                         match std::env::consts::OS {
                             "macos" => "darwin",

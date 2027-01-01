@@ -202,6 +202,9 @@ internal fun promptWaitWords(wait: PromptWait, now: Long): DeliveryWords? {
         QueuedPromptWaitReasons.AWAITING_USER -> DeliveryWords(R.string.queued_wait_user)
         QueuedPromptWaitReasons.AGENT_STARTING -> DeliveryWords(R.string.queued_wait_starting)
         QueuedPromptWaitReasons.AGENT_OFFLINE -> DeliveryWords(R.string.queued_wait_offline)
+        // Every turn slot on the machine is busy: the hub holds the prompt in
+        // its durable queue and dispatches it when one frees.
+        QueuedPromptWaitReasons.MACHINE_CAPACITY -> DeliveryWords(R.string.queued_wait_machine_capacity)
         // No process comes back to an archived session: it waits for a person to reopen it (0.2.80).
         QueuedPromptWaitReasons.SESSION_ARCHIVED -> DeliveryWords(R.string.queued_wait_archived)
         QueuedPromptWaitReasons.DISPATCHING -> when {
@@ -232,6 +235,7 @@ internal fun promptWaitNextChangeAt(wait: PromptWait, now: Long): Long? {
         QueuedPromptWaitReasons.AGENT_STARTING,
         QueuedPromptWaitReasons.AGENT_OFFLINE,
         QueuedPromptWaitReasons.SESSION_ARCHIVED,
+        QueuedPromptWaitReasons.MACHINE_CAPACITY,
         -> null
         QueuedPromptWaitReasons.DISPATCHING ->
             if (wait.since + DISPATCH_STUCK_MS > now) wait.since + DISPATCH_STUCK_MS else nextMinute(now)

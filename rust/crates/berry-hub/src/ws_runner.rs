@@ -894,6 +894,11 @@ async fn handle_hello(
         awaits_prompt_receipt: crate::availability::advertised_prompt_receipt(
             hello.capabilities.as_ref(),
         ),
+        max_concurrent_turns: hello
+            .capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.max_concurrent_turns)
+            .filter(|limit| *limit > 0),
         steering_agents: crate::availability::advertised_steering_agents(
             hello.capabilities.as_ref(),
         ),

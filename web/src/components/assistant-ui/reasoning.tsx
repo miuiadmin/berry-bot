@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { useReasoningCollapse } from '@/hooks/useReasoningCollapse'
 import { useExpandTruncatedMessages } from '@/hooks/useExpandTruncatedMessages'
 import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
+import { useHubClock } from '@/lib/app-context'
 import { rememberedOpen, rememberOpen } from '@/lib/expansionMemory'
 import { I18nContext } from '@/lib/i18n-context'
 import {
@@ -138,6 +139,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         return context ?? { t: fallbackTranslate }
     })()
     const chatContext = useOptionalHappyChatContext()
+    const hubClock = useHubClock()
     const messageId = useAuiState((state) => state.message.id)
     const reasoningMemoryKey = chatContext?.sessionId
         ? `${chatContext.sessionId}:reasoning:${messageId}:${startIndex}`
@@ -203,7 +205,8 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         if (!isStreaming) {
             if (wasStreamingRef.current) {
                 if (startTimeRef.current !== null) {
-                    setDurationSec(Math.max(1, Math.ceil((Date.now() - startTimeRef.current) / 1000)))
+                    const now = hubClock?.now() ?? Date.now()
+                    setDurationSec(Math.max(1, Math.ceil((now - startTimeRef.current) / 1000)))
                 }
                 startTimeRef.current = null
                 if (!userInteractedRef.current) setIsOpenState(false)
@@ -211,14 +214,17 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
             wasStreamingRef.current = false
             return
         }
+        const hubStart = chatContext?.activeTurnStartedAt ?? null
         if (!wasStreamingRef.current) {
             wasStreamingRef.current = true
             if (rememberedOpen(reasoningMemoryKey) === undefined) userInteractedRef.current = false
             // Anchor the live clock to the turn's hub timestamp when there is
             // one, so a page refresh does not restart it at zero.
-            const hubStart = chatContext?.activeTurnStartedAt ?? null
-            startTimeRef.current = hubStart !== null && hubStart > 0 ? hubStart : Date.now()
+            startTimeRef.current = hubStart !== null && hubStart > 0 ? hubStart : (hubClock?.now() ?? Date.now())
             setDurationSec(null)
+        } else if (hubStart !== null && hubStart > 0 && startTimeRef.current !== hubStart) {
+            // The hub's start arrived after the stream began: adopt it.
+            startTimeRef.current = hubStart
         }
         if (!userInteractedRef.current) {
             setIsOpenState(!reasoningCollapsed)
@@ -226,12 +232,13 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         if (!isOpen) return
         const update = () => {
             if (startTimeRef.current === null) return
-            setDurationSec(Math.max(1, Math.ceil((Date.now() - startTimeRef.current) / 1000)))
+            const now = hubClock?.now() ?? Date.now()
+            setDurationSec(Math.max(1, Math.ceil((now - startTimeRef.current) / 1000)))
         }
         update()
         const timer = window.setInterval(update, REASONING_TICK_MS)
         return () => window.clearInterval(timer)
-    }, [isStreaming, isOpen, reasoningCollapsed, chatContext?.activeTurnStartedAt])
+    }, [isStreaming, isOpen, reasoningCollapsed, chatContext?.activeTurnStartedAt, hubClock])
 
     useEffect(() => {
         const viewport = summaryViewportRef.current

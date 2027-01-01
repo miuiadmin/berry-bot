@@ -441,20 +441,24 @@ pub(crate) async fn unread_content_count(
     }
 }
 
-/// Whether a session has an active turn (including a dispatched prompt whose
-/// `turn.started` has not arrived yet): what the list's working spinner shows.
+/// Whether a session has a turn in hand: a dispatching placeholder (brief,
+/// the runner is starting it) or a started turn. Waiting for a machine slot
+/// is not an active turn at all: the prompt stays in the durable queue and
+/// is described by `promptWait` (`machine_capacity`).
 fn apply_active_turn(dto: &mut SessionDto, active: Option<&crate::state::ActiveTurn>) {
     match active {
         Some(turn) => {
             dto.thinking = Some(true);
             dto.active_turn_id = turn.turn_id.clone();
-            // A prompt handed to a runner that has not said `turn.started`
-            // yet may be waiting for a concurrency permit; say so instead of
-            // calling it a running turn. The timestamp is the dispatch time
-            // (the hub's clock for the wait), not a later `turn.started`.
+            // `starting` is a brief hand-off before `turn.started`; only a
+            // started turn is `running`, and only then is there a start time
+            // (dispatch time is never exposed as a work clock).
             dto.active_turn_status =
-                Some(if turn.started { "running" } else { "queued" }.to_string());
-            dto.active_turn_started_at = Some(turn.started_at_ms);
+                Some(if turn.started { "running" } else { "starting" }.to_string());
+            dto.active_turn_started_at = turn
+                .started
+                .then_some(turn.started_at_ms)
+                .filter(|started_at| *started_at > 0);
         }
         None => {
             dto.thinking = Some(false);

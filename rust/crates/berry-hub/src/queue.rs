@@ -563,7 +563,6 @@ pub async fn steer_queued_prompt(
         // the turn being cancelled is not told of.
         note_client_stopped_turn(state, session_id, old_turn_id.clone());
     }
-    let now = now_ms();
     let (turn_number, turn_id) = crate::http::next_turn_identity(state, session_id).await;
 
     // Build the cancel frame before touching active tracking so a serialization
@@ -596,7 +595,8 @@ pub async fn steer_queued_prompt(
             session_id.clone(),
             ActiveTurn {
                 turn_id: Some(turn_id.clone()),
-                started_at_ms: now,
+                started_at_ms: 0,
+                machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                 command_id: Some(item.command_id.clone()),
                 prompt_message_id: Some(item.client_message_id.clone()),
                 started: false,
@@ -778,6 +778,24 @@ pub fn spawn_queue_reconciler(state: AppState) {
     });
 }
 
+/// Schedule `session_id`'s machine — the single hub-side admission point.
+/// Caller holds `queue_gate`.
+pub(crate) async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
+    let machine_id = match state.store.get_session(session_id).await {
+        Ok(Some(session)) => session
+            .machine_id
+            .filter(|machine| !machine.trim().is_empty()),
+        Ok(None) => None,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, "queued dispatch session lookup failed");
+            None
+        }
+    };
+    if let Some(machine_id) = machine_id {
+        crate::machine_admission::schedule_machine_locked(state, &machine_id).await;
+    }
+}
+
 pub async fn dispatch_next_queued(state: &AppState, session_id: &str) {
     let _gate = state.queue_gate.lock().await;
     dispatch_next_queued_locked(state, session_id).await;
@@ -796,25 +814,7 @@ pub async fn dispatch_next_queued(state: &AppState, session_id: &str) {
 /// connection this has already looked at (it was, and sat for the
 /// reconciler's next round: 2026-12-29).
 pub async fn dispatch_machine_queues_locked(state: &AppState, machine_id: &str) {
-    let queued = match state.store.sessions_with_queued_prompts().await {
-        Ok(sessions) => sessions,
-        Err(err) => {
-            tracing::warn!(error = %err, machine_id, "could not list the sessions with queued prompts");
-            return;
-        }
-    };
-    if queued.is_empty() {
-        return;
-    }
-    let mine: HashSet<String> = machine_session_ids(state, machine_id)
-        .await
-        .into_iter()
-        .collect();
-    for session_id in queued {
-        if mine.contains(&session_id) {
-            dispatch_next_queued_locked(state, &session_id).await;
-        }
-    }
+    crate::machine_admission::schedule_machine_locked(state, machine_id).await;
 }
 
 /// Peek the head, confirm an online runner exists, then remove the head from
@@ -826,7 +826,11 @@ pub async fn dispatch_machine_queues_locked(state: &AppState, machine_id: &str) 
 /// This is the one place a queued prompt becomes a command, and the one rule
 /// it keeps is that a prompt an agent took already is not handed out again,
 /// whatever row is left of it (`Store::message_invoked`).
-pub(crate) async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
+///
+/// The machine admission scheduler calls this once per chosen session after
+/// reserving capacity; it does not itself look at the machine's other
+/// sessions or at their free slots.
+pub(crate) async fn dispatch_session_head_locked(state: &AppState, session_id: &str) {
     loop {
         // Never dispatch while a turn is active.
         if active_turn(state, session_id).await.is_some() {
@@ -905,7 +909,6 @@ pub(crate) async fn dispatch_next_queued_locked(state: &AppState, session_id: &s
         {
             return;
         }
-        let now = now_ms();
         let (turn_number, turn_id) = crate::http::next_turn_identity(state, session_id).await;
         let params = PromptCommandParams {
             command_id: item.command_id.clone(),
@@ -974,7 +977,8 @@ pub(crate) async fn dispatch_next_queued_locked(state: &AppState, session_id: &s
                 session_id.to_string(),
                 ActiveTurn {
                     turn_id: Some(turn_id),
-                    started_at_ms: now,
+                    started_at_ms: 0,
+                    machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                     command_id: Some(item.command_id.clone()),
                     prompt_message_id: Some(item.client_message_id.clone()),
                     started: false,

@@ -50,6 +50,8 @@ impl SessionState {
             turn_started_at: wait.turn_started_at,
             last_progress_at: wait.last_progress_at,
             attempts: wait.attempts,
+            machine_busy: wait.machine_busy,
+            machine_capacity: wait.machine_capacity,
             session_id: wait.session_id.clone(),
         });
         status.updated_at = self

@@ -715,10 +715,9 @@ export function useHappyThreadView(ctx: any) {
             sessionId: props.sessionId,
             metadata: props.metadata,
             terminalToolDisplayMode,
-            activeTurnStartedAt: props.session.activeTurnStartedAt
-                ?? (props.session.thinking
-                    ? (props.session.lastUserMessageAt ?? null)
-                    : null),
+            // Only the hub's actual turn start: never fabricate one from the
+            // last user message (that is queue wait, not work time).
+            activeTurnStartedAt: props.session.activeTurnStartedAt ?? null,
             showSessionSummaryInChat,
             inputTranslationEnabled: inputTranslation.enabled,
             disabled: props.disabled,

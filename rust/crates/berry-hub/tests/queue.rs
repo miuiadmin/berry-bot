@@ -1627,8 +1627,9 @@ async fn prompt_wait_changed_follows_the_queue_state_machine() {
     let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
     assert_eq!(wait["payload"]["reason"], "agent_turn", "{wait}");
 
-    // The turn ends: A is dispatched to the runner while B stays queued —
-    // the wait turns to `dispatching` (handed over, not yet taken).
+    // The turn ends: A is dispatched to the runner while B stays queued
+    // behind A's new turn placeholder. That placeholder has no start clock
+    // yet (`turnStartedAt` null), and B waits on that turn (`agent_turn`).
     runner_send_event(
         &mut runner,
         "e-wait-end",
@@ -1642,7 +1643,8 @@ async fn prompt_wait_changed_follows_the_queue_state_machine() {
     .await;
     let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
     assert_eq!(wait["payload"]["waiting"], true, "{wait}");
-    assert_eq!(wait["payload"]["reason"], "dispatching", "{wait}");
+    assert_eq!(wait["payload"]["reason"], "agent_turn", "{wait}");
+    assert!(wait["payload"]["turnStartedAt"].is_null(), "{wait}");
     assert!(wait["payload"]["attempts"].is_null(), "{wait}");
     let dispatched = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
         .await

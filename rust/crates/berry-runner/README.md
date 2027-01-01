@@ -19,7 +19,7 @@ Server-side env vars (never derived from hub/client command parameters):
 | `BERRY_RUNNER_SPOOL_DIR` (`--spool-dir`) | `<state_dir>/spool`, else disabled | **H-09 offline event spool** directory (`events.jsonl`). Unset and no state dir = spool disabled. |
 | `BERRY_RUNNER_SPOOL_MAX_EVENTS` | `5000` | Max events kept in the spool (oldest dropped first; dropped count logged on replay). Invalid/zero falls back to 5000. |
 | `BERRY_RUNNER_SPOOL_MAX_BYTES` | `67108864` (64 MiB) | Approximate byte cap of the spool (oldest dropped first). |
-| `BERRY_RUNNER_MAX_CONCURRENT_TURNS` (`--max-concurrent-turns`) | `4` | **H-16 global concurrent turn limit** across sessions. Over-limit prompts queue FIFO for a permit; `0` = unlimited. |
+| `BERRY_RUNNER_MAX_CONCURRENT_TURNS` (`--max-concurrent-turns`) | `8` | **H-16 global concurrent turn limit** across sessions; advertised to the hub as `capabilities.maxConcurrentTurns`, so the hub admits at most this many turns per machine and leaves further prompts in its durable queue (`machine_capacity`). `0` = unlimited (no capacity advertised). |
 | `BERRY_RUNNER_TURN_TIMEOUT_MS` (`--turn-timeout-ms`) | `0` (disabled) | Per-turn timeout watchdog: cancels the adapter child, emits `error.occurred{kind:"timeout",code:"turn_timeout"}`, `turn.ended{outcome:"failed",stopReason:"timeout"}` and a `failed` receipt with `error.code = "turn_timeout"`. |
 | `BERRY_RUNNER_TURN_STALL_MS` (`--turn-stall-ms`) | `180000` (on) | Turn stall watch: when the adapter emits no event for this long, a line is kept in the conversation (`notice{code:"turn.stalled", inTranscript:true}`), then one every five minutes, six times at most; `0` turns it off. A turn waiting on the person (a permission, a question) is not silent. It never cancels the turn. |
 | `BERRY_RUNNER_REAP_ORPHAN_CHILDREN` | unset = enabled | `0`/`false` disables terminating live agent children left by a dead runner on startup (dead records are still removed). |
@@ -407,7 +407,7 @@ spool before the next reconnect.
   async mutex). A newer `hub.command.prompt` for an active session cancels the
   previous turn's token first (`turn.ended{outcome:"cancelled"}`) and then
   starts; the previous receipt stays `applied`.
-- **Global**: at most `BERRY_RUNNER_MAX_CONCURRENT_TURNS` (default 4; `0` =
+- **Global**: at most `BERRY_RUNNER_MAX_CONCURRENT_TURNS` (default 8; `0` =
   unlimited) turns run concurrently across sessions. Over-limit prompts wait
   FIFO for a semaphore permit (a cancel while queued stops waiting and runs an
   already-cancelled turn, which settles as cancelled). Different sessions run

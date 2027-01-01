@@ -1294,22 +1294,16 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             .clone()
     };
 
-    // The hub is told this session's turn as soon as the prompt is accepted
-    // by this runner: not after a session lock, a global permit or an
-    // attachment download — a reconnect or an upgrade in that window must
-    // see the turn as running, not idle.
     let prompt_client_message_id = params
         .client_message_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    shared.note_running(
-        &session_id,
-        &turn_id,
-        crate::turn::now_ms(),
-        params.client_message_id.clone(),
-    );
+    // `note_running` (what `runner.hello` reports as active) is written only
+    // once a turn actually holds its session and machine permit and is about
+    // to start — never at prompt receipt. A prompt waiting on a permit or
+    // session lock would otherwise be promoted to "running" on reconnect.
 
     let task_shared = shared.clone();
     let handle = tokio::spawn(async move {
@@ -1321,21 +1315,18 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
         };
         // H-16 per-session serialization: at most one turn per session runs
         // at a time. A superseding prompt cancelled the previous token above,
-        // so this wait is short; a cancel while waiting skips the adapter.
-        let _session_guard = tokio::select! {
-            guard = session_lock.lock() => Some(guard),
-            _ = cancel.cancelled() => None,
-        };
-        // H-16 global concurrency limit: turns beyond
-        // BERRY_RUNNER_MAX_CONCURRENT_TURNS queue (FIFO) for a permit. A
-        // cancel while queued drops the permit wait and runs an already
-        // cancelled turn (emits turn.started + turn.ended cancelled).
+        // so this wait is short. A cancellation never skips either lock: a
+        // cancelled prompt still passes both so it cannot execute outside
+        // serialization or without a permit (it runs as a cancelled turn and
+        // reports its cancellation through the normal turn events).
+        let _session_guard = session_lock.lock().await;
+        // H-16 global concurrency limit backstop: with hub-owned admission a
+        // runner that advertised `maxConcurrentTurns` is not handed a prompt
+        // while its slots are full; this semaphore remains the belt-and-braces
+        // limit for legacy hubs and direct dispatch.
         let permit_wait_started = std::time::Instant::now();
         let _permit = match task_shared.semaphore.clone() {
-            Some(sem) => tokio::select! {
-                permit = sem.acquire_owned() => permit.ok(),
-                _ = cancel.cancelled() => None,
-            },
+            Some(sem) => sem.acquire_owned().await.ok(),
             None => None,
         };
         let permit_wait_ms = permit_wait_started.elapsed().as_millis() as u64;
@@ -1347,6 +1338,15 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
                 "turn waited for a concurrency permit"
             );
         }
+        // Now the session slot and machine permit are ours: a hello reports
+        // this turn as running from here on (never while it was waiting for
+        // either), so a reconnect cannot mistake the session for idle.
+        task_shared.note_running(
+            &session_id,
+            &turn_id,
+            crate::turn::now_ms(),
+            prompt_client_message_id.clone(),
+        );
         let outbox = task_shared.outbox.clone();
         let emit_outbox = outbox.clone();
         let emit = move |event: BerryEvent| {

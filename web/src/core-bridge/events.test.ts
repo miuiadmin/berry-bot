@@ -649,6 +649,7 @@ describe('CoreEventHub — prompt delivery / queue events', () => {
             [{ type: 'prompt.requeued', localId: 'l5' }, { type: 'messages-requeued', localIds: ['l5'] }],
             [{ type: 'prompt.delivery_verified', localId: 'l6', verdict: 'held' }, { type: 'delivery-verified', verdicts: [{ localId: 'l6', state: 'held' }] }],
             [{ type: 'prompt.wait_changed', waiting: true, reason: 'queued' }, { type: 'prompt-wait-changed', wait: { reason: 'queued', since: 1_500 } }],
+            [{ type: 'prompt.wait_changed', waiting: true, reason: 'machine_capacity', since: 1_200, machineBusy: 8, machineCapacity: 8 }, { type: 'prompt-wait-changed', wait: { reason: 'machine_capacity', since: 1_200, machineBusy: 8, machineCapacity: 8 } }],
             [{ type: 'prompt.wait_changed', waiting: false }, { type: 'prompt-wait-changed', wait: null }],
             [{ type: 'prompt.queued', clientMessageId: 'l7', text: 'hi' }, null as unknown as Record<string, unknown>]
         ]

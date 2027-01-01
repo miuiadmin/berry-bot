@@ -48,6 +48,8 @@ export function promptWaitNotice(wait: QueuedPromptWait, now: number): PromptWai
         // No process is coming back to an archived session: it waits for a person to reopen it (0.2.80).
         case 'session_archived':
             return { key: 'queuedMessages.waitArchived' }
+        case 'machine_capacity':
+            return { key: 'queuedMessages.waitMachineCapacity' }
         case 'dispatching':
             if (wait.attempts !== undefined && wait.attempts >= DISPATCH_RETRIES_EXHAUSTED) return stuck()
             if (wait.attempts !== undefined && wait.attempts > 0) {
@@ -74,6 +76,7 @@ export function promptWaitNextChangeAt(wait: QueuedPromptWait, now: number): num
         case 'agent_starting':
         case 'agent_offline':
         case 'session_archived':
+        case 'machine_capacity':
             return null
         case 'dispatching':
             return wait.since + DISPATCH_STUCK_MS > now ? wait.since + DISPATCH_STUCK_MS : nextMinute(now)
@@ -86,6 +89,7 @@ export function samePromptWait(a: QueuedPromptWait | null | undefined, b: Queued
     if (!a || !b) return false
     return a.reason === b.reason && a.since === b.since && a.turnStartedAt === b.turnStartedAt
         && a.lastProgressAt === b.lastProgressAt && a.attempts === b.attempts
+        && a.machineBusy === b.machineBusy && a.machineCapacity === b.machineCapacity
 }
 
 /**

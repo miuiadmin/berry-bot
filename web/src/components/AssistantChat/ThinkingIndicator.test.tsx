@@ -65,6 +65,12 @@ describe('ThinkingIndicator', () => {
         expect(vi.getTimerCount()).toBe(0)
     })
 
+    it('shows no invented timer before the hub knows the turn start', () => {
+        render(<ThinkingIndicator />)
+        expect(screen.getByTestId('thinking-indicator')).toBeTruthy()
+        expect(screen.queryByTestId('working-elapsed')).toBeNull()
+    })
+
     it('never lets a calibration move the clock backward for the same run', () => {
         const { rerender } = render(<ThinkingIndicator startedAt={950_000} />)
         act(() => {

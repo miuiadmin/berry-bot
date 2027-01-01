@@ -824,7 +824,7 @@ impl Store {
     pub async fn list_sessions_with_active_turn(&self) -> Result<Vec<SessionActiveTurnRow>> {
         let rows = sqlx::query(
             "SELECT id, active_turn_id, active_turn_started_at, dispatched_command_id, \
-                    active_prompt_message_id, updated_at FROM sessions \
+                    active_prompt_message_id, updated_at, machine_id FROM sessions \
              WHERE active_turn_id IS NOT NULL AND active_turn_id <> ''",
         )
         .fetch_all(&self.pool)
@@ -838,6 +838,7 @@ impl Store {
                 dispatched_command_id: row.try_get("dispatched_command_id")?,
                 active_prompt_message_id: row.try_get("active_prompt_message_id")?,
                 updated_at: row.try_get("updated_at")?,
+                machine_id: row.try_get("machine_id")?,
             });
         }
         Ok(out)

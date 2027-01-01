@@ -87,6 +87,10 @@ pub enum PromptWaitReason {
     /// The hub is handing the prompt to an idle agent; ends when the agent takes it.
     #[serde(alias = "queue")]
     Dispatching,
+    /// The session is idle, but every turn slot on its machine is in use (or
+    /// reserved by the hub's admission scheduler); ends when a slot frees.
+    /// `machine_busy` / `machine_capacity` say how many of how many are in use.
+    MachineCapacity,
     /// Catch-all for unknown wire values (A1 / G8); never produced on the wire.
     #[serde(other)]
     #[schemars(skip)]
@@ -102,6 +106,7 @@ impl PromptWaitReason {
             PromptWaitReason::AgentOffline => "agent_offline",
             PromptWaitReason::SessionArchived => "session_archived",
             PromptWaitReason::Dispatching => "dispatching",
+            PromptWaitReason::MachineCapacity => "machine_capacity",
             PromptWaitReason::Unknown => "unknown",
         }
     }
@@ -796,6 +801,7 @@ pub enum BerryEventPayload {
     /// `since` is when the oldest queued prompt arrived (epoch ms);
     /// `turnStartedAt` / `lastProgressAt` accompany `agent_turn` /
     /// `awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).
+    /// `machineBusy` / `machineCapacity` accompany `machine_capacity`.
     #[serde(rename = "prompt.wait_changed")]
     PromptWaitChanged {
         #[serde(default)]
@@ -812,6 +818,10 @@ pub enum BerryEventPayload {
         last_progress_at: Option<i64>,
         #[serde(default)]
         attempts: Option<u32>,
+        #[serde(default)]
+        machine_busy: Option<u32>,
+        #[serde(default)]
+        machine_capacity: Option<u32>,
     },
 
     /// Unknown future event type: preserved as raw payload for forward compat.

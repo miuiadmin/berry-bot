@@ -3053,6 +3053,66 @@
             },
             {
               "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "clientMessageId": {
                   "default": null,
                   "type": [
@@ -3304,7 +3364,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -3318,6 +3378,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -4525,6 +4603,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -7648,6 +7731,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -11229,6 +11317,66 @@
         },
         {
           "properties": {
+            "callId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "caption": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expiresAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "fileId": {
+              "type": "string"
+            },
+            "filename": {
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "artifact.file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "fileId",
+            "filename",
+            "mimeType",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "clientMessageId": {
               "default": null,
               "type": [
@@ -11480,7 +11628,7 @@
           "type": "object"
         },
         {
-          "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+          "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
           "properties": {
             "attempts": {
               "default": null,
@@ -11494,6 +11642,24 @@
             "lastProgressAt": {
               "default": null,
               "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineBusy": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineCapacity": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
               "type": [
                 "integer",
                 "null"
@@ -17463,6 +17629,66 @@
             },
             {
               "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "clientMessageId": {
                   "default": null,
                   "type": [
@@ -17714,7 +17940,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -17728,6 +17954,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -18960,6 +19204,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -20971,6 +21220,13 @@
           "format": "int64",
           "type": "integer"
         },
+        "expiresAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fileId": {
           "type": "string"
         },
@@ -20983,6 +21239,15 @@
         },
         "namespace": {
           "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "purpose": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sessionId": {
           "type": [
@@ -20997,9 +21262,21 @@
           "format": "int64",
           "type": "integer"
         },
+        "sourceMachineId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "description": "`complete` (the only status persisted in `files`).",
           "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "url": {
           "type": "string"
@@ -21034,6 +21311,13 @@
               "format": "int64",
               "type": "integer"
             },
+            "expiresAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -21046,6 +21330,15 @@
             },
             "namespace": {
               "type": "string"
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "purpose": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "sessionId": {
               "type": [
@@ -21060,9 +21353,21 @@
               "format": "int64",
               "type": "integer"
             },
+            "sourceMachineId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "status": {
               "description": "`complete` (the only status persisted in `files`).",
               "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "url": {
               "type": "string"
@@ -24600,6 +24905,66 @@
             },
             {
               "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "clientMessageId": {
                   "default": null,
                   "type": [
@@ -24851,7 +25216,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -24865,6 +25230,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -26072,6 +26455,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -28109,6 +28497,13 @@
             "null"
           ]
         },
+        "purpose": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sessionId": {
           "default": null,
           "type": [
@@ -28124,6 +28519,21 @@
           ]
         },
         "size": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ttlSeconds": {
           "default": null,
           "format": "int64",
           "type": [
@@ -29668,6 +30078,72 @@
     },
     "ModelCatalogResponse": {
       "$defs": {
+        "ModelChannelSummary": {
+          "description": "Authoritative per-channel summary returned by `GET /api/v1/models` so every\nclient (Web, iOS, Android) renders a consistent two-layer channel → model\npicker showing (1) Agent Runtime, (2) Protocol, and (3) Channel name.",
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "availableCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "isCurrent": {
+              "default": false,
+              "type": "boolean"
+            },
+            "modelCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "protocol": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "relayMachineName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runtimeId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runtimeName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unavailableReason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "modelCount",
+            "availableCount",
+            "available"
+          ],
+          "type": "object"
+        },
         "ModelInfo": {
           "description": "One model shown by `GET /api/v1/models`.\n\nOnly `id` is required; every other field is optional and missing fields\ndecode to `None` / empty lists (forward-compatible catalog files).\n`agents: None` means the model is generic (usable by any agent); when\n`Some`, it lists the agents that may use the model. `reasoningEffortOptions`\nholds the effort levels the model accepts (e.g. `low`..`max`), and\n`defaultReasoningEffort` the preferred level when unset. `tags` and\n`deprecated` are free-form metadata.",
           "properties": {
@@ -29749,6 +30225,13 @@
                 "null"
               ]
             },
+            "protocol": {
+              "description": "Wire protocol spoken to this channel (e.g. \"anthropic-messages\", \"openai-responses\", \"openai-completions\", \"google-generative-ai\").",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "provider": {
               "default": null,
               "type": [
@@ -29762,6 +30245,13 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "runtimeName": {
+              "description": "Which Agent Runtime / machine serves this channel (e.g. \"Mac Home\", \"办公机\").",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "sourceId": {
               "description": "The catalog gateway a model is on (`src_…`), when it is one of the\nmodel catalog's (E-07); `id` is then the picker's value.",
@@ -29807,6 +30297,20 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`GET /api/v1/models` response. `source` is `\"builtin\"` for the built-in\ncatalog or `\"file:<path>\"` when loaded from `BERRY_MODEL_CATALOG_FILE`.\n`updatedAt` is the catalog file's mtime in epoch milliseconds (`null` for\nthe built-in list).",
       "properties": {
+        "channels": {
+          "description": "First-class channel summaries (ordered: active/reachable first,\nunreachable last) with exact model counts and availability.",
+          "items": {
+            "$ref": "#/$defs/ModelChannelSummary"
+          },
+          "type": "array"
+        },
+        "currentChannelId": {
+          "description": "The channel id owning the session's current model, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "currentEffortId": {
           "description": "The effort the session the list was asked for runs with now, when it\nsays one (the picker opens on it).",
           "type": [
@@ -29921,6 +30425,13 @@
             "null"
           ]
         },
+        "protocol": {
+          "description": "Wire protocol spoken to this channel (e.g. \"anthropic-messages\", \"openai-responses\", \"openai-completions\", \"google-generative-ai\").",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "provider": {
           "default": null,
           "type": [
@@ -29934,6 +30445,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "runtimeName": {
+          "description": "Which Agent Runtime / machine serves this channel (e.g. \"Mac Home\", \"办公机\").",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sourceId": {
           "description": "The catalog gateway a model is on (`src_…`), when it is one of the\nmodel catalog's (E-07); `id` is then the picker's value.",
@@ -33334,6 +33852,11 @@
           "const": "dispatching",
           "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
           "type": "string"
+        },
+        {
+          "const": "machine_capacity",
+          "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+          "type": "string"
         }
       ],
       "title": "PromptWaitReason"
@@ -33372,6 +33895,11 @@
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
               "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+              "type": "string"
             }
           ]
         }
@@ -33392,6 +33920,25 @@
           "default": null,
           "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
           "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "machineBusy": {
+          "default": null,
+          "description": "`machine_capacity`: how many turn slots on the machine are in use,\nand how many the machine offers.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "machineCapacity": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -37339,6 +37886,66 @@
             },
             {
               "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "clientMessageId": {
                   "default": null,
                   "type": [
@@ -37590,7 +38197,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -37604,6 +38211,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -38811,6 +39436,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -40606,6 +41236,15 @@
             "localReads": {
               "description": "This runner answers `hub.local`.",
               "type": "boolean"
+            },
+            "maxConcurrentTurns": {
+              "description": "How many turns this runner executes at once. When present, the hub\nowns machine-wide admission: it keeps prompts in its durable queue\nwhile these slots are full instead of handing over a prompt that would\nwait invisibly in the runner. Absent on runners that predate hub\nadmission (and on an unlimited runner, where `None` means no limit).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "modelSetup": {
               "description": "This runner can have its agent setups and keys read (`hub.collect`).",
@@ -44664,6 +45303,11 @@
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
               "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+              "type": "string"
             }
           ]
         },
@@ -44683,6 +45327,25 @@
               "default": null,
               "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
               "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineBusy": {
+              "default": null,
+              "description": "`machine_capacity`: how many turn slots on the machine are in use,\nand how many the machine offers.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineCapacity": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
               "type": [
                 "integer",
                 "null"
@@ -49435,6 +50098,11 @@
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
               "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+              "type": "string"
             }
           ]
         },
@@ -49454,6 +50122,25 @@
               "default": null,
               "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
               "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineBusy": {
+              "default": null,
+              "description": "`machine_capacity`: how many turn slots on the machine are in use,\nand how many the machine offers.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineCapacity": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
               "type": [
                 "integer",
                 "null"

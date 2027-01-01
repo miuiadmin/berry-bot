@@ -85,7 +85,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
     })
     const ids = continued.sessionId === props.value.sessionId ? continued.ids : NO_CONTINUED_PLANS
     const {
-        api, sessionId, metadata, terminalToolDisplayMode, showSessionSummaryInChat, disabled, allowInactiveFork,
+        api, sessionId, metadata, terminalToolDisplayMode, activeTurnStartedAt, showSessionSummaryInChat, disabled, allowInactiveFork,
         dshHistoricalFork, onRefresh, activeTargetMessageId, codexPlanProposalId, onContinuePlan, onRetryMessage, historyActionPending,
         onBranchConversation, onForkConversation, onRewindConversation, isLatestCompletedBoundary,
         assistantForkPoints, onShareTurn, openSessionFile, onNestedScrollFollowChange, loadOlderMessagesPreservingScroll,
@@ -99,6 +99,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
         sessionId,
         metadata,
         terminalToolDisplayMode,
+        activeTurnStartedAt,
         showSessionSummaryInChat,
         disabled,
         allowInactiveFork,
@@ -124,7 +125,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
         onNestedScrollFollowChange,
         loadOlderMessagesPreservingScroll,
     }), [
-        api, sessionId, metadata, terminalToolDisplayMode, showSessionSummaryInChat, disabled, allowInactiveFork,
+        api, sessionId, metadata, terminalToolDisplayMode, activeTurnStartedAt, showSessionSummaryInChat, disabled, allowInactiveFork,
         dshHistoricalFork, onRefresh, activeTargetMessageId, codexPlanProposalId, ids, onContinuePlan, onRetryMessage, historyActionPending,
         onBranchConversation, onForkConversation, onRewindConversation, isLatestCompletedBoundary,
         assistantForkPoints, onShareTurn, onNestedScrollFollowChange, loadOlderMessagesPreservingScroll,

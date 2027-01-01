@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { I18nContext } from '@/lib/i18n-context'
+import { useHubClock } from '@/lib/app-context'
 import { formatRunningWorkDuration } from '@/lib/workDuration'
 import { BerryOrbs } from './BerryOrbs'
 import { useOptionalHappyChatContext } from './context'
@@ -45,31 +46,35 @@ export function ThinkingIndicator({
 } = {}) {
     const i18n = useContext(I18nContext)
     const chatContext = useOptionalHappyChatContext()
+    const hubClock = useHubClock()
     const locale = i18n?.locale ?? 'en'
     const t = i18n?.t ?? fallbackTranslate
     const startMs = startedAt ?? chatContext?.activeTurnStartedAt ?? null
-    const mountedAtRef = useRef<number>(Date.now())
     const maxElapsedRef = useRef(0)
 
-    const readElapsed = () => {
-        const base = startMs ?? mountedAtRef.current
-        const raw = Math.max(0, Date.now() - base)
+    const readElapsed = (): number | null => {
+        // A turn with no known start (e.g. the brief hand-off before
+        // `turn.started`) gets no made-up timer. The timer starts from the
+        // hub's start timestamp, so remounting/refreshing never resets it.
+        if (startMs === null || !Number.isFinite(startMs) || startMs <= 0) return null
+        const raw = Math.max(0, (hubClock?.now() ?? Date.now()) - startMs)
         // Calibration can only move the clock forward for the same turn.
         const next = Math.max(maxElapsedRef.current, raw)
         maxElapsedRef.current = next
         return next
     }
-    const [elapsedMs, setElapsedMs] = useState(() => readElapsed())
+    const [elapsedMs, setElapsedMs] = useState<number | null>(() => readElapsed())
 
     useEffect(() => {
         const tick = () => setElapsedMs(readElapsed())
         tick()
+        if (startMs === null) return
         const timer = window.setInterval(tick, WORKING_TICK_MS)
         return () => window.clearInterval(timer)
         // `startMs` is intentionally captured by this effect: a calibrated start
         // restarts the interval with the same elapsed baseline.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [startMs])
+    }, [startMs, hubClock])
 
     // A bare inline working row: the orbs logo and its clock are not a notice
     // and must not be boxed into a bordered card.
@@ -89,13 +94,15 @@ export function ThinkingIndicator({
             <span className="animated-gradient-text animated-gradient-text-foreground min-w-0 truncate font-sans text-ui-base font-normal text-[var(--app-fg-subtle)]">
                 {t('chat.loading.working')}
             </span>
-            <span
-                aria-hidden="true"
-                data-testid="working-elapsed"
-                className="shrink-0 font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]"
-            >
-                {formatRunningWorkDuration(elapsedMs, t, locale)}
-            </span>
+            {elapsedMs !== null ? (
+                <span
+                    aria-hidden="true"
+                    data-testid="working-elapsed"
+                    className="shrink-0 font-mono text-ui-caption tabular-nums text-[var(--app-fg-subtlest)]"
+                >
+                    {formatRunningWorkDuration(elapsedMs, t, locale)}
+                </span>
+            ) : null}
         </div>
     )
 }
