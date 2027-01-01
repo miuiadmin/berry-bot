@@ -131,8 +131,7 @@ impl Store {
         &self,
         machine_id: &str,
     ) -> Result<Vec<QueuedPromptRow>> {
-        let sql = format!(
-            "SELECT q.queue_id, q.session_id, q.client_message_id, q.command_id, \
+        let sql = "SELECT q.queue_id, q.session_id, q.client_message_id, q.command_id, \
                     q.prompt, q.cwd, q.attachments, q.enqueued_at \
              FROM session_prompt_queue q \
              JOIN sessions s ON s.id = q.session_id \
@@ -141,8 +140,7 @@ impl Store {
                    SELECT MIN(q2.queue_id) FROM session_prompt_queue q2 \
                    WHERE q2.session_id = q.session_id \
                ) \
-             ORDER BY q.queue_id ASC"
-        );
+             ORDER BY q.queue_id ASC";
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(machine_id)
             .fetch_all(&self.pool)

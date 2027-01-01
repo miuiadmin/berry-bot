@@ -1161,9 +1161,11 @@ mod tests {
             private_key: pem,
             token_uri: Some(format!("{base}/token")),
         };
-        let mut config = NativePushConfig::default();
-        config.fcm_api_base = Some(base.clone());
-        config.fcm_android_package = "com.berry.bot".to_string();
+        let config = NativePushConfig {
+            fcm_api_base: Some(base.clone()),
+            fcm_android_package: "com.berry.bot".to_string(),
+            ..Default::default()
+        };
         let client = reqwest::Client::new();
 
         let outcome = send_fcm(&client, &config, &account, "tok-live", "ENV").await;
@@ -1219,13 +1221,15 @@ mod tests {
         let key_path = dir.join(format!("berry-apns-test-{}.p8", std::process::id()));
         let key = ES256KeyPair::generate();
         std::fs::write(&key_path, key.to_pem().unwrap()).unwrap();
-        let mut config = NativePushConfig::default();
-        config.ios_mode = "apns".to_string();
-        config.apns_key_p8_path = Some(key_path.to_string_lossy().to_string());
-        config.apns_key_id = Some("KEYID12345".to_string());
-        config.apns_team_id = Some("TEAMID1234".to_string());
-        config.apns_bundle_id = Some("com.berry.bot".to_string());
-        config.apns_base_url = Some(base.clone());
+        let config = NativePushConfig {
+            ios_mode: "apns".to_string(),
+            apns_key_p8_path: Some(key_path.to_string_lossy().to_string()),
+            apns_key_id: Some("KEYID12345".to_string()),
+            apns_team_id: Some("TEAMID1234".to_string()),
+            apns_bundle_id: Some("com.berry.bot".to_string()),
+            apns_base_url: Some(base.clone()),
+            ..Default::default()
+        };
         let client = reqwest::Client::new();
 
         let outcome = send_apns(&client, &config, "live-token", "ENV", Some("c-1")).await;

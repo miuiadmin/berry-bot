@@ -482,6 +482,7 @@ fn runner_predates_upgrade() -> ApiError {
 }
 
 /// What there is to do for a machine whose runner is connected.
+#[allow(clippy::large_enum_variant)]
 enum Due {
     /// It already is the newest build kept for its platform.
     Current(RunnerBuildRow),

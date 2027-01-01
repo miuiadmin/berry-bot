@@ -569,6 +569,24 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
     Ok(caller)
 }
 
+fn auth_token_cache()
+-> &'static std::sync::Mutex<std::collections::HashMap<String, (Caller, std::time::Instant)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (Caller, std::time::Instant)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Clear the short-TTL in-memory token auth cache (called on logout/revoke).
+pub fn invalidate_auth_cache() {
+    if let Ok(mut guard) = auth_token_cache().lock() {
+        guard.clear();
+    }
+}
+
+const AUTH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const AUTH_CACHE_MAX_ENTRIES: usize = 1024;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,20 +701,3 @@ mod tests {
         assert!(limiter.check_at("login", "x", 11).is_ok());
     }
 }
-fn auth_token_cache()
--> &'static std::sync::Mutex<std::collections::HashMap<String, (Caller, std::time::Instant)>> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, (Caller, std::time::Instant)>>,
-    > = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-/// Clear the short-TTL in-memory token auth cache (called on logout/revoke).
-pub fn invalidate_auth_cache() {
-    if let Ok(mut guard) = auth_token_cache().lock() {
-        guard.clear();
-    }
-}
-
-const AUTH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
-const AUTH_CACHE_MAX_ENTRIES: usize = 1024;

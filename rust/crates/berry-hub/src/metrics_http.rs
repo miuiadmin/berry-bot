@@ -314,15 +314,12 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .len();
-    let (_, blob_bytes) = match tokio::time::timeout(
+    let (_, blob_bytes) = tokio::time::timeout(
         std::time::Duration::from_secs(1),
         crate::maintenance::blob_stats(state.blobs.root()),
     )
     .await
-    {
-        Ok(stats) => stats,
-        Err(_) => (0, 0),
-    };
+    .unwrap_or_default();
     let file_transfer_lines: String = crate::files::file_transfer_totals()
         .into_iter()
         .map(|(kind, count)| format!("berry_hub_file_transfers_total{{kind=\"{kind}\"}} {count}\n"))

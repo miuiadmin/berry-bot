@@ -306,12 +306,12 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                     tracing::warn!(conn_id, "runner connection silent for more than {}s; dropping", silence_limit.as_secs());
                     break;
                 }
-                if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({}))) {
-                    if out_tx.try_send(frame).is_ok() {
-                        let now = Instant::now();
-                        last_ping_sent = Some(now);
-                        if let Ok(mut q) = ping_enqueued.lock() { *q = Some(now); }
-                    }
+                if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({})))
+                    && out_tx.try_send(frame).is_ok()
+                {
+                    let now = Instant::now();
+                    last_ping_sent = Some(now);
+                    if let Ok(mut q) = ping_enqueued.lock() { *q = Some(now); }
                 }
             }
             incoming = stream.next() => {

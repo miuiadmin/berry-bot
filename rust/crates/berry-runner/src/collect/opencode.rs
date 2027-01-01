@@ -128,7 +128,7 @@ pub fn collect_opencode(
         let key = raw_key
             .as_deref()
             .and_then(|raw| resolve_key(raw, &env))
-            .or_else(|| api_key_env.as_deref().and_then(|name| env(name)))
+            .or_else(|| api_key_env.as_deref().and_then(&env))
             .filter(|key| !key.trim().is_empty());
         let protocol = if let Some(api) = text(provider, "api") {
             dsh_protocol(Some(&api))

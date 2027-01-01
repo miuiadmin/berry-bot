@@ -171,7 +171,7 @@ pub fn collect_dsh<E: Fn(&str) -> Option<String>>(
     out
 }
 
-fn patch_entries<'a>(docs: &'a [Value]) -> Vec<&'a Value> {
+fn patch_entries(docs: &[Value]) -> Vec<&Value> {
     let mut out = Vec::new();
     for doc in docs {
         match doc {

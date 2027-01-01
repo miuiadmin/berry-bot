@@ -165,6 +165,7 @@ fn sanitize_filename(raw: &str) -> String {
 
 /// Upload a local file to the hub using either direct upload (≤ 4 MiB) or
 /// streaming chunked upload (> 4 MiB).
+#[allow(clippy::too_many_arguments)]
 pub async fn upload_local_file(
     hub_origin: &str,
     token: &str,

@@ -85,7 +85,7 @@ pub fn collect_pi(
         };
         let key = inline
             .and_then(&resolve_env_ref)
-            .or_else(|| api_key_env.as_deref().and_then(|name| env(name)))
+            .or_else(|| api_key_env.as_deref().and_then(&env))
             .filter(|key| !key.trim().is_empty());
         let models: Vec<String> = provider
             .get("models")
