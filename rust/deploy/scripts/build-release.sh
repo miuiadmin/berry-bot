@@ -24,6 +24,10 @@ REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 # 可用环境变量 BERRY_BUILD_LABEL 覆盖。
 export BERRY_BUILD_LABEL="${BERRY_BUILD_LABEL:-$(cd "$RUST_DIR" && git rev-parse --short HEAD 2>/dev/null || true)}"
 [ -n "$BERRY_BUILD_LABEL" ] || export BERRY_BUILD_LABEL=unknown
+export BERRY_BUILD_GIT_SHA="${BERRY_BUILD_GIT_SHA:-$BERRY_BUILD_LABEL}"
+export BERRY_BUILD_NUMBER="${BERRY_BUILD_NUMBER:-$(cd "$REPO_DIR" && git rev-list --count HEAD 2>/dev/null || true)}"
+export BERRY_BUILD_DATE="${BERRY_BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+export BERRY_BUILD_CHANNEL="${BERRY_BUILD_CHANNEL:-prod}"
 OUT_DIR="$RUST_DIR/dist"
 sha_cmd() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 BUILD_HOST=0; BUILD_X64=0; BUILD_ARM64=0; WANT_ANY=0

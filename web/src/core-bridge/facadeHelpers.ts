@@ -157,6 +157,29 @@ export function projectHealth(raw: unknown): HubHealthResponse {
     const out: HubHealthResponse = { status, protocolVersion }
     if (typeof record.apiVersion === 'number') out.apiVersion = record.apiVersion
     if (typeof record.version === 'string' || record.version === null) out.version = record.version
+    if (typeof record.build === 'string' && record.build.trim().length > 0) out.build = record.build.trim()
+    if (isRecord(record.hub) && typeof record.hub.version === 'string') {
+        out.hub = {
+            version: record.hub.version,
+            ...(typeof record.hub.buildNumber === 'number' ? { buildNumber: record.hub.buildNumber } : {}),
+            ...(typeof record.hub.gitSha === 'string' && record.hub.gitSha ? { gitSha: record.hub.gitSha } : {}),
+            ...(typeof record.hub.builtAt === 'string' && record.hub.builtAt ? { builtAt: record.hub.builtAt } : {}),
+            ...(typeof record.hub.channel === 'string' && record.hub.channel ? { channel: record.hub.channel } : {}),
+            ...(typeof record.hub.target === 'string' && record.hub.target ? { target: record.hub.target } : {}),
+        }
+    }
+    if (
+        isRecord(record.api)
+        && typeof record.api.apiVersion === 'number'
+        && typeof record.api.protocolVersion === 'number'
+        && typeof record.api.eventSchemaVersion === 'number'
+    ) {
+        out.api = {
+            apiVersion: record.api.apiVersion,
+            protocolVersion: record.api.protocolVersion,
+            eventSchemaVersion: record.api.eventSchemaVersion,
+        }
+    }
     return out
 }
 
@@ -474,4 +497,3 @@ export async function getFeaturesPayload(ctx: RouteContext): Promise<LegacyFeatu
     const raw = await coreRequest(ctx, 'GET', '/api/v1/features')
     return projectFeatures(raw)
 }
-

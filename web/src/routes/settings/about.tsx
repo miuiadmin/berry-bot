@@ -31,7 +31,17 @@ export default function SettingsAboutPage() {
     const [clearing, setClearing] = useState(false)
 
     const hubBuild = health.data?.version ?? null
-    const apiVersion = health.data?.apiVersion ?? API_VERSION
+    const apiVersion = health.data?.api?.apiVersion ?? health.data?.apiVersion ?? API_VERSION
+    const formatStampMeta = (stamp?: { buildNumber?: number; gitSha?: string; builtAt?: string } | null, fallbackSha?: string) => {
+        const parts: string[] = []
+        if (typeof stamp?.buildNumber === 'number') parts.push(`#${stamp.buildNumber}`)
+        const sha = stamp?.gitSha || fallbackSha
+        if (sha) parts.push(sha)
+        if (stamp?.builtAt) parts.push(stamp.builtAt.replace('T', ' ').replace('Z', ' UTC'))
+        return parts.length > 0 ? parts.join(' · ') : null
+    }
+    const webStampMeta = formatStampMeta(typeof __WEB_BUILD__ !== 'undefined' ? __WEB_BUILD__ : null)
+    const hubStampMeta = formatStampMeta(health.data?.hub, health.data?.build)
 
     const handleCheckForUpdate = async () => {
         setChecking(true)
@@ -83,10 +93,18 @@ export default function SettingsAboutPage() {
                 <SettingsRow label={t('settings.about.website')} trailing={
                     <a href="https://github.com/miuiadmin/berry-bot" target="_blank" rel="noopener noreferrer" className="text-[var(--app-link)] hover:underline">miuiadmin/berry-bot</a>
                 } />
-                <SettingsRow label={t('settings.about.appVersion')} trailing={<span className="text-[var(--app-hint)]">{__APP_VERSION__}</span>} />
-                <SettingsRow label={t('settings.about.hubBuild')} trailing={
+                <SettingsRow
+                    label={t('settings.about.appVersion')}
+                    description={webStampMeta ?? undefined}
+                    trailing={<span className="text-[var(--app-hint)]">{__APP_VERSION__}</span>}
+                />
+                <SettingsRow
+                    label={t('settings.about.hubBuild')}
+                    description={hubStampMeta ?? undefined}
+                    trailing={
                     <span data-testid="hub-build" className="text-[var(--app-hint)]">{hubBuild ?? '—'}</span>
-                } />
+                }
+                />
                 <SettingsRow label={t('settings.about.apiVersion')} trailing={
                     <span data-testid="api-version" className="text-[var(--app-hint)]">{`v${apiVersion}`}</span>
                 } />

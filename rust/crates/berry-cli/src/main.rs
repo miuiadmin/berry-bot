@@ -49,6 +49,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Print compile-time CLI build stamp JSON (`2.2-W0-10` / P9).
+    Version,
     /// List tools visible to the current caller (`GET /api/v1/tools/catalog`).
     Catalog,
     /// Invoke any registered Berry or plugin tool (`POST /api/v1/tools/call`).
@@ -440,10 +442,57 @@ fn run_plugin_validate(files: &[PathBuf], pretty: bool) -> u8 {
     EXIT_OK
 }
 
+fn cli_build_stamp_json() -> Value {
+    let build_number = include_str!(concat!(env!("OUT_DIR"), "/build_number.txt"))
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0);
+    let git_sha_raw = include_str!(concat!(env!("OUT_DIR"), "/build_git_sha.txt")).trim();
+    let label_raw = include_str!(concat!(env!("OUT_DIR"), "/build_label.txt")).trim();
+    let git_sha = if !git_sha_raw.is_empty() {
+        git_sha_raw
+    } else if !label_raw.is_empty() && label_raw != "unknown" {
+        label_raw
+    } else {
+        ""
+    };
+    let built_at = include_str!(concat!(env!("OUT_DIR"), "/build_date.txt")).trim();
+    let channel_raw = include_str!(concat!(env!("OUT_DIR"), "/build_channel.txt")).trim();
+    let channel = if !channel_raw.is_empty() {
+        channel_raw
+    } else if build_number.is_some() || !git_sha.is_empty() {
+        "prod"
+    } else {
+        "dev"
+    };
+    let target = include_str!(concat!(env!("OUT_DIR"), "/build_target.txt")).trim();
+    let mut obj = serde_json::Map::new();
+    obj.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
+    if let Some(n) = build_number {
+        obj.insert("buildNumber".into(), json!(n));
+    }
+    if !git_sha.is_empty() {
+        obj.insert("gitSha".into(), json!(git_sha));
+    }
+    if !built_at.is_empty() {
+        obj.insert("builtAt".into(), json!(built_at));
+    }
+    obj.insert("channel".into(), json!(channel));
+    if !target.is_empty() {
+        obj.insert("target".into(), json!(target));
+    }
+    Value::Object(obj)
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let code = match &cli.command {
+        Commands::Version => {
+            emit_json(&cli_build_stamp_json(), cli.pretty);
+            EXIT_OK
+        }
         Commands::Catalog => {
             #[cfg(unix)]
             if let Ok(sock) = std::env::var("BERRY_TOOL_SOCK")

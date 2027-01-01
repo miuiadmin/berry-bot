@@ -49,8 +49,8 @@ WT=/tmp/berry-wt-webdeploy-$$-$LABEL
 cleanup() { git -C "$REPO_DIR" worktree remove --force "$WT" >/dev/null 2>&1 || true; hub_ssh_close; }
 trap cleanup EXIT
 
-DIRTY=$(git -C "$REPO_DIR" status --short -- web shared)
-[ -z "$DIRTY" ] || die "主工作树的 web/ 或 shared/ 有未提交的改动——线上只能来自提交过的 tip，先提交或收走再部署：
+DIRTY=$(git -C "$REPO_DIR" status --short -- VERSION web shared)
+[ -z "$DIRTY" ] || die "主工作树的 VERSION/web/shared 有未提交的改动——线上只能来自提交过的 tip，先提交或收走再部署：
 $DIRTY"
 [ -d "$REPO_DIR/web/node_modules" ] || die "主工作树里没有 web/node_modules（先在 $REPO_DIR 跑 bun install）"
 
@@ -63,7 +63,9 @@ git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1 || die "�
 bash "$WT/rust/scripts/check-wasm-fresh.sh" || die "browser wasm 产物与它的源码不同步（pkg/ 落后或超前于提交的源码）：bash rust/scripts/build-wasm-pkg.sh 重建，把 pkg/ 与 pkg.source-hash 一起提交，再部署——2026-12-30 手机 localStorage 被旧 wasm 写满、消息发不出去，就是从这里发出去的"
 bash "$WT/rust/scripts/check-wasm-size.sh" || die "browser wasm 产物未通过 D10 体积门禁（见 rust/scripts/check-wasm-size.sh）"
 ln -s "$REPO_DIR/web/node_modules" "$WT/web/node_modules"
-build() { ( cd "$WT/web" && { [ "$SKIP_TYPECHECK" = 1 ] || ./node_modules/.bin/tsc --noEmit; } && VITE_BERRY_CORE_MODE=rust ./node_modules/.bin/vite build ); }
+WEB_BUILD_NUMBER=$(git -C "$WT" rev-list --count HEAD 2>/dev/null || true)
+WEB_BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+build() { ( cd "$WT/web" && { [ "$SKIP_TYPECHECK" = 1 ] || ./node_modules/.bin/tsc --noEmit; } && BERRY_BUILD_NUMBER="$WEB_BUILD_NUMBER" BERRY_BUILD_GIT_SHA="$LABEL" BERRY_BUILD_DATE="$WEB_BUILD_DATE" BERRY_BUILD_CHANNEL=prod VITE_BERRY_CORE_MODE=rust ./node_modules/.bin/vite build ); }
 if ! build > "$OUT/build.log" 2>&1; then tail -40 "$OUT/build.log"; die "构建失败（完整日志 $OUT/build.log）"; fi
 grep -E 'dist/index-[A-Za-z0-9_-]+\.js' "$OUT/build.log" | sed 's/^/  /' || true
 cp "$WT/web/dist/index.html" "$WT/web/dist/404.html"

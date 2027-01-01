@@ -80,6 +80,25 @@ pub fn build_label() -> Option<&'static str> {
     (!label.is_empty()).then_some(label)
 }
 
+/// Structured compile-time build stamp for this Agent Runtime binary (`2.2-W0-10` / P9).
+pub fn runtime_build_stamp() -> berry_protocol::BuildStamp {
+    let target_raw = include_str!(concat!(env!("OUT_DIR"), "/build_target.txt")).trim();
+    let target = if target_raw.is_empty() {
+        platform()
+    } else {
+        target_raw.to_string()
+    };
+    berry_protocol::BuildStamp::from_compile_fields(
+        env!("CARGO_PKG_VERSION"),
+        include_str!(concat!(env!("OUT_DIR"), "/build_number.txt")),
+        include_str!(concat!(env!("OUT_DIR"), "/build_git_sha.txt")),
+        include_str!(concat!(env!("OUT_DIR"), "/build_label.txt")),
+        include_str!(concat!(env!("OUT_DIR"), "/build_date.txt")),
+        include_str!(concat!(env!("OUT_DIR"), "/build_channel.txt")),
+        &target,
+    )
+}
+
 /// A file's SHA-256, hex.
 fn sha256_file(path: &Path) -> std::io::Result<String> {
     use std::io::Read;

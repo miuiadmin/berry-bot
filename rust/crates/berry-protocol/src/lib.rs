@@ -25,6 +25,7 @@ pub mod session_search;
 pub mod session_status;
 pub mod tool_semantics;
 pub mod turn_notices;
+pub mod version;
 
 pub use cursor_store::*;
 pub use event::*;
@@ -43,3 +44,4 @@ pub use session_list::*;
 pub use session_order::*;
 pub use session_status::*;
 pub use tool_semantics::*;
+pub use version::*;

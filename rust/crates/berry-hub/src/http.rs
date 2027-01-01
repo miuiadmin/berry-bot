@@ -36,6 +36,7 @@ use crate::ws_util::notification;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/api/v1/version", get(version_info))
         .merge(crate::metrics_http::router())
         .merge(crate::auth_http::router())
         .merge(crate::sessions_http::router())
@@ -396,6 +397,19 @@ pub fn build_label() -> &'static str {
     include_str!(concat!(env!("OUT_DIR"), "/build_label.txt")).trim()
 }
 
+/// Structured compile-time build stamp for this hub binary (`2.2-W0-10` / P9).
+pub fn hub_build_stamp(version: &str) -> berry_protocol::BuildStamp {
+    berry_protocol::BuildStamp::from_compile_fields(
+        version,
+        include_str!(concat!(env!("OUT_DIR"), "/build_number.txt")),
+        include_str!(concat!(env!("OUT_DIR"), "/build_git_sha.txt")),
+        build_label(),
+        include_str!(concat!(env!("OUT_DIR"), "/build_date.txt")),
+        include_str!(concat!(env!("OUT_DIR"), "/build_channel.txt")),
+        include_str!(concat!(env!("OUT_DIR"), "/build_target.txt")),
+    )
+}
+
 /// What `/health` answers: the protocol's health plus the build's name, so that
 /// the deploy gate can tell whether the hub answering is the build it put on.
 #[derive(Serialize)]
@@ -404,10 +418,13 @@ struct HealthWithBuild {
     #[serde(flatten)]
     health: HealthResponse,
     build: &'static str,
+    hub: berry_protocol::BuildStamp,
+    api: berry_protocol::ApiVersionInfo,
 }
 
 async fn health(State(state): State<AppState>) -> Json<HealthWithBuild> {
     let db_ok = state.store.ping().await.is_ok();
+    let hub = hub_build_stamp(&state.config.hub_version);
     Json(HealthWithBuild {
         health: HealthResponse {
             status: if db_ok { "ok" } else { "degraded" }.to_string(),
@@ -417,6 +434,16 @@ async fn health(State(state): State<AppState>) -> Json<HealthWithBuild> {
             db_ok,
         },
         build: build_label(),
+        hub,
+        api: berry_protocol::ApiVersionInfo::default(),
+    })
+}
+
+/// `GET /api/v1/version` — structured Hub build identity and API version metadata.
+async fn version_info(State(state): State<AppState>) -> Json<berry_protocol::VersionResponse> {
+    Json(berry_protocol::VersionResponse {
+        hub: hub_build_stamp(&state.config.hub_version),
+        api: berry_protocol::ApiVersionInfo::default(),
     })
 }
 

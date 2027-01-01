@@ -783,6 +783,11 @@ async fn run_once_inner(
                             config.cwd.as_deref().map(std::path::Path::new),
                         );
                         map.insert("hostHealth".to_string(), health.to_json());
+                        if let Ok(stamp) =
+                            serde_json::to_value(crate::upgrade::runtime_build_stamp())
+                        {
+                            map.insert("runtimeBuild".to_string(), stamp);
+                        }
                         map
                     },
                 }),

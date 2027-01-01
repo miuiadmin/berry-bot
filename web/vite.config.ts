@@ -2,6 +2,7 @@ import { defineConfig, normalizePath, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync, readdirSync } from 'node:fs'
+import { execSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { shareTargetPathnameFromBase } from './src/lib/sharePath'
 
@@ -31,6 +32,53 @@ const shareAction = shareTargetPathnameFromBase(base)
 const coreHubTarget =
     process.env.VITE_CORE_HUB_PROXY || process.env.VITE_CORE_HUB_URL || 'http://127.0.0.1:8787'
 const appVersion = readAppVersion()
+const webBuildStamp = resolveWebBuildStamp(appVersion)
+
+function resolveWebBuildStamp(version: string) {
+    const runGit = (cmd: string): string => {
+        try {
+            return execSync(cmd, { cwd: resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'ignore'] })
+                .toString('utf8')
+                .trim()
+        } catch {
+            return ''
+        }
+    }
+    const envNum = process.env.BERRY_BUILD_NUMBER?.trim()
+    const rawNum = envNum || runGit('git rev-list --count HEAD')
+    const parsedNum = rawNum ? Number.parseInt(rawNum, 10) : Number.NaN
+    const buildNumber = Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : undefined
+    const envSha = process.env.BERRY_BUILD_GIT_SHA?.trim() || process.env.BERRY_BUILD_LABEL?.trim()
+    const gitSha = envSha || runGit('git rev-parse --short HEAD') || undefined
+    const builtAt = process.env.BERRY_BUILD_DATE?.trim() || undefined
+    const channel = process.env.BERRY_BUILD_CHANNEL?.trim() || (buildNumber ? 'prod' : 'dev')
+    return {
+        version,
+        ...(buildNumber !== undefined ? { buildNumber } : {}),
+        ...(gitSha ? { gitSha } : {}),
+        ...(builtAt ? { builtAt } : {}),
+        channel,
+        target: 'web',
+    }
+}
+
+function emitVersionJson(): Plugin {
+    return {
+        name: 'emit-version-json',
+        apply: 'build',
+        generateBundle() {
+            const payload = {
+                ...webBuildStamp,
+                builtAt: webBuildStamp.builtAt ?? new Date().toISOString(),
+            }
+            this.emitFile({
+                type: 'asset',
+                fileName: 'version.json',
+                source: `${JSON.stringify(payload, null, 2)}\n`,
+            })
+        },
+    }
+}
 
 function readAppVersion(): string {
     const cargoTomlPath = resolve(__dirname, '../rust/Cargo.toml')
@@ -177,6 +225,7 @@ export default defineConfig({
     appType: 'spa',
     define: {
         __APP_VERSION__: JSON.stringify(appVersion),
+        __WEB_BUILD__: JSON.stringify(webBuildStamp),
     },
     server: {
         host: true,
@@ -195,6 +244,7 @@ export default defineConfig({
         react(),
         spaFallback(),
         copyKaTeXFonts(),
+        emitVersionJson(),
         deferAssistantUiViewportSizeRead(),
         VitePWA({
             // A new worker generation activates by itself (sw.ts) and brings its open

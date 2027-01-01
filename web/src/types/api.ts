@@ -164,6 +164,21 @@ export type SessionMetadataSummary = {
     worktree?: WorktreeMetadata
 }
 
+export type BuildStamp = {
+    version: string
+    buildNumber?: number
+    gitSha?: string
+    builtAt?: string
+    channel?: string
+    target?: string
+}
+
+export type ApiVersionInfo = {
+    apiVersion: number
+    protocolVersion: number
+    eventSchemaVersion: number
+}
+
 export type HubHealthResponse = {
     status: string
     apiVersion?: number
@@ -176,6 +191,12 @@ export type HubHealthResponse = {
      * audit, D8/D4).
      */
     version?: string | null
+    /** Short build label echoed by Rust hub `/health` (e.g. git short SHA). */
+    build?: string
+    /** Structured compile-time build identity for the hub (`2.2-W0-10` / P9). */
+    hub?: BuildStamp
+    /** Structured API & protocol contract versions served by the hub. */
+    api?: ApiVersionInfo
     capabilities?: {
         workGraph?: boolean
         titleSuggestion?: boolean
