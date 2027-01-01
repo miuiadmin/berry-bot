@@ -566,6 +566,7 @@ impl Store {
         light: bool,
         limit: i64,
     ) -> Result<Option<ConsistentSessionSnapshot>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("state.snapshot");
         let mut tx = self.read_pool.begin().await?;
         let Some(session) = crate::sessions::get_session_in_tx(&mut tx, session_id).await? else {
             tx.commit().await?;
@@ -659,6 +660,7 @@ impl Store {
     /// one transaction, so a tool event stored between the two reads cannot
     /// show a call still open in a state whose turn already ended.
     async fn read_session_state(&self, session_id: &str) -> Result<Option<SessionStateRow>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("state.read");
         let sql = format!(
             "SELECT `session_id`, {STATE_COLUMNS}, `updated_at` FROM session_state WHERE session_id = ?"
         );

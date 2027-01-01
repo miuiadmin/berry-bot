@@ -15,7 +15,10 @@ use crate::http::require_client;
 use crate::relay_metrics::{RELAY_BUCKETS, call_snapshots, first_byte_snapshots};
 use crate::rpc_metrics::{RPC_BUCKETS, snapshots as rpc_snapshots};
 use crate::state::{AppState, now_ms};
-use berry_store::{INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots};
+use berry_store::{
+    INGEST_BUCKETS, IngestLagSnapshot, SQL_BUCKETS, append_tx_snapshot, ingest_lag_snapshots,
+    sql_query_snapshots,
+};
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/metrics", get(metrics))
@@ -126,6 +129,39 @@ fn render_store_histograms() -> String {
         &[append_tx_snapshot()],
         false,
     );
+    out
+}
+
+fn render_sql_histograms() -> String {
+    let rows = sql_query_snapshots();
+    if rows.iter().all(|row| row.count == 0) {
+        return String::new();
+    }
+    let mut out = String::from(
+        "# HELP berry_hub_sql_query_duration_seconds Store SQL operation duration in seconds by query label.\n         # TYPE berry_hub_sql_query_duration_seconds histogram\n",
+    );
+    for row in rows {
+        let labels = format!("query=\"{}\"", prom_escape(&row.query));
+        let mut cumulative = 0u64;
+        for (index, bound) in SQL_BUCKETS.iter().enumerate() {
+            cumulative += row.buckets[index];
+            out.push_str(&format!(
+                "berry_hub_sql_query_duration_seconds_bucket{{{labels},le=\"{bound}\"}} {cumulative}\n"
+            ));
+        }
+        cumulative += row.buckets[SQL_BUCKETS.len()];
+        out.push_str(&format!(
+            "berry_hub_sql_query_duration_seconds_bucket{{{labels},le=\"+Inf\"}} {cumulative}\n"
+        ));
+        out.push_str(&format!(
+            "berry_hub_sql_query_duration_seconds_sum{{{labels}}} {:.6}\n",
+            row.sum
+        ));
+        out.push_str(&format!(
+            "berry_hub_sql_query_duration_seconds_count{{{labels}}} {}\n",
+            row.count
+        ));
+    }
     out
 }
 
@@ -316,6 +352,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
     let store_histogram_lines = render_store_histograms();
     let relay_histogram_lines = render_relay_histograms();
     let rpc_histogram_lines = render_rpc_histograms();
+    let sql_histogram_lines = render_sql_histograms();
     let build_info = format!(
         "# HELP berry_hub_build_info Hub build and version info.\n\
          # TYPE berry_hub_build_info gauge\n\
@@ -377,7 +414,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          {table_bytes_lines}\
          # HELP berry_hub_mysql_table_rows Estimated row count per core MySQL table (information_schema).\n\
          # TYPE berry_hub_mysql_table_rows gauge\n\
-         {table_rows_lines}{http_histogram_lines}{store_histogram_lines}{relay_histogram_lines}{rpc_histogram_lines}"
+         {table_rows_lines}{http_histogram_lines}{store_histogram_lines}{relay_histogram_lines}{rpc_histogram_lines}{sql_histogram_lines}"
     );
 
     Ok((

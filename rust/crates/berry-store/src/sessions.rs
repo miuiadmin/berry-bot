@@ -276,6 +276,7 @@ pub(crate) async fn get_session_in_tx(
 
 impl Store {
     pub async fn get_session(&self, id: &str) -> Result<Option<SessionRow>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("sessions.get");
         let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?");
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(id)
@@ -306,6 +307,7 @@ impl Store {
         limit: i64,
         filter: SessionListFilter,
     ) -> Result<Vec<SessionRow>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("sessions.list");
         let limit = limit.clamp(1, 500);
         // The old Web's global pin (its project pin is the `pinned` column).
         // Both pin scopes sort first and count as pinned for the API filter,

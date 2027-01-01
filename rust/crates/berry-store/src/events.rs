@@ -638,6 +638,7 @@ impl Store {
         after: Option<EventCursor>,
         limit: i64,
     ) -> Result<EventPage> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("events.list");
         let limit = limit.clamp(1, 500);
         let session = sqlx::query("SELECT epoch FROM sessions WHERE id = ?")
             .bind(session_id)
@@ -772,6 +773,7 @@ impl Store {
         until: Option<i64>,
         max_rows: i64,
     ) -> Result<Vec<TranscriptEventRow>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("events.transcript");
         let (types, kept) = kinds.sql();
         let sql = format!(
             "SELECT seq, `timestamp`, event_type, payload FROM session_events \
@@ -839,6 +841,7 @@ impl Store {
         newest_first: bool,
         max_rows: i64,
     ) -> Result<Vec<TranscriptEventRow>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("events.transcript_by_seq");
         let (types, kept) = kinds.sql();
         let mut sql = format!(
             "SELECT seq, `timestamp`, event_type, payload FROM session_events \

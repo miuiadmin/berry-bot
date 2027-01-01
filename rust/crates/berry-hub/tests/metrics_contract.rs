@@ -27,8 +27,22 @@ async fn metrics_reports_pending_notice_outbox_state() {
         .await
         .expect("enqueue pending notice outbox row");
 
-    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    // Keep the outbox worker off so the seeded pending row stays pending for
+    // the gauge assertion instead of racing the worker tick.
+    let mut config = test_config(None);
+    config.notice_planner = false;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
     let client = Client::new();
+    // One list call records the store's SQL operation histogram before scraping.
+    let listed = client
+        .get(hub.url("/api/v1/sessions?limit=5"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert!(listed.status().is_success());
     let response = client
         .get(hub.url("/metrics"))
         .bearer_auth(CLIENT_TOKEN)
@@ -60,6 +74,12 @@ async fn metrics_reports_pending_notice_outbox_state() {
         .unwrap();
     assert!(second.contains("berry_hub_http_request_duration_seconds_bucket{route=\"/metrics\""));
     assert!(second.contains("berry_hub_http_request_duration_seconds_count{route=\"/metrics\""));
+    assert!(
+        second.contains(
+            "berry_hub_sql_query_duration_seconds_bucket{query=\"sessions.list\",le=\"+Inf\"}"
+        ),
+        "store SQL histogram must be exposed with bounded query labels"
+    );
 
     // A tool-scoped token must still be refused with 403.
     let tool_tok = "tok-metrics-tool-token-0001";

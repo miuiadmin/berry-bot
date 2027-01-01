@@ -1078,6 +1078,7 @@ impl Store {
         before_seq: Option<i64>,
         after_seq: Option<i64>,
     ) -> Result<Vec<MessageRow>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("messages.window");
         let limit = limit.clamp(1, 500);
         let (rows, flip) = match (before_seq, after_seq) {
             (None, Some(after)) => {
@@ -1163,6 +1164,7 @@ impl Store {
         after: Option<(i64, i64)>,
         until: Option<(i64, i64)>,
     ) -> Result<Vec<MessageRow>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("messages.by_position");
         let limit = limit.clamp(1, 500);
         let (rows, flip) = match (before, after) {
             (Some((at, seq)), _) => {

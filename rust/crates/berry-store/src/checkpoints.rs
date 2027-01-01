@@ -273,6 +273,7 @@ impl Store {
         session_id: &str,
         max_events: i64,
     ) -> Result<Vec<BerryEvent>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("events.lineage");
         let cap = max_events.clamp(1, 50_000) as usize;
         let Some(session) = self.get_session(session_id).await? else {
             return Ok(Vec::new());
