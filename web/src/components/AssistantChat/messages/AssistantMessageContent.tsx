@@ -28,6 +28,35 @@ const TURN_WORK_COLLAPSE_MS = 300
 
 type PartComponents = NonNullable<ComponentProps<typeof MessagePrimitive.Content>['components']>
 
+/** A standalone tool call part that participates in work folding. */
+function standaloneToolOf(part: unknown): ToolCallBlock | null {
+    if (!part || typeof part !== 'object') return null
+    const candidate = part as { type?: unknown; artifact?: unknown }
+    if (candidate.type !== 'tool-call') return null
+    const artifact = candidate.artifact
+    if (artifact && typeof artifact === 'object' && (artifact as { kind?: unknown }).kind === 'tool-call') {
+        return artifact as ToolCallBlock
+    }
+    return null
+}
+
+/**
+ * Reasoning or tool work, excluding deliverables (`generated-image` /
+ * `delivered-file`) which are valid parts of a final answer.
+ */
+function isWorkMessagePart(part: unknown): boolean {
+    if (!part || typeof part !== 'object') return false
+    const candidate = part as { type?: unknown; artifact?: unknown }
+    if (candidate.type === 'reasoning') return true
+    if (candidate.type !== 'tool-call') return false
+    const artifact = candidate.artifact
+    if (artifact && typeof artifact === 'object') {
+        const kind = (artifact as { kind?: unknown }).kind
+        if (kind === 'generated-image' || kind === 'delivered-file') return false
+    }
+    return true
+}
+
 function WorkSummaryIcon({ tool, metadata }: { tool?: ToolCallBlock; metadata: SessionMetadataSummary | null }) {
     const { t } = useTranslation()
     const semantic = useToolSemantic(tool?.tool)
@@ -162,7 +191,18 @@ export function AssistantMessageContent(props: {
     const messageId = useAuiState((state) => state.message.id)
     const types = useMemo(() => parts.map((part) => part.type), [parts])
     const total = types.length
-    const hasFinalText = types.includes('text')
+    const lastTextIndex = types.lastIndexOf('text')
+    // A text part is the final answer only when no reasoning/tool work
+    // follows it. Intermediate progress narration ("Next I will read …")
+    // must stay inside the work panel with the tool calls it introduces,
+    // instead of dragging everything after it outside the fold.
+    const hasWorkAfterLastText = lastTextIndex >= 0
+        && parts.slice(lastTextIndex + 1).some((part) => isWorkMessagePart(part))
+    const finalTextIndex = lastTextIndex >= 0 && !hasWorkAfterLastText ? lastTextIndex : -1
+    const hasFinalText = finalTextIndex >= 0
+    const workEnd = props.workHeader
+        ? (finalTextIndex >= 0 ? finalTextIndex : total)
+        : 0
     const running = props.workHeader?.running === true
     const showClock = props.workHeader?.showClock !== false
     const sessionId = chatContext?.sessionId ?? null
@@ -221,10 +261,6 @@ export function AssistantMessageContent(props: {
         })
     }
 
-    const lastTextIndex = types.lastIndexOf('text')
-    const workEnd = props.workHeader
-        ? (lastTextIndex >= 0 ? lastTextIndex : total)
-        : 0
     const hasWorkHeader = Boolean(
         props.workHeader
         && workEnd > 0
@@ -285,15 +321,7 @@ export function AssistantMessageContent(props: {
      * continuation run (`showClock === false`) after a system/workflow card.
      */
     const renderWorkRegion = (from: number, to: number, continuationMode: boolean): ReactNode[] => {
-        const standaloneToolAt = (partIndex: number): ToolCallBlock | null => {
-            const part = parts[partIndex]
-            if (!part || part.type !== 'tool-call') return null
-            const artifact = (part as { artifact?: unknown }).artifact
-            if (artifact && typeof artifact === 'object' && (artifact as { kind?: unknown }).kind === 'tool-call') {
-                return artifact as ToolCallBlock
-            }
-            return null
-        }
+        const standaloneToolAt = (partIndex: number): ToolCallBlock | null => standaloneToolOf(parts[partIndex])
         const isFoldableWorkPart = (partIndex: number): boolean => {
             const part = parts[partIndex]
             if (!part) return false

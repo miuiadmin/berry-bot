@@ -486,8 +486,17 @@ export function computeTurnWorkHeaders(
         } else if (block.kind === 'tool-group') {
             run.tools.push(...block.tools)
             run.hasGroupedTools = true
+            // Work after a text means that text was intermediate narration,
+            // not the run's final answer.
+            run.toolsAtLastText = null
+            run.hasGroupedToolsAtLastText = false
         } else if (block.kind === 'tool-call') {
             run.tools.push(block)
+            run.toolsAtLastText = null
+            run.hasGroupedToolsAtLastText = false
+        } else if (block.kind === 'agent-reasoning') {
+            run.toolsAtLastText = null
+            run.hasGroupedToolsAtLastText = false
         }
         const durationCandidate = block.kind === 'tool-group'
             ? block.roundSummary?.durationMs

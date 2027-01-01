@@ -1008,6 +1008,18 @@ describe('computeTurnWorkHeaders', () => {
         expect([...headers.keys()]).toEqual(['t1'])
         expect(headers.get('t1')).toMatchObject({ startedAt: 1_000, endedAt: 1_600, running: true })
     })
+    it('keeps all tools in the work header when work follows a mid-turn text', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
+            reasoning('r1', { createdAt: 1_100, invokedAt: 1_000, text: 'first thinking' }),
+            toolCall('t1', { createdAt: 1_200 }),
+            agentText('mid', { createdAt: 1_300, invokedAt: 1_000, text: 'Next I will read the files app.' }),
+            reasoning('r2', { createdAt: 1_400, invokedAt: 1_000, text: 'after text thinking' }),
+            toolCall('t2', { createdAt: 1_500 }),
+        ]
+        const headers = computeTurnWorkHeaders(blocks, true, 1_000)
+        expect(headers.get('r1')?.tools?.map((tool) => tool.id)).toEqual(['t1', 't2'])
+    })
     it('starts a fresh work clock for the next user prompt after a system event', () => {
         const blocks: VisibleChatBlock[] = [
             userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
