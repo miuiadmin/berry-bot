@@ -2,7 +2,7 @@
 
 > - **实测基线快照**：`db87af0a`（2026-12-31 生产 Hub `08e57b97` / Web `db87af0a` / Runner `db87af0a` 三端在线实测）——**§2 与 §5 的审计/量化数字均以此为准**。
 > - **执行基线（2027-01-01 红队复核快照）**：`origin/main = rust-rewrite`（动态追踪最新 tip；生产 Hub `dbaf8283`、Web `41eb3e60`、Runner 主机 B `1affae58` / 主机 A `20261230-berry-2.1-aa60a75c`，详见 §0.1；基线指针不重写 §5 实测列）。
-> - **评审方式**：四轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀机械铁律，现累计 **17 条** L-01–L-17 见 §1）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱）与 **2027-01-01 日间实战/Workflow 复盘**（§1.3 / §4.3）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent：3 路 ZCode 原理提取 + 5 路 Berry 现状审计并行 → 综合路线 → 对抗核验，见 §8）。当前规模：**11 大架构支柱（P1–P11）/ 32 项编号任务（Wave 0–3）/ 24 项硬指标（§5）/ 10 条已确认 Owner 决策（§6）**。
+> - **评审方式**：四轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀机械铁律，现累计 **17 条** L-01–L-17 见 §1）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱）与 **2027-01-01 日间实战/Workflow 复盘**（§1.3 / §4.3）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent：3 路 ZCode 原理提取 + 5 路 Berry 现状审计并行 → 综合路线 → 对抗核验，见 §8）；⑤ **Agent Runtime A/B 零停机双活排水架构定稿**（Owner 2027-01-01 拍板，见 §9）。当前规模：**12 大架构支柱（P1–P12）/ 33 项编号任务（Wave 0–3）/ 25 项硬指标（§5）/ 11 条已确认 Owner 决策（§6）**。
 > - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
 > - **首要目标（Owner 2027-01-01 指定 · G0 零踩坑复发）**：把 12-29~01-01 全部弯路与铁律固化为 2.2 所有任务共用的验收前提（证据化闭环 / 基线单一 / 契约单一 / 计划可实施），详见 §0.0 与 §4.4 机械门禁。
 >
@@ -193,7 +193,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | W5-6 通知管线 | outbox 不在事件同事务；7 类 P0 告警走内存 mpsc；冷却顺序缺陷 | `2.2-W0-01` | **部分**：冷却顺序与 SKIP LOCKED 已修（见 §4.1） |
 | P0 缺陷群（auth/relay/MCP/OTA/uniffi） | `?token=` 仍接受；旧 HS256 JWT 默认变 Admin；`/ws/v1/runner-relay` 仍绑同一 handler；旧 MCP 胶水 4,616 LOC + `BERRY_SESSION_TOKEN` 5 文件；`berry-client-uniffi` 被 workspace 排除 | `2.2-W0-02` / `W0-03` / `W0-06` / `W2-02` / `W3-01` | UniFFI 恢复已部分落（`21402a2c`，见 §4.1），其余未开工 |
 
-## 3. Berry 2.2 十一大架构支柱（P1–P11）
+## 3. Berry 2.2 十二大架构支柱（P1–P12）
 
 ### P1 · 零静默失效与零信任多租户底座
 - **目标设计**：
@@ -324,9 +324,19 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 - **硬指标**：并发 5 路下载 200 MiB 文件 Hub RSS 增量 `< 30 MiB`；手机端点击文件卡片一键原生下载中文名完整、支持 Range 206；跨机器 `ping_peer` 附件投递与 `berry file put/get` SHA-256 100% 一致；`sensitive_paths` 越权路径 100% 阻断；`0044` 迁移可兼容老 Hub 二进制无损回滚。
 - **明确非目标**：不搭建网盘目录树 UI，也不复用无鉴权静态目录（如 `/var/www/hapi-diag/dl-*`）。
 
+### P12 · Agent Runtime A/B 槽位与双活排水零停机升级架构（Owner 2027-01-01 新增 · `2.2-W2-08` · 详设见 §9）
+
+- **问题根源**：现有 `upgrade.rs` 采用单进程原地覆盖 + 等待全机空闲 1.5s 后自杀重启，导致只要机器上挂着 1 个长回合或 bot 就长期卡在 `staged` 切不上去（如 §0.1 主机 A 滞后）；强切又会腰斩在途任务，且新构建启动失败期间存在离线黑窗。
+- **目标设计**（借鉴 Android A/B 分区思想，适配有状态 Agent 子进程物理边界，完整契约见 §9）：
+  1. **磁盘 A/B 双槽 + 不可变引导壳 `berry-shim`**：运行时目录分为 `slot-a/`、`slot-b/`（每槽同含 `berry-runner` + `berry` CLI + `manifest.json`）与 `current` 原子符号链接 + `slot-state.json`；OS 服务（`launchd`/`systemd`/Windows Service）只常驻守护极薄零业务 `berry-shim`（一次安装、终身不改配置）。
+  2. **进程双活排水切流（Blue-Green Drain & Cutover）**：升级写入非活跃槽 B → 预拉 B 进程完成自检并连上 Hub → Hub 校验健康后将 `(machine_id)` 的 `active_runner` 原子切到 B、旧进程 A 转入 `draining`（只出不进）→ A 释放温态空闲会话、优雅跑完手中在途忙回合后自动退出；**绝不强做活子进程/管道热迁移**。
+  3. **健康确认窗与自动回滚**：类似 Android `markBootSuccessful`，B 在确认窗内稳定在线并保活才写 `confirmed: true`；若 B 启动握手失败或确认窗内崩溃超阈值，流量不切换或自动回退 `slot-a`，实现升级全程零停机、零腰斩、秒级自愈回滚。
+- **硬指标**：A 进程正在运行长回合期间触发 OTA 升级，新会话/新 prompt ≤ 2s 切入 B 进程，A 名下在途回合 0 中断且完成后自动退场；注入损坏/拒绝握手/秒崩 B 构建时，A 零断流且自动回退至 `slot-a`；`model_gateway`/spool/`BERRY_TOOL_SOCK` 0 端口与锁冲突；`reap_orphans` 0 误杀 A 名下活子进程。
+- **明确非目标**：不做跨进程活子进程/PTY/匿名管道/流式状态机热迁移（不引入 CRIU 或 `SCM_RIGHTS` 接管黑魔法）。
+
 ---
 
-## 4. 四波段 32 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
+## 4. 四波段 33 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
 
 ### Wave 0 · P0 止血、安全边界与零静默失效（1–2 周）
 
@@ -368,6 +378,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W2-05` | P0 | UniFFI 全量对齐（`berry-client-native` + `SqliteStorage` + 清零 `block_on`/`thread::park` + 强类型 `TimelinePatch` + PTY + Outbox 附件）+ 真 `macos-14` iOS XCFramework CI | `W0-06`, `W0-10`, `W1-07` | `berry-client-uniffi` 回归 `default-members`；CI `kotlinc` + `macos-14` `BerryClientUniffi.xcframework` + `ios.yml` PR 路径触发编过 iOS Sim/Mac Catalyst；杀进程重启 100% 恢复 |
 | `2.2-W2-06` | P1 | Windows Runner 运行时补齐（Named Pipe/Job Object/Windows OTA/`permission_denied` UAC）与 `berry-plugin` Hub/Runner 接入（`Workspace` 层仅锚定会话 `cwd` 禁向上遍历） | `W0-09`, `W2-01`, `W2-02` | `windows-x64` CI 编译与 Named Pipe/进程树/UAC 引导测试绿；Tier 1 自愈 & Tier 2 HMAC + 路径防遍历绿 |
 | `2.2-W2-07` | P0 | **（Owner 2027-01-01 新增 · P10）统一文件中转与下载交付平面**：拆 `files.rs` 达标 A3；流式下载 + Range 206 + 120s `download-ticket`；迁移 `0044`；`artifact.file` + `send_file` + Web/移动端文件卡片；`berry file put/get/ls` 与 `ping_peer`/`spawn_peer` 附件跨机中转；TTL 清理与磁盘硬帽（详设 `berry-2.2-file-relay-and-delivery.md`） | `W0-02`, `W2-01`（Phase 1 可独立先行） | 5×200 MiB 并发下载 Hub RSS 增 `< 30 MiB`；HTTP 206/短效票据/越权 404 集测绿；手机一键下 PDF/XLSX 成功；跨机 `ping_peer` 附件 + `file put/get` SHA-256 100% 一致；`sensitive_paths` 100% 阻断；`0044` 兼容旧 Hub 无损回滚 |
+| `2.2-W2-08` | P0 | **（Owner 2027-01-01 新增 · P12）Agent Runtime A/B 槽位与双活排水零停机升级架构**：`slot-a`/`slot-b` 磁盘双槽 + `berry-shim` 不可变引导器 + `slot-state.json` 确认窗自动回滚；Hub `ws_runner` 支持 `(machine_id, generation)` `active`+`draining` 双代际连接；`process.rs` 保护存活 `draining` owner 子进程；`model_gateway`/spool/tool-sock 按代际隔离；全自动双活排水 Cutover + 故障注入回滚 E2E（详设见 §9） | `W0-02`, `W0-10`, `W2-02` | 忙回合期间 OTA 新任务 ≤2s 切入 B 且 A 跑完自退 0 中断；坏 B 握手失败/秒崩 100% 自动回退 A 零断流；`reap_orphans` 0 误杀；`model_gateway` 0 `AddrInUse`；macOS 同签名身份 0 TCC 弹窗；Phase 1–3 全链路混沌 E2E 绿 |
 
 ### Wave 3 · 彻底拆旧、移动端切流与棘轮封箱（3–4 周）
 
@@ -378,7 +389,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 极薄壳换核（**冻结并待删 `android/.../data/compat/` 过渡壳**，直消费 `W1-07` Rust Presenter） | `W1-07`, `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；`android/.../data/compat/` 物理删除；Android 非 UI `≤ 10K`、iOS `≤ 6K`；双端真机 E2E 绿 |
 | `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`（及已断链的 `desktop/macos/` 若决定退役，否则纳入 `W0-09`/`W0-10` 修复并加 `macos-14` CI），达成 0 遗留旧栈 TS | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；`desktop/macos/` 无断链悬空；根 `workspaces` 仅余 `web`/`website`/`docs`；全 CI 与规则自测 100% 绿 |
 | `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store **7 个**含新超标 `berry-hub/src/config.rs` 1,511 LOC + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
-| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 24/24 达标 |
+| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 25/25 达标 |
 
 ---
 
@@ -438,7 +449,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **旧栈零回潮** | `core-bridge`/旧 TS 影子/`shared/`/`*-next`/旧 TS 工作流/旧 MCP/`BERRY_SESSION_TOKEN` 0 文件或 0 引用；compat 壳只减不增 | 阻断合并 |
 | **台账诚实** | 每次事故/部分修复在 §4.1 或 §1.3/§4.3 记录；事故未被「口头闭环」；`未开始→部分→完成` 只能按门禁推进 | 评审打回 |
 
-## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（24 项硬指标）
+## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（25 项硬指标）
 
 > 实测列冻结于 `db87af0a`（见页首）；当前执行基线 `eb396355` 与生产对账见 §0.1，不改写本表。
 
@@ -468,12 +479,13 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **交付基线一致（G0 / L-12）** | 分支分叉 + 生产 Hub 落后 4 提交 + 两台 Runner 各代旧构建 | **`main=origin/main=origin/rust-rewrite`；hub/web/runner BuildStamp 同提交；0 脏构建；落后机器标红** | `check-version-sync.sh` + 部署拒 `-dirty` + 发布后四端 BuildStamp 校验 |
 | **破坏性写栅栏正确性（G3 / L-13）** | 删/叉/退缺统一栅栏、活跃回合竞态、边状态残留 | **统一 `queue_gate` 写栅栏 + 乐观锁；并发 0 裂脑、0 死锁；checkpoints/resume/native/tasks 残留 0** | `session_fence` 并发/死锁/残留集成测试 |
 | **契约端到端一致（G1/G2 / L-14）** | `relayMachineId`/三 agent 等 Rust↔zod↔UI 漂移、health 假绿 | **Rust 单源 → schema → TS/移动端/CLI 100% 字段对齐；配置变更清缓存/持久化清 key；无假绿** | schema 生成/差异校验 + strict zod golden + E2E 配置失效测试 |
+| **Agent Runtime 零停机 A/B 升级（P12 / #11）** | 单进程覆盖需等全机空闲（主机 A 长期卡 `staged`），失败有离线黑窗 | **A/B 双槽 + `berry-shim` + Hub 双代际双活排水：新任务 ≤2s 切 B、在途忙回合 0 中断、坏 B 100% 自动回滚 A** | A/B 忙回合升级与坏 B 故障注入 E2E 门禁（§9.6） |
 
 ---
 
-## 6. Owner 拍板定稿（10 / 10 全部已确认生效）
+## 6. Owner 拍板定稿（11 / 11 全部已确认生效）
 
-> 全部 **10 项** Owner 拍板均已正式确认并即刻生效（#1–#5 于 2026-12-31 逐项确认；#6–#10 于 2027-01-01 确认生效），作为全部 2.2 Wave 0–3 实施与验收的唯一约束口径。
+> 全部 **11 项** Owner 拍板均已正式确认并即刻生效（#1–#5 于 2026-12-31 逐项确认；#6–#11 于 2027-01-01 确认生效），作为全部 2.2 Wave 0–3 实施与验收的唯一约束口径。
 
 | 决策项 | 关联任务 | Owner 拍板结论（全部已确认） | 落地约束 |
 |---|---|---|---|
@@ -487,6 +499,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **8. 全栈统一版本与构建身份系统** | `2.2-W0-10`（P9） | **✅ 已确认（2027-01-01）：建立 Runtime / 前端 / Hub / API 全端统一版本管理，自动追踪版本号、构建号、构建日期与短 SHA** | 根 `VERSION` 单一真源；Rust `build.rs` 与 Vite 编译期自动注入 `BuildStamp { version, buildNumber, gitSha, builtAt, channel, target }`，叠加 API/协议版本与无缓存 `/version.json`；设置「关于」与机器列表完整展示全部维度，部署脚本拒发 `-dirty`，彻底结束“反复部署但版本号一直不变”的盲区 |
 | **9. 厚 Rust Core + 极薄 Web/Android/iOS 外壳** | `2.2-W1-07`（P2/P6/P7） | **✅ 已确认（2027-01-01）：双层 Rust Core（`kernel` + `native`）收编全部 6 大跨端 Presenter，Web/Android/iOS 压成极薄呈现壳** | `berry-client-kernel`（Wasm+UniFFI）输出 `TimelineRenderModel`/`SidebarViewModel`/`ComposerCapabilityModel`/`InteractionPresenter`/`Drafts&Outbox` 与增量 `TimelinePatch`，`berry-client-native`（仅原生）承接 SQLite/PTY/`PushDecoder`；严守 5 条端侧物理红线（滚动与 IME/重型渲染引擎/OS 服务/i18n 字典/视觉组件），将 Web/Android/iOS 非 UI 代码整体砍 80–90% 同时保 Wasm `≤ 450 KiB` |
 | **10. Agent Runtime 随行模型网关（全平台采集 → hub 保管分发 → 本机连接 + hub 中继）** | `2.2-W1-08`（P10） | **✅ 已确认（2027-01-01）：每个 Agent Runtime 自带小模型网关；自动读取本机所有平台（Claude Code/Codex/DSH/其他 ACP 系）配置的渠道、密钥/令牌与模型清单，全部上报 hub 统一保管，由 hub 按渠道绑定的 Runtime 统一分发；真正发起上游连接永远在 Runtime 本机，调用经 hub 中继统一管理；模型全平台通用；模型在 hub 里按条/按名开关（默认全开）并可设主源优先级；只砍模型发现、保留探活；旧 discovered 模型清理** | 密钥全部上收 hub 密封（`BERRY_SECRET_KEY`）并按绑定 Runtime 下发（WSS，页面/日志不回显）；渠道绑定 Runtime 默认=上报机、owner 可改绑（推新撤旧）；Agent 只连本机 `127.0.0.1:18790`；hub 不直连上游；手工源保留（需选服务 Runtime）；采集刷新=启动/配置指纹变化/手动重读，指纹去重；平台配置是采集源唯一真相；Web/Android 先修 core 模式 owner 判定（不透明 token）让模型设置可见，Android 补 model-catalog 兼容路由 |
+| **11. Agent Runtime A/B 槽位与双活排水零停机升级架构** | `2.2-W2-08`（P12） | **✅ 已确认（2027-01-01）：借鉴 Android A/B 分区思想，Agent Runtime 采用「磁盘 A/B 双槽 + 不可变引导壳 `berry-shim` + 进程双活排水切流（Drain & Cutover）」；A 进程继续跑完在途任务、B 进程升级验活后由 Hub 自动原子切流，B 异常则自动回退 A** | 坚持「磁盘 A/B + 进程双活排水、绝不强做活子进程/管道热迁移」边界；Hub 拆 `(machine_id, generation)` `active` + `draining` 双代际连接；`process.rs` 严禁误杀存活 `draining` owner 子进程；`model_gateway`/spool/`BERRY_TOOL_SOCK` 按代际物理隔离；macOS 保持固定签名身份避免切槽触发 TCC 弹窗；详设与三期验收门禁见 §9 |
 
 ---
 
@@ -1017,3 +1030,124 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 ---
 
+## 9. Agent Runtime A/B 槽位与双活排水零停机升级架构（P12 / `2.2-W2-08` · Owner 2027-01-01 拍板）
+
+> **架构定位**：本节是 Berry 2.2 **P12 / `2.2-W2-08`** 的正式设计规范，承接 `2.2-W2-02`（Ed25519 双钥签名与 `tar.zst` 协同包），将 Agent Runtime（`berry-runner` + `berry` CLI）从「单进程原地覆盖 + 等全机空闲后重启」升格为 **工业级 A/B 零停机运行时**。
+
+### 9.1 问题根源与核心架构边界
+
+- **现网痛点（见 §0.1 与 `berry-runner/src/upgrade.rs`）**：
+  1. **永远等不到全机空闲**：单进程原地替换必须等整台机器所有会话静默 ≥ 1.5s（`QUIET_HOLD`）才能 `rename` 覆盖并自杀等 OS 守护重拉；只要有 1 个长回合或常驻 bot，节点就无限期卡在 `staged` 无法升级（如主机 A 长期滞后）。
+  2. **离线黑窗与腰斩风险**：强切会中断在途回合；重启期间若新构建启动报错或握手失败，节点出现离线黑窗，直到连续崩溃 3 次才被动回滚 `.prev`。
+  3. **多二进制版本撕裂**：原地覆盖单个可执行文件无法保证 `berry-runner` 与同机 `berry` CLI 原子同版。
+- **核心设计边界（严格区分“切流”与“迁移”）**：
+  - **做**：**磁盘 A/B 双槽隔离** + **不可变引导壳 `berry-shim`** + **A/B 进程短时双活 + Hub 原子切流 + A 优雅排水退场 + 健康确认窗自动回滚**。
+  - **明确不做**：**绝不强做「把 A 进程中正在运行的 AI 子进程（Claude/Codex/DSH/Pi）热迁移进 B 进程」**。活子进程与父进程绑定匿名 stdin/stdout 管道、PTY fd、`BERRY_TOOL_SOCK`、进程组 PGID 及内存流式状态机，跨进程强行接管（CRIU / `SCM_RIGHTS`）极易丢帧且违背简单可靠原则。
+- **三类会话的零中断处置矩阵**：
+
+| 会话/请求类别 | 切流瞬间（Cutover）行为 | 用户体感与状态真相 |
+|---|---|---|
+| **新会话 / 新 Prompt / 模型中继 / 控制 RPC / 文件工具** | Hub 将 `(machine_id)` 的 `active_runner` 原子切到 **B**，新请求 **0ms 直接路由至 B** | 零黑窗，升级完成即享新版本 |
+| **温态空闲会话（Warm Idle，无在途 turn）** | A 收到 `draining` 指令后主动释放空闲子进程；会话真相与上游原生 `session_id` 已持久化在 Hub DB | 用户下一次发消息时 Hub 直接派给 B，由 B 按原生 `session_id` 惰性 `--resume`/`session/load` 拉起（零迁移成本、秒级无缝切代） |
+| **在途忙回合（Busy Turn，含审批/提问等待中）** | **留在 A 进程继续跑完本轮**，事件流与回执经 Hub `draining` 通道照常落库 | 正在执行的任务 0 中断、0 丢事件；本轮结束且 A 名下活跃数归零后 A 自动退出 |
+
+---
+
+### 9.2 磁盘 A/B 槽位规范与不可变引导壳 `berry-shim`
+
+```text
+~/.berry-rust/runtime/
+├── bin/
+│   └── berry-shim              # 极薄不可变引导器（~200 LOC Rust，零业务逻辑；launchd/systemd 终身只守护它）
+├── slots/
+│   ├── slot-a/
+│   │   ├── berry-runner        # 本槽 Runtime 主进程
+│   │   ├── berry               # 与本槽同提交配套的 CLI（根治 runner/CLI 版本撕裂）
+│   │   └── manifest.json       # { buildStamp, sha256, ed25519Sig, installedAt }
+│   └── slot-b/
+│       ├── berry-runner
+│       ├── berry
+│       └── manifest.json
+├── current -> slots/slot-a     # 原子 rename 切换的符号链接（供外部脚本与 PATH 上 `berry` 入口寻址）
+├── slot-state.json             # 唯一槽位状态真相（0600，tmp + fsync + rename 原子写）
+└── shared/                     # 跨槽共享只读/持久域（machine_id、per-machine 凭据、config）
+
+~/.berry-rust/run/
+├── gen-41/                     # A 进程专属运行目录：spool/、tool.sock、gateway.port、pid.lock
+└── gen-42/                     # B 进程专属运行目录：物理隔离，杜绝双活期间任何文件/端口互踩
+```
+
+- **`slot-state.json` 最小契约**：
+  ```json
+  {
+    "schemaVersion": 1,
+    "activeSlot": "a",
+    "activeGeneration": 41,
+    "candidateSlot": "b",
+    "candidateGeneration": 42,
+    "phase": "cutover_confirming",
+    "confirmed": false,
+    "candidateBootAttempts": 1,
+    "lastGoodSlot": "a",
+    "updatedAtMs": 1798809600000
+  }
+  ```
+- **`berry-shim` 职责硬边界**（对齐 Android Bootloader，保持极简不可变）：
+  1. 由 `launchd` / `systemd` / Windows Service 常驻守护；OS 服务配置文件安装一次后**不再随升级改动**；
+  2. 启动时读取 `slot-state.json`，拉起 `activeSlot` 进程，通过本地控制信道（Unix socket / Named Pipe）接收 `stage_ready` 事件并拉起 `candidateSlot` 进程 B（赋予单调递增 `generation = N+1`）；
+  3. 仅负责：**拉起 B → 等待 B 汇报 `cutover_confirmed` 或健康窗到期 → 若 B 在确认窗内崩溃超阈值（默认 2 次）则自动把 `activeSlot` 翻回 `lastGoodSlot` 并保活 A**；
+  4. **禁止**在 `berry-shim` 内写入任何协议解析、AI 适配器或业务路由逻辑。
+
+---
+
+### 9.3 五阶段显式 FSM 状态机（对齐铁律 L-03）
+
+| 状态 | 进入条件 | 允许动作 | 正常跃迁 | 故障/回退跃迁 |
+|---|---|---|---|---|
+| `Idle` | 仅 `activeSlot`（A）在线且 `confirmed=true` | 接受升级指令 `runner.upgrade` | 收到合法升级包 → `Staging` | — |
+| `Staging` | 目标版本 ≠ 当前版本且获取单飞锁 | 下载 `tar.zst`（HTTP 206）→ 校验 Ed25519 + SHA-256 → 解压写入非活跃槽 B（先清空临时目录再原子 rename 进 `slot-b/`） | 校验与落盘成功 → `CandidateBooting` | 下载/签名/校验任一失败 → 清理临时文件、回 `Idle`（A 零受影响） |
+| `CandidateBooting` | `slot-b/` 完整就绪 | `berry-shim` 以 `--slot b --generation N+1 --candidate` 拉起 B；B 完成本地自检、启动独立代际小网关、连上 Hub 发 `runner.hello(role="candidate", generation=N+1)` | Hub 校验版本/能力/健康通过并下发 `hub.cutover` → `CutoverConfirming` | B 超过启动预算（默认 20s）未就绪或非零退出 → 终止 B、清理 `run/gen-(N+1)`、回 `Idle`（A 全程在线） |
+| `CutoverConfirming` | Hub 已将 `active_runner` 切至 B、A 切至 `draining` | 原子更新 `current -> slot-b`；A 释放全部温态空闲会话、继续跑完手中忙回合；B 进入健康确认窗（默认 30s，需持续维持 Hub 心跳与 0 崩溃） | B 稳定度过确认窗 → 写 `confirmed=true, lastGoodSlot="b"` → `Draining`（若 A 已空则直达 `Idle`） | B 在确认窗内崩溃 ≥ 2 次或连续失联 → `berry-shim` 自动翻回 `lastGoodSlot`、通知 Hub 切回 A（或重启 A）→ `RolledBack → Idle` |
+| `Draining` | B 已确认接管全部新流量，A 仍有在途忙回合 | A 只允许上报既有 `turn_id` 的事件/回执，拒绝任何新派发；A 周期检查在途任务与未 flush spool | A 活跃 turn 归 0 且 spool 清空 → A 优雅退出、清理 `run/gen-N` → `Idle` | A 超过最大排水告警阈值（默认 30m）→ 发 P1 运维告警（绝不静默强杀用户长任务；支持 owner 手动强制终止） |
+
+---
+
+### 9.4 Hub ↔ Runner 双代际协议与并发隔离契约（5 大必解硬骨头）
+
+1. **Hub `ws_runner` 双代际连接表（消除“新连上来直接踢掉旧进程”）**：
+   - 现有 `berry-hub/src/ws_runner.rs` 按单一 `machine_id` 存一条连接，新连接直接挤掉旧连接；升级改为按 `machine_id` 维护：
+     - `active: RunnerConn`（唯一接收所有新会话、新 prompt、模型中继、MCP/文件 RPC）；
+     - `candidate: Option<RunnerConn>`（仅允许 `hello`/`heartbeat`/自检，不接收业务派发，直到 Hub 原子执行 `cutover`）；
+     - `draining: Vec<RunnerConn>`（上限 2，仅接收其名下已登记 `turn_id` 的上行事件、工具回调与回执，不接收任何下行新派发；断连或空转即回收）。
+   - `runner.hello` 携带 `slot: "a" | "b"`、`generation: u64`、`role: "active" | "candidate"`；Hub 通过单调 `generation` 栅栏防止旧网络重连反杀新代际（对齐铁律 L-03）。
+2. **`process.rs::reap_orphans` 保护存活 `draining` 槽位子进程**：
+   - `<state_dir>/children/<pid>.json` 扩展记录 `owner_generation` 与 `owner_slot`（保留现有 `owner_pid` 与启动时间戳 `lstart`）。
+   - B 启动执行 `reap_orphans` 时，**凡 `owner_pid` 仍存活且其 `owner_generation` 属于本机合法 `draining` 槽位，一律跳过不杀**；仅清理已死亡 owner 遗留的真孤儿，杜绝 B 刚起就把 A 正在跑的 Claude/Codex/DSH 任务屠杀。
+3. **本机互斥端口与运行时文件按代际物理隔离（根治 `AddrInUse` 与文件互踩）**：
+   - **随行模型网关（P10）**：A 与 B 双活期间不得竞争单一写死端口。Agent 子进程通过各自的启动环境变量获取本代际网关端点——采用 **动态空闲本地端口（`127.0.0.1:0`）或按代际命名的 Unix Domain Socket（`run/gen-<N>/gateway.sock`）**，A 名下子进程始终打 A 的网关、B 名下子进程始终打 B 的网关，零 `AddrInUse` 冲突。
+   - **`BERRY_TOOL_SOCK` / `spool` / PID 锁**：全部落入 `~/.berry-rust/run/gen-<N>/`，按代际隔离读写；A 退出时自行回收 `gen-N` 目录；`shared/` 下凭据与配置对运行槽只读。
+4. **`berry` CLI 与外部工具寻址一致性**：
+   - 用户 PATH 上的 `berry` 指向 `~/.berry-rust/runtime/current/berry`（经 `current` 原子 symlink）；同时由 Runner 拉起的 Agent 子进程显式注入 `PATH=<本槽目录>:$PATH` 与 `BERRY_RUNTIME_SLOT`/`BERRY_RUNTIME_GEN`，保证 A 名下正在排水跑完的老回合依然调用 **A 槽配套的 `berry` CLI**，B 名下新回合调用 **B 槽配套的 `berry` CLI**，彻底消除跨代际 CLI/Runner 协议错配。
+5. **跨平台 OS 权限与签名约束（macOS TCC / Windows 文件锁）**：
+   - **macOS**：不同槽位路径（`slot-a` vs `slot-b`）若用临时 ad-hoc 签名，系统会视为新应用触发 TCC「文稿/完全磁盘访问」授权弹窗导致后台卡死。必须保证两槽二进制使用**同一固定证书与统一 signing identifier**（沿用固定证书签名规范），确保切槽 **0 TCC 弹窗**。
+   - **Windows（与 `W2-06` 协同）**：Windows 禁止覆盖运行中的 `.exe`，而 A/B 双槽天然写入非活跃槽目录（`slot-a` ↔ `slot-b`）+ junction/指针文件切换，**反而天然消灭了 Windows 覆盖运行中二进制的锁文件难题**，且命名管道按 `\\.\pipe\berry-tool-gen-<N>` 隔离。
+
+---
+
+### 9.5 三期实施拆解（严格串行门禁，杜绝 Shelfware）
+
+| 阶段 | 范围与核心交付 | 独立可验证出口 |
+|---|---|---|
+| **Phase 1 · 磁盘 A/B 槽位 + `berry-shim` 引导器** | 落地 `slots/{slot-a,slot-b}` + `current` + `slot-state.json`；新增独立薄 crate `berry-shim`（≤ 300 LOC，零业务依赖）；`upgrade.rs` 解包 `tar.zst`（`berry-runner` + `berry`）写非活跃槽；实现 `confirmed` 健康窗与启动崩溃自动翻回 `lastGoodSlot`；更新 `install.sh`/launchd/systemd 模板指向 `berry-shim`。 | 单机故障演练：注入启动即 `exit(1)` 的坏 B 构建，3 秒内自动回滚 `slot-a` 且服务恢复在线；`berry` 与 `berry-runner` 同槽原子同版。 |
+| **Phase 2 · 双活资源隔离 + Hub 双代际路由** | Hub `ws_runner` 拆 `active` / `candidate` / `draining` 三槽状态表与 `generation` 单调栅栏；`process.rs::reap_orphans` 尊重存活 `draining` owner；`model_gateway`、`BERRY_TOOL_SOCK`、`spool` 迁入 `run/gen-<N>/` 按代际隔离；子进程注入本槽 `PATH` 与网关地址。 | 本地双进程并跑集测：A 与 B 同机同时在线 60s，0 `AddrInUse`、0 文件锁竞争、0 孤儿误杀；Hub 仅向 `active` 派发新会话，同时完整接收 `draining` 上报的流式事件。 |
+| **Phase 3 · 全自动双活排水 Cutover + 混沌验收** | 打通完整五阶段 FSM（`Idle → Staging → CandidateBooting → CutoverConfirming → Draining → Idle`）；Web/移动端设备页展示双槽状态（当前槽位、`draining` 剩余回合数、升级/回滚回执）；接入 CI 自动化故障注入 E2E 与真实主机灰度演练。 | 4 大混沌场景 100% 绿：① 忙回合期间 OTA 升 B（新任务 ≤2s 进 B、A 跑完自退 0 丢事件）；② 坏 B 签名篡改拒装；③ 坏 B 握手超时/秒崩自动回退 A 零断流；④ 排水期间断网重连不反向抢占 `active`。 |
+
+---
+
+### 9.6 机械验收门禁（DoD · 对齐铁律 L-01 / L-03）
+
+- **零停机门禁**：忙回合期间触发 `runner.upgrade`，升级全过程设备状态永不掉线（`active: true` 连续无断档），新会话首包在 Cutover 后 `≤ 2s` 由 B 承接，A 名下在途回合 100% 正常完结并自动退出。
+- **自动回滚门禁**：注入 3 类故障 B 包（非法签名 / 启动即崩溃 / 拒绝握手超时），Hub 与 `berry-shim` 在预算内自动回退，A 进程全程零断流、`slot-state.json` 正确记录回退原因并上报可观测回执。
+- **隔离与安全门禁**：`reap_orphans` 单测覆盖存活 `draining` owner 不误杀 + 死亡孤儿必清扫；双活并发测试覆盖 `model_gateway`、spool、tool-sock 0 冲突；macOS 同签名切槽实测 0 TCC 弹窗；`berry-shim` 保持无业务依赖（纳入 `check-architecture.sh` 依赖红线 A1）。
+
+---
