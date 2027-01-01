@@ -18,7 +18,7 @@
 mod budget;
 mod claude_plan;
 pub mod codex_plan;
-mod picker;
+pub mod picker;
 pub mod plan;
 mod probe_sessions;
 mod sources;

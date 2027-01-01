@@ -229,6 +229,25 @@ pub struct ModelInfo {
     pub is_current: Option<bool>,
 }
 
+/// Authoritative per-channel summary returned by `GET /api/v1/models` so every
+/// client (Web, iOS, Android) renders a consistent two-layer channel → model
+/// picker without reverse-engineering channel counts or reachability.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelChannelSummary {
+    pub id: String,
+    pub name: String,
+    pub model_count: usize,
+    pub available_count: usize,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    #[serde(default)]
+    pub is_current: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_machine_name: Option<String>,
+}
+
 /// `GET /api/v1/models` response. `source` is `"builtin"` for the built-in
 /// catalog or `"file:<path>"` when loaded from `BERRY_MODEL_CATALOG_FILE`.
 /// `updatedAt` is the catalog file's mtime in epoch milliseconds (`null` for
@@ -244,6 +263,13 @@ pub struct ModelCatalogResponse {
     /// says one (the picker opens on it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_effort_id: Option<String>,
+    /// First-class channel summaries (ordered: active/reachable first,
+    /// unreachable last) with exact model counts and availability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<ModelChannelSummary>,
+    /// The channel id owning the session's current model, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_channel_id: Option<String>,
 }
 
 /// Per-model slice of a usage summary (`GET /api/v1/usage`). `model` is the

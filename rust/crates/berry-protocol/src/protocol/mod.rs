@@ -1422,6 +1422,8 @@ mod tests {
             source: "builtin".into(),
             updated_at: None,
             current_effort_id: None,
+            channels: Vec::new(),
+            current_channel_id: None,
         };
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["source"], "builtin");

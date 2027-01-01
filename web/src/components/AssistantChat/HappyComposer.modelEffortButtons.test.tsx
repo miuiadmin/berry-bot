@@ -328,7 +328,8 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(runtime.cancelRun).not.toHaveBeenCalled()
     })
 
-    it('groups rows by gateway and folds an unreachable group to its name and reason', () => {
+    it('scopes Layer 1 to the active channel flat and exposes counts, reachability, and inline preview in the Layer 2 channel switcher', () => {
+        const onModelChange = vi.fn()
         const longOptions = Array.from({ length: 14 }, (_, index) => ({
             value: `model-${index}`,
             label: `Model ${index}`,
@@ -336,12 +337,33 @@ describe('HappyComposer combined model and thought-strength picker', () => {
             ...(index >= 12 ? { disabled: true, disabledReason: 'offline' } : {}),
         }))
         longOptions[0] = { ...longOptions[0], value: 'claude-sonnet-4', label: 'Sonnet 4' } as typeof longOptions[0]
-        renderComposer('claude', { availableModelOptions: longOptions })
+        renderComposer('claude', { availableModelOptions: longOptions, onModelChange })
         fireEvent.click(screen.getByTestId('composer-model-trigger'))
-        expect(screen.getAllByText('Reachable').length).toBeGreaterThan(0)
-        expect(screen.getByRole('button', { name: /Folded/ })).toBeInTheDocument()
+
+        // Layer 1: top bar names active channel + model count; body shows ONLY Reachable's models flat (no Folded accordion clutter).
+        const providerHeader = screen.getByTestId('composer-model-provider-header')
+        expect(providerHeader).toHaveTextContent('Reachable')
+        expect(providerHeader).toHaveTextContent('12 models')
+        expect(screen.getByRole('option', { name: 'Model 1' })).toBeInTheDocument()
         expect(screen.queryByRole('option', { name: 'Model 12' })).toBeNull()
-        fireEvent.click(screen.getByRole('button', { name: /Folded/ }))
+
+        // Layer 2: clicking the top channel bar opens the dedicated channel switcher with model counts & inline expand preview.
+        fireEvent.click(providerHeader)
+        const providerList = screen.getByTestId('composer-model-provider-list')
+        expect(providerList).toBeInTheDocument()
+        const expandButtons = screen.getAllByTestId('composer-model-provider-expand')
+        expect(expandButtons).toHaveLength(2)
+        expect(expandButtons[0]).toHaveTextContent('12 models')
+        expect(expandButtons[1]).toHaveTextContent('2 models')
+
+        // Expanding the unreachable channel previews its disabled models inline.
+        fireEvent.click(expandButtons[1]!)
         expect(screen.getByText('Model 12').closest('button')).toBeDisabled()
+
+        // Expanding Reachable and clicking a previewed model selects it directly and returns to Layer 1.
+        fireEvent.click(expandButtons[0]!)
+        fireEvent.click(screen.getByRole('option', { name: 'Model 3' }))
+        expect(onModelChange).toHaveBeenCalledWith('model-3')
+        expect(screen.queryByTestId('composer-model-provider-list')).toBeNull()
     })
 })

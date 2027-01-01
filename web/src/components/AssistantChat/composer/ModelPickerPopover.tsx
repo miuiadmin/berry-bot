@@ -34,15 +34,29 @@ export type ModelPickerFastConfig = {
     onChange: (value: string) => void
 }
 
+type ChannelEntry = {
+    id: string
+    label: string
+    modelCount: number
+    availableCount: number
+    unreachableReason: string | null
+    models: ModelPickerOption[]
+    piModels?: readonly PiModelSummary[]
+}
+
 function pickGroupLabel(group: { provider?: string; label?: string }): string {
     return (group.label ?? group.provider ?? '').trim()
 }
 
 /**
- * ZCode-style combined model + thought-strength popover and its trigger.
- * Presentation is rebuilt (provider row, always-on search, right-side check,
- * discrete gradient slider); selection logic is fed entirely by the existing
- * Berry model/effort options so all 14 flavors keep their own behavior.
+ * Two-layer combined channel + model + thought-strength popover:
+ * - Layer 1 (default): top bar displays the active channel (`[G] Channel · N models >`);
+ *   the body lists ONLY that channel's models flat (no redundant folded channel
+ *   accordions). Typing in the search bar automatically searches across ALL channels
+ *   with a channel pill on each hit.
+ * - Layer 2 (Channel Switcher, opened from the top channel bar): lists every channel
+ *   with exact model count, reachability status, and an inline expand toggle (`▾`)
+ *   to inspect or directly select any model inside that channel.
  */
 export function ModelPickerPopover(props: {
     open: boolean
@@ -96,12 +110,14 @@ export function ModelPickerPopover(props: {
     const searchInputRef = useRef<HTMLInputElement>(null)
     const [providerView, setProviderView] = useState(false)
     const [activeProvider, setActiveProvider] = useState<string | null>(null)
+    const [expandedChannels, setExpandedChannels] = useState<ReadonlySet<string>>(() => new Set())
     const [lockedWidth, setLockedWidth] = useState<number | null>(null)
 
     useEffect(() => {
         if (!props.open) {
             setProviderView(false)
             setActiveProvider(null)
+            setExpandedChannels(new Set())
             setLockedWidth(null)
             return
         }
@@ -114,40 +130,81 @@ export function ModelPickerPopover(props: {
         return undefined
     }, [props.open])
 
-    const providers = useMemo(() => {
+    const channels = useMemo<ChannelEntry[]>(() => {
         if (props.agentFlavor === 'pi') {
             return (props.piModelGroups ?? []).map((group) => ({
                 id: group.provider,
                 label: pickGroupLabel(group) || group.provider,
+                modelCount: group.models.length,
+                availableCount: group.models.length,
+                unreachableReason: null,
+                models: [],
+                piModels: group.models,
             }))
         }
-        const seen = new Set<string>()
-        const list: Array<{ id: string; label: string }> = []
+        const byGroup = new Map<string, ModelPickerOption[]>()
+        const order: string[] = []
         for (const option of props.modelOptions) {
-            if (option.isMoreRow || !option.group || seen.has(option.group)) continue
-            seen.add(option.group)
-            list.push({ id: option.group, label: option.group })
+            if (option.isMoreRow || !option.group) continue
+            let bucket = byGroup.get(option.group)
+            if (!bucket) {
+                bucket = []
+                byGroup.set(option.group, bucket)
+                order.push(option.group)
+            }
+            bucket.push(option)
         }
-        return list
-    }, [props.agentFlavor, props.modelOptions, props.piModelGroups])
+        const reachable: ChannelEntry[] = []
+        const unreachable: ChannelEntry[] = []
+        for (const id of order) {
+            const models = byGroup.get(id) ?? []
+            const availableCount = models.filter((m) => m.disabled !== true).length
+            const folded = props.unreachableGroups.get(id)
+            const entry: ChannelEntry = {
+                id,
+                label: id,
+                modelCount: models.length,
+                availableCount,
+                unreachableReason: availableCount === 0 ? (folded?.reason ?? null) : null,
+                models,
+            }
+            if (availableCount > 0) reachable.push(entry)
+            else unreachable.push(entry)
+        }
+        return [...reachable, ...unreachable]
+    }, [props.agentFlavor, props.modelOptions, props.piModelGroups, props.unreachableGroups])
 
     const selectedOption = props.modelOptions.find((option) => {
         if (option.isMoreRow) return false
         if (props.selectedModelBase !== undefined) return option.value === props.selectedModelBase
         return option.value === (props.model ?? null) || (option.isCurrent === true && option.value != null)
     })
-    const piSelectedProviderLabel = props.agentFlavor === 'pi' && props.piSelectedModel
-        ? (providers.find((provider) => provider.id === props.piSelectedModel?.provider)?.label ?? props.piSelectedModel.provider)
-        : null
-    const currentProvider = activeProvider
-        ? (providers.find((provider) => provider.id === activeProvider)?.label ?? activeProvider)
-        : (piSelectedProviderLabel
-            ?? providers.find((provider) => provider.id === selectedOption?.group)?.label
-            ?? providers.find((provider) => provider.id === props.currentModelGateway)?.label
-            ?? providers[0]?.label
-            ?? null)
+
+    // Resolve the channel shown in Layer 1: user's explicit pick > current model's channel > first reachable channel.
+    const defaultChannelId = useMemo(() => {
+        if (channels.length === 0) return null
+        if (props.agentFlavor === 'pi') {
+            if (props.piSelectedModel) {
+                const matched = channels.find((c) => c.id === props.piSelectedModel?.provider)
+                if (matched) return matched.id
+            }
+            return channels[0]?.id ?? null
+        }
+        const candidateIds = [selectedOption?.group, props.currentModelGateway]
+        for (const cid of candidateIds) {
+            if (cid && channels.some((c) => c.id === cid)) return cid
+        }
+        return channels[0]?.id ?? null
+    }, [channels, props.agentFlavor, props.piSelectedModel, selectedOption?.group, props.currentModelGateway])
+
+    const resolvedChannelId = activeProvider && channels.some((c) => c.id === activeProvider)
+        ? activeProvider
+        : defaultChannelId
+    const activeChannel = channels.find((c) => c.id === resolvedChannelId) ?? null
+    const multiChannel = channels.length > 1
+
     const showTrigger = props.showTrigger
-    const showPlaceholder = !props.hasSelectedModel || (props.open && props.hasSelectedModel)
+    const showPlaceholder = !props.hasSelectedModel
     const triggerLabel = showPlaceholder
         ? t('composer.model.select')
         : (props.modelLabel ?? t('composer.model.select'))
@@ -164,12 +221,32 @@ export function ModelPickerPopover(props: {
     if (!showTrigger) return null
 
     const close = () => props.onOpenChange(false)
-    const visibleModelOptions = activeProvider
-        ? props.shownModelOptions.filter((option) => option.isMoreRow || option.group === activeProvider)
-        : props.shownModelOptions
+    const isOptionSelected = (option: ModelPickerOption): boolean => {
+        if (option.isMoreRow) return false
+        const byValue = props.modelOptions.some((candidate) => !candidate.isMoreRow && candidate.value === option.value)
+        return props.selectedModelBase !== undefined
+            ? props.selectedModelBase === option.value
+            : byValue
+                ? props.model === option.value
+                : option.isCurrent === true
+    }
+
+    // Layer 1 model list:
+    // - When searching: show matches across ALL channels so users never have to switch channels to search.
+    // - When not searching & multi-channel: show Default + ONLY the active channel's models flat (no redundant accordions).
+    const layer1Options = props.filteringModels
+        ? props.shownModelOptions
+        : (multiChannel && resolvedChannelId
+            ? props.shownModelOptions.filter(
+                (option) => option.isMoreRow || option.value === null || option.group === resolvedChannelId
+            )
+            : props.shownModelOptions)
+
     const filterNeedle = props.modelFilter.trim().toLowerCase()
+    const piTotalModels = (props.piModelGroups ?? []).reduce((sum, g) => sum + g.models.length, 0)
+    const scopePiToChannel = activeProvider !== null || (multiChannel && piTotalModels > 6 && !filterNeedle)
     const piVisibleGroups = (props.piModelGroups ?? [])
-        .filter((group) => !activeProvider || group.provider === activeProvider)
+        .filter((group) => !scopePiToChannel || !resolvedChannelId || group.provider === resolvedChannelId)
         .map((group) => {
             if (!filterNeedle) return { group, models: group.models }
             const groupLabel = pickGroupLabel(group) || group.provider
@@ -181,9 +258,18 @@ export function ModelPickerPopover(props: {
             return { group, models }
         })
         .filter((entry) => entry.models.length > 0)
+
     const rowClass = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50'
-    const groupRowClass = 'sticky top-0 z-10 flex min-h-9 w-full items-center gap-2 border-b border-[var(--z-border)] bg-[var(--z-secondary)] px-2 py-1.5 text-left text-ui-base font-semibold text-[var(--z-fg)] transition-colors hover:bg-[var(--z-hover)]'
-    const groupCountClass = 'shrink-0 rounded-md bg-[var(--z-secondary)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]'
+    const countPillClass = 'shrink-0 rounded-md bg-[var(--z-secondary)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]'
+
+    const toggleExpandChannel = (channelId: string) => {
+        setExpandedChannels((prev) => {
+            const next = new Set(prev)
+            if (next.has(channelId)) next.delete(channelId)
+            else next.add(channelId)
+            return next
+        })
+    }
 
     const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -219,98 +305,215 @@ export function ModelPickerPopover(props: {
                 title={triggerAriaLabel}
                 aria-haspopup="dialog"
                 aria-expanded={props.open}
-                disabled={props.disabled}
-                onClick={() => !props.disabled && props.onOpenChange(!props.open)}
-                style={props.open && lockedWidth ? { width: `${lockedWidth}px` } : undefined}
-                className={`inline-flex h-7 min-w-0 max-w-[16rem] shrink items-center gap-1.5 rounded-lg px-2 text-ui-base transition-colors hover:bg-[var(--z-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
-                    showPlaceholder && !props.open ? 'text-[var(--z-fg-subtle)]' : 'text-[var(--z-fg)]'
-                }`}
+                disabled={props.disabled && !canShowPopup}
+                onClick={() => {
+                    if (!canShowPopup) return
+                    props.onOpenChange(!props.open)
+                }}
+                style={lockedWidth && props.open ? { minWidth: `${lockedWidth}px` } : undefined}
+                className="inline-flex h-8 min-w-0 max-w-full items-center gap-1 rounded-full px-2 text-ui-base transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
                 <RollingToolbarLabel
-                    text={props.hasSelectedModel ? (props.modelLabel ?? t('composer.model.select')) : t('composer.model.select')}
-                    className="min-w-0 font-medium"
+                    text={triggerLabel}
+                    className={`min-w-0 truncate ${showPlaceholder ? 'text-[var(--z-fg-subtle)]' : 'font-medium text-[var(--z-fg)]'}`}
                 />
-                {props.hasSelectedModel && props.effortLabel ? (
-                    <span className="shrink-0 text-[var(--z-fg-subtle)]">{props.effortLabel}</span>
+                {props.hasSelectedModel && !props.open && props.effortLabel ? (
+                    <span className="shrink-0 whitespace-nowrap text-[var(--z-fg-subtle)]">
+                        {props.effortLabel}
+                    </span>
                 ) : null}
                 {props.pending ? (
-                    <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
-                ) : null}
-                <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)] transition-transform ${props.open ? 'rotate-180' : ''}`} />
+                    <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--z-fg-subtle)]" />
+                ) : (
+                    <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)] transition-transform ${props.open ? 'rotate-180' : ''}`} />
+                )}
             </button>
+
             <ComposerPopover
-                open={props.open}
+                open={props.open && canShowPopup}
                 onClose={close}
                 testId="composer-model-popup"
                 ariaLabel={t('misc.model')}
                 role="dialog"
                 anchorRefs={[localTriggerRef]}
-                className="right-0 flex w-[min(18rem,calc(100vw-1.5rem))] max-h-[min(32rem,calc(100dvh-8rem))] flex-col overflow-y-auto berry-hide-scrollbar rounded-lg border border-[var(--z-border)] bg-[var(--z-menu)] p-1 text-ui-base text-[var(--z-fg)] shadow-md"
+                className="right-0 flex w-[min(19.5rem,calc(100vw-1.5rem))] max-h-[min(32rem,calc(100dvh-8rem))] flex-col overflow-y-auto berry-hide-scrollbar rounded-lg border border-[var(--z-border)] bg-[var(--z-menu)] p-1 text-ui-base text-[var(--z-fg)] shadow-md"
             >
                 <div ref={panelContentRef} onKeyDown={handlePanelKeyDown} className="contents">
                 {!canShowPopup ? null : (
                     <>
-                        {currentProvider ? (
-                            <div className="flex shrink-0 items-center border-b border-[var(--z-border)] px-1 pb-1">
+                        {/* Top Channel Bar — always reflects the active channel; tap to enter Layer 2 */}
+                        {hasModelList && activeChannel && !providerView ? (
+                            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--z-border)] px-1 pb-1.5">
                                 <button
                                     type="button"
                                     data-testid="composer-model-provider-header"
                                     onClick={() => {
-                                        if (providers.length > 1) setProviderView(true)
+                                        if (multiChannel) setProviderView(true)
                                     }}
-                                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)]"
+                                    className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-ui-base transition-colors ${multiChannel ? 'hover:bg-[var(--z-hover)]' : 'cursor-default'}`}
                                 >
                                     <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--z-secondary)] text-ui-xs font-semibold text-[var(--z-fg)]">
-                                        {currentProvider.slice(0, 1).toUpperCase()}
+                                        {activeChannel.label.slice(0, 1).toUpperCase()}
                                     </span>
-                                    <span className="min-w-0 flex-1 truncate font-medium">{currentProvider}</span>
-                                    {providers.length > 1 ? <ChevronRightIcon className="h-3.5 w-3.5 shrink-0" open={false} /> : null}
+                                    <span className="min-w-0 flex-1 truncate font-medium">{activeChannel.label}</span>
+                                    {multiChannel ? (
+                                        <>
+                                            <span className={countPillClass}>
+                                                {t('composer.modelPicker.gatewayModels', { count: activeChannel.modelCount })}
+                                            </span>
+                                            <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" open={false} />
+                                        </>
+                                    ) : null}
                                 </button>
                             </div>
                         ) : null}
 
                         {providerView ? (
-                            <div className="berry-hide-scrollbar flex max-h-60 flex-col overflow-y-auto" data-testid="composer-model-provider-list">
-                                <div className="flex items-center gap-1 px-1 py-1">
-                                    <button type="button" onClick={() => setProviderView(false)} className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ui-sm text-[var(--z-fg-subtle)] hover:bg-[var(--z-hover)]">
+                            /* Layer 2: Dedicated Channel Switcher with model counts, reachability & inline expand preview */
+                            <div className="berry-hide-scrollbar flex max-h-72 flex-col overflow-y-auto" data-testid="composer-model-provider-list">
+                                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--z-border)] bg-[var(--z-menu)] px-1 py-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setProviderView(false)}
+                                        className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ui-sm text-[var(--z-fg-subtle)] hover:bg-[var(--z-hover)]"
+                                    >
                                         {t('misc.backToModelList')}
                                     </button>
+                                    <span className="px-1.5 text-ui-xs text-[var(--z-fg-subtle)]">
+                                        {channels.length}
+                                    </span>
                                 </div>
-                                {providers.map((provider) => {
-                                    const active = (activeProvider ?? currentProvider) === provider.label || (activeProvider ?? currentProvider) === provider.id
-                                    return (
-                                        <button
-                                            key={provider.id}
-                                            type="button"
-                                            role="menuitemradio"
-                                            aria-checked={active}
-                                            data-testid="composer-model-provider-option"
-                                            onClick={() => {
-                                                setActiveProvider(provider.id)
-                                                setProviderView(false)
-                                            }}
-                                            className={rowClass}
-                                        >
-                                            <span className="min-w-0 flex-1 truncate">{provider.label}</span>
-                                            {active ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
-                                        </button>
-                                    )
-                                })}
-                                <button
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={activeProvider === null}
-                                    onClick={() => {
-                                        setActiveProvider(null)
-                                        setProviderView(false)
-                                    }}
-                                    className={rowClass}
-                                >
-                                    <span className="min-w-0 flex-1 text-[var(--z-fg-subtle)]">{t('composer.model.allProviders')}</span>
-                                    {activeProvider === null ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
-                                </button>
+                                <div className="flex flex-col gap-0.5 py-1">
+                                    {channels.map((channel) => {
+                                        const isCurrentChannel = channel.id === resolvedChannelId
+                                        const isExpanded = expandedChannels.has(channel.id)
+                                        const isUnreachable = channel.availableCount === 0 && channel.modelCount > 0
+                                        return (
+                                            <div
+                                                key={channel.id}
+                                                className="rounded-lg border border-transparent transition-colors"
+                                            >
+                                                <div className="flex items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        role="menuitemradio"
+                                                        aria-checked={isCurrentChannel}
+                                                        data-testid="composer-model-provider-option"
+                                                        onClick={() => {
+                                                            setActiveProvider(channel.id)
+                                                            setProviderView(false)
+                                                        }}
+                                                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)]"
+                                                    >
+                                                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--z-secondary)] text-ui-xs font-semibold text-[var(--z-fg)]">
+                                                            {channel.label.slice(0, 1).toUpperCase()}
+                                                        </span>
+                                                        <span className={`min-w-0 flex-1 truncate ${isCurrentChannel ? 'font-medium text-[var(--z-fg)]' : ''}`}>
+                                                            {channel.label}
+                                                        </span>
+                                                        {isUnreachable ? (
+                                                            <span className="shrink-0 rounded-md bg-[var(--app-badge-warning-bg)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]">
+                                                                {channel.unreachableReason
+                                                                    ? t('composer.modelPicker.groupUnreachableReason', { reason: channel.unreachableReason, count: channel.modelCount })
+                                                                    : t('composer.modelPicker.groupUnreachable', { count: channel.modelCount })}
+                                                            </span>
+                                                        ) : null}
+                                                        {isCurrentChannel ? (
+                                                            <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" />
+                                                        ) : null}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        aria-expanded={isExpanded}
+                                                        aria-label={`${channel.label} ${t('composer.modelPicker.gatewayModels', { count: channel.modelCount })}`}
+                                                        data-testid="composer-model-provider-expand"
+                                                        onClick={() => toggleExpandChannel(channel.id)}
+                                                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-ui-xs text-[var(--z-fg-subtle)] transition-colors hover:bg-[var(--z-hover)] hover:text-[var(--z-fg)]"
+                                                    >
+                                                        <span>{t('composer.modelPicker.gatewayModels', { count: channel.modelCount })}</span>
+                                                        <ChevronRightIcon open={isExpanded} className="h-3 w-3 shrink-0" />
+                                                    </button>
+                                                </div>
+
+                                                {isExpanded ? (
+                                                    <div
+                                                        data-testid="composer-model-provider-preview"
+                                                        className="mb-1 ml-4 border-l border-[var(--z-border)] pl-2"
+                                                    >
+                                                        {props.agentFlavor === 'pi' ? (
+                                                            (channel.piModels ?? []).map((model) => {
+                                                                const active = props.piSelectedModel
+                                                                    ? props.piSelectedModel.provider === model.provider && props.piSelectedModel.modelId === model.modelId
+                                                                    : props.model === model.modelId
+                                                                return (
+                                                                    <button
+                                                                        key={`${model.provider}:${model.modelId}`}
+                                                                        type="button"
+                                                                        role="option"
+                                                                        aria-selected={active}
+                                                                        disabled={props.disabled || props.pending === true || props.effort?.disabled}
+                                                                        onClick={() => {
+                                                                            if (props.disabled || props.pending === true) return
+                                                                            setActiveProvider(channel.id)
+                                                                            setProviderView(false)
+                                                                            props.onSelectPiModel(model.provider, model.modelId)
+                                                                        }}
+                                                                        className={rowClass}
+                                                                    >
+                                                                        <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''}`}>
+                                                                            {model.name ?? model.modelId}
+                                                                        </span>
+                                                                        {active ? <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                                                    </button>
+                                                                )
+                                                            })
+                                                        ) : (
+                                                            channel.models.map((option) => {
+                                                                const isSelected = isOptionSelected(option)
+                                                                const rowDisabled = props.disabled || props.pending === true || option.disabled === true
+                                                                return (
+                                                                    <button
+                                                                        key={`${channel.id}:${option.value ?? 'auto'}`}
+                                                                        type="button"
+                                                                        role="option"
+                                                                        aria-selected={isSelected}
+                                                                        disabled={rowDisabled}
+                                                                        title={option.disabledReason}
+                                                                        onClick={() => {
+                                                                            if (rowDisabled) return
+                                                                            setActiveProvider(channel.id)
+                                                                            setProviderView(false)
+                                                                            props.onSelectModel(option.value)
+                                                                        }}
+                                                                        className={rowClass}
+                                                                    >
+                                                                        <span className={`min-w-0 flex-1 truncate ${isSelected ? 'font-medium' : ''}`}>
+                                                                            {option.label}
+                                                                        </span>
+                                                                        {option.supportsVision === true ? (
+                                                                            <span className="shrink-0 rounded bg-[var(--z-tooltip-tag)] px-1 text-ui-xs text-[var(--z-fg-subtle)]">
+                                                                                {t('composer.model.vision')}
+                                                                            </span>
+                                                                        ) : null}
+                                                                        {option.disabledReason ? (
+                                                                            <span className="shrink-0 text-ui-xs text-[var(--z-fg-subtle)]">
+                                                                                {option.disabledReason}
+                                                                            </span>
+                                                                        ) : null}
+                                                                        {isSelected ? <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                                                    </button>
+                                                                )
+                                                            })
+                                                        )}
+                                                    </div>
+                                                ) : null}
+                                            </div>
+                                        )
+                                    })}
+                                </div>
                             </div>
                         ) : (
+                            /* Layer 1: Flat model list of the active channel (+ cross-channel instant search) */
                             <>
                                 <div className="flex shrink-0 flex-col gap-1 px-1 pb-1">
                                     <div className="flex items-center gap-2 px-1.5 pt-1">
@@ -372,34 +575,36 @@ export function ModelPickerPopover(props: {
                                     <div className="berry-hide-scrollbar berry-scroll-fade max-h-60 overflow-y-auto" role="listbox" aria-label={t('misc.model')}>
                                         {piVisibleGroups.map(({ group, models }) => (
                                             <div key={group.provider}>
-                                                <div className="sticky top-0 z-10 bg-[var(--z-menu)] px-2 py-1 text-ui-xs font-medium text-[var(--z-fg-subtle)]">
-                                                    {pickGroupLabel(group) || group.provider}
-                                                </div>
+                                                {(!scopePiToChannel || Boolean(filterNeedle)) ? (
+                                                    <div className="sticky top-0 z-10 bg-[var(--z-menu)] px-2 py-1 text-ui-xs font-medium text-[var(--z-fg-subtle)]">
+                                                        {pickGroupLabel(group) || group.provider}
+                                                    </div>
+                                                ) : null}
                                                 {models.map((model) => {
-                                                        const active = props.piSelectedModel
-                                                            ? props.piSelectedModel.provider === model.provider && props.piSelectedModel.modelId === model.modelId
-                                                            : props.model === model.modelId
-                                                        return (
-                                                            <button
-                                                                key={`${model.provider}:${model.modelId}`}
-                                                                type="button"
-                                                                role="option"
-                                                                aria-selected={active}
-                                                                disabled={props.disabled || props.pending === true || props.effort?.disabled}
-                                                                onClick={() => {
-                                                                    if (props.disabled || props.pending === true) return
-                                                                    props.onSelectPiModel(model.provider, model.modelId)
-                                                                }}
-                                                                className={rowClass}
-                                                            >
-                                                                <span className="min-w-0 flex-1 truncate">{model.name ?? model.modelId}</span>
-                                                                {(model as { supportsVision?: boolean }).supportsVision === true ? (
-                                                                    <span className="shrink-0 rounded bg-[var(--z-tooltip-tag)] px-1 text-ui-xs text-[var(--z-fg-subtle)]">{t('composer.model.vision')}</span>
-                                                                ) : null}
-                                                                {active ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
-                                                            </button>
-                                                        )
-                                                    })}
+                                                    const active = props.piSelectedModel
+                                                        ? props.piSelectedModel.provider === model.provider && props.piSelectedModel.modelId === model.modelId
+                                                        : props.model === model.modelId
+                                                    return (
+                                                        <button
+                                                            key={`${model.provider}:${model.modelId}`}
+                                                            type="button"
+                                                            role="option"
+                                                            aria-selected={active}
+                                                            disabled={props.disabled || props.pending === true || props.effort?.disabled}
+                                                            onClick={() => {
+                                                                if (props.disabled || props.pending === true) return
+                                                                props.onSelectPiModel(model.provider, model.modelId)
+                                                            }}
+                                                            className={rowClass}
+                                                        >
+                                                            <span className="min-w-0 flex-1 truncate">{model.name ?? model.modelId}</span>
+                                                            {(model as { supportsVision?: boolean }).supportsVision === true ? (
+                                                                <span className="shrink-0 rounded bg-[var(--z-tooltip-tag)] px-1 text-ui-xs text-[var(--z-fg-subtle)]">{t('composer.model.vision')}</span>
+                                                            ) : null}
+                                                            {active ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                                        </button>
+                                                    )
+                                                })}
                                             </div>
                                         ))}
                                         {piVisibleGroups.length === 0 ? (
@@ -415,124 +620,61 @@ export function ModelPickerPopover(props: {
                                         aria-label={t('misc.model')}
                                         data-composer-model-list="true"
                                     >
-                                        {visibleModelOptions.map((option, index) => {
+                                        {layer1Options.map((option) => {
                                             const isMoreRow = option.isMoreRow === true
-                                            const byValue = props.modelOptions.some((candidate) => !candidate.isMoreRow && candidate.value === option.value)
-                                            const isSelected = props.selectedModelBase !== undefined
-                                                ? props.selectedModelBase === option.value
-                                                : byValue
-                                                    ? props.model === option.value
-                                                    : option.isCurrent === true
-                                            const startsGroup = option.group !== undefined
-                                                && option.group !== visibleModelOptions[index - 1]?.group
-                                            const groupName = option.group
-                                            const folded = groupName !== undefined ? props.unreachableGroups.get(groupName) : undefined
-                                            const gatewayFolded = groupName !== undefined && props.modelListIsLong && !props.filteringModels
-                                                && (props.gatewaysClosed.has(groupName)
-                                                    || (props.foldGatewaysByDefault && groupName !== props.currentModelGateway && !props.gatewaysOpened.has(groupName)))
-                                            const hiddenByFold = (groupName !== undefined && folded !== undefined && !props.unfoldedModelGroups.has(groupName))
-                                                || (folded === undefined && gatewayFolded)
+                                            const isSelected = isOptionSelected(option)
                                             const rowDisabled = props.disabled || props.pending === true || option.disabled === true
                                             return (
-                                                <div key={isMoreRow ? '__more__' : `${option.group ?? ''}:${option.value ?? 'auto'}`}>
-                                                    {startsGroup && folded ? (
-                                                        <button
-                                                            type="button"
-                                                            aria-expanded={!hiddenByFold}
-                                                            className={groupRowClass}
-                                                            onClick={() => props.setUnfoldedModelGroups((current) => {
-                                                                const next = new Set(current)
-                                                                if (next.has(groupName!)) next.delete(groupName!)
-                                                                else next.add(groupName!)
-                                                                return next
-                                                            })}
-                                                            onMouseDown={(event) => event.preventDefault()}
-                                                        >
-                                                            <ChevronRightIcon
-                                                                open={!hiddenByFold}
-                                                                className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]"
-                                                            />
-                                                            <span className="min-w-0 flex-1 truncate">{groupName}</span>
-                                                            <span className="shrink-0 rounded-md bg-[var(--app-badge-warning-bg)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]">
-                                                                {folded.reason
-                                                                    ? t('composer.modelPicker.groupUnreachableReason', { reason: folded.reason, count: folded.count })
-                                                                    : t('composer.modelPicker.groupUnreachable', { count: folded.count })}
+                                                <button
+                                                    key={isMoreRow ? '__more__' : `${option.group ?? ''}:${option.value ?? 'auto'}`}
+                                                    type="button"
+                                                    role="option"
+                                                    aria-selected={isSelected}
+                                                    disabled={rowDisabled}
+                                                    title={option.disabledReason}
+                                                    data-is-more-row={isMoreRow || undefined}
+                                                    data-testid={isMoreRow ? 'model-picker-show-more' : undefined}
+                                                    onClick={() => {
+                                                        if (option.disabled === true) return
+                                                        if (isMoreRow) {
+                                                            if (props.onShowMoreModels) {
+                                                                close()
+                                                                props.onShowMoreModels()
+                                                            }
+                                                            return
+                                                        }
+                                                        if (props.disabled || props.pending === true) return
+                                                        if (option.group) setActiveProvider(option.group)
+                                                        props.onSelectModel(option.value)
+                                                    }}
+                                                    onMouseDown={(event) => event.preventDefault()}
+                                                    className={`${rowClass} ${isMoreRow ? 'sticky bottom-0 border-t border-[var(--z-border)] bg-[var(--z-menu)] text-[var(--z-fg-subtle)]' : ''}`}
+                                                >
+                                                    {isMoreRow ? (
+                                                        <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                                                    ) : (
+                                                        <>
+                                                            <span className={`min-w-0 flex-1 truncate ${isSelected ? 'font-medium' : ''}`}>
+                                                                {option.label}
                                                             </span>
-                                                        </button>
-                                                    ) : startsGroup ? (
-                                                        props.modelListIsLong ? (
-                                                            <button
-                                                                type="button"
-                                                                aria-expanded={!hiddenByFold}
-                                                                data-testid="model-picker-gateway"
-                                                                className={groupRowClass}
-                                                                onClick={() => props.toggleGateway(groupName!, Boolean(hiddenByFold))}
-                                                                onMouseDown={(event) => event.preventDefault()}
-                                                            >
-                                                                <ChevronRightIcon
-                                                                    open={!hiddenByFold}
-                                                                    className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]"
-                                                                />
-                                                                <span className="min-w-0 flex-1 truncate">{groupName}</span>
-                                                                <span className={groupCountClass}>
-                                                                    {t('composer.modelPicker.gatewayModels', { count: props.modelListSizes.get(groupName ?? '') ?? 0 })}
+                                                            {props.filteringModels && multiChannel && option.group ? (
+                                                                <span className="max-w-[96px] shrink-0 truncate rounded bg-[var(--z-secondary)] px-1.5 py-0.5 text-ui-xs text-[var(--z-fg-subtle)]">
+                                                                    {option.group}
                                                                 </span>
-                                                            </button>
-                                                        ) : (
-                                                            <div className={groupRowClass}>
-                                                                <span className="min-w-0 flex-1 truncate">{option.group}</span>
-                                                                <span className={groupCountClass}>
-                                                                    {t('composer.modelPicker.gatewayModels', { count: props.modelListSizes.get(groupName ?? '') ?? 0 })}
-                                                                </span>
-                                                            </div>
-                                                        )
-                                                    ) : null}
-                                                    {hiddenByFold ? null : (
-                                                        <button
-                                                            type="button"
-                                                            role="option"
-                                                            aria-selected={isSelected}
-                                                            disabled={rowDisabled}
-                                                            title={option.disabledReason}
-                                                            data-is-more-row={isMoreRow || undefined}
-                                                            data-testid={isMoreRow ? 'model-picker-show-more' : undefined}
-                                                            onClick={() => {
-                                                                if (option.disabled === true) return
-                                                                if (isMoreRow) {
-                                                                    if (props.onShowMoreModels) {
-                                                                        close()
-                                                                        props.onShowMoreModels()
-                                                                    }
-                                                                    return
-                                                                }
-                                                                if (props.disabled || props.pending === true) return
-                                                                props.onSelectModel(option.value)
-                                                            }}
-                                                            onMouseDown={(event) => event.preventDefault()}
-                                                            className={`${rowClass} ${!isMoreRow && option.group !== undefined ? 'pl-6' : ''} ${isMoreRow ? 'sticky bottom-0 border-t border-[var(--z-border)] bg-[var(--z-menu)] text-[var(--z-fg-subtle)]' : ''}`}
-                                                        >
-                                                            {isMoreRow ? (
-                                                                <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                                                            ) : (
-                                                                <>
-                                                                    <span className={`min-w-0 flex-1 truncate ${isSelected ? 'font-medium' : ''}`}>
-                                                                        {option.label}
-                                                                    </span>
-                                                                    {option.supportsVision === true ? (
-                                                                        <span className="shrink-0 rounded bg-[var(--z-tooltip-tag)] px-1 text-ui-xs text-[var(--z-fg-subtle)]">{t('composer.model.vision')}</span>
-                                                                    ) : null}
-                                                                    {option.disabledReason ? (
-                                                                        <span className="shrink-0 text-ui-xs text-[var(--z-fg-subtle)]">{option.disabledReason}</span>
-                                                                    ) : null}
-                                                                    {isSelected ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
-                                                                </>
-                                                            )}
-                                                        </button>
+                                                            ) : null}
+                                                            {option.supportsVision === true ? (
+                                                                <span className="shrink-0 rounded bg-[var(--z-tooltip-tag)] px-1 text-ui-xs text-[var(--z-fg-subtle)]">{t('composer.model.vision')}</span>
+                                                            ) : null}
+                                                            {option.disabledReason ? (
+                                                                <span className="shrink-0 text-ui-xs text-[var(--z-fg-subtle)]">{option.disabledReason}</span>
+                                                            ) : null}
+                                                            {isSelected ? <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" /> : null}
+                                                        </>
                                                     )}
-                                                </div>
+                                                </button>
                                             )
                                         })}
-                                        {props.filteringModels && !visibleModelOptions.some((option) => !option.isMoreRow) ? (
+                                        {props.filteringModels && !layer1Options.some((option) => !option.isMoreRow) ? (
                                             <div data-testid="model-picker-filter-empty" className="px-2 py-3 text-ui-base text-[var(--z-fg-subtle)]">
                                                 {t('composer.modelPicker.filterEmpty')}
                                             </div>

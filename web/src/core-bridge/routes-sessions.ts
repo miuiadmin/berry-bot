@@ -271,7 +271,11 @@ function catalogAccess(model: Record<string, unknown>): Record<string, unknown> 
     }
 }
 
-function projectClaudeModels(models: Array<Record<string, unknown>>, updatedAt?: number): Record<string, unknown> {
+function projectClaudeModels(
+    models: Array<Record<string, unknown>>,
+    updatedAt?: number,
+    extras: Record<string, unknown> = {}
+): Record<string, unknown> {
     const availableModels = []
     for (const model of models) {
         if (model.deprecated === true) continue
@@ -288,11 +292,16 @@ function projectClaudeModels(models: Array<Record<string, unknown>>, updatedAt?:
     return {
         success: true,
         ...(updatedAt !== undefined ? { catalogRevision: updatedAt } : {}),
+        ...(Array.isArray(extras.channels) && extras.channels.length > 0 ? { channels: extras.channels } : {}),
+        ...(typeof extras.currentChannelId === 'string' && extras.currentChannelId ? { currentChannelId: extras.currentChannelId } : {}),
         availableModels
     }
 }
 
-function projectCodexModels(models: Array<Record<string, unknown>>): Record<string, unknown> {
+function projectCodexModels(
+    models: Array<Record<string, unknown>>,
+    extras: Record<string, unknown> = {}
+): Record<string, unknown> {
     const rows = []
     for (const model of models) {
         const id = attrString(model.id)
@@ -308,7 +317,12 @@ function projectCodexModels(models: Array<Record<string, unknown>>): Record<stri
             ...(efforts.length > 0 ? { supportedReasoningEfforts: efforts } : {})
         })
     }
-    return { success: true, models: rows }
+    return {
+        success: true,
+        ...(Array.isArray(extras.channels) && extras.channels.length > 0 ? { channels: extras.channels } : {}),
+        ...(typeof extras.currentChannelId === 'string' && extras.currentChannelId ? { currentChannelId: extras.currentChannelId } : {}),
+        models: rows
+    }
 }
 
 function projectModelList(
@@ -320,9 +334,9 @@ function projectModelList(
     const valid = models.filter((model) => typeof model.id === 'string' && model.id.length > 0 && model.deprecated !== true)
     switch (flavor) {
         case 'claude':
-            return projectClaudeModels(valid, updatedAt)
+            return projectClaudeModels(valid, updatedAt, extras)
         case 'codex':
-            return projectCodexModels(valid)
+            return projectCodexModels(valid, extras)
         case 'dsh': {
             const availableModels: Array<Record<string, unknown>> = valid.map((model) => {
                 const id = model.id as string
@@ -339,6 +353,8 @@ function projectModelList(
             return {
                 success: true,
                 ...(updatedAt !== undefined ? { catalogRevision: updatedAt } : {}),
+                ...(Array.isArray(extras.channels) && extras.channels.length > 0 ? { channels: extras.channels } : {}),
+                ...(typeof extras.currentChannelId === 'string' && extras.currentChannelId ? { currentChannelId: extras.currentChannelId } : {}),
                 availableModels,
                 currentModelId: current ? current.modelId : null,
                 effortOptions: current && Array.isArray(current.reasoningEfforts) ? current.reasoningEfforts : [],
@@ -424,7 +440,13 @@ async function handleFlavorDirectory(ctx: RouteContext): Promise<HandlerResult> 
     const raw = await coreRequest(ctx, 'GET', '/api/v1/models', { query: { agent: flavor, ...scope } })
     const models = isRecord(raw) && Array.isArray(raw.models) ? raw.models.filter(isRecord) : []
     const updatedAt = isRecord(raw) && typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined
-    const extras = isRecord(raw) ? { currentEffortId: raw.currentEffortId } : {}
+    const extras = isRecord(raw)
+        ? {
+            currentEffortId: raw.currentEffortId,
+            channels: raw.channels,
+            currentChannelId: raw.currentChannelId,
+        }
+        : {}
     return { body: projectModelList(flavor, models, updatedAt, extras) }
 }
 

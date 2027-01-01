@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use berry_protocol::{
-    DSH_OWN_ROUTE, ModelCatalogModel, catalog_route_name, claude_catalog_value,
-    codex_catalog_value, dsh_model_value, source_id_of_catalog_route, strip_claude_1m_suffix,
+    DSH_OWN_ROUTE, ModelCatalogModel, ModelChannelSummary, catalog_route_name,
+    claude_catalog_value, codex_catalog_value, dsh_model_value, source_id_of_catalog_route,
+    strip_claude_1m_suffix,
 };
 
 use super::claude_plan::resolve_claude_target;
@@ -321,7 +322,7 @@ pub fn dsh_picker_rows(
                         .into_iter()
                         .find(|row| row.model == model.id)
                 });
-                rows.push(row(
+                let mut picker_row = row(
                     dsh_model_value(&route.route_id, &model.id),
                     catalog_row
                         .map(|row| row.dsh_label())
@@ -331,7 +332,12 @@ pub fn dsh_picker_rows(
                     None,
                     is_current,
                     catalog_row.map(efforts_of).unwrap_or_default(),
-                ));
+                );
+                if picker_row.source_id.is_none() {
+                    picker_row.source_id = Some(format!("local:{}", route.route_id));
+                    picker_row.source_name = Some(route.route_id.clone());
+                }
+                rows.push(picker_row);
             }
         }
         // The gateways the machine reaches through the hub, each as a route
@@ -479,6 +485,113 @@ pub fn picker_rows_without_machine(snap: &Snapshot, agent: &str) -> Vec<PickerRo
         .collect()
 }
 
+/// Aggregate authoritative per-channel summaries directly from the final
+/// picker rows so every client (Web, iOS, Android) gets consistent channel
+/// identity, exact model counts, reachability, and current-channel resolution.
+pub fn summarize_channels(
+    rows: &[PickerRow],
+    snap: &Snapshot,
+    agent: &str,
+) -> (Vec<ModelChannelSummary>, Option<String>) {
+    struct Acc {
+        id: String,
+        name: String,
+        model_count: usize,
+        available_count: usize,
+        reasons: Vec<Option<String>>,
+        is_current: bool,
+        relay_machine_name: Option<String>,
+    }
+    let mut order: Vec<String> = Vec::new();
+    let mut map: std::collections::HashMap<String, Acc> = std::collections::HashMap::new();
+    let mut current_channel_id: Option<String> = None;
+
+    for row in rows {
+        let Some(id) = row
+            .source_id
+            .as_deref()
+            .or(row.source_name.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let name = row
+            .source_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        let acc = map.entry(id.to_string()).or_insert_with(|| {
+            order.push(id.to_string());
+            let relay_machine_name = snap
+                .source_of(id, agent)
+                .and_then(|entry| entry.source.relay_machine_id.as_deref())
+                .and_then(|mid| {
+                    snap.machines
+                        .iter()
+                        .find(|m| m.machine_id == mid)
+                        .and_then(|m| non_blank(Some(m.record.name.as_str())))
+                        .map(str::to_string)
+                });
+            Acc {
+                id: id.to_string(),
+                name: name.to_string(),
+                model_count: 0,
+                available_count: 0,
+                reasons: Vec::new(),
+                is_current: false,
+                relay_machine_name,
+            }
+        });
+        acc.model_count += 1;
+        if row.available {
+            acc.available_count += 1;
+        } else {
+            acc.reasons.push(row.unavailable_reason.map(str::to_string));
+        }
+        if row.is_current {
+            acc.is_current = true;
+            current_channel_id = Some(id.to_string());
+        }
+    }
+
+    let mut available_channels = Vec::new();
+    let mut unreachable_channels = Vec::new();
+    for id in order {
+        let Some(acc) = map.remove(&id) else {
+            continue;
+        };
+        let available = acc.available_count > 0;
+        let unavailable_reason = if available {
+            None
+        } else {
+            let mut distinct = acc.reasons.into_iter().flatten();
+            match distinct.next() {
+                Some(first) if distinct.all(|r| r == first) => Some(first),
+                _ => None,
+            }
+        };
+        let summary = ModelChannelSummary {
+            id: acc.id,
+            name: acc.name,
+            model_count: acc.model_count,
+            available_count: acc.available_count,
+            available,
+            unavailable_reason,
+            is_current: acc.is_current,
+            relay_machine_name: acc.relay_machine_name,
+        };
+        if available {
+            available_channels.push(summary);
+        } else {
+            unreachable_channels.push(summary);
+        }
+    }
+    available_channels.extend(unreachable_channels);
+    (available_channels, current_channel_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,6 +619,62 @@ mod tests {
         assert_eq!(
             efforts_of(&model),
             vec!["low", "medium", "high", "xhigh", "max"]
+        );
+    }
+
+    #[test]
+    fn summarize_channels_aggregates_counts_availability_and_current() {
+        let rows = vec![
+            PickerRow {
+                value: "m1".into(),
+                name: "Model 1".into(),
+                source_id: Some("src_offline".into()),
+                source_name: Some("离线网关".into()),
+                available: false,
+                unavailable_reason: Some("pinned-machine-offline"),
+                is_current: false,
+                efforts: vec![],
+            },
+            PickerRow {
+                value: "m2".into(),
+                name: "Model 2".into(),
+                source_id: Some("src_home".into()),
+                source_name: Some("家里的网关".into()),
+                available: true,
+                unavailable_reason: None,
+                is_current: true,
+                efforts: vec!["low".into(), "max".into()],
+            },
+            PickerRow {
+                value: "m3".into(),
+                name: "Model 3".into(),
+                source_id: Some("src_home".into()),
+                source_name: Some("家里的网关".into()),
+                available: true,
+                unavailable_reason: None,
+                is_current: false,
+                efforts: vec![],
+            },
+        ];
+        let snap = Snapshot::default();
+        let (channels, current_id) = summarize_channels(&rows, &snap, "dsh");
+        assert_eq!(current_id.as_deref(), Some("src_home"));
+        assert_eq!(channels.len(), 2);
+        // Reachable channels come first, unreachable channels last.
+        assert_eq!(channels[0].id, "src_home");
+        assert_eq!(channels[0].name, "家里的网关");
+        assert_eq!(channels[0].model_count, 2);
+        assert_eq!(channels[0].available_count, 2);
+        assert!(channels[0].available);
+        assert!(channels[0].is_current);
+        assert_eq!(channels[0].unavailable_reason, None);
+        assert_eq!(channels[1].id, "src_offline");
+        assert_eq!(channels[1].model_count, 1);
+        assert_eq!(channels[1].available_count, 0);
+        assert!(!channels[1].available);
+        assert_eq!(
+            channels[1].unavailable_reason.as_deref(),
+            Some("pinned-machine-offline")
         );
     }
 }

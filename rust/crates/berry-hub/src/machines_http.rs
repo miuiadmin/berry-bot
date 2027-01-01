@@ -225,6 +225,8 @@ async fn list_models(
             source: state.model_catalog_source.clone(),
             updated_at: state.model_catalog_updated_at,
             current_effort_id: None,
+            channels: Vec::new(),
+            current_channel_id: None,
         }));
     }
     let agent = agent.unwrap_or_default();
@@ -320,6 +322,8 @@ async fn list_models(
             row.unavailable_reason = Some("pinned-machine-offline");
         }
     }
+    let (channels, current_channel_id) =
+        crate::model_catalog::picker::summarize_channels(&rows, &snap, agent);
     let models = rows
         .into_iter()
         .map(|row| ModelInfo {
@@ -348,6 +352,8 @@ async fn list_models(
         source: "catalog".to_string(),
         updated_at: Some(snap.updated_at),
         current_effort_id: session_effort,
+        channels,
+        current_channel_id,
     }))
 }
 /// `GET /api/v1/machines/{id}/recovery` (`HB-M1`): recent runner resume /
