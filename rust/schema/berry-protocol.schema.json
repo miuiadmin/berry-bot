@@ -35497,7 +35497,7 @@
           "default": null
         },
         "state": {
-          "description": "`accepted` | `applied` | `rejected` | `failed`",
+          "description": "`accepted` | `applied` | `rejected` | `failed` | `duplicate`",
           "type": "string"
         }
       },
