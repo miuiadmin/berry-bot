@@ -61,6 +61,8 @@ import app.berry.protocol.wire.decodeAgentProfile
 import app.berry.protocol.wire.AgentProfile
 import app.berry.protocol.wire.ApprovePermissionRequest
 import app.berry.protocol.wire.AuthRequest
+import app.berry.data.auth.AuthMeResponse
+import app.berry.data.auth.authResponseFromMe
 import app.berry.protocol.wire.AuthResponse
 import app.berry.protocol.wire.AgyModelsResponse
 import app.berry.protocol.wire.CancelMessageResponse
@@ -479,7 +481,9 @@ class BerryApi internal constructor(
         baseClient: OkHttpClient,
         tier: CallTimeoutTier,
         cancellableBodyRead: Boolean = false,
-    ): String = executeRawWith(method, url, body, baseClient, tier, cancellableBodyRead, read = ::readResponseText)
+        bearer: String? = null,
+    ): String =
+        executeRawWith(method, url, body, baseClient, tier, cancellableBodyRead, bearer = bearer, read = ::readResponseText)
 
     /** [executeRaw] with the response read whole by [read] — status included, for an endpoint that reads the hub's refusal as its answer. */
     private suspend fun <T> executeRawWith(
@@ -490,10 +494,13 @@ class BerryApi internal constructor(
         tier: CallTimeoutTier,
         cancellableBodyRead: Boolean,
         singleAttempt: Boolean = false,
+        bearer: String? = null,
         read: (Response) -> T,
     ): T {
         val (callClient, timeoutMs) = resolveClientAndTimeout(method, baseClient, tier)
-        val request = Request.Builder().url(url).method(method, body).build()
+        val requestBuilder = Request.Builder().url(url).method(method, body)
+        if (!bearer.isNullOrEmpty()) requestBuilder.header("Authorization", "Bearer $bearer")
+        val request = requestBuilder.build()
         // A pooled connection can drop after the hub accepted a POST. Reconcile
         // commands explicitly rather than letting OkHttp silently resubmit them.
         val transport = if (singleAttempt) callClient.newBuilder()
@@ -818,12 +825,25 @@ class BerryApi internal constructor(
         fetchLatestMeasured(sessionId, query)
 
     /**
-     * `POST /api/auth` — exchanges the pairing access token for a 4-hour JWT.
-     * Initial pairing entry point; steady-state refresh belongs to
-     * `TokenAuthenticator`. 401 here means the token was rejected (re-pair).
+     * Verifies a pairing token against the Rust hub: `GET /api/v1/auth/me`
+     * with `Authorization: Bearer <accessToken>` names the caller (admin for
+     * the static token, an account for a user token) and the token itself is
+     * the bearer the app carries from then on (no `POST /api/auth` exchange
+     * exists on the v1 hub). 401 means the token was rejected (re-pair).
      */
-    suspend fun authenticate(accessToken: String): AuthResponse =
-        request("POST", url("api", "auth").build(), AuthRequest(accessToken = accessToken).toJsonBody(), authClient)
+    suspend fun authenticate(accessToken: String): AuthResponse {
+        val token = accessToken.trim()
+        val text = executeRaw(
+            "GET",
+            url("api", "v1", "auth", "me").build(),
+            null,
+            authClient,
+            CallTimeoutTier.DEFAULT,
+            bearer = token,
+        )
+        val me = BerryJson.decodeFromString<AuthMeResponse>(text)
+        return authResponseFromMe(token, me)
+    }
 
     // ------------------------------------------------------------ passkeys --
     // Native passkeys use the shared RP ID `auth.hapi.run`; every call sends

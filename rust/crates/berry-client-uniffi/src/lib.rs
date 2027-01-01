@@ -730,6 +730,64 @@ impl BerryClientFfi {
         Ok(())
     }
 
+    /// `GET /api/v1/sessions/{id}/messages` — takes a
+    /// `MessageListQuery` JSON (`{limit?, before?, after?, order?,
+    /// beforeAt?, afterAt?, until?, untilAt?}`) → raw
+    /// `{messages: [MessageDto]}` JSON (`{id, sessionId, seq, localId?,
+    /// role?, content, createdAt, invokedAt?, deliveryState}` rows).
+    pub async fn list_messages_json(
+        &self,
+        session_id: String,
+        query_json: String,
+    ) -> Result<String, ClientFfiError> {
+        let query: berry_client_core::rest::MessageListQuery =
+            parse_json(&query_json, "MessageListQuery")?;
+        let value = self.inner.list_messages_raw(&session_id, query).await?;
+        Ok(value.to_string())
+    }
+
+    /// `GET /api/v1/sessions/{id}/messages/{messageId}/context` — raw
+    /// `{sessionId, targetMessageId, targetSeq, targetIndex, beforeSeq,
+    /// afterSeq, messages}` JSON.
+    pub async fn message_context_json(
+        &self,
+        session_id: String,
+        message_id: String,
+        before: Option<i64>,
+        after: Option<i64>,
+    ) -> Result<String, ClientFfiError> {
+        let value = self
+            .inner
+            .message_context(&session_id, &message_id, before, after)
+            .await?;
+        Ok(value.to_string())
+    }
+
+    /// `DELETE /api/v1/sessions/{id}/messages/{messageId}` — raw
+    /// `MessageDeleteResponse` JSON (`{deletedMessageIds, deletedCount,
+    /// expandedReason?}`).
+    pub async fn delete_message_json(
+        &self,
+        session_id: String,
+        message_id: String,
+    ) -> Result<String, ClientFfiError> {
+        let value = self.inner.delete_message(&session_id, &message_id).await?;
+        Ok(value.to_string())
+    }
+
+    /// `POST /api/v1/sessions/{id}/messages/states` — takes a JSON array of
+    /// local ids → raw `{states: [{localId, createdAt, invokedAt,
+    /// deliveryState}]}` JSON.
+    pub async fn message_states_json(
+        &self,
+        session_id: String,
+        local_ids_json: String,
+    ) -> Result<String, ClientFfiError> {
+        let local_ids: Vec<String> = parse_json(&local_ids_json, "localIds")?;
+        let value = self.inner.message_states(&session_id, &local_ids).await?;
+        Ok(value.to_string())
+    }
+
     /// `POST /api/v1/sessions/{id}/title-suggestion` → the suggested title.
     pub async fn suggest_session_title(&self, id: String) -> Result<String, ClientFfiError> {
         Ok(self.inner.suggest_session_title(&id).await?)

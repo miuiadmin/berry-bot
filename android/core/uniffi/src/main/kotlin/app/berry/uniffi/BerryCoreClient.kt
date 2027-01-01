@@ -180,6 +180,34 @@ class BerryCoreClient private constructor(private val ffi: BerryClientFfi) : Aut
     suspend fun rewindSession(sessionId: String, toSeq: Long): String =
         io { ffi.rewindSession(sessionId, toSeq) }
 
+    /**
+     * `GET /api/v1/sessions/{id}/messages` — [queryJson] is a
+     * `MessageListQuery` JSON (`{limit?, before?, after?, order?, beforeAt?,
+     * afterAt?, until?, untilAt?}`) → raw `{messages: [MessageDto]}` JSON.
+     */
+    suspend fun listMessagesJson(sessionId: String, queryJson: String): String =
+        io { ffi.listMessagesJson(sessionId, queryJson) }
+
+    /**
+     * `GET /api/v1/sessions/{id}/messages/{messageId}/context` → raw
+     * `{sessionId, targetMessageId, targetSeq, targetIndex, beforeSeq,
+     * afterSeq, messages}` JSON.
+     */
+    suspend fun messageContextJson(sessionId: String, messageId: String, before: Int? = null, after: Int? = null): String =
+        io { ffi.messageContextJson(sessionId, messageId, before?.toLong(), after?.toLong()) }
+
+    /** `DELETE /api/v1/sessions/{id}/messages/{messageId}` → raw `MessageDeleteResponse` JSON. */
+    suspend fun deleteMessageJson(sessionId: String, messageId: String): String =
+        io { ffi.deleteMessageJson(sessionId, messageId) }
+
+    /**
+     * `POST /api/v1/sessions/{id}/messages/states` — [localIdsJson] is a JSON
+     * array of local ids → raw `{states: [{localId, createdAt, invokedAt,
+     * deliveryState}]}` JSON.
+     */
+    suspend fun messageStatesJson(sessionId: String, localIdsJson: String): String =
+        io { ffi.messageStatesJson(sessionId, localIdsJson) }
+
     /** `DELETE /api/v1/sessions/{id}` (204): only archived sessions can be deleted. */
     suspend fun deleteSession(id: String) = io { ffi.deleteSession(id) }
 
@@ -520,4 +548,35 @@ class BerryCoreSessionSource(private val client: BerryCoreClient) : CoreSessionS
 
     override suspend fun syncFromSnapshotLightJson(sessionId: String): String =
         client.syncFromSnapshotLightJson(sessionId)
+}
+
+
+/**
+ * What the `:core:data` core-backed message window needs from the Rust core
+ * ([BerryCoreClient]); the message-window tests substitute a fake source.
+ */
+interface CoreMessagesSource {
+    suspend fun listMessagesJson(sessionId: String, queryJson: String): String
+    suspend fun messageContextJson(sessionId: String, messageId: String, before: Int?, after: Int?): String
+    suspend fun messageStatesJson(sessionId: String, localIdsJson: String): String
+    suspend fun deleteMessageJson(sessionId: String, messageId: String): String
+    suspend fun searchSessionMessagesJson(sessionId: String, q: String, limit: UInt?): String
+}
+
+/** [CoreMessagesSource] over a [BerryCoreClient]. */
+class BerryCoreMessagesSource(private val client: BerryCoreClient) : CoreMessagesSource {
+    override suspend fun listMessagesJson(sessionId: String, queryJson: String): String =
+        client.listMessagesJson(sessionId, queryJson)
+
+    override suspend fun messageContextJson(sessionId: String, messageId: String, before: Int?, after: Int?): String =
+        client.messageContextJson(sessionId, messageId, before, after)
+
+    override suspend fun messageStatesJson(sessionId: String, localIdsJson: String): String =
+        client.messageStatesJson(sessionId, localIdsJson)
+
+    override suspend fun deleteMessageJson(sessionId: String, messageId: String): String =
+        client.deleteMessageJson(sessionId, messageId)
+
+    override suspend fun searchSessionMessagesJson(sessionId: String, q: String, limit: UInt?): String =
+        client.searchSessionMessagesJson(sessionId, q, limit)
 }

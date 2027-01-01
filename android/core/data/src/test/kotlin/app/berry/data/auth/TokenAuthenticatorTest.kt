@@ -70,6 +70,16 @@ class TokenAuthenticatorTest {
         .setHeader("Content-Type", "application/json")
         .setBody("""{"token":"$token","user":{"id":1,"firstName":"Web User"}}""")
 
+    /** `GET /api/v1/auth/me` for a user token (the Rust hub's bearer verification). */
+    private fun meOk(username: String = "alice") = MockResponse()
+        .setHeader("Content-Type", "application/json")
+        .setBody("""{"user":{"id":"usr_1","username":"$username","namespace":"default"},"scopes":"client"}""")
+
+    /** `GET /api/v1/auth/me` for the static admin token. */
+    private fun adminMeOk() = MockResponse()
+        .setHeader("Content-Type", "application/json")
+        .setBody("""{"user":null,"scopes":"admin"}""")
+
     private fun sessionsOk() = MockResponse()
         .setHeader("Content-Type", "application/json")
         .setBody("""{"sessions":[]}""")
@@ -85,7 +95,7 @@ class TokenAuthenticatorTest {
     fun `401 refreshes once and retries with the new jwt`() {
         val hub = startSession()
         server.enqueue(unauthorized())
-        server.enqueue(authOk(jwt2))
+        server.enqueue(meOk())
         server.enqueue(sessionsOk())
 
         runBlocking { hub.api.getSessions() }
@@ -96,20 +106,19 @@ class TokenAuthenticatorTest {
         assertEquals("/api/sessions?view=slim&jobStates=true", first.path)
         assertEquals("Bearer $jwt1", first.getHeader("Authorization"))
 
+        // Rust hub: the refresh verifies the durable token against /api/v1/auth/me.
         val auth = server.takeRequest()
-        assertEquals("/api/auth", auth.path)
-        assertEquals("POST", auth.method)
-        assertNull(auth.getHeader("Authorization"), "auth exchange must not carry a bearer header")
-        val authBody = Json.parseToJsonElement(auth.body.readUtf8()).jsonObject
-        assertEquals(accessToken, authBody.getValue("accessToken").jsonPrimitive.content)
+        assertEquals("/api/v1/auth/me", auth.path)
+        assertEquals("GET", auth.method)
+        assertEquals("Bearer $accessToken", auth.getHeader("Authorization"))
 
         val retry = server.takeRequest()
         assertEquals("/api/sessions?view=slim&jobStates=true", retry.path)
-        assertEquals("Bearer $jwt2", retry.getHeader("Authorization"))
+        assertEquals("Bearer $accessToken", retry.getHeader("Authorization"))
 
         val stored = store.get(hubUrl)
         assertNotNull(stored)
-        assertEquals(jwt2, stored.jwt)
+        assertEquals(accessToken, stored.jwt)
         assertNotNull(stored.jwtObtainedAtMs)
         assertTrue(events.events.isEmpty(), "successful refresh must not emit terminal events")
     }
@@ -120,11 +129,11 @@ class TokenAuthenticatorTest {
         val authCalls = AtomicInteger()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.path == "/api/auth" -> {
+                request.path == "/api/v1/auth/me" -> {
                     authCalls.incrementAndGet()
-                    authOk(jwt2)
+                    meOk()
                 }
-                request.getHeader("Authorization") == "Bearer $jwt2" -> sessionsOk()
+                request.getHeader("Authorization") == "Bearer $accessToken" -> sessionsOk()
                 else -> unauthorized("Missing authorization token")
             }
         }
@@ -132,7 +141,7 @@ class TokenAuthenticatorTest {
         runBlocking { hub.api.getSessions() }
 
         assertEquals(1, authCalls.get())
-        assertEquals(jwt2, store.get(hubUrl)?.jwt)
+        assertEquals(accessToken, store.get(hubUrl)?.jwt)
     }
 
     // ------------------------------------------------------------ single-flight --
@@ -145,14 +154,14 @@ class TokenAuthenticatorTest {
         val staleServed = CountDownLatch(parallel)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.path == "/api/auth" -> {
+                request.path == "/api/v1/auth/me" -> {
                     authCalls.incrementAndGet()
-                    // Hold the exchange until every caller has hit its 401 so
+                    // Hold the check until every caller has hit its 401 so
                     // all of them are contending on the refresh mutex.
                     staleServed.await(2, TimeUnit.SECONDS)
-                    authOk(jwt2)
+                    meOk()
                 }
-                request.getHeader("Authorization") == "Bearer $jwt2" -> sessionsOk()
+                request.getHeader("Authorization") == "Bearer $accessToken" -> sessionsOk()
                 else -> {
                     staleServed.countDown()
                     unauthorized()
@@ -166,7 +175,7 @@ class TokenAuthenticatorTest {
             }.awaitAll()
         }
 
-        assertEquals(1, authCalls.get(), "N parallel 401s must produce exactly one POST /api/auth")
+        assertEquals(1, authCalls.get(), "N parallel 401s must produce exactly one GET /api/v1/auth/me")
         assertTrue(events.events.isEmpty())
     }
 
@@ -179,9 +188,9 @@ class TokenAuthenticatorTest {
         val sessionCalls = AtomicInteger()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                "/api/auth" -> {
+                "/api/v1/auth/me" -> {
                     authCalls.incrementAndGet()
-                    authOk(jwt2)
+                    meOk()
                 }
                 else -> {
                     sessionCalls.incrementAndGet()
@@ -205,7 +214,7 @@ class TokenAuthenticatorTest {
         val authCalls = AtomicInteger()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                "/api/auth" -> {
+                "/api/v1/auth/me" -> {
                     authCalls.incrementAndGet()
                     unauthorized("Invalid access token")
                 }
@@ -228,7 +237,7 @@ class TokenAuthenticatorTest {
         val hub = startSession()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                "/api/auth" -> MockResponse().setResponseCode(503)
+                "/api/v1/auth/me" -> MockResponse().setResponseCode(503)
                     .setBody("""{"error":"Not connected"}""")
                 else -> unauthorized()
             }
@@ -270,15 +279,18 @@ class TokenAuthenticatorTest {
     }
 
     @Test
-    fun `access-token exchange sends only the access token`() {
+    fun `access-token verification carries only the bearer to auth me`() {
         store.set(HubCredentials(hubUrl, accessToken, jwt = "garbage"))
-        server.enqueue(authOk(jwt2))
+        server.enqueue(meOk())
         val authenticator = TokenAuthenticator(hubUrl, store, OkHttpClient(), events)
 
-        runBlocking { authenticator.ensureFreshToken() }
+        assertEquals(accessToken, runBlocking { authenticator.ensureFreshToken() })
 
-        val authBody = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
-        assertEquals(setOf("accessToken"), authBody.keys)
+        val auth = server.takeRequest()
+        assertEquals("/api/v1/auth/me", auth.path)
+        assertEquals("GET", auth.method)
+        assertEquals("Bearer $accessToken", auth.getHeader("Authorization"))
+        assertEquals(accessToken, store.get(hubUrl)?.jwt)
     }
 
     @Test
@@ -350,25 +362,59 @@ class TokenAuthenticatorTest {
         val nowMs = 1_000_000_000_000L
         val expiringJwt = fakeJwt(expSeconds = (nowMs / 1000) + 5 * 60) // 5 min left
         store.set(HubCredentials(hubUrl, accessToken, jwt = expiringJwt))
-        server.enqueue(authOk(jwt2))
+        server.enqueue(meOk())
         val authenticator = TokenAuthenticator(hubUrl, store, OkHttpClient(), events) { nowMs }
 
         val token = runBlocking { authenticator.ensureFreshToken() }
 
-        assertEquals(jwt2, token)
+        assertEquals(accessToken, token)
         assertEquals(1, server.requestCount)
-        assertEquals("/api/auth", server.takeRequest().path)
-        assertEquals(jwt2, store.get(hubUrl)?.jwt)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals(accessToken, store.get(hubUrl)?.jwt)
     }
 
     @Test
     fun `ensureFreshToken treats an undecodable jwt as stale`() {
         store.set(HubCredentials(hubUrl, accessToken, jwt = "garbage"))
-        server.enqueue(authOk(jwt2))
+        server.enqueue(meOk())
         val authenticator = TokenAuthenticator(hubUrl, store, OkHttpClient(), events)
 
-        assertEquals(jwt2, runBlocking { authenticator.ensureFreshToken() })
+        assertEquals(accessToken, runBlocking { authenticator.ensureFreshToken() })
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `an opaque Rust hub bearer token is not proactively refreshed`() {
+        // The Rust hub's token IS the durable access token (no JWT exp claim):
+        // a fresh entry must not call /api/v1/auth/me before every connect.
+        store.set(HubCredentials(hubUrl, accessToken, jwt = accessToken))
+        val authenticator = TokenAuthenticator(hubUrl, store, OkHttpClient(), events)
+
+        assertEquals(accessToken, runBlocking { authenticator.ensureFreshToken() })
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `authenticate verifies the pairing token via auth me and maps the caller`() {
+        val hub = startSession(jwt = null)
+        server.enqueue(meOk(username = "alice"))
+
+        val auth = runBlocking { hub.api.authenticate(accessToken) }
+
+        val request = server.takeRequest()
+        assertEquals("/api/v1/auth/me", request.path)
+        assertEquals("Bearer $accessToken", request.getHeader("Authorization"))
+        assertEquals(accessToken, auth.token)
+        assertEquals("alice", auth.user.username)
+        assertEquals(fnv1a32("usr_1"), auth.user.id)
+
+        // The static admin token answers {user:null, scopes:"admin"} → the legacy admin user.
+        server.enqueue(adminMeOk())
+        val admin = runBlocking { hub.api.authenticate("admin-token") }
+        server.takeRequest()
+        assertEquals("admin-token", admin.token)
+        assertEquals(0L, admin.user.id)
+        assertEquals("admin", admin.user.username)
     }
 
     @Test

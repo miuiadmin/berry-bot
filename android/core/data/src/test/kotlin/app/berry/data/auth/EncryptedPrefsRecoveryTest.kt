@@ -280,11 +280,10 @@ class EncryptedPrefsRecoveryTest {
         server.start()
         try {
             val hubUrl = server.url("/").toString().removeSuffix("/")
-            val freshJwt = fakeJwt(expSeconds = 4_100_000_000)
             server.enqueue(
                 MockResponse()
                     .setHeader("Content-Type", "application/json")
-                    .setBody("""{"token":"$freshJwt","user":{"id":1,"firstName":"User"}}"""),
+                    .setBody("""{"user":{"id":"usr_1","username":"user"},"scopes":"client"}"""),
             )
             val events = RecordingAuthEvents()
             val creds = HubCredentials(hubUrl = hubUrl, accessToken = "pair-secret", jwt = "stale")
@@ -301,8 +300,8 @@ class EncryptedPrefsRecoveryTest {
             val refreshed = runBlocking { authenticator.ensureFreshToken() }
 
             assertNotNull(refreshed)
-            assertEquals(freshJwt, refreshed)
-            assertEquals(freshJwt, authenticator.currentJwt())
+            assertEquals("pair-secret", refreshed)
+            assertEquals("pair-secret", authenticator.currentJwt())
             assertTrue(events.events.isEmpty())
         } finally {
             server.shutdown()

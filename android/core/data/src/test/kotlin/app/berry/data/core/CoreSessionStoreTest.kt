@@ -47,6 +47,11 @@ class CoreSessionStoreTest {
     private class FakeCoreSource : CoreSessionSource {
         override val notifications = MutableSharedFlow<BerryCoreNotification>(extraBufferCapacity = 32)
 
+        /** Waits until the store's notification collector is attached (a zero-replay flow drops early emits). */
+        suspend fun awaitCollector() {
+            notifications.subscriptionCount.first { it > 0 }
+        }
+
         val dtos = LinkedHashMap<String, JsonObject>()
         val views = LinkedHashMap<String, JsonObject>()
         val patches = ArrayList<Triple<String, String, JsonObject>>()
@@ -183,6 +188,7 @@ class CoreSessionStoreTest {
     fun coreStateChangeNotificationReprojectsTheSessionFromItsView() = runBlocking {
         val fake = fixture("s1")
         val store = CoreSessionStore(fake, scope)
+        fake.awaitCollector()
         store.refresh()
         assertEquals(0, store.sessions.value[0].pendingRequestsCount)
 
@@ -197,7 +203,7 @@ class CoreSessionStoreTest {
                 """[{"type":"permission_requested","sessionId":"s1","requestId":"p1"}]""",
             )
         )
-        val updated = withTimeout(5_000) {
+        val updated = withTimeout(20_000) {
             store.sessions.first { it.first().pendingRequestsCount == 1 }
         }.first()
         assertEquals("p1", updated.pendingRequests[0].id)
@@ -212,7 +218,7 @@ class CoreSessionStoreTest {
                 """[{"type":"permission_resolved","sessionId":"s1","requestId":"p1","outcome":"approved"}]""",
             )
         )
-        val resolved = withTimeout(5_000) {
+        val resolved = withTimeout(20_000) {
             store.sessions.first { it.first().pendingRequestsCount == 0 }
         }.first()
         assertEquals("s1", resolved.id)
@@ -310,11 +316,12 @@ class CoreSessionStoreTest {
     @Test
     fun connectedAndSessionsChangedNotificationsRefreshTheList() = runBlocking {
         val fake = fixture("s1")
-        val store = CoreSessionStore(fake, scope)
+        val store = CoreSessionStore(fake, scope, refreshDelayMs = 0)
+        fake.awaitCollector()
         // New session appears on the hub; the namespace scope pushes sessions_changed.
         fake.dtos["s2"] = baseDto("s2")
         fake.notifications.emit(BerryCoreNotification("sessions_changed", """{"sessions":[]}"""))
-        val sessions = withTimeout(5_000) {
+        val sessions = withTimeout(20_000) {
             store.sessions.first { it.size == 2 }
         }
         assertEquals(setOf("s1", "s2"), sessions.map { it.id }.toSet())

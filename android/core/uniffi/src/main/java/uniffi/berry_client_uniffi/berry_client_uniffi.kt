@@ -864,6 +864,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_message_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_session(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_sse(
@@ -890,6 +892,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_machines_json(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_messages_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_models_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_filtered_json(
@@ -897,6 +901,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_sessions_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_load_persisted_state(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_message_context_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_message_states_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_open_session(
     ): Int
@@ -1057,6 +1065,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_device(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_message_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_session(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_disconnect_sse(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
@@ -1083,6 +1093,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_machines_json(`ptr`: Long,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_messages_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`queryJson`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_models_json(`ptr`: Long,`agent`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_sessions_filtered_json(`ptr`: Long,`queryJson`: RustBuffer.ByValue,
@@ -1090,6 +1102,10 @@ internal object UniffiLib {
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_list_sessions_json(`ptr`: Long,`limit`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_load_persisted_state(`ptr`: Long,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_message_context_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,`before`: RustBuffer.ByValue,`after`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_message_states_json(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`localIdsJson`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_open_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`afterEpoch`: RustBuffer.ByValue,`afterSeq`: RustBuffer.ByValue,
     ): Long
@@ -1478,6 +1494,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device() and 0xFFFF) != 17079) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_message_json() and 0xFFFF) != 40379) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_session() and 0xFFFF) != 45312) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1517,6 +1536,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_machines_json() and 0xFFFF) != 19034) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_messages_json() and 0xFFFF) != 20780) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_models_json() and 0xFFFF) != 23204) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1527,6 +1549,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_load_persisted_state() and 0xFFFF) != 57766) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_message_context_json() and 0xFFFF) != 59515) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_message_states_json() and 0xFFFF) != 38363) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_open_session() and 0xFFFF) != 22965) {
@@ -2279,6 +2307,13 @@ public interface BerryClientFfiInterface {
     suspend fun `deleteDevice`(`id`: kotlin.String)
     
     /**
+     * `DELETE /api/v1/sessions/{id}/messages/{messageId}` — raw
+     * `MessageDeleteResponse` JSON (`{deletedMessageIds, deletedCount,
+     * expandedReason?}`).
+     */
+    suspend fun `deleteMessageJson`(`sessionId`: kotlin.String, `messageId`: kotlin.String): kotlin.String
+    
+    /**
      * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
      * deleted: an active one maps to a client error carrying
      * `session_not_archived` (archive first with a `{"status":"archived"}`
@@ -2368,6 +2403,15 @@ public interface BerryClientFfiInterface {
     suspend fun `listMachinesJson`(): kotlin.String
     
     /**
+     * `GET /api/v1/sessions/{id}/messages` — takes a
+     * `MessageListQuery` JSON (`{limit?, before?, after?, order?,
+     * beforeAt?, afterAt?, until?, untilAt?}`) → raw
+     * `{messages: [MessageDto]}` JSON (`{id, sessionId, seq, localId?,
+     * role?, content, createdAt, invokedAt?, deliveryState}` rows).
+     */
+    suspend fun `listMessagesJson`(`sessionId`: kotlin.String, `queryJson`: kotlin.String): kotlin.String
+    
+    /**
      * `GET /api/v1/models?agent=` — model catalog (`ModelCatalogResponse`
      * JSON: `{models, source, updatedAt?}`).
      */
@@ -2391,6 +2435,20 @@ public interface BerryClientFfiInterface {
      * connection status is reset to `disconnected`. Without storage: `false`.
      */
     suspend fun `loadPersistedState`(): kotlin.Boolean
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/{messageId}/context` — raw
+     * `{sessionId, targetMessageId, targetSeq, targetIndex, beforeSeq,
+     * afterSeq, messages}` JSON.
+     */
+    suspend fun `messageContextJson`(`sessionId`: kotlin.String, `messageId`: kotlin.String, `before`: kotlin.Long?, `after`: kotlin.Long?): kotlin.String
+    
+    /**
+     * `POST /api/v1/sessions/{id}/messages/states` — takes a JSON array of
+     * local ids → raw `{states: [{localId, createdAt, invokedAt,
+     * deliveryState}]}` JSON.
+     */
+    suspend fun `messageStatesJson`(`sessionId`: kotlin.String, `localIdsJson`: kotlin.String): kotlin.String
     
     /**
      * Open (subscribe to) a session over the WebSocket.
@@ -3164,6 +3222,34 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * `DELETE /api/v1/sessions/{id}/messages/{messageId}` — raw
+     * `MessageDeleteResponse` JSON (`{deletedMessageIds, deletedCount,
+     * expandedReason?}`).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteMessageJson`(`sessionId`: kotlin.String, `messageId`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_message_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`messageId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
      * deleted: an active one maps to a client error carrying
      * `session_not_archived` (archive first with a `{"status":"archived"}`
@@ -3515,6 +3601,36 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
 
     
     /**
+     * `GET /api/v1/sessions/{id}/messages` — takes a
+     * `MessageListQuery` JSON (`{limit?, before?, after?, order?,
+     * beforeAt?, afterAt?, until?, untilAt?}`) → raw
+     * `{messages: [MessageDto]}` JSON (`{id, sessionId, seq, localId?,
+     * role?, content, createdAt, invokedAt?, deliveryState}` rows).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listMessagesJson`(`sessionId`: kotlin.String, `queryJson`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_list_messages_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`queryJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `GET /api/v1/models?agent=` — model catalog (`ModelCatalogResponse`
      * JSON: `{models, source, updatedAt?}`).
      */
@@ -3612,6 +3728,64 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_i8(future) },
         // lift function
         { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/{messageId}/context` — raw
+     * `{sessionId, targetMessageId, targetSeq, targetIndex, beforeSeq,
+     * afterSeq, messages}` JSON.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `messageContextJson`(`sessionId`: kotlin.String, `messageId`: kotlin.String, `before`: kotlin.Long?, `after`: kotlin.Long?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_message_context_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`messageId`),
+        FfiConverterOptionalLong.lower(`before`),
+        FfiConverterOptionalLong.lower(`after`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `POST /api/v1/sessions/{id}/messages/states` — takes a JSON array of
+     * local ids → raw `{states: [{localId, createdAt, invokedAt,
+     * deliveryState}]}` JSON.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `messageStatesJson`(`sessionId`: kotlin.String, `localIdsJson`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_message_states_json(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`localIdsJson`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
         // Error FFI converter
         ClientFfiException.ErrorHandler,
     )

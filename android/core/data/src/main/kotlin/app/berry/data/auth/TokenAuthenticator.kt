@@ -22,9 +22,13 @@ import okhttp3.Route
 /**
  * Silent re-auth for one hub (`docs/api/client-contract/auth.md#silent-re-auth-401-handling`).
  *
- * The JWT expires every 4 hours, so 401s are routine. As an OkHttp
- * [Authenticator] this reacts to any middleware 401 by re-exchanging the
- * stored credential (`POST /api/auth`) and retrying the request **exactly
+ * On the Rust hub the durable secret is an opaque bearer token (static admin
+ * token or a user token): the "exchange" verifies it with
+ * `GET /api/v1/auth/me` (no `POST /api/auth` exists on v1) and the token
+ * itself is what requests carry. Legacy JWT entries (jwt ≠ access token) keep
+ * their 4-hour expiry and are refreshed through the same v1 verification.
+ * As an OkHttp [Authenticator] this reacts to any middleware 401 by
+ * re-exchanging the stored credential and retrying the request **exactly
  * once**. The refresh is single-flighted through a [Mutex]:
  *
  * - If, once inside the lock, the current JWT already differs from the one the
@@ -62,6 +66,8 @@ class TokenAuthenticator(
     private val hubUrl: String = HubUrls.normalize(hubUrl) ?: hubUrl
     private val authUrl = this.hubUrl.toHttpUrl().newBuilder()
         .addPathSegment("api").addPathSegment("auth").build()
+    private val meUrl = this.hubUrl.toHttpUrl().newBuilder()
+        .addPathSegment("api").addPathSegment("v1").addPathSegment("auth").addPathSegment("me").build()
 
     private val mutex = Mutex()
 
@@ -111,12 +117,27 @@ class TokenAuthenticator(
      * refresh is impossible right now.
      */
     suspend fun ensureFreshToken(): String? {
-        currentJwt()?.takeIf { !isStale(it) }?.let { return it }
+        currentJwt()?.takeIf { !isStale(it) || isOpaqueBearer(it) }?.let { return it }
         return withContext(Dispatchers.IO) {
             mutex.withLock {
-                currentJwt()?.takeIf { !isStale(it) } ?: exchangeLocked()
+                currentJwt()?.takeIf { !isStale(it) || isOpaqueBearer(it) } ?: exchangeLocked()
             }
         }
+    }
+
+    /**
+     * A Rust hub token is the durable access token itself (opaque, no JWT
+     * exp claim): it does not expire proactively — a 401 drives the refresh.
+     */
+    private fun isOpaqueBearer(jwt: String): Boolean {
+        val stored = try {
+            credentialStore.get(hubUrl)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        return stored?.accessToken != null && stored.accessToken == jwt
     }
 
     private fun isStale(jwt: String): Boolean {
@@ -151,6 +172,42 @@ class TokenAuthenticator(
         }
         if (credentials.secret == rejectedSecret) return null
 
+        val accessToken = credentials.accessToken
+        if (accessToken != null) {
+            // Rust hub: the pairing token is the bearer — verify it against
+            // `GET /api/v1/auth/me`; a 200 keeps the token itself.
+            val response = try {
+                authClient.newCall(
+                    Request.Builder()
+                        .url(meUrl)
+                        .header("Authorization", "Bearer $accessToken")
+                        .get()
+                        .build()
+                ).execute()
+            } catch (_: IOException) {
+                return null // transient: no terminal event
+            }
+            response.use {
+                val text = it.body?.string().orEmpty()
+                if (it.code == 401) {
+                    rejectedSecret = credentials.secret
+                    authEvents?.onAuthTerminal(hubUrl, terminalReason(credentials))
+                    return null
+                }
+                if (!it.isSuccessful) return null // transient (5xx): no terminal event
+                val me = try {
+                    BerryJson.decodeFromString<AuthMeResponse>(text)
+                } catch (_: Exception) {
+                    return null
+                }
+                val token = authResponseFromMe(accessToken, me).token
+                rejectedSecret = null
+                persistToken(credentials, token)
+                return token
+            }
+        }
+        // Passkey session (legacy hub flow; the v1 hub has no passkeys and
+        // answers 404/410 here — terminal, the user signs in again).
         val body = BerryJson.encodeToString(authRequest).toRequestBody(JSON_MEDIA_TYPE)
         val response = try {
             authClient.newCall(Request.Builder().url(authUrl).post(body).build()).execute()
@@ -159,7 +216,7 @@ class TokenAuthenticator(
         }
         response.use {
             val text = it.body?.string().orEmpty()
-            if (it.code == 401) {
+            if (it.code == 401 || it.code == 404 || it.code == 410 || it.code == 501) {
                 rejectedSecret = credentials.secret
                 authEvents?.onAuthTerminal(hubUrl, terminalReason(credentials))
                 return null
@@ -171,16 +228,20 @@ class TokenAuthenticator(
                 return null
             }
             rejectedSecret = null
-            try {
-                credentialStore.set(credentials.copy(jwt = auth.token, jwtObtainedAtMs = nowMs()))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Keep the fresh JWT in memory even when persistent storage fails transiently.
-            }
-            cachedJwt = auth.token
+            persistToken(credentials, auth.token)
             return auth.token
         }
+    }
+
+    private fun persistToken(credentials: HubCredentials, token: String) {
+        try {
+            credentialStore.set(credentials.copy(jwt = token, jwtObtainedAtMs = nowMs()))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the fresh token in memory even when persistent storage fails transiently.
+        }
+        cachedJwt = token
     }
 
     /**

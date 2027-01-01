@@ -623,6 +623,47 @@ impl BerryClient {
         self.inner.rest.patch_session(id, patch).await
     }
 
+    /// `GET /api/v1/sessions/:id/messages` — raw `{messages: MessageDto[]}` JSON.
+    pub async fn list_messages_raw(
+        &self,
+        session_id: &str,
+        query: crate::rest::MessageListQuery,
+    ) -> Result<Value, ClientError> {
+        self.inner.rest.list_messages_raw(session_id, &query).await
+    }
+
+    /// `GET /api/v1/sessions/:id/messages/:messageId/context` — raw JSON.
+    pub async fn message_context(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        before: Option<i64>,
+        after: Option<i64>,
+    ) -> Result<Value, ClientError> {
+        self.inner
+            .rest
+            .message_context(session_id, message_id, before, after)
+            .await
+    }
+
+    /// `DELETE /api/v1/sessions/:id/messages/:messageId` — raw JSON.
+    pub async fn delete_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<Value, ClientError> {
+        self.inner.rest.delete_message(session_id, message_id).await
+    }
+
+    /// `POST /api/v1/sessions/:id/messages/states` — raw JSON.
+    pub async fn message_states(
+        &self,
+        session_id: &str,
+        local_ids: &[String],
+    ) -> Result<Value, ClientError> {
+        self.inner.rest.message_states(session_id, local_ids).await
+    }
+
     /// `DELETE /api/v1/sessions/:id` (204). Only archived sessions can be
     /// deleted: an active one answers 409 `session_not_archived`.
     pub async fn delete_session(&self, id: &str) -> Result<(), ClientError> {

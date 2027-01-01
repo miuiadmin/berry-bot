@@ -733,6 +733,13 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func deleteDevice(id: String) async throws 
     
     /**
+     * `DELETE /api/v1/sessions/{id}/messages/{messageId}` — raw
+     * `MessageDeleteResponse` JSON (`{deletedMessageIds, deletedCount,
+     * expandedReason?}`).
+     */
+    func deleteMessageJson(sessionId: String, messageId: String) async throws  -> String
+    
+    /**
      * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
      * deleted: an active one maps to a client error carrying
      * `session_not_archived` (archive first with a `{"status":"archived"}`
@@ -822,6 +829,15 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func listMachinesJson() async throws  -> String
     
     /**
+     * `GET /api/v1/sessions/{id}/messages` — takes a
+     * `MessageListQuery` JSON (`{limit?, before?, after?, order?,
+     * beforeAt?, afterAt?, until?, untilAt?}`) → raw
+     * `{messages: [MessageDto]}` JSON (`{id, sessionId, seq, localId?,
+     * role?, content, createdAt, invokedAt?, deliveryState}` rows).
+     */
+    func listMessagesJson(sessionId: String, queryJson: String) async throws  -> String
+    
+    /**
      * `GET /api/v1/models?agent=` — model catalog (`ModelCatalogResponse`
      * JSON: `{models, source, updatedAt?}`).
      */
@@ -845,6 +861,20 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
      * connection status is reset to `disconnected`. Without storage: `false`.
      */
     func loadPersistedState() async throws  -> Bool
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/{messageId}/context` — raw
+     * `{sessionId, targetMessageId, targetSeq, targetIndex, beforeSeq,
+     * afterSeq, messages}` JSON.
+     */
+    func messageContextJson(sessionId: String, messageId: String, before: Int64?, after: Int64?) async throws  -> String
+    
+    /**
+     * `POST /api/v1/sessions/{id}/messages/states` — takes a JSON array of
+     * local ids → raw `{states: [{localId, createdAt, invokedAt,
+     * deliveryState}]}` JSON.
+     */
+    func messageStatesJson(sessionId: String, localIdsJson: String) async throws  -> String
     
     /**
      * Open (subscribe to) a session over the WebSocket.
@@ -1483,6 +1513,27 @@ open func deleteDevice(id: String)async throws   {
 }
     
     /**
+     * `DELETE /api/v1/sessions/{id}/messages/{messageId}` — raw
+     * `MessageDeleteResponse` JSON (`{deletedMessageIds, deletedCount,
+     * expandedReason?}`).
+     */
+open func deleteMessageJson(sessionId: String, messageId: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_message_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterString.lower(messageId)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
      * deleted: an active one maps to a client error carrying
      * `session_not_archived` (archive first with a `{"status":"archived"}`
@@ -1751,6 +1802,29 @@ open func listMachinesJson()async throws  -> String  {
 }
     
     /**
+     * `GET /api/v1/sessions/{id}/messages` — takes a
+     * `MessageListQuery` JSON (`{limit?, before?, after?, order?,
+     * beforeAt?, afterAt?, until?, untilAt?}`) → raw
+     * `{messages: [MessageDto]}` JSON (`{id, sessionId, seq, localId?,
+     * role?, content, createdAt, invokedAt?, deliveryState}` rows).
+     */
+open func listMessagesJson(sessionId: String, queryJson: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_list_messages_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterString.lower(queryJson)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
      * `GET /api/v1/models?agent=` — model catalog (`ModelCatalogResponse`
      * JSON: `{models, source, updatedAt?}`).
      */
@@ -1827,6 +1901,48 @@ open func loadPersistedState()async throws  -> Bool  {
             completeFunc: ffi_berry_client_uniffi_rust_future_complete_i8,
             freeFunc: ffi_berry_client_uniffi_rust_future_free_i8,
             liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `GET /api/v1/sessions/{id}/messages/{messageId}/context` — raw
+     * `{sessionId, targetMessageId, targetSeq, targetIndex, beforeSeq,
+     * afterSeq, messages}` JSON.
+     */
+open func messageContextJson(sessionId: String, messageId: String, before: Int64?, after: Int64?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_message_context_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterString.lower(messageId),FfiConverterOptionInt64.lower(before),FfiConverterOptionInt64.lower(after)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `POST /api/v1/sessions/{id}/messages/states` — takes a JSON array of
+     * local ids → raw `{states: [{localId, createdAt, invokedAt,
+     * deliveryState}]}` JSON.
+     */
+open func messageStatesJson(sessionId: String, localIdsJson: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_message_states_json(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(sessionId),FfiConverterString.lower(localIdsJson)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeClientFfiError_lift
         )
 }
@@ -4015,6 +4131,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device() != 17079) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_message_json() != 40379) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_session() != 45312) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4054,6 +4173,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_machines_json() != 19034) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_messages_json() != 20780) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_list_models_json() != 23204) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4064,6 +4186,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_load_persisted_state() != 57766) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_message_context_json() != 59515) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_message_states_json() != 38363) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_open_session() != 22965) {

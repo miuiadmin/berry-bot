@@ -1006,6 +1006,131 @@ impl RestClient {
         let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
+
+    /// `GET /api/v1/sessions/:id/messages` — raw `{messages: MessageDto[]}` JSON.
+    ///
+    /// Query: `limit`, `before`/`after` (message seq), and with
+    /// `order=position`: `beforeAt`/`afterAt`/`untilAt`/`until` compound
+    /// cursors (legacy position order).
+    pub async fn list_messages_raw(
+        &self,
+        session_id: &str,
+        query: &MessageListQuery,
+    ) -> Result<Value, ClientError> {
+        let mut params: Vec<(&str, String)> = Vec::new();
+        if let Some(limit) = query.limit {
+            params.push(("limit", limit.to_string()));
+        }
+        if let Some(before) = query.before {
+            params.push(("before", before.to_string()));
+        }
+        if let Some(after) = query.after {
+            params.push(("after", after.to_string()));
+        }
+        if let Some(order) = query.order.as_deref().filter(|s| !s.is_empty()) {
+            params.push(("order", order.to_string()));
+        }
+        if let Some(before_at) = query.before_at {
+            params.push(("beforeAt", before_at.to_string()));
+        }
+        if let Some(after_at) = query.after_at {
+            params.push(("afterAt", after_at.to_string()));
+        }
+        if let Some(until) = query.until {
+            params.push(("until", until.to_string()));
+        }
+        if let Some(until_at) = query.until_at {
+            params.push(("untilAt", until_at.to_string()));
+        }
+        let path = format!("{}/messages", session_path(session_id));
+        let url = self.url(&path, &params);
+        let resp = self.send(self.request(Method::GET, &url)).await?;
+        decode_value(resp).await
+    }
+
+    /// `GET /api/v1/sessions/:id/messages/:messageId/context` — raw context JSON
+    /// (`{sessionId, targetMessageId, targetSeq, targetIndex, beforeSeq,
+    /// afterSeq, messages}`).
+    pub async fn message_context(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        before: Option<i64>,
+        after: Option<i64>,
+    ) -> Result<Value, ClientError> {
+        let mut params: Vec<(&str, String)> = Vec::new();
+        if let Some(before) = before {
+            params.push(("before", before.to_string()));
+        }
+        if let Some(after) = after {
+            params.push(("after", after.to_string()));
+        }
+        let path = format!(
+            "{}/messages/{}/context",
+            session_path(session_id),
+            encode_component(message_id)
+        );
+        let url = self.url(&path, &params);
+        let resp = self.send(self.request(Method::GET, &url)).await?;
+        decode_value(resp).await
+    }
+
+    /// `DELETE /api/v1/sessions/:id/messages/:messageId` → `MessageDeleteResponse` JSON.
+    pub async fn delete_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!(
+            "{}/messages/{}",
+            session_path(session_id),
+            encode_component(message_id)
+        );
+        let url = self.url(&path, &[]);
+        let resp = self.send(self.request(Method::DELETE, &url)).await?;
+        decode_value(resp).await
+    }
+
+    /// `POST /api/v1/sessions/:id/messages/states` body `{localIds}` → raw
+    /// `{states: [{localId, createdAt, invokedAt, deliveryState}]}` JSON.
+    pub async fn message_states(
+        &self,
+        session_id: &str,
+        local_ids: &[String],
+    ) -> Result<Value, ClientError> {
+        let path = format!("{}/messages/states", session_path(session_id));
+        let url = self.url(&path, &[]);
+        let resp = self
+            .send(
+                self.request(Method::POST, &url)
+                    .json(&serde_json::json!({ "localIds": local_ids })),
+            )
+            .await?;
+        decode_value(resp).await
+    }
+}
+
+/// Query for `RestClient::list_messages` (`GET /api/v1/sessions/:id/messages`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageListQuery {
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub before: Option<i64>,
+    #[serde(default)]
+    pub after: Option<i64>,
+    /// `position` = compound `(at, seq)` cursor order (legacy pagination).
+    #[serde(default)]
+    pub order: Option<String>,
+    #[serde(default)]
+    pub before_at: Option<i64>,
+    #[serde(default)]
+    pub after_at: Option<i64>,
+    #[serde(default)]
+    pub until: Option<i64>,
+    #[serde(default)]
+    pub until_at: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------
