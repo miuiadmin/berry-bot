@@ -168,22 +168,32 @@ describe('ContextUsagePopover helpers', () => {
 })
 
 describe('ContextUsageButton', () => {
-    it('renders only the honest capacity section (no fake cache hit rate or breakdown)', () => {
+    it('shows the capacity section and the latest-request composition breakdown', () => {
         renderContext()
         fireEvent.click(screen.getByTestId('chat-context-usage-trigger'))
         const popup = screen.getByTestId('composer-context-popup')
         expect(popup).toHaveTextContent('Context window')
         expect(screen.getByTestId('context-usage-summary')).toHaveTextContent('337K/500K (67.4%)')
         expect(screen.getByTestId('context-capacity-progress')).toHaveStyle({ width: '67.4%' })
-        // Latest-usage cache tokens are not an average hit rate nor a breakdown.
-        expect(screen.queryByTestId('context-composition')).toBeNull()
-        expect(screen.queryByTestId('context-cache-hit-rate')).toBeNull()
-        expect(screen.queryByText('Context composition')).toBeNull()
-        expect(screen.queryByText('Average cache hit rate')).toBeNull()
+        expect(screen.getByTestId('context-composition')).toBeInTheDocument()
+        expect(screen.getByTestId('context-composition-cacheRead')).toHaveTextContent('330K')
+        expect(screen.getByTestId('context-composition-cacheRead')).toHaveTextContent('97.9%')
+        expect(screen.getByTestId('context-composition-cacheCreation')).toHaveTextContent('2K')
+        expect(screen.getByTestId('context-composition-input')).toHaveTextContent('5K')
+        expect(screen.getByTestId('context-cache-hit-rate')).toHaveTextContent('Cache hit rate')
+        expect(screen.getByTestId('context-cache-hit-rate')).toHaveTextContent('97.9%')
         // Trigger carries the full readable numbers for screen readers/tooltips.
         const trigger = screen.getByTestId('chat-context-usage-trigger')
         expect(trigger).toHaveAttribute('aria-label', 'Context used 337,000 / 500,000 tokens')
         expect(trigger).toHaveAttribute('title', 'Context used 337,000 / 500,000 tokens')
+    })
+
+    it('omits the breakdown when no request composition tokens were reported', () => {
+        renderContext({ contextCacheRead: 0, contextCacheCreation: 0, contextInputTokens: 0 })
+        fireEvent.click(screen.getByTestId('chat-context-usage-trigger'))
+        expect(screen.getByTestId('context-capacity-section')).toBeInTheDocument()
+        expect(screen.queryByTestId('context-composition')).toBeNull()
+        expect(screen.queryByTestId('context-cache-hit-rate')).toBeNull()
     })
 
     it('hides the capacity section when used is zero but still renders quota buckets', async () => {

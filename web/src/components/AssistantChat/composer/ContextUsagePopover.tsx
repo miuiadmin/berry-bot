@@ -12,8 +12,10 @@ import type { AgentQuotaBucket } from '@berry/protocol/apiTypes'
 import type { ApiClient } from '@/api/client'
 import { useTranslation } from '@/lib/use-translation'
 import {
+    formatCompactTokens,
     formatContextCapacitySummary,
     formatFullNumber,
+    formatPercentValue,
     formatQuotaResetTime,
     getContextBudgetTokens,
     quotaBucketRemainingPercent,
@@ -40,12 +42,7 @@ export type ContextUsageButtonProps = {
     agentFlavor?: string | null
     contextSize?: number
     contextWindow?: number | null
-    /**
-     * Latest-usage cache/input token counts are kept for caller compatibility
-     * but deliberately not rendered: a single request's cache read is not a
-     * real average cache-hit rate or a context composition breakdown, and
-     * Berry has no genuine data for either (plan §6).
-     */
+    /** Latest-usage request breakdown: cache read, cache write, fresh input. */
     contextCacheRead?: number | null
     contextInputTokens?: number | null
     contextCacheCreation?: number | null
@@ -149,6 +146,24 @@ function ContextUsagePopup(props: ContextUsageButtonProps & { buckets: AgentQuot
         () => (hasContext ? formatContextCapacitySummary(usedTokens, maxContextSize!, locale) : ''),
         [hasContext, usedTokens, maxContextSize, locale]
     )
+    const cacheRead = typeof props.contextCacheRead === 'number' && props.contextCacheRead > 0 ? props.contextCacheRead : 0
+    const cacheCreation = typeof props.contextCacheCreation === 'number' && props.contextCacheCreation > 0 ? props.contextCacheCreation : 0
+    const freshInput = typeof props.contextInputTokens === 'number' && props.contextInputTokens > 0 ? props.contextInputTokens : 0
+    const composition = useMemo(() => {
+        const parts = [
+            { id: 'cacheRead', tokens: cacheRead, color: 'var(--z-chart-1)', labelKey: 'composer.context.comp.cacheRead' as const },
+            { id: 'cacheCreation', tokens: cacheCreation, color: 'var(--z-chart-2)', labelKey: 'composer.context.comp.cacheCreation' as const },
+            { id: 'input', tokens: freshInput, color: 'var(--z-chart-3)', labelKey: 'composer.context.comp.input' as const },
+        ].filter((part) => part.tokens > 0)
+        const total = parts.reduce((sum, part) => sum + part.tokens, 0)
+        return total > 0
+            ? parts.map((part) => ({ ...part, percent: (part.tokens / total) * 100 }))
+            : []
+    }, [cacheCreation, cacheRead, freshInput])
+    const cacheHitRate = cacheRead > 0 ? cacheRead / (cacheRead + cacheCreation + freshInput) : null
+    const cacheHitText = cacheHitRate !== null
+        ? formatPercentValue(cacheHitRate * 100, locale, 1)
+        : null
     const iconLabel = hasContext
         ? t('composer.context.label', {
             used: formatFullNumber(usedTokens, locale),
@@ -266,12 +281,66 @@ function ContextUsagePopup(props: ContextUsageButtonProps & { buckets: AgentQuot
                                 </span>
                             </div>
                             <div className="relative flex h-2 w-full items-center overflow-hidden rounded-full bg-[var(--z-surface)]">
-                                <div
-                                    data-testid="context-capacity-progress"
-                                    className="h-full rounded-full bg-[var(--z-icon-blue)] transition-[width] duration-500 ease-out motion-reduce:transition-none"
-                                    style={{ width: `${usedPercent}%` }}
-                                />
+                                {composition.length > 0 ? (
+                                    <div
+                                        data-testid="context-capacity-progress"
+                                        className="flex h-full overflow-hidden rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none"
+                                        style={{ width: `${usedPercent}%` }}
+                                    >
+                                        {composition.map((part) => (
+                                            <span
+                                                key={part.id}
+                                                className="h-full shrink-0"
+                                                style={{ width: `${part.percent}%`, backgroundColor: part.color }}
+                                            />
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div
+                                        data-testid="context-capacity-progress"
+                                        className="h-full rounded-full bg-[var(--z-icon-blue)] transition-[width] duration-500 ease-out motion-reduce:transition-none"
+                                        style={{ width: `${usedPercent}%` }}
+                                    />
+                                )}
                             </div>
+                            {composition.length > 0 ? (
+                                <div className="mt-3 flex flex-col gap-1.5" data-testid="context-composition">
+                                    <div className="text-ui-sm font-medium text-[var(--z-fg)]">
+                                        {t('composer.context.composition')}
+                                    </div>
+                                    {composition.map((part) => (
+                                        <div
+                                            key={part.id}
+                                            data-testid={`context-composition-${part.id}`}
+                                            className="flex min-w-0 items-center gap-2 text-ui-sm"
+                                        >
+                                            <span
+                                                aria-hidden="true"
+                                                className="h-2 w-2 shrink-0 rounded-sm border border-[var(--z-border)]"
+                                                style={{ backgroundColor: part.color }}
+                                            />
+                                            <span className="min-w-0 flex-1 truncate text-[var(--z-fg-subtle)]">
+                                                {t(part.labelKey)}
+                                            </span>
+                                            <span className="shrink-0 font-mono tabular-nums text-[var(--z-fg)]">
+                                                {formatCompactTokens(part.tokens, locale, 1)}
+                                            </span>
+                                            <span className="w-12 shrink-0 text-right font-mono tabular-nums text-[var(--z-fg-subtle)]">
+                                                {formatPercentValue(part.percent, locale, 1)}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : null}
+                            {cacheHitText ? (
+                                <div
+                                    data-testid="context-cache-hit-rate"
+                                    className="mt-3 flex items-center justify-between gap-3 border-t border-[var(--z-border)] pt-3 text-ui-sm"
+                                >
+                                    <span className="text-[var(--z-fg-subtle)]">{t('composer.context.cacheHitRate')}</span>
+                                    <span className="font-mono tabular-nums text-[var(--z-fg)]">{cacheHitText}</span>
+                                </div>
+                            ) : null}
                         </section>
                     ) : null}
 

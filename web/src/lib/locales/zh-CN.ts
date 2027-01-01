@@ -2970,7 +2970,7 @@ export default {
   'composer.placeholder.queue': '继续输入以排队后续修改',
   'composer.placeholder.loading': '初始化任务中',
   'composer.context.composition': '上下文组成',
-  'composer.context.cacheHitRate': '平均缓存命中率',
+  'composer.context.cacheHitRate': '缓存命中率',
   'composer.context.comp.cacheRead': '缓存读取',
   'composer.context.comp.cacheCreation': '缓存写入',
   'composer.context.comp.input': '新增输入',

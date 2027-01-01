@@ -2982,7 +2982,7 @@ export default {
   'composer.placeholder.queue': 'Продолжайте вводить, чтобы поставить правки в очередь',
   'composer.placeholder.loading': 'Инициализация задачи',
   'composer.context.composition': 'Состав контекста',
-  'composer.context.cacheHitRate': 'Средняя доля попаданий в кэш',
+  'composer.context.cacheHitRate': 'Доля попаданий в кэш',
   'composer.context.comp.cacheRead': 'Чтение кэша',
   'composer.context.comp.cacheCreation': 'Запись кэша',
   'composer.context.comp.input': 'Новый ввод',

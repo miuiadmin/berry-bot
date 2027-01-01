@@ -2975,7 +2975,7 @@ export default {
   'composer.placeholder.queue': '入力を続けて修正をキューに追加',
   'composer.placeholder.loading': 'タスクを初期化中',
   'composer.context.composition': 'コンテキスト構成',
-  'composer.context.cacheHitRate': '平均キャッシュヒット率',
+  'composer.context.cacheHitRate': 'キャッシュヒット率',
   'composer.context.comp.cacheRead': 'キャッシュ読み取り',
   'composer.context.comp.cacheCreation': 'キャッシュ書き込み',
   'composer.context.comp.input': '新規入力',
