@@ -864,6 +864,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_session(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_sse(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_ws(
@@ -947,6 +949,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_steer_queued(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_subscribe_namespace(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_suggest_session_title(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot(
     ): Int
@@ -1053,6 +1057,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_device(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_session(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_disconnect_sse(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_disconnect_ws(`ptr`: Long,
@@ -1136,6 +1142,8 @@ internal object UniffiLib {
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_steer_queued(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`clientMessageId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_subscribe_namespace(`ptr`: Long,`namespace`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_suggest_session_title(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_berry_client_uniffi_fn_method_berryclientffi_sync_from_snapshot(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
     ): Long
@@ -1470,6 +1478,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device() and 0xFFFF) != 17079) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_session() and 0xFFFF) != 45312) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_sse() and 0xFFFF) != 36915) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1594,6 +1605,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_subscribe_namespace() and 0xFFFF) != 55288) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_suggest_session_title() and 0xFFFF) != 40934) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot() and 0xFFFF) != 723) {
@@ -2265,6 +2279,14 @@ public interface BerryClientFfiInterface {
     suspend fun `deleteDevice`(`id`: kotlin.String)
     
     /**
+     * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
+     * deleted: an active one maps to a client error carrying
+     * `session_not_archived` (archive first with a `{"status":"archived"}`
+     * patch).
+     */
+    suspend fun `deleteSession`(`id`: kotlin.String)
+    
+    /**
      * Stop the background SSE task for `session_id`, if any.
      */
     suspend fun `disconnectSse`(`sessionId`: kotlin.String)
@@ -2561,6 +2583,11 @@ public interface BerryClientFfiInterface {
      * Remembered across reconnects.
      */
     suspend fun `subscribeNamespace`(`namespace`: kotlin.String?)
+    
+    /**
+     * `POST /api/v1/sessions/{id}/title-suggestion` → the suggested title.
+     */
+    suspend fun `suggestSessionTitle`(`id`: kotlin.String): kotlin.String
     
     /**
      * Re-sync a session from `GET /api/v1/sessions/{id}/snapshot`: reset the
@@ -3119,6 +3146,35 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_device(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
+     * deleted: an active one maps to a client error carrying
+     * `session_not_archived` (archive first with a `{"status":"archived"}`
+     * patch).
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteSession`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_session(
                 uniffiHandle,
                 
         FfiConverterString.lower(`id`),
@@ -4262,6 +4318,31 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
         // lift function
         { },
         
+        // Error FFI converter
+        ClientFfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * `POST /api/v1/sessions/{id}/title-suggestion` → the suggested title.
+     */
+    @Throws(ClientFfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `suggestSessionTitle`(`id`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_method_berryclientffi_suggest_session_title(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_berry_client_uniffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_berry_client_uniffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
         // Error FFI converter
         ClientFfiException.ErrorHandler,
     )

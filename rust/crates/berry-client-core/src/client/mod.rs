@@ -623,6 +623,17 @@ impl BerryClient {
         self.inner.rest.patch_session(id, patch).await
     }
 
+    /// `DELETE /api/v1/sessions/:id` (204). Only archived sessions can be
+    /// deleted: an active one answers 409 `session_not_archived`.
+    pub async fn delete_session(&self, id: &str) -> Result<(), ClientError> {
+        self.inner.rest.delete_session(id).await
+    }
+
+    /// `POST /api/v1/sessions/:id/title-suggestion` → the suggested title.
+    pub async fn suggest_session_title(&self, id: &str) -> Result<String, ClientError> {
+        self.inner.rest.suggest_session_title(id).await
+    }
+
     /// Fork a session via REST (`POST /api/v1/sessions/:id/fork`): returns
     /// the new forked `SessionDto` (same namespace as the source, epoch 0,
     /// events/messages/search copied up to `upto_seq`). `tag` overrides the

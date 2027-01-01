@@ -733,6 +733,14 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     func deleteDevice(id: String) async throws 
     
     /**
+     * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
+     * deleted: an active one maps to a client error carrying
+     * `session_not_archived` (archive first with a `{"status":"archived"}`
+     * patch).
+     */
+    func deleteSession(id: String) async throws 
+    
+    /**
      * Stop the background SSE task for `session_id`, if any.
      */
     func disconnectSse(sessionId: String) async 
@@ -1029,6 +1037,11 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
      * Remembered across reconnects.
      */
     func subscribeNamespace(namespace: String?) async throws 
+    
+    /**
+     * `POST /api/v1/sessions/{id}/title-suggestion` → the suggested title.
+     */
+    func suggestSessionTitle(id: String) async throws  -> String
     
     /**
      * Re-sync a session from `GET /api/v1/sessions/{id}/snapshot`: reset the
@@ -1458,6 +1471,28 @@ open func deleteDevice(id: String)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_device(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_void,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
+     * deleted: an active one maps to a client error carrying
+     * `session_not_archived` (archive first with a `{"status":"archived"}`
+     * patch).
+     */
+open func deleteSession(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_delete_session(
                         self.uniffiCloneHandle(),FfiConverterString.lower(id)
                 )
             },
@@ -2316,6 +2351,25 @@ open func subscribeNamespace(namespace: String?)async throws   {
             completeFunc: ffi_berry_client_uniffi_rust_future_complete_void,
             freeFunc: ffi_berry_client_uniffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientFfiError_lift
+        )
+}
+    
+    /**
+     * `POST /api/v1/sessions/{id}/title-suggestion` → the suggested title.
+     */
+open func suggestSessionTitle(id: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_berry_client_uniffi_fn_method_berryclientffi_suggest_session_title(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_berry_client_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_berry_client_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_berry_client_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeClientFfiError_lift
         )
 }
@@ -3961,6 +4015,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_device() != 17079) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_delete_session() != 45312) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_disconnect_sse() != 36915) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4085,6 +4142,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_subscribe_namespace() != 55288) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_suggest_session_title() != 40934) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_sync_from_snapshot() != 723) {

@@ -180,6 +180,12 @@ class BerryCoreClient private constructor(private val ffi: BerryClientFfi) : Aut
     suspend fun rewindSession(sessionId: String, toSeq: Long): String =
         io { ffi.rewindSession(sessionId, toSeq) }
 
+    /** `DELETE /api/v1/sessions/{id}` (204): only archived sessions can be deleted. */
+    suspend fun deleteSession(id: String) = io { ffi.deleteSession(id) }
+
+    /** `POST /api/v1/sessions/{id}/title-suggestion` → the suggested title. */
+    suspend fun suggestSessionTitle(id: String): String = io { ffi.suggestSessionTitle(id) }
+
     suspend fun setSessionMode(
         sessionId: String,
         permissionMode: String? = null,
@@ -470,4 +476,48 @@ class BerryCoreTerminal private constructor(private val ffi: TerminalClientFfi) 
             )
         )
     }
+}
+
+
+/**
+ * What the `:core:data` core-backed session store needs from the Rust core
+ * ([BerryCoreClient]); the store's tests substitute a fake source.
+ */
+interface CoreSessionSource {
+    val notifications: SharedFlow<BerryCoreNotification>
+    suspend fun listSessionsFilteredJson(queryJson: String): String
+    suspend fun getSessionJson(id: String): String
+    suspend fun patchSessionJson(id: String, patchJson: String): String
+    suspend fun deleteSession(id: String)
+    suspend fun suggestSessionTitle(id: String): String
+    suspend fun listMachinesJson(): String
+    suspend fun snapshotJson(): String
+    suspend fun sessionViewJson(sessionId: String): String?
+    suspend fun syncFromSnapshotLightJson(sessionId: String): String
+}
+
+/** [CoreSessionSource] over a [BerryCoreClient]. */
+class BerryCoreSessionSource(private val client: BerryCoreClient) : CoreSessionSource {
+    override val notifications: SharedFlow<BerryCoreNotification> get() = client.notifications
+
+    override suspend fun listSessionsFilteredJson(queryJson: String): String =
+        client.listSessionsFilteredJson(queryJson)
+
+    override suspend fun getSessionJson(id: String): String = client.getSessionJson(id)
+
+    override suspend fun patchSessionJson(id: String, patchJson: String): String =
+        client.patchSessionJson(id, patchJson)
+
+    override suspend fun deleteSession(id: String) = client.deleteSession(id)
+
+    override suspend fun suggestSessionTitle(id: String): String = client.suggestSessionTitle(id)
+
+    override suspend fun listMachinesJson(): String = client.listMachinesJson()
+
+    override suspend fun snapshotJson(): String = client.snapshotJson()
+
+    override suspend fun sessionViewJson(sessionId: String): String? = client.sessionViewJson(sessionId)
+
+    override suspend fun syncFromSnapshotLightJson(sessionId: String): String =
+        client.syncFromSnapshotLightJson(sessionId)
 }

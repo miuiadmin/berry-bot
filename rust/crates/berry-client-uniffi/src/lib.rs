@@ -721,6 +721,20 @@ impl BerryClientFfi {
         Ok(serde_json::to_string(&session)?)
     }
 
+    /// `DELETE /api/v1/sessions/{id}` (204). Only archived sessions can be
+    /// deleted: an active one maps to a client error carrying
+    /// `session_not_archived` (archive first with a `{"status":"archived"}`
+    /// patch).
+    pub async fn delete_session(&self, id: String) -> Result<(), ClientFfiError> {
+        self.inner.delete_session(&id).await?;
+        Ok(())
+    }
+
+    /// `POST /api/v1/sessions/{id}/title-suggestion` → the suggested title.
+    pub async fn suggest_session_title(&self, id: String) -> Result<String, ClientFfiError> {
+        Ok(self.inner.suggest_session_title(&id).await?)
+    }
+
     /// `POST /api/v1/sessions` with a full `CreateSessionRequest` JSON body
     /// → `CreateSessionResponse` JSON (`{session, ...}`).
     pub async fn create_session_request_json(

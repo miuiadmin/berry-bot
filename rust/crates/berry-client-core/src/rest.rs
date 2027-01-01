@@ -443,6 +443,33 @@ impl RestClient {
             .ok_or_else(|| ClientError::Protocol("stream-ticket response missing ticket".into()))
     }
 
+    /// `DELETE /api/v1/sessions/:id` → 204 No Content. Only an archived
+    /// session may be deleted; an active one answers 409 `session_not_archived`
+    /// (archive it with a `status: "archived"` patch first).
+    pub async fn delete_session(&self, id: &str) -> Result<(), ClientError> {
+        let url = self.url(&session_path(id), &[]);
+        let resp = self.send(self.request(Method::DELETE, &url)).await?;
+        expect_no_content(resp).await
+    }
+
+    /// `POST /api/v1/sessions/:id/title-suggestion` → 200 `{"title": "..."}`.
+    pub async fn suggest_session_title(&self, id: &str) -> Result<String, ClientError> {
+        let path = format!("{}/title-suggestion", session_path(id));
+        let url = self.url(&path, &[]);
+        let resp = self
+            .send(
+                self.request(Method::POST, &url)
+                    .json(&serde_json::json!({})),
+            )
+            .await?;
+        let value = decode_value(resp).await?;
+        value
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Protocol("title-suggestion response missing title".into()))
+    }
+
     /// `PATCH /api/v1/sessions/:id`
     pub async fn patch_session(
         &self,
