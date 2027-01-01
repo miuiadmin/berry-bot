@@ -1,4 +1,4 @@
-import { CLAUDE_EFFORT_LABELS, CLAUDE_EFFORT_LEVELS, type ClaudeEffortLevel } from '@berry/protocol'
+import { CLAUDE_EFFORT_LABELS, CLAUDE_EFFORT_LEVELS, sortEffortOptions, type ClaudeEffortLevel } from '@berry/protocol'
 
 export type ClaudeComposerEffortOption = {
     value: string | null
@@ -31,24 +31,18 @@ export function getClaudeComposerEffortOptions(
     const levels: readonly ClaudeEffortLevel[] = supportedLevels
         ? CLAUDE_EFFORT_LEVELS.filter((effort) => supportedLevels.includes(effort))
         : CLAUDE_EFFORT_LEVELS
-    const options: ClaudeComposerEffortOption[] = [
-        { value: null, label: 'Default' }
-    ]
-
+    const explicitOptions: ClaudeComposerEffortOption[] = levels.map((effort) => ({
+        value: effort,
+        label: CLAUDE_EFFORT_LABELS[effort]
+    }))
     if (
         normalizedCurrentEffort
         && !levels.includes(normalizedCurrentEffort as ClaudeEffortLevel)
     ) {
-        options.push({
+        explicitOptions.push({
             value: normalizedCurrentEffort,
             label: formatEffortLabel(normalizedCurrentEffort)
         })
     }
-
-    options.push(...levels.map((effort) => ({
-        value: effort,
-        label: CLAUDE_EFFORT_LABELS[effort]
-    })))
-
-    return options
+    return [{ value: null, label: 'Default' }, ...sortEffortOptions(explicitOptions)]
 }

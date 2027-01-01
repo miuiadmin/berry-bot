@@ -1145,7 +1145,7 @@ export function useSessionChatView(ctx: any) {
                         availableEffortOptions={
                             agentFlavor === 'agy'
                                 ? agyEffortOptions
-                                : agentFlavor === 'grok' && grokEffortState.options.length > 0
+                                : agentFlavor === 'grok'
                                 ? grokEffortState.options
                                 : agentFlavor === 'copilot'
                                 ? copilotEffortOptions

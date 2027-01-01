@@ -2,6 +2,7 @@ import {
     CURSOR_AUTO_MODEL_ID,
     cursorCliSkuBaseId,
     cursorModelBaseMatches,
+    effortIntensityRank,
     findBestCliSkuForAcpWire,
     isCursorAcpCatalogModelId,
     isCursorAcpWireModelId as isSharedCursorAcpWireModelId,
@@ -172,14 +173,26 @@ export function cursorEffortPickerLabel(wireId: string, _siblingWireIds: readonl
     return cursorVariantLabel(wireId)
 }
 
-/** Variant-picker rows for one base model, preserving ACP/catalog order. */
+/** Variant-picker rows for one base model, ordered by canonical ascending effort intensity. */
 export function buildCursorEffortPickerOptions(
     variants: readonly CursorModelVariantOption[]
 ): Array<{ value: string; label: string }> {
-    return variants.map((variant) => ({
-        value: variant.wireId,
-        label: variant.label.trim() || cursorVariantLabel(variant.wireId)
-    }))
+    const variantEffortRank = (wireId: string): number => {
+        const params = isCursorAcpWireModelId(wireId)
+            ? parseCursorWireParams(wireId)
+            : parseCursorSkuParamHints(wireId)
+        const level = params.effort ?? params.reasoning
+        return level ? effortIntensityRank(level) : -1
+    }
+    return variants
+        .map((variant, index) => ({
+            value: variant.wireId,
+            label: variant.label.trim() || cursorVariantLabel(variant.wireId),
+            rank: variantEffortRank(variant.wireId),
+            index
+        }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+        .map(({ value, label }) => ({ value, label }))
 }
 
 /**
@@ -442,4 +455,3 @@ export function formatCursorModelPickerLabel(modelId: string, _name?: string | n
     const variant = cursorModelVariantId(modelId)
     return variant ? `${base} · ${variant}` : base
 }
-

@@ -114,8 +114,23 @@ pub fn flatten_choices(raw: &[Value]) -> Vec<Choice> {
     choices
 }
 
-/// Reasoning efforts from low to high; a model may offer some of them.
-const EFFORT_ORDER: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+/// Canonical ascending reasoning-effort intensity rank shared across Runner,
+/// Hub catalog, and Web pickers:
+///   off/none/disabled (0) -> minimal (1) -> low (2) -> medium (3) -> high (4)
+///   -> xhigh (5) -> max (6) -> ultra (7) -> unknown (100).
+fn effort_intensity_rank(value: &str) -> i64 {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" | "disabled" => 0,
+        "minimal" | "min" => 1,
+        "low" => 2,
+        "medium" | "med" | "normal" => 3,
+        "high" => 4,
+        "xhigh" | "extra_high" | "extra-high" => 5,
+        "max" | "maximum" => 6,
+        "ultra" => 7,
+        _ => 100,
+    }
+}
 
 /// The option lists nothing to choose from: what is wanted goes as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,19 +140,18 @@ impl ConfigOption {
     /// The choices that are efforts, lowest first; `""` (the provider's
     /// default) is not one of them.
     fn efforts_low_to_high(&self) -> Vec<&str> {
-        let rank = |value: &str| {
-            EFFORT_ORDER
-                .iter()
-                .position(|known| known.eq_ignore_ascii_case(value))
-                .map(|position| position as i64)
-                .unwrap_or(-1)
-        };
         let mut efforts: Vec<(i64, usize, &str)> = self
             .choices
             .iter()
             .enumerate()
             .filter(|(_, choice)| !choice.value.is_empty())
-            .map(|(index, choice)| (rank(&choice.value), index, choice.value.as_str()))
+            .map(|(index, choice)| {
+                (
+                    effort_intensity_rank(&choice.value),
+                    index,
+                    choice.value.as_str(),
+                )
+            })
             .collect();
         efforts.sort_by_key(|(rank, index, _)| (*rank, *index));
         efforts.into_iter().map(|(_, _, value)| value).collect()

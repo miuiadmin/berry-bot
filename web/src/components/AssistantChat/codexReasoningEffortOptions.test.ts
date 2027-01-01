@@ -56,9 +56,26 @@ describe('getCodexComposerReasoningEffortOptions', () => {
             { value: 'max' }
         ])).toEqual([
             { value: null, label: 'Default' },
-            { value: 'ultra', label: 'Ultra' },
             { value: 'low', label: 'Low' },
-            { value: 'max', label: 'Max' }
+            { value: 'max', label: 'Max' },
+            { value: 'ultra', label: 'Ultra' }
+        ])
+    })
+
+    it('sorts alphabetical BTreeMap efforts (high/low/max/medium/xhigh) into canonical ascending order', () => {
+        expect(getCodexComposerReasoningEffortOptions('max', 'codex', [
+            { value: 'high' },
+            { value: 'low' },
+            { value: 'max' },
+            { value: 'medium' },
+            { value: 'xhigh' },
+        ])).toEqual([
+            { value: null, label: 'Default' },
+            { value: 'low', label: 'Low' },
+            { value: 'medium', label: 'Medium' },
+            { value: 'high', label: 'High' },
+            { value: 'xhigh', label: 'XHigh' },
+            { value: 'max', label: 'Max' },
         ])
     })
 
@@ -109,9 +126,9 @@ describe('getCodexComposerReasoningEffortOptions', () => {
             { value: 'medium', name: 'Medium' }
         ])).toEqual([
             { value: null, label: 'Default' },
-            { value: 'high', label: 'High' },
             { value: 'low', label: 'Low' },
-            { value: 'medium', label: 'Medium' }
+            { value: 'medium', label: 'Medium' },
+            { value: 'high', label: 'High' }
         ])
     })
     it('builds DSH options from the fixed thought_level presets (no Default row)', () => {
@@ -186,9 +203,9 @@ describe('getCodexComposerReasoningEffortOptions — dsh thought_level', () => {
 
     it('keeps an out-of-set current effort visible so the picker never loses the selection', () => {
         expect(getCodexComposerReasoningEffortOptions('medium', 'dsh')).toEqual([
-            { value: 'medium', label: 'Medium' },
             { value: 'off', label: 'Off' },
             { value: 'low', label: 'Low' },
+            { value: 'medium', label: 'Medium' },
             { value: 'high', label: 'High' },
             { value: 'max', label: 'Max' }
         ])
@@ -248,7 +265,6 @@ describe('getCodexComposerReasoningEffortOptions — hermes thought_level', () =
     it('keeps an out-of-set current effort visible so the picker never loses the selection', () => {
         expect(getCodexComposerReasoningEffortOptions('extreme', 'hermes')).toEqual([
             { value: null, label: 'Default' },
-            { value: 'extreme', label: 'Extreme' },
             { value: 'none', label: 'Off' },
             { value: 'minimal', label: 'Minimal' },
             { value: 'low', label: 'Low' },
@@ -256,7 +272,8 @@ describe('getCodexComposerReasoningEffortOptions — hermes thought_level', () =
             { value: 'high', label: 'High' },
             { value: 'xhigh', label: 'XHigh' },
             { value: 'max', label: 'Max' },
-            { value: 'ultra', label: 'Ultra' }
+            { value: 'ultra', label: 'Ultra' },
+            { value: 'extreme', label: 'Extreme' }
         ])
     })
 })

@@ -26,7 +26,7 @@
  *     (`model_unavailable`, `reasonCode`) reaches the page as it came.
  */
 
-import { CREATABLE_AGENT_FLAVORS } from '@berry/protocol'
+import { CREATABLE_AGENT_FLAVORS, effortIntensityRank } from '@berry/protocol'
 import { isCoreBridgeError, isRecord } from './index'
 import {
     badRequest,
@@ -208,7 +208,11 @@ function handleMachineListDirectory(): HandlerResult {
 
 function modelEfforts(model: Record<string, unknown>): string[] {
     if (!Array.isArray(model.reasoningEffortOptions)) return []
-    return model.reasoningEffortOptions.filter((value): value is string => typeof value === 'string' && value.length > 0)
+    return model.reasoningEffortOptions
+        .filter((value): value is string => typeof value === 'string' && value.length > 0)
+        .map((value, index) => ({ value, index, rank: effortIntensityRank(value) }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+        .map((entry) => entry.value)
 }
 
 function modelName(model: Record<string, unknown>, id: string): string {
