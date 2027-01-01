@@ -2958,7 +2958,7 @@ export default {
   'composer.placeholder.queue': 'Keep typing to queue follow-up changes',
   'composer.placeholder.loading': 'Initializing task',
   'composer.context.composition': 'Context composition',
-  'composer.context.cacheHitRate': 'Average cache hit rate',
+  'composer.context.cacheHitRate': 'Cache hit rate',
   'composer.context.comp.cacheRead': 'Cache read',
   'composer.context.comp.cacheCreation': 'Cache write',
   'composer.context.comp.input': 'New input',
