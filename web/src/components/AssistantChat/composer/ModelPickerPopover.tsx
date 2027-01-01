@@ -3,10 +3,9 @@ import type { PiModelSummary } from '@/types/api'
 import { useTranslation } from '@/lib/use-translation'
 import { CheckIcon, LoaderIcon } from '@/components/icons'
 import { ChevronDownIcon } from '@/components/z/icons'
-import { ChevronRightIcon, PackageIcon, SearchIcon } from '@/components/ToolCard/icons'
+import { ChevronRightIcon, SearchIcon } from '@/components/ToolCard/icons'
 import { RollingToolbarLabel } from '@/components/ui/z/RollingToolbarLabel'
 import { ComposerPopover } from './ComposerPopover'
-import { ComposerThoughtIndicator } from './ComposerThoughtIndicator'
 import { ThoughtSlider, type ThoughtSliderOption } from './ThoughtSlider'
 import type { UnreachableGroup } from '../modelOptions'
 
@@ -50,8 +49,6 @@ export function ModelPickerPopover(props: {
     onOpenChange: (open: boolean) => void
     triggerRef: RefObject<HTMLButtonElement | null>
     showTrigger: boolean
-    /** Narrow-viewport compact trigger: icon + effort bar instead of the model name. */
-    compact?: boolean
     /** A model switch is in flight: spinner after the label, rows stay disabled. */
     pending?: boolean
     disabled: boolean
@@ -163,8 +160,6 @@ export function ModelPickerPopover(props: {
     const triggerAriaLabel = props.hasSelectedModel && !props.open && effortLabelForAria
         ? `${triggerLabel} · ${effortLabelForAria}`
         : triggerLabel
-    const thoughtOptions = props.effort?.options ?? []
-    const thoughtValue = props.effort ? (props.effort.value ?? null) : null
 
     if (!showTrigger) return null
 
@@ -186,7 +181,9 @@ export function ModelPickerPopover(props: {
             return { group, models }
         })
         .filter((entry) => entry.models.length > 0)
-    const rowClass = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50'
+    const rowClass = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50'
+    const groupRowClass = 'sticky top-0 z-10 flex min-h-9 w-full items-center gap-2 border-b border-[var(--z-border)] bg-[var(--z-menu)] px-2 py-1.5 text-left text-ui-base font-semibold text-[var(--z-fg)] transition-colors hover:bg-[var(--z-hover)]'
+    const groupCountClass = 'shrink-0 rounded-md bg-[var(--z-secondary)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]'
 
     const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -226,48 +223,20 @@ export function ModelPickerPopover(props: {
                 onClick={() => !props.disabled && props.onOpenChange(!props.open)}
                 style={props.open && lockedWidth ? { width: `${lockedWidth}px` } : undefined}
                 className={`inline-flex h-7 min-w-0 max-w-[16rem] shrink items-center gap-1.5 rounded-lg px-2 text-ui-base transition-colors hover:bg-[var(--z-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
-                    props.open ? 'justify-center' : ''
-                } ${
                     showPlaceholder && !props.open ? 'text-[var(--z-fg-subtle)]' : 'text-[var(--z-fg)]'
                 }`}
             >
-                {props.open ? (
-                    <PackageIcon className="h-4 w-4 shrink-0" />
-                ) : props.compact ? (
-                    <PackageIcon className="h-4 w-4 shrink-0" />
-                ) : (
-                    <ComposerThoughtIndicator
-                        optionCount={props.effort?.options.length ?? 0}
-                        value={thoughtValue}
-                        options={thoughtOptions}
-                    />
-                )}
-                {props.open ? (
-                    <RollingToolbarLabel text={t('composer.model.select')} className="min-w-0 flex-1 text-center font-medium" />
-                ) : props.compact ? (
-                    hasEffort ? (
-                        <ComposerThoughtIndicator
-                            optionCount={props.effort?.options.length ?? 0}
-                            value={thoughtValue}
-                            options={thoughtOptions}
-                        />
-                    ) : null
-                ) : props.hasSelectedModel ? (
-                    <>
-                        <RollingToolbarLabel text={props.modelLabel ?? t('composer.model.select')} className="min-w-0 font-medium" />
-                        {props.effortLabel ? (
-                            <span className="shrink-0 text-[var(--z-fg-subtle)]">{props.effortLabel}</span>
-                        ) : null}
-                    </>
-                ) : (
-                    <RollingToolbarLabel text={t('composer.model.select')} className="min-w-0 font-medium" />
-                )}
+                <RollingToolbarLabel
+                    text={props.hasSelectedModel ? (props.modelLabel ?? t('composer.model.select')) : t('composer.model.select')}
+                    className="min-w-0 font-medium"
+                />
+                {props.hasSelectedModel && props.effortLabel ? (
+                    <span className="shrink-0 text-[var(--z-fg-subtle)]">{props.effortLabel}</span>
+                ) : null}
                 {props.pending ? (
                     <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
                 ) : null}
-                {!props.open ? (
-                    <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" />
-                ) : null}
+                <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)] transition-transform ${props.open ? 'rotate-180' : ''}`} />
             </button>
             <ComposerPopover
                 open={props.open}
@@ -470,7 +439,7 @@ export function ModelPickerPopover(props: {
                                                         <button
                                                             type="button"
                                                             aria-expanded={!hiddenByFold}
-                                                            className="sticky top-0 z-10 flex w-full items-center justify-between gap-2 bg-[var(--z-menu)] px-2 py-1 text-left text-ui-xs font-medium text-[var(--z-fg-subtle)] hover:text-[var(--z-fg)]"
+                                                            className={groupRowClass}
                                                             onClick={() => props.setUnfoldedModelGroups((current) => {
                                                                 const next = new Set(current)
                                                                 if (next.has(groupName!)) next.delete(groupName!)
@@ -479,8 +448,12 @@ export function ModelPickerPopover(props: {
                                                             })}
                                                             onMouseDown={(event) => event.preventDefault()}
                                                         >
-                                                            <span className="truncate">{groupName}</span>
-                                                            <span className="flex shrink-0 items-center gap-1">
+                                                            <ChevronRightIcon
+                                                                open={!hiddenByFold}
+                                                                className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]"
+                                                            />
+                                                            <span className="min-w-0 flex-1 truncate">{groupName}</span>
+                                                            <span className="shrink-0 rounded-md bg-[var(--app-badge-warning-bg)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]">
                                                                 {folded.reason
                                                                     ? t('composer.modelPicker.groupUnreachableReason', { reason: folded.reason, count: folded.count })
                                                                     : t('composer.modelPicker.groupUnreachable', { count: folded.count })}
@@ -492,19 +465,26 @@ export function ModelPickerPopover(props: {
                                                                 type="button"
                                                                 aria-expanded={!hiddenByFold}
                                                                 data-testid="model-picker-gateway"
-                                                                className="sticky top-0 z-10 flex w-full items-center justify-between gap-2 bg-[var(--z-menu)] px-2 py-1 text-left text-ui-xs font-medium text-[var(--z-fg-subtle)] hover:text-[var(--z-fg)]"
+                                                                className={groupRowClass}
                                                                 onClick={() => props.toggleGateway(groupName!, Boolean(hiddenByFold))}
                                                                 onMouseDown={(event) => event.preventDefault()}
                                                             >
-                                                                <span className="flex min-w-0 items-center gap-2">
-                                                                    <span className="truncate">{groupName}</span>
-                                                                    <span className="shrink-0 font-normal">
-                                                                        {t('composer.modelPicker.gatewayModels', { count: props.modelListSizes.get(groupName ?? '') ?? 0 })}
-                                                                    </span>
+                                                                <ChevronRightIcon
+                                                                    open={!hiddenByFold}
+                                                                    className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]"
+                                                                />
+                                                                <span className="min-w-0 flex-1 truncate">{groupName}</span>
+                                                                <span className={groupCountClass}>
+                                                                    {t('composer.modelPicker.gatewayModels', { count: props.modelListSizes.get(groupName ?? '') ?? 0 })}
                                                                 </span>
                                                             </button>
                                                         ) : (
-                                                            <div className="px-2 py-1 text-ui-xs font-medium text-[var(--z-fg-subtle)]">{option.group}</div>
+                                                            <div className={groupRowClass}>
+                                                                <span className="min-w-0 flex-1 truncate">{option.group}</span>
+                                                                <span className={groupCountClass}>
+                                                                    {t('composer.modelPicker.gatewayModels', { count: props.modelListSizes.get(groupName ?? '') ?? 0 })}
+                                                                </span>
+                                                            </div>
                                                         )
                                                     ) : null}
                                                     {hiddenByFold ? null : (
@@ -529,7 +509,7 @@ export function ModelPickerPopover(props: {
                                                                 props.onSelectModel(option.value)
                                                             }}
                                                             onMouseDown={(event) => event.preventDefault()}
-                                                            className={`${rowClass} ${isMoreRow ? 'sticky bottom-0 border-t border-[var(--z-border)] bg-[var(--z-menu)] text-[var(--z-fg-subtle)]' : ''}`}
+                                                            className={`${rowClass} ${!isMoreRow && option.group !== undefined ? 'pl-6' : ''} ${isMoreRow ? 'sticky bottom-0 border-t border-[var(--z-border)] bg-[var(--z-menu)] text-[var(--z-fg-subtle)]' : ''}`}
                                                         >
                                                             {isMoreRow ? (
                                                                 <span className="min-w-0 flex-1 truncate">{option.label}</span>

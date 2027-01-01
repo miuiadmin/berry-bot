@@ -158,6 +158,8 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(trigger).toHaveTextContent('High')
         expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
         fireEvent.click(trigger)
+        // The trigger keeps showing the selected model while the popup is open.
+        expect(trigger).toHaveTextContent('Sonnet 4')
 
         const popup = screen.getByTestId('composer-model-popup')
         expect(popup).toBeInTheDocument()
@@ -213,8 +215,11 @@ describe('HappyComposer combined model and thought-strength picker', () => {
     it('shows the combined trigger on narrow viewports too', () => {
         runtime.narrowViewport = true
         renderComposer('claude')
-        expect(screen.getByRole('button', { name: /^Sonnet 4/ })).toBeInTheDocument()
-        fireEvent.click(screen.getByRole('button', { name: /^Sonnet 4/ }))
+        const narrowTrigger = screen.getByRole('button', { name: /^Sonnet 4/ })
+        expect(narrowTrigger).toBeInTheDocument()
+        expect(narrowTrigger).toHaveTextContent('Sonnet 4')
+        expect(narrowTrigger).toHaveTextContent('High')
+        fireEvent.click(narrowTrigger)
         expect(screen.getByTestId('composer-model-popup')).toBeInTheDocument()
     })
 
