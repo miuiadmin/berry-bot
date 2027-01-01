@@ -134,7 +134,7 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                             .collect(),
                     };
                     match shared.gateway.as_ref() {
-                        Some(gateway) => match gateway.replace_routes(config) {
+                        Some(gateway) => match gateway.apply_dispatch(config, params.relay_token) {
                             Ok(applied) => {
                                 tracing::info!(
                                     runtime_id = %params.runtime_id,

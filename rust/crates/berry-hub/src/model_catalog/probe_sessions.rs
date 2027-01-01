@@ -25,43 +25,6 @@ use super::{
 use crate::model_keys::KeyCipher;
 
 impl ModelCatalog {
-    /// The models a reachable gateway listed join the catalog, one row per
-    /// model it does not have, for the agents the gateway serves.
-    pub(super) async fn absorb_listing(
-        &self,
-        source_id: &str,
-        agents: &[String],
-        listed: &[String],
-    ) -> Result<usize, CatalogError> {
-        let (_, added) = self
-            .mutate(|snap| {
-                let mut added = 0;
-                for model_id in listed {
-                    if snap
-                        .models
-                        .iter()
-                        .any(|model| model.source_id == *source_id && model.model == *model_id)
-                    {
-                        continue;
-                    }
-                    let id = fresh_id("m_", |candidate| snap.model(candidate).is_some());
-                    snap.models.push(ModelCatalogModel {
-                        id,
-                        source_id: source_id.to_string(),
-                        model: model_id.clone(),
-                        agents: agents.to_vec(),
-                        shown_in_picker: false,
-                        origin: Some("discovered".into()),
-                        ..Default::default()
-                    });
-                    added += 1;
-                }
-                Ok(added)
-            })
-            .await?;
-        Ok(added)
-    }
-
     /// Whether this machine's probes are due: it has none, or they are older
     /// than [`PROBE_EVERY_MS`], or a gateway lies within its reach that it has
     /// not been asked about yet (one added since it was last probed, one
@@ -89,8 +52,8 @@ impl ModelCatalog {
     /// reaches it — the hub's own where it holds one, the machine's own
     /// elsewhere, which `ask_runner` gets from the machine (`capable` says it
     /// can be asked; otherwise those are `skipped`). What came of it is kept
-    /// for the settings page, and the models a reachable gateway listed join
-    /// the catalog. Whether the probes are due is the caller's to say
+    /// for the settings page — connectivity only, never a model listing
+    /// (`2.2-W1-08` / P10). Whether the probes are due is the caller's to say
     /// ([`Self::probe_is_due`]); one machine is probed once at a time, and an
     /// ask that comes meanwhile counts as answered by the one under way.
     pub async fn probe_machine<F, Fut>(
@@ -278,45 +241,12 @@ impl ModelCatalog {
             }
         }
 
-        // What a reachable gateway listed joins the catalog.
-        let mut added = 0;
-        for entry in &snap.sources {
-            if entry.source.disabled {
-                continue;
-            }
-            let Some(view) = views.get(&entry.source.id) else {
-                continue;
-            };
-            let agents = agents_of(entry);
-            let probes = [
-                ("claude", Some(&view.claude)),
-                ("dsh", Some(&view.dsh)),
-                ("codex", view.codex.as_ref()),
-            ];
-            for (agent, result) in probes {
-                if !agents.iter().any(|a| a == agent) {
-                    continue;
-                }
-                let Some(result) = result else {
-                    continue;
-                };
-                if result.state == "reachable"
-                    && let Some(listed) = &result.listed_model_ids
-                {
-                    added += self
-                        .absorb_listing(&entry.source.id, &agents, listed)
-                        .await?;
-                    break;
-                }
-            }
-        }
-
         let mut reachability = self.reachability.lock().await;
         reachability
             .by_machine
             .insert(machine_id.to_string(), views);
         reachability.offline_since.remove(machine_id);
-        Ok((added, 0))
+        Ok((0, 0))
     }
 
     /// Called now and then with the machines that are away: one away for ten
@@ -1066,15 +996,6 @@ impl ProbeAgent {
                 .get_or_insert_with(|| berry_probe::skipped("no-key")),
         }
     }
-}
-
-/// The agents a gateway is spoken to for.
-pub(super) fn agents_of(entry: &SourceEntry) -> Vec<String> {
-    RELAY_AGENTS
-        .iter()
-        .filter(|agent| entry.source.serves(agent))
-        .map(|agent| (*agent).to_string())
-        .collect()
 }
 
 /// How a gateway is probed for an agent: its address, the protocol that

@@ -114,20 +114,19 @@ mod tests {
     use axum::Router;
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
-    use axum::routing::get;
-    use serde_json::json;
+    use axum::routing::post;
 
-    /// A gateway answering only to `machine-key`, with one model.
+    /// A gateway answering only to `machine-key`; it never lists models.
     async fn gateway() -> String {
         let router = Router::new().route(
-            "/v1/models",
-            get(|headers: HeaderMap| async move {
+            "/v1/messages",
+            post(|headers: HeaderMap| async move {
                 let key = headers
                     .get("authorization")
                     .and_then(|value| value.to_str().ok())
                     .and_then(|value| value.strip_prefix("Bearer "));
                 if key == Some("machine-key") {
-                    axum::Json(json!({"data": [{"id": "glm-5.4"}]})).into_response()
+                    axum::Json(serde_json::json!({})).into_response()
                 } else {
                     (StatusCode::UNAUTHORIZED, "no").into_response()
                 }
@@ -142,7 +141,6 @@ mod tests {
     #[tokio::test]
     async fn a_gateway_is_tried_with_the_key_this_machine_holds_for_it() {
         let base = gateway().await;
-        // Claude Code's key for that address, as the machine's settings hold it.
         let settings = std::collections::BTreeMap::from([
             ("ANTHROPIC_BASE_URL".to_string(), base.clone()),
             (
@@ -154,7 +152,6 @@ mod tests {
             crate::model_launch::local_claude_key_in(&settings, |_| None, &base).as_deref(),
             Some("machine-key")
         );
-        // Another address holds no key here.
         assert!(
             crate::model_launch::local_claude_key_in(
                 &settings,
@@ -165,11 +162,11 @@ mod tests {
         );
 
         let settings = std::collections::BTreeMap::new();
-        // Without a key held for it: skipped, not asked.
         let request = ProbeModelSourcesRequest {
             sources: vec![berry_protocol::ProbeSource {
                 id: "src_aaaaaaaa".into(),
                 base_url: base.clone(),
+                probe_model: Some("glm-5.4".into()),
                 ..Default::default()
             }],
         };
@@ -192,11 +189,11 @@ mod tests {
             ("skipped", "no-key")
         );
 
-        // A named variable with a value: dsh's side tries it.
         let request = ProbeModelSourcesRequest {
             sources: vec![berry_protocol::ProbeSource {
                 id: "src_aaaaaaaa".into(),
                 base_url: base.clone(),
+                probe_model: Some("glm-5.4".into()),
                 dsh_key_env: Some("DSH_KEY".into()),
                 ..Default::default()
             }],
@@ -212,9 +209,9 @@ mod tests {
             ),
             ("reachable", "ok")
         );
-        assert_eq!(
-            answer.results[0].dsh.listed_model_ids.as_deref(),
-            Some(&["glm-5.4".to_string()][..])
+        assert!(
+            answer.results[0].dsh.listed_model_ids.is_none(),
+            "connectivity only — no model listing"
         );
     }
 }

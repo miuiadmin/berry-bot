@@ -530,22 +530,27 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         "the seeded model is in the catalog: {models:?}"
     );
 
-    // The gateway's own model list is read with the hub's key.
+    // Connectivity is probed with one token of a declared model; the
+    // gateway's model list is never asked for (2.2-W1-08 / P10).
     for _ in 0..100 {
-        let catalog = status(&client, &hub).await;
-        if catalog["catalog"]["models"]
-            .as_array()
-            .unwrap()
+        if seen(&log)
             .iter()
-            .any(|model| model["model"] == "glm-5.3-flash")
+            .any(|request| request.uri == "/v1/messages")
         {
             break;
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
     assert!(
-        seen(&log).iter().any(|request| request.uri == "/v1/models"),
-        "the gateway was asked for its models: {:?}",
+        !seen(&log).iter().any(|request| request.uri == "/v1/models"),
+        "discovery is gone; no model list is read: {:?}",
+        seen(&log)
+    );
+    assert!(
+        seen(&log)
+            .iter()
+            .any(|request| request.uri == "/v1/messages"),
+        "connectivity probe sends one token of the declared model: {:?}",
         seen(&log)
     );
 
@@ -1612,6 +1617,8 @@ async fn the_settings_page_sees_what_a_machine_can_reach_and_is_refused_in_words
         machine_of(&again, HOME)["reachability"][&source_id]["claude"]["state"],
         "reachable"
     );
+    // Model discovery is gone: the old discover endpoint is not served
+    // (2.2-W1-08 / P10) and the gateway's undeclared models never join.
     let found = client
         .post(hub.url(&format!(
             "/api/v1/model-catalog/sources/{source_id}/discover"
@@ -1620,16 +1627,15 @@ async fn the_settings_page_sees_what_a_machine_can_reach_and_is_refused_in_words
         .send()
         .await
         .expect("discover");
-    assert_eq!(found.status(), 200);
-    let found: Value = found.json().await.expect("status");
-    assert_eq!(found["discovered"]["unreachable"], 0, "{found}");
+    assert_eq!(found.status(), 404, "discovery endpoint is removed");
+    let after = status(&client, &hub).await;
     assert!(
-        found["catalog"]["models"]
+        after["catalog"]["models"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|model| model["model"] == "glm-5.3-flash"),
-        "the gateway's other model joined"
+            .all(|model| model["model"] != "glm-5.3-flash"),
+        "undeclared models never join from a gateway listing"
     );
 
     // Refusals, in the page's words with what it shows beside: a gateway a

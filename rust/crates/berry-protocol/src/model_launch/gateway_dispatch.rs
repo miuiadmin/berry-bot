@@ -41,6 +41,10 @@ pub struct GatewayConfigureParams {
     pub runtime_id: String,
     #[serde(default)]
     pub revision: i64,
+    /// A hub-derived token this runtime's gateway accepts from the hub's
+    /// relay (`x-berry-source-id` selects the channel). Never shown back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_token: Option<String>,
     #[serde(default)]
     pub routes: Vec<GatewayRouteConfig>,
 }

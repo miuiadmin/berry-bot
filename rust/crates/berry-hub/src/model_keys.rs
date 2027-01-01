@@ -72,6 +72,17 @@ impl KeyCipher {
             })
     }
 
+    /// A token derived from the secret for `label` (e.g. a runtime's gateway
+    /// relay token) — stable across hub restarts, not reversible to a key.
+    pub fn derive_token(&self, label: &str) -> Option<String> {
+        let key = self.key.as_ref()?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"berry-gateway-relay-v1");
+        hasher.update(key);
+        hasher.update(label.as_bytes());
+        Some(hex::encode(hasher.finalize()))
+    }
+
     pub fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, KeyError> {
         let key = self.key.as_ref().ok_or(KeyError::NotConfigured)?;
         if sealed.len() < XNonce::default().len() + 16 {
@@ -103,6 +114,20 @@ mod tests {
 
         let other = KeyCipher::from_secret(Some("another secret"));
         assert!(other.open(&sealed).is_err());
+    }
+
+    #[test]
+    fn relay_tokens_are_derived_per_label_and_need_the_secret() {
+        let cipher = KeyCipher::from_secret(Some("secret"));
+        let a = cipher.derive_token("runtime:m-a").unwrap();
+        assert_eq!(a, cipher.derive_token("runtime:m-a").unwrap());
+        assert_ne!(a, cipher.derive_token("runtime:m-b").unwrap());
+        assert_ne!(a, "secret");
+        assert!(
+            KeyCipher::from_secret(None)
+                .derive_token("runtime:m-a")
+                .is_none()
+        );
     }
 
     #[test]

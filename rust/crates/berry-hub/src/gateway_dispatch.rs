@@ -90,7 +90,9 @@ pub(crate) fn routes_with_key_provider(
             continue;
         }
         let base_url = source.base_url.trim();
-        if base_url.is_empty() {
+        if base_url.is_empty()
+            || crate::model_catalog::ModelCatalog::is_embedded_gateway_url(base_url)
+        {
             continue;
         }
         let Some(key) = key_for(&source.id) else {
@@ -139,6 +141,7 @@ pub async fn configure_runtime(
     let params = GatewayConfigureParams {
         runtime_id: runtime_id.to_string(),
         revision: snapshot.revision,
+        relay_token: state.model_catalog.gateway_relay_token(runtime_id),
         routes: routes_for_runtime(state, &snapshot, runtime_id),
     };
     let params = serde_json::to_value(params).map_err(|err| err.to_string())?;

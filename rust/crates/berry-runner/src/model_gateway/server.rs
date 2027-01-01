@@ -39,6 +39,8 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 pub struct GatewayState {
     config: std::sync::RwLock<RoutesConfig>,
     token: std::sync::RwLock<Option<String>>,
+    /// Token the hub's relay calls this gateway with (`hub.gateway.configure`).
+    relay_token: std::sync::RwLock<Option<String>>,
     pub client: reqwest::Client,
 }
 
@@ -59,6 +61,7 @@ impl GatewayState {
         Ok(Self {
             config: std::sync::RwLock::new(config),
             token: std::sync::RwLock::new(token),
+            relay_token: std::sync::RwLock::new(None),
             client,
         })
     }
@@ -77,20 +80,39 @@ impl GatewayState {
             .unwrap_or_default()
     }
 
-    fn route_for(&self, model: &str) -> Option<RouteConfig> {
-        self.config
-            .read()
-            .ok()
-            .and_then(|guard| guard.route_for(model).cloned())
+    fn route_for(&self, model: &str, source_id: Option<&str>) -> Option<RouteConfig> {
+        let guard = self.config.read().ok()?;
+        if let Some(source_id) = source_id {
+            let routes = RoutesConfig {
+                token: None,
+                routes: guard
+                    .routes
+                    .iter()
+                    .filter(|route| route.source_id.as_deref() == Some(source_id))
+                    .cloned()
+                    .collect(),
+            };
+            return routes.route_for(model).cloned();
+        }
+        guard.route_for(model).cloned()
     }
 
     fn token(&self) -> Option<String> {
         self.token.read().ok().and_then(|guard| guard.clone())
     }
 
-    /// Replace the route table atomically after validating it; the caller
-    /// token is kept (it belongs to the local agents, not the hub dispatch).
-    pub fn replace_routes(&self, config: RoutesConfig) -> Result<usize, String> {
+    fn relay_token(&self) -> Option<String> {
+        self.relay_token.read().ok().and_then(|guard| guard.clone())
+    }
+
+    /// Replace the route table atomically after validating it; the local
+    /// caller token is kept, and a pushed hub relay token replaces the one
+    /// before it.
+    pub fn apply_dispatch(
+        &self,
+        config: RoutesConfig,
+        relay_token: Option<String>,
+    ) -> Result<usize, String> {
         config.validate()?;
         let mut guard = self
             .config
@@ -98,7 +120,19 @@ impl GatewayState {
             .map_err(|_| "gateway routes lock poisoned".to_string())?;
         let applied = config.routes.len();
         guard.routes = config.routes;
+        if let Some(relay_token) = relay_token
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty())
+            && let Ok(mut stored) = self.relay_token.write()
+        {
+            *stored = Some(relay_token);
+        }
         Ok(applied)
+    }
+
+    /// [`apply_dispatch`] without a hub relay token (static/tests).
+    pub fn replace_routes(&self, config: RoutesConfig) -> Result<usize, String> {
+        self.apply_dispatch(config, None)
     }
 }
 
@@ -282,12 +316,18 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 fn authorized(state: &GatewayState, headers: &HeaderMap, uri: &Uri) -> bool {
-    let Some(expected) = state.token() else {
+    let relay = state.relay_token();
+    let local = state.token();
+    if relay.is_none() && local.is_none() {
         return true;
+    }
+    let candidates = candidate_tokens(headers, uri);
+    let matches = |expected: &str| {
+        candidates
+            .iter()
+            .any(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()))
     };
-    candidate_tokens(headers, uri)
-        .iter()
-        .any(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()))
+    relay.as_deref().is_some_and(matches) || local.as_deref().is_some_and(matches)
 }
 
 fn kind_for(status: StatusCode) -> &'static str {
@@ -383,7 +423,12 @@ async fn handle(
             "model-required",
         );
     };
-    let Some(route) = state.route_for(&model_name) else {
+    let source_hint = headers
+        .get("x-berry-source-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|source| !source.is_empty());
+    let Some(route) = state.route_for(&model_name, source_hint) else {
         return error_response(
             protocol,
             StatusCode::NOT_FOUND,
@@ -865,7 +910,7 @@ mod tests {
     #[test]
     fn routes_are_replaced_in_place_and_inline_keys_resolve() {
         let state = GatewayState::new(RoutesConfig::default(), None).unwrap();
-        assert!(state.route_for("glm-5.4").is_none());
+        assert!(state.route_for("glm-5.4", None).is_none());
         let route = RouteConfig {
             model: "glm-5.4".to_string(),
             upstream_protocol: "anthropic-messages".to_string(),
@@ -886,7 +931,7 @@ mod tests {
                 .unwrap(),
             1
         );
-        let current = state.route_for("glm-5.4").unwrap();
+        let current = state.route_for("glm-5.4", None).unwrap();
         assert_eq!(current.source_id.as_deref(), Some("src_1"));
         assert_eq!(resolve_key(&current).unwrap(), "sk-inline");
         assert_eq!(state.routes_len(), 1);
@@ -903,11 +948,11 @@ mod tests {
                 .is_err()
         );
         assert!(
-            state.route_for("glm-5.4").is_some(),
+            state.route_for("glm-5.4", None).is_some(),
             "an invalid push leaves the old routes in place"
         );
         state.replace_routes(RoutesConfig::default()).unwrap();
-        assert!(state.route_for("glm-5.4").is_none());
+        assert!(state.route_for("glm-5.4", None).is_none());
     }
 
     #[tokio::test]
