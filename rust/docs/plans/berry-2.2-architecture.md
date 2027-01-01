@@ -149,7 +149,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | W5-6 通知管线 | outbox 不在事件同事务；7 类 P0 告警走内存 mpsc；冷却顺序缺陷 | `2.2-W0-01` | **部分**：冷却顺序与 SKIP LOCKED 已修（见 §4.1） |
 | P0 缺陷群（auth/relay/MCP/OTA/uniffi） | `?token=` 仍接受；旧 HS256 JWT 默认变 Admin；`/ws/v1/runner-relay` 仍绑同一 handler；旧 MCP 胶水 4,616 LOC + `BERRY_SESSION_TOKEN` 5 文件；`berry-client-uniffi` 被 workspace 排除 | `2.2-W0-02` / `W0-03` / `W0-06` / `W2-02` / `W3-01` | UniFFI 恢复已部分落（`21402a2c`，见 §4.1），其余未开工 |
 
-## 3. Berry 2.2 七大架构支柱（P1–P7）
+## 3. Berry 2.2 八大架构支柱（P1–P8）
 
 ### P1 · 零静默失效与零信任多租户底座
 - **目标设计**：
@@ -211,9 +211,19 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 - **硬指标**：Android/iOS 杀进程重启后游标与含附件 Outbox 100% 恢复；真机 APNs/FCM E2E 推送端到端送达；全仓 `shared/` + `*-next/` = **0 文件**。
 - **明确非目标**：不重做 Android Compose / iOS SwiftUI 界面，严格坚持「换核不换 UI」。
 
+### P8 · 机器级常驻 Agent Runtime 与任意目录访问（Owner 2027-01-01 拍板）
+
+- **目标设计**：
+  1. **一次启动，机器级 Runtime**：`berry-runner` 作为该电脑的用户级常驻服务一次启动（launchd/systemd 登录自启），不再要求配置 `--cwd`/“运行目录”/`BERRY_WORKSPACE_ROOTS` 才能工作；会话的 `cwd` 在运行时按会话选择，Runtime 自身没有工作区根。
+  2. **无应用层目录白名单**：取消“会话 / 终端 / 文件读写 / 目录浏览必须落在允许根内”的限制（`BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` 与 `workspaceRoots` 的 allowedRoots 语义废弃；`workspaceRoots` 至多作为 UI 初始快捷入口，可为空，可浏览整机）。用户可在该机任意绝对路径（家目录、`/`、外接盘、项目目录、其他用户目录）打开工作区、浏览文件、新建会话；Hub/Runner 只校验路径合法性（非空、绝对、无控制字符/空字节）与存在性，不做根白名单拒绝。
+  3. **权限模型 = 操作系统权限 + 提权引导**：文件访问以 OS 用户/ACL 为准；权限不足返回类型化 `permission_denied{path, osCode}`，客户端提供系统授权/提权入口（macOS：TCC「完全磁盘访问」系统设置引导/系统授权弹窗；Linux：polkit/sudo 认证；Windows：UAC/ACL 引导），绝不静默绕过 OS 安全边界；服务若以受限账户运行导致权限不足，安装/诊断向导给出以当前用户运行或授予所需权限的修复路径。
+  4. **多租户边界在机器不在目录**：每台机器通过 per-machine 凭据绑定 namespace/owner（`2.2-W0-02`）；能使用该机器即拥有该机全部目录访问能力，跨 namespace 不能绑定或借用同机。
+- **硬指标**：单台 macOS/Linux 启动一次 runner（不带任何目录限制 env）后，Web 可浏览整机任意目录并以其为 `cwd` 新建会话成功；`BERRY_WORKSPACE_ROOTS` 未设/为空时工作区浏览器无「无根可用」死路；`permission_denied` 在 macOS/Linux/Windows 各有单测或真机验证且 UI 出现授权引导；跨 namespace 伪造机器绑定 403。
+- **明确非目标**：不引入容器/沙箱目录映射或每会话 chroot；不把应用层「允许根」配置作为默认安全手段（安全靠 OS 账户与机器归属）。本条取代 2.1 `W1-06`/`RC-M8` 中「`workspaceRoots` = `allowedRoots` 子集」的口径。
+
 ---
 
-## 4. 四波段 26 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
+## 4. 四波段 27 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
 
 ### Wave 0 · P0 止血、安全边界与零静默失效（1–2 周）
 
@@ -227,6 +237,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W0-06` | P0 | 恢复 `berry-client-uniffi` 编译 + 四合一架构门禁（零环/`--all-targets`/`-D dead_code`/单调 A3）+ 并行 CI `mysql:8.4` + 修 A7 | — | `rust-check.yml` 含 uniffi + `cargo-audit` + `mysql:8.4` 墙钟 ≤ 5m 全绿；协议公共枚举加 `#[non_exhaustive]`；`architecture-limits.json` 禁新增 `overrides`；A7 捕获 3 段 Action |
 | `2.2-W0-07` | P0 | **（3 天复盘新增）** 彻底移除 git 中 `.wasm` 二进制与粗指纹，改 `wasm32` 传递闭环内容寻址缓存构建 | — | `berry-client-wasm/pkg/` 从 git 移除（0 MB 未来二进制污染）；`deploy-web.sh`/CI 按 `cargo metadata --filter-platform wasm32-unknown-unknown` 缓存按需构建 + `twiggy` 门禁生效 |
 | `2.2-W0-08` | P1 | **（3 天复盘新增）** 工程底座加固：`rust-toolchain.toml`、迁移号分配器、合流防吞没检查、`env-vars.gen.md` 代码生成与规则自测 CI | — | 本地与 CI 锁死同一 Rust 版本；`config_schema.rs` 自动生成 `env-vars.gen.md`（忽略 `env_remove`）；`architecture.yml` 强制 `check-pitfalls.test.ts` + `gen-web-parity-baseline --check` + 退役目录 0 引用扫描 |
+| `2.2-W0-09` | P0 | **（Owner 2027-01-01 新增）机器级 Runtime 无运行目录**：runner 一次启动、去掉工作区根/允许根限制；任意目录可浏览/读取/开工作区建会话；权限不足走 OS 提权引导 | — | 无 `--cwd`/`BERRY_WORKSPACE_ROOTS` 启动一次即可工作；任意绝对路径可新建会话（无“无根”死路）；`permission_denied` 带 OS 授权引导；跨 namespace 机器绑定 403 |
 
 ### Wave 1 · 统一核心平面（3–4 周）
 
@@ -269,7 +280,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 | 任务 | 状态 | 已交付提交 | 剩余出门口禁 |
 |---|---|---|---|
-| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367` outbox claim 加 `FOR UPDATE SKIP LOCKED` | 7 类 P0 告警入 Outbox 并删除 256 槽 mpsc；outbox 与 `append_events` 同事务；500→200/SIGKILL 故障注入 E2E；`/metrics` 列名实查 |
+| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367` outbox claim 加 `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 改走 durable Outbox | 其余 P0 告警入 Outbox 并删除 256 槽 mpsc；outbox 与 `append_events` 同事务；500→200/SIGKILL 故障注入 E2E；`/metrics` 列名实查 |
 | `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` 精准 unit 失败告警 + `restore-drill --hub-bin` | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；周度演练 `/health 200` 留账 |
 | `2.2-W1-06` | 部分 | `80663165` 指标驱动 SLA（p95/必需族/构建匹配）；`cde5056f` HTTP route latency 直方图；`7d571ded` ingest lag + append tx 直方图；`f683e98d` relay call/first-byte 直方图 | SQL/RPC/JSON+OTLP 日志补齐；基数有界断言；`hub-sla.py` 注入高延迟必报警退出非零 |
 | `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + 迁移 `0043_native_push.sql` | §6 决策 2 待 Owner 确认；FCM 经海外 Runner 中继真机 E2E；设备 `push_key` 迁移与生产推送收据 |
@@ -302,17 +313,18 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 ---
 
-## 6. Owner 决策建议（**待 Owner 确认**；2027-01-01 复核未拍板）
+## 6. Owner 决策（已确认 1 条 · 待确认 5 条；2027-01-01）
 
-> 下表是 2.2 各前置项的建议方案，**正式拍板前不作为约束或验收依据**；Owner 确认后把本节标题改为「已锁定生效」并在 §0.1 记确认日期与范围。受影响的 `W0-02`/`W0-04`/`W2-02`/`W2-04`/`W2-06` 在确认前可做不依赖该决策的机械部分，不得按本表口径对外宣称已定。
+> 第 **6** 条为 Owner 2027-01-01 已拍板，即刻生效（并入 `2.2-W0-09`）。第 **1–5** 条仍是建议方案，**正式确认前不作为约束或验收依据**；Owner 确认后在对应行标「已确认」并在 §0.1 记日期。受影响的 `W0-02`/`W0-04`/`W2-02`/`W2-04`/`W2-06` 在确认前可做不依赖该决策的机械部分，不得按未决条目的口径对外宣称已定。
 
-| 决策项 | 关联任务 | 建议结论（待确认） | 落地约束 |
+| 决策项 | 关联任务 | 结论 / 建议（状态） | 落地约束 |
 |---|---|---|---|
 | **1. 旧鉴权与 `?token=` 退场** | `2.2-W0-02` | **立即切断 `?token=` 并将旧 HS256 JWT 降级为 `Caller::User`** | 生产 WS/SSE/Terminal 仅接受 `Authorization: Bearer` 与 30s `stream-ticket`；`BERRY_LEGACY_JWT_SECRET_FILE` 严禁再默认提权为 `Caller::Admin`，仅按其 `ns`/`uid` 映射至普通租户。 |
 | **2. FCM 穿透国内网络出口** | `2.2-W2-04` | **复用海外 Runner / 节点中继出网** | 与现役 Telegram 中继一致，经海外节点/Runner 加密中继转发 FCM v1 请求，零新增独立代理机器。 |
 | **3. 异地加密备份落点** | `2.2-W0-04` | **AWS `47.130.2.49` 备机 `age` 加密 `rsync`** | `nightly-backup.sh` 产出后先用离线公钥 `age` 加密，再通过免密 SSH `rsync` 同步至 AWS 备机并保留滚动保留期（异地 RPO `≤ 24h`）；私钥绝不落盘泉州中枢机。 |
 | **4. OTA Ed25519 签名密钥策略** | `2.2-W2-02` | **生成全新 Ed25519 密钥对做双钥过渡轮换** | `ota_verify.rs` 支持 `[old_pubkey, new_pubkey]` 双钥验证窗；CI 接入新离线私钥签发过渡包携带新公钥，全网 Runner 完成换装后再退役旧 `ota-public.pem` 公钥（`13f77491…`）并开启默认 `BERRY_OTA_REQUIRE_SIGNATURE=1`。 |
 | **5. Windows Runner 范围** | `2.2-W2-06` | **2.2 必选：同步交付 `windows-x64` 全套运行时** | Wave 2 必选补齐 Windows Named Pipe `ToolTransport`、Job Object 进程树强杀、Windows OTA 原子换装与 `host_health`，`rust-release.yml` 与 CI 锁死 4 架构矩阵（`linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`）。 |
+| **6. Agent Runtime 目录与权限模型** | `2.2-W0-09` | **✅ 已确认（2027-01-01）：机器级常驻 Runtime，一次启动即可；不再需要“运行目录”，取消目录白名单，任意目录可读/可打开工作区新建会话；无权限走 OS 提权/授权** | 去掉 `--cwd`/`BERRY_WORKSPACE_ROOTS`/`BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` 作为默认限制（`workspaceRoots` 仅作 UI 快捷入口，可为空）；Hub/Runner 接受任意合法绝对路径 `cwd`；只校验路径合法性与存在性；权限不足返回 `permission_denied` + OS 授权入口（macOS TCC/FDA、Linux polkit/sudo、Windows UAC）；多租户隔离靠 per-machine 凭据绑定，不靠目录白名单 |
 
 ---
 
