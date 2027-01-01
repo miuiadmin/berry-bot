@@ -448,7 +448,12 @@ fn apply_active_turn(dto: &mut SessionDto, active: Option<&crate::state::ActiveT
         Some(turn) => {
             dto.thinking = Some(true);
             dto.active_turn_id = turn.turn_id.clone();
-            dto.active_turn_status = Some("running".to_string());
+            // A prompt handed to a runner that has not said `turn.started`
+            // yet may be waiting for a concurrency permit; say so instead of
+            // calling it a running turn. The timestamp is the dispatch time
+            // (the hub's clock for the wait), not a later `turn.started`.
+            dto.active_turn_status =
+                Some(if turn.started { "running" } else { "queued" }.to_string());
             dto.active_turn_started_at = Some(turn.started_at_ms);
         }
         None => {

@@ -391,6 +391,15 @@ pub static NOTICE_CODES: &[NoticeCodeSpec] = &[
         sources: ["notice"]
     ),
     spec!(
+        "turn.queued", aliases: [],
+        NoticeLine, Turn, Info,
+        transcript: Always, lifecycle: Instant,
+        channels: [TRANSCRIPT | INLINE],
+        dedupe: "queued:{session}:{turn}:{occurrence}" / 0 / 3 / 0,
+        i18n: "notice.turn.queued", sensitivity: Public, owner: Hub,
+        sources: ["notice"]
+    ),
+    spec!(
         "turn.failed", aliases: [],
         StateChange, Turn, Error,
         transcript: TerminalOnly, lifecycle: Instant,

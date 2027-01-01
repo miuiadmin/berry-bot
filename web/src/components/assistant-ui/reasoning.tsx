@@ -214,7 +214,10 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         if (!wasStreamingRef.current) {
             wasStreamingRef.current = true
             if (rememberedOpen(reasoningMemoryKey) === undefined) userInteractedRef.current = false
-            startTimeRef.current = Date.now()
+            // Anchor the live clock to the turn's hub timestamp when there is
+            // one, so a page refresh does not restart it at zero.
+            const hubStart = chatContext?.activeTurnStartedAt ?? null
+            startTimeRef.current = hubStart !== null && hubStart > 0 ? hubStart : Date.now()
             setDurationSec(null)
         }
         if (!userInteractedRef.current) {
@@ -228,7 +231,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         update()
         const timer = window.setInterval(update, REASONING_TICK_MS)
         return () => window.clearInterval(timer)
-    }, [isStreaming, isOpen, reasoningCollapsed])
+    }, [isStreaming, isOpen, reasoningCollapsed, chatContext?.activeTurnStartedAt])
 
     useEffect(() => {
         const viewport = summaryViewportRef.current

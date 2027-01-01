@@ -1330,6 +1330,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
         // BERRY_RUNNER_MAX_CONCURRENT_TURNS queue (FIFO) for a permit. A
         // cancel while queued drops the permit wait and runs an already
         // cancelled turn (emits turn.started + turn.ended cancelled).
+        let permit_wait_started = std::time::Instant::now();
         let _permit = match task_shared.semaphore.clone() {
             Some(sem) => tokio::select! {
                 permit = sem.acquire_owned() => permit.ok(),
@@ -1337,6 +1338,15 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             },
             None => None,
         };
+        let permit_wait_ms = permit_wait_started.elapsed().as_millis() as u64;
+        if permit_wait_ms >= 1000 {
+            tracing::info!(
+                session_id = %session_id,
+                turn_id = %turn_id,
+                waited_ms = permit_wait_ms,
+                "turn waited for a concurrency permit"
+            );
+        }
         let outbox = task_shared.outbox.clone();
         let emit_outbox = outbox.clone();
         let emit = move |event: BerryEvent| {
