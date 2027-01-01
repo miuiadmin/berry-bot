@@ -2424,3 +2424,92 @@ async fn a_turn_cut_by_a_resume_upgrade_is_sent_again_on_the_new_builds_hello() 
     );
     db.cleanup().await;
 }
+
+/// A prompt the runner answers with `duplicate` (or an older runner's bare
+/// `applied`, with no turn started) was already completed on that runner
+/// before: the hub's unstarted placeholder must be settled instead of
+/// waiting forever, requeueing the same prompt on every reconnect. It marks
+/// the prompt taken, ends the placeholder turn, and leaves the session free
+/// for the next prompt.
+#[tokio::test]
+async fn a_prompt_the_runner_already_completed_is_settled_without_a_turn() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-dup"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m-dup").await;
+
+    async fn wait_settled(client: &Client, hub: &Hub, session_id: &str, id: &str) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let row = row_of(client, hub, session_id, id).await;
+            if row["invokedAt"].is_i64() && row["deliveryState"] == "dispatched" {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the duplicate prompt {id} was not settled: {row}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while berry_hub::queue::active_turn(&hub.state, session_id)
+            .await
+            .is_some()
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the placeholder turn of {id} was not cleared"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    // An older runner skips its duplicate with a bare `applied` receipt and
+    // no turn events at all.
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-dup").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt command");
+    send_json(
+        &mut runner,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": cmd["params"]["commandId"], "state": "applied"}
+        }),
+    )
+    .await;
+    wait_settled(&client, &hub, &session_id, "cm-dup").await;
+
+    // A newer runner names it `duplicate`. The session is free immediately,
+    // and the same settlement applies.
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-dup-2").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("second prompt command");
+    send_json(
+        &mut runner,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": cmd["params"]["commandId"], "state": "duplicate"}
+        }),
+    )
+    .await;
+    wait_settled(&client, &hub, &session_id, "cm-dup-2").await;
+
+    db.cleanup().await;
+}
