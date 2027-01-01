@@ -8,7 +8,7 @@
 
 > **本文件 §1–§4 记录的是 2.1 现状实现**（手写路由文件、hub 目录发现/探测模型、hub 直连/代发）。以下为目标定位，实现改造以 `2.2-W1-08` 为准，完成后 §1–§4 随实现更新。
 
-- **每个 Agent Runtime 自带一个属于自己的小模型网关**：`berry-runner` 内置，回环 `127.0.0.1:18790`，四协议互转；**Agent 进程只连本机小网关**。
+- **每个 Agent Runtime 自带一个属于自己的小模型网关**：`berry-runner` 内置，本机回环 HTTP（单进程默认 `127.0.0.1:18790`；**A/B 双活升级期间按代际动态分配回环端口并通过 env 注入本代 Agent 子进程，见 `plans/berry-2.2-runtime-ab-upgrade.md` §9.4**），四协议互转；**Agent 进程只连本机小网关**。
 - **全平台自动采集 → 全部上报 hub**：Runtime 自动读取本机所有支持平台（Claude Code / Codex / DSH / 其他 ACP 系：Pi、Cursor、OpenCode、Copilot、Agy 等）**自己配置的**模型渠道（地址、协议、密钥/令牌、配置的模型清单），全部上报 hub；**不调 `/v1/models` 发现/补模型**（平台配置声明什么就是什么），保留连通性探活（不列模型）。
 - **Hub 统一保管与分发**：所有密钥/令牌上收 hub 密封保存（`BERRY_SECRET_KEY`）；hub 按「渠道绑定的 Runtime」（默认=上报机，owner 可改绑）把 routes + key 经 WSS 下发到该 Runtime 的小网关（启动/变更/改绑即同步，推新撤旧）；手工源保留（需选服务 Runtime）。
 - **本机连接 + Hub 中继统一管理**：渠道绑定本机 → 本机网关直接出上游；渠道绑定别的 Runtime → 本机网关发起 → hub 中继（鉴权/审计/预算/熔断）→ 目标 Runtime 小网关 → 本机出上游。**上游连接永远由 Runtime 本机发起，hub 不直连上游。**
@@ -45,7 +45,7 @@
 
 | 环境变量 | 默认 | 含义 |
 |---|---|---|
-| `BERRY_RUNNER_MODEL_GATEWAY_BIND` | `127.0.0.1:18790` | 监听地址；`off`/`0`/`false`/`no` 关闭；非回环绑定**必须**同时有调用方 token，否则拒启。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_BIND` | `127.0.0.1:18790`（A/B 双活时按代际传 `127.0.0.1:0` 动态分配） | 监听地址；`off`/`0`/`false`/`no` 关闭；非回环绑定**必须**同时有调用方 token，否则拒启。 |
 | `BERRY_RUNNER_MODEL_GATEWAY_ROUTES` | `<state_dir>/model-gateway.json`，否则 `~/.berry/model-gateway.json` | 路由文件路径。文件缺失或无效时以**零路由**启动并打 WARN（模型调用返回 404 `model-route-not-found`）。改文件后需重启 runner 生效。 |
 | `BERRY_RUNNER_MODEL_GATEWAY_TOKEN` | 路由文件的 `token` | 调用方令牌；优先于文件。`/health` 不鉴权，其余接口（含 `/v1/models`、`count_tokens`、全部推理路由）在配置了 token 时要求 `Authorization: Bearer <token>`、`x-api-key`、`x-goog-api-key` 或 Gemini 的 `?key=` 之一；未配置 token 时只在回环上工作。 |
 

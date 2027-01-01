@@ -1,7 +1,7 @@
-# Berry 2.2 专项设计方案 · 统一文件中转与下载交付平面（P10 / `2.2-W2-07`）
+# Berry 2.2 专项设计方案 · 统一文件中转与下载交付平面（P11 / `2.2-W2-07`）
 
-> 状态：**定稿待开工（2027-01-01）**｜关联总纲：`rust/docs/plans/berry-2.2-architecture.md`（P10 / `2.2-W2-07`）
-> 涉及模块：`berry-protocol`、`berry-domain`、`berry-store`（迁移 `0044`）、`berry-hub`、`berry-runner`、`berry-tools`、`berry-cli`、`berry-client-kernel`、`web/`、`android/`、`ios/`
+> 状态：**Phase 1/2 主体已交付（`e8899978`，2027-01-01）；剩余磁盘硬帽/移动端卡片/Phase 3 见 `berry-2.2-ledger.md` §3**｜关联总纲：`rust/docs/plans/berry-2.2-architecture.md`（P11 / `2.2-W2-07`）
+> 涉及模块：`berry-protocol`、`berry-domain`、`berry-store`（迁移 `0044_file_relay_and_delivery.sql` 已合入并上线；后续新迁移由 `scripts/next-migration.sh` 分配 ≥ `0047`）、`berry-hub`、`berry-runner`、`berry-tools`、`berry-cli`、`berry-client-kernel`、`web/`、`android/`、`ios/`
 
 ---
 
@@ -39,7 +39,7 @@ Berry Bot 当前的文件流转只打通了**单向半截**：
 ### 3.1 `files` 表增量字段（向后兼容，老 Hub 可无损回滚）
 
 ```sql
--- 0044: file relay, delivery metadata, TTL expiration and share links (P10 / 2.2-W2-07).
+-- 0044: file relay, delivery metadata, TTL expiration and share links (P11 / 2.2-W2-07).
 
 ALTER TABLE `files`
     ADD COLUMN `purpose` VARCHAR(32) NOT NULL DEFAULT 'user_upload',

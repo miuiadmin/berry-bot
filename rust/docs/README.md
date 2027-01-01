@@ -23,7 +23,11 @@
 | [`plans/berry-2.1-architecture.md`](plans/berry-2.1-architecture.md) | **Berry 2.1 架构蓝图与路线图**：2.0 实证复盘、7 大结构硬债、P1–P6 支柱、Wave 0–3 实施计划与量化门禁 | 2.1 决策拍板或各波段收口验收时 | 日常流水与凭据 |
 | [`plans/berry-2.1-parity-addendum.md`](plans/berry-2.1-parity-addendum.md) | **Berry 2.1 Legacy Parity 归并**：旧 TS 栈 93 项未移植缺口的逐项去向（吸收/新增/替代/不做/延后/暂停）、5 个新增任务、Web Parity 100% 门禁 | 缺口去向/优先级/状态变化时；W2-04 门禁验收时 |
 | [`plans/berry-2.1-w0-06-salvage-ledger.md`](plans/berry-2.1-w0-06-salvage-ledger.md) | **2.1-W0-06 打捞台账**：旧栈删除后哪些契约/fixture/模板被打捞到本仓、W0-04 删除清单逐项处置 | 打捞新增/收口时 |
-| [`plans/berry-2.2-architecture.md`](plans/berry-2.2-architecture.md) | **Berry 2.2 架构演进计划**（含 **§8 Web 布局原理 × ZCode 对齐专项**：Workflow 8 路审计 + 对抗核验后的 P0/P1/P2、已对齐清单、W0–W5 波次与 D1–D17 决策） | 2.2 决策/实施/验收；布局/工作台/路由/滚动/终端保活架构改动前 | 已验证的逐项事实与验收矩阵 |
+| [`plans/berry-2.2-architecture.md`](plans/berry-2.2-architecture.md) | **Berry 2.2 架构演进总纲**：目标 G0–G8、17 条铁律、12 大支柱 P1–P12、33 任务与 2.2/2.3/2.4 发布火车、兼容窗、27 项硬指标、11 条 Owner 决策 | 2.2 决策/实施/验收总入口 | 逐条进度与生产对账（看 ledger） |
+| [`plans/berry-2.2-ledger.md`](plans/berry-2.2-ledger.md) | **Berry 2.2 执行基线与进度台账**（append-only）：仓库/生产快照、迁移水位、已交付提交、33 任务逐条剩余门禁、复盘尾巴与重整记录 | 对账/划完成/查剩余门禁时 | 任务定义（看总纲 §4） |
+| [`plans/berry-2.2-web-layout-zcode.md`](plans/berry-2.2-web-layout-zcode.md) | **Web 布局原理 × ZCode 对齐专项**（原 §8）：P0/P1/P2、已对齐清单、W0–W5、D1–D17；**主体排 Berry 2.3 极薄壳换核后实施** | Web 布局/工作台/路由/滚动/终端保活改动前 | 2.2 内只做纯 CSS/路由小修 |
+| [`plans/berry-2.2-runtime-ab-upgrade.md`](plans/berry-2.2-runtime-ab-upgrade.md) | **Agent Runtime A/B 槽位与双活排水零停机升级（P12）**：`berry-shim`、五阶段 FSM、双代际协议 + 6 条分布式契约；Phase 1 并入 `W2-02`，Phase 2/3 排 Berry 2.3 | Agent Runtime 升级/双活/网关端口/PTY 交接改动前 | 不做活子进程热迁移 |
+| [`plans/berry-2.2-file-relay-and-delivery.md`](plans/berry-2.2-file-relay-and-delivery.md) | **P11 统一文件中转与下载交付平面详设**（`2.2-W2-07`；主体已交付 `e8899978`） | 文件流式/206/票据/跨机附件改动前 | 迁移 0044 已上线，新迁移 ≥0047 |
 | [`parity/README.md`](parity/README.md) | **Parity 冻结基线**：旧 Web 功能面清单（148 路由 / 旧 SSE 事件面）+ 6 份旧契约 fixture + 再生成命令 | W2-04 删 core-bridge 前重生成；之后只读冻结 |
 | `~/code/test/文档/技术调研/*.md` | **带日期的研究/复盘/计划/避坑**（本地知识库） | 每次大复盘/方案产出；必须写快照 SHA 与证据 | 作为产品规范真源（应由 architecture/protocol 吸收） |
 | `~/code/test/文档/运维状态/*.md` | 切流记录、未完成事项聚合、服务器/运维状态 | 每次部署/运维事件；进度对账 | 代码设计细节 |

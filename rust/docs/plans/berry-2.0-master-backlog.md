@@ -6,7 +6,7 @@
 >
 > **聚合说明**：本总账汇总仓库 `rust/docs/`、`docs/` 与相关运维记录。**后续进度只更新本文件与对应细化计划，所有关闭项必须附 commit + 测试命令/结果 +（若标上线）部署收据。**
 >
-> **★2027-01-01 并轨（2.1/2.2 账实修订）**：本总账多处「仍未做」已过期。2.1 收尾、2.2 全部任务、实测基线、进度台账与延后/不做清单以 [`berry-2.2-architecture.md`](berry-2.2-architecture.md) 为准（§0.1 执行基线、§2.1 账实修订、§4.1 进度台账、§7 范围外清单）；本文件保留为 2.0 历史账与回执清单，本节只订正明确过期的声明。
+> **★2027-01-01 并轨（2.1/2.2 账实修订）**：本总账多处「仍未做」已过期。2.1 收尾、2.2 全部任务、实测基线、进度台账与延后/不做清单以 [`berry-2.2-architecture.md`](berry-2.2-architecture.md)（任务/目标/范围外 §7）与 [`berry-2.2-ledger.md`](berry-2.2-ledger.md)（§1 执行基线、§3 进度台账、§4 复盘尾巴）为准；本文件保留为 2.0 历史账与回执清单，本节只订正明确过期的声明。
 >
 > **★2026-12-30 审计修订**（完整报告 [`berry-2.0-plan-audit-2026-12-30.md`](berry-2.0-plan-audit-2026-12-30.md)，审计快照 `0864e23a` / 复核 `40264a2f`）：本总账下方多处“已落地并上线/全部落地/已核实闭合”**缺少部署收据、验证命令或已被代码证伪**。执行前必须先读文末「2026-12-30 审计修订与证据缺口」；状态以 `Evidence`（commit + 测试命令/结果 + 部署收据）为准，不以状态文字为准。审计共 36 项（2 P0、14 P1、18 P2、2 P3），其中 P0 为 MCP 网关 fail-open 与 Agent 工具审批/外泄模型脱节；另有 D1 Telegram 与 12-28 记录矛盾、D3 与对话不稳 §9.1 默认 idle-only 冲突、W1 部署未入账、wasm 陈旧 4.80MB、DR/容量/可观测/时钟等空白。
 
@@ -58,7 +58,7 @@
 | **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁（A1–A5）+ CI `wasm32` + `web-check` + **`berry-testkit`**（`FakeClock` / `FaultControl` 故障注入 / 唯一 golden trace 夹具） | **已完成**（`5aea96e7`、`2da70774` + `ac6b8198`） |
 | **Wave 1** | *(审计修订：实现为部分，见文末)* 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects`（**覆盖全事件类**：turn / tool（含 output/diff/cancelled）/ subagent / workflow（含 removed）/ goal / plan / background（含 snapshot/lost）/ error / notice / usage / outbox）、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、**`tool_semantics.rs`（`tool_reading`/`merge_tool_record`/`close_tool_record` 唯一一份）**；`SessionCheckpoint` DB 重建集成测试；**golden trace 在 domain / store / client-core / wasm 四端同一终态** | **已落地**（`d9853410` + `ac6b8198`；四端 golden + 故障注入 + checkpoint 带库测试绿）|
 | **Wave 2** | *(审计修订：部分)* 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`**（+ `checkpoint_test.rs` 增量重建/幂等重放/与 golden 对账带库测试）+ **`ws_runner` 每次 `TurnEnded` 后台自动推进 checkpoint** + `retention.rs` 覆盖 `model_call_audit` + `usage.rs` 排除历史 `basis='last_call'` 全部落地 | **已落地并上线** (`e0978a24`, `86a2cbc9`、`2feb1188`) |
-| **Wave 2.5 · 统一事件/通知/会话状态（W5-6）** | **部分（2027-01-01 订正，原写「未实施/未开始」已过期）**：Stage 1 类型化 payload + `notice_outbox`/`notification_state`/ack 已上线（见文末回执）；冷却改为送达成功后消费（`7626d0ea`）、outbox claim 加 `FOR UPDATE SKIP LOCKED`（`31acd367`）。细项见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md) | **部分**；余项（7 类 P0 告警同事务入 Outbox、去 256 槽 mpsc、故障注入 E2E）并入 `2.2-W0-01`，验收见 [`berry-2.2-architecture.md`](berry-2.2-architecture.md) §4.1 |
+| **Wave 2.5 · 统一事件/通知/会话状态（W5-6）** | **部分（2027-01-01 订正，原写「未实施/未开始」已过期）**：Stage 1 类型化 payload + `notice_outbox`/`notification_state`/ack 已上线（见文末回执）；冷却改为送达成功后消费（`7626d0ea`）、outbox claim 加 `FOR UPDATE SKIP LOCKED`（`31acd367`）。细项见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md) | **部分**；余项（7 类 P0 告警同事务入 Outbox、去 256 槽 mpsc、故障注入 E2E）并入 `2.2-W0-01`，验收见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §3 |
 | **Wave 3** | *(审计修订：部分；`40264a2f` 加 drain lease)* **`drain-then-upgrade`** 全链上线实测（`cancelledTurns=0`）、**`PromptDedup`** 接入 `ws.rs` 运行时、**D7 Hub 单一 Stall 权威**（`DEFAULT_TURN_STALL_MS=0`）、新建 **`berry-runner/src/kit/mod.rs`** 基座边界、**四适配器迁入 `berry-runner/src/adapters/{claude,codex,acp,pi}/`**（根路径 `pub use` 兼容 + A6 守门）、Pi `berry_change_title` 200 字符上限对齐、已抽 `mcp_http.rs` 与 `codex_plan.rs` 并把 `http.rs` 棘轮收紧 `4750→4730` | **已落地并上线** (`e0978a24`, `c9c1e68f`、`2feb1188` 适配器目录化) |
 | **Wave 4** | *(审计修订：部分 + P0 缺陷)* 零 SQL **`berry-mcp`** crate + Hub **`GET /api/v1/mcp/catalog`** + **Hub 统一 JSON-RPC 2.0 网关 `POST /api/v1/mcp`**（`initialize` / `tools/list` / `tools/call` + fail-closed `HubEnforcedPrompt` 与 `Deny` 校验）+ Runner `mcp_bridge` `skill_list` 全部落地并通过实库集成测试 `tests/mcp_gateway.rs` | **已落地并上线** (`a29d6c27`, `c9c1e68f`, `86a2cbc9` + 本批) |
 | **Wave 5** | *(审计修订：部分；pkg 陈旧/超预算)* 消除 `berry-client-core` 流式热路径整会话深克隆（`k2k3-1`）、新增 **`RestClient::fetch_snapshot_light`**（`?light=1`）、Web `tsc` + 317 条 `core-bridge` 单测全绿 | **核心已落地** (`a0ef0131` + 本批) |
@@ -118,14 +118,14 @@
 
 ### 仍未做（诚实记账，勿标完成 · 2027-01-01 并轨订正）
 
-> 以下为 2.0 遗留未完成项；**归属与最新状态以 [`berry-2.2-architecture.md`](berry-2.2-architecture.md)（§2.1 / §4.1 / §7）为准**，本段只做账实订正，不再作为独立任务清单。
+> 以下为 2.0 遗留未完成项；**归属与最新状态以 [`berry-2.2-architecture.md`](berry-2.2-architecture.md)（§2.1 / §7）与 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §3 台账为准**，本段只做账实订正，不再作为独立任务清单。
 
 - **Wave 2.5 / W5-6 统一事件/通知/会话状态（部分）**：Stage 1 已上线；冷却顺序（`7626d0ea`）与 `SKIP LOCKED`（`31acd367`）已修。剩余：7 类 P0 告警同事务入 Outbox 并删除 256 槽 mpsc、`append_events` 同事务落 outbox、500→200/SIGKILL 故障注入 E2E、混版矩阵收据 → 并入 `2.2-W0-01`。
 - **Audit A-16 残余（订正）**：Pi dialog bridge（`ctx.ui.confirm/select/input/editor` → QuestionBroker → `extension_ui_response`）已落（`RC-M6`，`adapters/pi/runtime.rs`）；巨石现状 `codex/mod.rs` 1,278 行 / `acp/mod.rs` 2,552 行 / `pi/mod.rs` 1,322 行（`acp` 仍超 1,500 行上限）→ 归 `2.2-W3-05`；四适配器真实抓包夹具仍缺。
 - **Audit A-13 残余（决定不做）**：`source_seq` 唯一/去重约束**不做**——幂等已由 `event_id` 唯一键保证，加约束会挡 runner 重启后 `source_seq` 复用；删除此前「未做」声明。typed payload（`UsageRoundSummary`/`RateLimit`）已补（`5ac7405b`）。
 - **Wave 5 Web 四层影子状态退场（仍成立）**：`web/src/lib/message-window-store.ts`、`web/src/chat/reducerTimeline.ts` 与 `core-bridge` 仍在；归 `2.2-W2-03` / `2.2-W3-02` 分阶段绞杀（`berry-2.2-architecture.md` §2.1）。
 - **Wave 6 §12.5 旧栈清退（订正）**：旧 TS `hub/`、`cli/`、`relay/`、`web-next/` **已物理删除**；仍在的是 `shared/`、`android-next/`、`ios-next/`（归 `2.2-W3-04`）。`session_state.tools` 数据已由迁移 0042 清空，旧列保留供回滚（下次迁移顺手 DROP，不专项）；nginx 遗留路由下线仍未做。
-- **Track 3-B（订正）**：外置 OSS 跨协议转换网关方案已放弃；改为随 runner 内置 Rust 模型网关并已上线（`116a3571` 等，见文末回执）；剩余只是各机路由/源注册收尾与 pinned relay 语义（`42e3a733`、`relayMachineId` 见 `berry-2.2-architecture.md` §0.1）。
+- **Track 3-B（订正）**：外置 OSS 跨协议转换网关方案已放弃；改为随 runner 内置 Rust 模型网关并已上线（`116a3571` 等，见文末回执）；剩余只是各机路由/源注册收尾与 pinned relay 语义（`42e3a733`、`relayMachineId` 见 `berry-2.2-ledger.md` §2）。
 
 ---
 
@@ -243,4 +243,3 @@
 | **A-07 生产 nginx `?token=` 日志脱敏与历史清扫** | **已闭环并上线** | `83c87cb9` + `121.205.88.108` 全量清扫 | 生产 `/etc/nginx/nginx.conf` + `20-berry-ucyy.conf` 实装 `$berry_redacted_request` 映射与 `main` 日志格式，清扫全部 28 个在役/轮转/`.gz` nginx 日志共 **62,214 条**历史明文 `token=`；实测探针 `GET /health?token=REDACTED`、`remaining_unredacted_tokens = 0`；模板归档 `rust/deploy/nginx/01-berry-log-redact.conf` |
 | **GitHub Actions 双工作流（`Architecture` + `Rust stack`）100% 转绿** | **CI 实证全绿** | `6eb07ca9`, `69bc485e`, `d42e60a9`, `f035ecd5` | 清零全部 42 条 RFC-001 Web 循环依赖（`383 < 388` 基线，净减少 5 条）+ 修复 Rust 1.101 严格 Clippy 全部 4 处新增 lint + 移除 `berry-mcp` 冗余依赖 `berry-protocol`；GitHub Actions **`Architecture`** 与 **`Rust stack`**（`main` & `rust-rewrite`，含 MySQL 8.0 全套集成测试与 627/627 Web 套件）持续全绿 |
 | **W5-6 `notification_state` 冷却防风暴 + L-14 RustSec 零 CVE 零 `unsafe-libyaml`** | **已闭环并上线** | `3100e504`, `3e4e89fd`, `77e71cee` | ① 接通 `0039` 第四张表 `notification_state`（`Store::check_and_record_notice_cooldown` + `notice_planner` 按 `dedupe.window_ms` 抑制风暴 + `retention.rs` 裁剪，MySQL `notice_outbox_test` 绿，生产 Hub `3100e504` 已上线）；② 修复 CI `rustsec/audit-check@v2` `working-directory: rust` + `checks: write`，升级 `rusqlite 0.32.1 → 0.41.1`（`libsqlite3-sys 0.39.1` / SQLite 3.54.1）根除 `CVE-2026-119375`（`RUSTSEC-2026-0459`），移除 `serde_yaml`/`unsafe-libyaml`（`RUSTSEC-2024-0449`）；CI `52730006848` 实测 446 个依赖 **`0 vulnerabilities`** |
-

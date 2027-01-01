@@ -1,0 +1,106 @@
+# Berry 2.2 执行基线与进度台账（append-only · 2027-01-01 重整快照）
+
+> **定位**：由 `berry-2.2-architecture.md` §0.1 / §4.1 / §4.3 拆分独立，专门承载**执行基线、生产对账、已交付收据与按任务进度台账**；总纲只保留目标、支柱、任务定义、硬指标与 Owner 决策。
+> **任务定义不改**：任务编号与验收口径以 `berry-2.2-architecture.md` §4 为准；本台账只追加交付证据与剩余门禁。未列出的任务 = 尚未开工或仅有原小比例基础。
+> **证据化规则（G0 / L-11 / L-15）**：`完成` 必须同时有「代码提交 + 门禁实跑结果 +（运行面）部署收据/BuildStamp」；只修了部分路径一律记 `部分` 并保留剩余门禁。
+
+---
+
+## 1. 执行基线快照（2027-01-01 重整复核）
+
+| 组件 | 当前值（复核时间 2027-01-01 15:00 CST） | 说明 |
+|---|---|---|
+| 仓库基线 | `4c330808` | `main == origin/main == origin/rust-rewrite`（本快照合并了 `rust-rewrite` 上的 3 笔 P10 DSH 去重热修 `19edc9c7`/`c2a63bd6`/`7a1e6112` 与 main 上的 3 笔提交，恢复 L-12 单一基线） |
+| 生产 Hub | `27fbb3bd` · `#1060` | 实测 `https://berry.ucyy.cn/health` HTTP 200；`build=27fbb3bd`；`pools.write 9/7/24`、`read 13/12/16`；迁移最大号 **`0046_purge_discovered_models.sql`** |
+| 生产 Web | `#1060`（`gitSha: turn-admission`） | 实测 `https://berry.ucyy.cn/version.json` HTTP 200；生产版本号随部署滚动，**以线上 `/health` 与 `/version.json` 实测为唯一真相** |
+| Runner 主机 A / B | 按各机 `runner.hello.runtimeBuild` / `/api/v1/machines` 实时为准 | 历史快照曾长期停在 `20261230-berry-2.1-aa60a75c`；2.2 起由 `W0-10` 版本展示 + `W2-02` 磁盘 A/B 零停机升级闭环接管，不再人工抄录易漂移的构建号 |
+| 迁移号水位 | `0046` | `0043_native_push.sql`（W2-04）、`0044_file_relay_and_delivery.sql`（W2-07 已合入并上线）、`0045_session_events_type_seq_idx.sql`（W1-03/W1-06 索引）、`0046_purge_discovered_models.sql`（W1-08）；**后续新迁移一律由 `scripts/next-migration.sh` 分配 ≥ `0047`，文档不再写死旧号** |
+
+> 注：2027-01-01 期间 `origin/main` 与 `origin/rust-rewrite` 曾两次并行分叉（L-12 违例），且 105 笔提交里因多次双分支 merge 混入 **9 对相同 `patch-id` 的重复 cherry-pick 提交**；本次 `4c330808` 已做双向合并收敛。后续合并必须直接用 merge 推进，不再用 cherry-pick 复制同一提交。
+
+---
+
+## 2. 已交付清单（进基线，不占 2.2 任务号）
+
+### 2.1 2.1 收尾（进基线）
+
+| 项 | 提交 | 说明 |
+|---|---|---|
+| RC-M7 worktree | `4dcfeea3`, `4f5a5d7c` | `workspace: {type:"worktree"}` 建兄弟 worktree、`BERRY_WORKTREE_*` 注入 4 适配器、删会话 best-effort `gitWorktreeRemove`、命名对齐旧 runner（`berry-bot-<name>` / `<MMDD>-<4hex>`）；hub `tests/worktree.rs` 3 条 + runner 单测 |
+| RC-M2 统一写栅栏 | `34048ba2` | `session_fence.rs`：fork/rewind/clear/会话删除/消息删除/截断共用 `queue_gate` + `(expectedEpoch, expectedLastSeq)`（409 `session_changed`），结算 checkpoints/resume prompts/native id/session_tasks；`tests/session_fence.rs` 3 条 |
+| HB-L1 rescue 接线 | `0c3032b8` | `rescue.sh` 调 Rust `berry-runner run --cwd`（launchd/systemd 优先）、日志 `~/.berry-rust/logs`；hub 侧写 `/opt/berry/rescue/rescue.cmd`；临时 HOME 冒烟通过（`--cwd` 将在 `W0-09` 移除） |
+| Web 样式/交互尾项 | `e7bdca73`, `9b6ede85`, `a83f6c28`, `8917eba3` | composer/menus/model picker/header/side-pane 修复与测试 |
+| `relayMachineId` 表单 | `fbc8a573` | shared zod 补字段（视图 + 更新请求，空串归一 `null`）；网关卡片加「经指定机器代发」下拉与提示；四语言 + 页面 79 条测试/typecheck 绿 |
+| 共享模型网关收尾 | `b42b13e2`, `42e3a733`, `ead34927`, `1affae58`, `ba12f387` | pin 固定代发、清密钥持久化、真实 `relayConnected`、上游 `stream:true` + 工具名配对 + 慢回合保活、三 agent catalog 与类型修复 |
+
+### 2.2 2027-01-01 计划外已交付（底座增强，进基线，不占 2.2 任务号）
+
+| 项 | 提交 | 说明 |
+|---|---|---|
+| 连接池死锁架构重构 + 自愈 | `5643a521`, `c39d2c4f`, `e9ef9803`, `be1fa17a`, `e57cba97` | `after_connect` 会话超时契约、读写池硬隔离、`db_exec` 取消安全边界、诚实 503 `/health` + `Retry-After`、零 SQL `pool_snapshot()` + `ping_pools()`、`watchdog` `Type=notify` + `WatchdogSec=45s`、`hub-watch`/`hub-alert`/`hub-sla` 自愈；`0045` 复合索引；`active_streams LIMIT 2000`；30s Auth 缓存；批量未读消 N+1 |
+| 思考档位统一排序与去假档位 | `7ff53597`（+ Wasm 同步 `8ccb30fe` 等） | 全栈统一强度阶梯 `Default/Off < Minimal < Low < Medium < High < XHigh < Max < Ultra`；Hub `picker.rs` 按强度排序 BTreeMap keys、`CODEX_EFFORTS` 去掉假 `max`；Runner ACP `effort_intensity_rank` 补 `off/ultra`；Web 修复 `currentEffort` 前插与 Grok 假 Claude 档位 |
+| 会话列表 2 档模式与秒开首屏 | `1936400e` | 3 种预加载模式精简为「按需加载 / 智能预加载」；移除首屏 `/timeline` 的 400ms `whenSnapshotApplied` 阻塞、串行 `GET /sessions/:id`、慢 `/tasks` 阻塞、150ms 通知节流、Core 下 200 条 manifest 抢跑；首屏 REST 最新消息即时上屏 |
+| 消息区 3px 假滚动陷阱根治 | `997629b9` | 全仓 22 处 `overflow-x-hidden` → `overflow-x-clip`、`.zcode-collapse-inner` `overflow: clip`；新增 `noAccidentalOverflowScroll.test.ts` 永久门禁 |
+| 聊天工作折叠与计时模型 | `e69f0890`（+ `053d2430` 等） | `TurnWorkHeader.showClock` 解耦单计时器与工作折叠；`AssistantMessageContent` 分段式 `renderWorkRegion()` |
+
+---
+
+## 3. 33 项任务进度台账
+
+> 图例：`完成` = 全部门禁与收据齐备；`部分` = 已交付部分并列出真实剩余；未列出的任务均为**未开工**（或仅原 2.1 遗留基底）。
+> 当前 33 项中：`完成` 0 项（`W1-06` 核心已通但仍有 4 条加固尾巴，按 `L-15` 退回 `部分`）；`部分` 13 项；其余未开工。
+
+| 任务 | 状态 | 已交付提交 | 剩余出门口禁 |
+|---|---|---|---|
+| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367`/`08b0b0be` outbox claim `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 走 durable Outbox；`08b0b0be` 直接 Notice outbox 与 `append_events` 同事务、5xx 重试、500→200 与 held 租约恢复 E2E；`1b9e5be3` notice 水合不吞同批后续事件 + `DeliverySummary` 按消息判成败；`4b83043d` 启动回收 held 行、直接 Notice 唤醒 worker、`native_push` 全失败判错不抑制 webpush | 其余 P0 告警（permission/question/turn.failed/turn.ended）入 Outbox 并删除 256 槽 mpsc；`DedupeSpec.key_template` 接线；`agent.notify` 真实入口（REST/MCP）仍走 legacy；SIGKILL 生产故障注入与 `/metrics` 列名实查 |
+| `2.2-W0-03` | 部分 | `6b03fc77` `RunnerRelayOpenParams` 携带 `chunkCount+bodySha256`、缺片 502 `relay_chunks_incomplete`、30s TTL/64 MiB 上限、`out_rx` 优先 `relay_rx`；7 MiB E2E；`67a2fd41`/`7843aba4` `hub.ping` 发送等待直方图 + `hub-sla` p95≤50ms 门禁 | 满载中继压力下 `hub.ping` p99 实测留账；`ping_enqueued` 单槽覆盖/`try_send` 失败盲区；独立 `/ws/v1/runner-relay` 归 `W1-04` |
+| `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` + `restore-drill --hub-bin`；`bceee92e` Hub host-alert 兜底；`5643a521`/`e57cba97` 自愈 watchdog、冷却与告警窗口 | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；`restore-drill` 生产首次实跑与 `/health 200` 留账；mysqldump `PROCESS` 警告；live blob 备份 tar 竞争（`file changed as we read it`） |
+| `2.2-W0-05` | 部分（约 65–70%） | `b1ac3a46` 斩断 `agentUpdate.ts` → `facade` 静态链、抽无 Zod `agentConfigDescriptors.ts` 使入口 Zod 归零、删 `@elevenlabs/*` 与 `@simplewebauthn/browser` 及 passkey/voice 入口文件；`vendor-voice` `488.4 KB → 0 KB`，`index-*.js` `1,103.7 KB → 754.0 KB` raw（-349.7 KB） | `index-*.js` 现 `754 KB` raw，距门禁 `≤ 550 KB` raw 还差 **204 KB**；`web/src/` 仍残存 28 个 Voice/Dictation/Passkey 生产文件（约 4,849 LOC）未物理清除 |
+| `2.2-W0-06` | 未开工（有部分基底） | `21402a2c` 恢复 `berry-client-uniffi` 编译（未回 `default-members`）；`5643a521` 自愈与 503 | `berry-client-uniffi` 移回 `default-members`；修 `check-architecture.sh` 的 `rust_prod_lines()` 在首个 `#[cfg(test)]` 截断 bug；`mysql:8.4` 并行 CI、`cargo-audit`、`cargo clippy --all-targets -D warnings`、`-D dead_code`；`#[non_exhaustive]`；A7 3 段 Action 正则 |
+| `2.2-W0-07` | 未开工 | — | `.wasm` 与粗指纹仍在 git（2.08 MB blob）；改造 4 条构建链为 `wasm32` 闭环内容寻址缓存后移出 git；过渡期 `≤ 570 KiB` 棘轮 |
+| `2.2-W0-08` | 未开工 | — | `rust-toolchain.toml`、`scripts/next-migration.sh`、合流防吞没检查、`env-vars.gen.md` 代码生成与规则自测 |
+| `2.2-W0-09` | 未开工 | — | 取消目录白名单；**`sensitive_paths.rs` 拆分（凭据防外泄黑名单加入 `.berry-rust`/`*.credentials.env`，与 `$HOME` 目录约束解耦，解除与 P11 的冲突）**；`local.rs` `read_file` 过敏感黑名单、`list_directory` 分页/预算/防环、`prepare_bot_home` 解析父目录 symlink；`permission_denied`/`symlink_loop`；`SUDO_ASKPASS=/bin/false` 且无远程 sudo RPC；清 `WorkspaceBrowser` 空 roots 死路与 `rescue.sh --cwd` |
+| `2.2-W0-10` | 部分（主链已通，约 75%） | `49fdfb23` 根 `VERSION` + `check-version-sync.sh`；`berry-protocol::version` 纯结构（禁 `build.rs`）；`berry-hub`/`berry-runner`/`berry-cli` 叶 crate `build.rs` 注入 `BuildStamp`；`/health`（保 `"build"`）+ `GET /api/v1/version`；`runner.hello.runtimeBuild`；`berry version` JSON；Web `__WEB_BUILD__` + `dist/version.json` + About 页；nginx `/version.json`/`index.html`/`sw.js` `no-store`；`build-release.sh`/`deploy-web.sh` 注入 `BERRY_BUILD_*` | 机器列表展示每台 `runtimeBuild` 详情；`shellUpdate.ts` 接 `/version.json` 触发 `swRegistration.update()`；`web-swap.sh` 验 `/version.json` 200/`no-store`；`deploy-{hub,web,runner}.sh` 显式拒 `-dirty`；Android/iOS `BuildConfig`/`xcconfig` 接线 |
+| `2.2-W0-11` | 部分（约 55%） | `aae80a36` runner `host_health.rs` 采样（CPU/load/内存/磁盘/uptime）、`ws_runner_heartbeat.rs` 将 `hostHealth` 合入 capabilities/`/api/v1/machines`、Web 新增独立 `/settings/health` 页及测试 | 按统一 `MachineCardViewModel`（`BuildStamp + HostHealth + SlotStatus` 一次定义）把健康指标并入 `/settings/machines` 每个 Runtime 卡片并移除重复的 `/settings/health` 独立页；补齐离线/无数据/过期态与自动/手动刷新；移动端设备页消费同源 `MachineDto.health`（避免到 `W3-03` 换核再返工） |
+| `2.2-W1-06` | 部分（核心已通，按 L-15 退回 `部分`） | `80663165` 指标驱动 SLA；`cde5056f` HTTP route 直方图；`7d571ded` ingest lag + append tx 直方图；`f683e98d` relay 直方图；`45c9f2cb` 128 系列基数上限；`e39e3735` RPC 直方图；`98b8593f` `hub-sla --metrics-file`；`8dc58e6a` `BERRY_LOG_FORMAT=json`；`f5523ca8` SQL 查询直方图；`b85339b7`/`0debe059` OTLP JSON 日志导出与本地 collector 集测；`5643a521`/`bceee92e` 1s best-effort `/metrics` + host-alert 兜底 | `metrics_http.rs:278` `notice_outbox_pending` 补 `held` 状态；`# HELP`/`# TYPE` 前导空格；`otlp_logs.rs` 退出 flush 与丢弃计数；SQL timer 嵌套重复计时；`hub-sla` 缺样本判失败与聚合时间窗；独立 fixture/CI 自测 |
+| `2.2-W1-08`（P10） | 部分（约 85–90%） | 全平台采集与网关主线：`51d97b7f`（Claude/Codex/DSH 采集）、`fb506630`（`hub.gateway.configure` 下发 + 热载）、`d7816b71`（删模型发现 + 连通探活一 token + 迁移 `0046_purge_discovered_models.sql`）、`0662bb87`（Pi ACP 采集 + 中继经服务 Runtime 小网关）、`58c6f2ca`（Agent 只连本机网关 `/s/{sourceId}`）、`daaf98e4`/`89c8f139`/`cf6ec0ac`/`5a40d44d`/`3cdeec7c`（Web/Android owner 判定 + 渠道切换分组页 + 服务 Runtime）、`7e1cad26`（OpenCode 采集）、`e5753b7a`（Cursor/Copilot/Agy 通用 JSON 采集）；`4c330808` 合并 3 笔 DSH 重复渠道折叠热修（`19edc9c7`/`c2a63bd6`/`7a1e6112`） | 全端（Hub 含 `0046` + 两台 Runner + Web + Android）部署与真机重报 E2E 收据；删除 `berry-hub/src/relay.rs` 的旧 `send_direct()` Hub 直连上游回退路径（需全网 Runner 升到支持 `gatewayRoutes`）；**网关回环端口改按代际动态分配（`BERRY_RUNNER_MODEL_GATEWAY_BIND=127.0.0.1:0` + 注入子进程环境变量），不再写死 `18790`**；补齐 `W1-04`/`W1-05` 底座（真流式/独立 Relay WS/密钥环）以免本机网关先退化为整包缓冲；Android `compat` 不再新增（现有 P10 切片冻结） |
+| `2.2-W2-04` | 部分（约 85%） | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + `0043_native_push.sql`（含 `push_key`）；`4b83043d` 全失败判错不抑制 webpush | FCM 经海外 Runner 中继真机 E2E 与生产推送收据 |
+| `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core（含 `SqliteStorage`、PTY 等）；`1877168b` Android `:core:uniffi` 绑定；`aed743b9` slice 1 | 移回 `default-members`；清零 `berry-client-uniffi/src/helpers.rs` 的 `block_on`/`thread::park`；接 `W1-07` 强类型 `TimelinePatch`；`macos-14` XCFramework CI 与杀进程恢复测试 |
+| `2.2-W2-07`（P11） | 部分（约 75–80%，**此前台账漏记**） | `e8899978`（62 文件 `+4,632/-1,605`）：原 1,449 行 `files.rs` → `berry-hub/src/files/{mod,attachments,download,relay,upload,validation}.rs`；`blobs.rs` `open_reader` + `files/download.rs` 真流式/HTTP 206 `Range` + 120s `download-ticket`；迁移 `0044_file_relay_and_delivery.sql`；`PATCH /api/v1/files/{id}` 与 `maintenance.rs` 过期清理；`ArtifactFile` + Runner `file_transfer.rs` + `attachments.rs` 流式下载；`berry-cli` `send-file`/`file put|get|ls`；`peer_tools.rs` 附件透传；Web `DeliveredFileCard.tsx` | `BERRY_BLOB_MAX_TOTAL_BYTES` 磁盘硬帽（507）与 `/metrics` 指标；Phase 3 `file_share_links` 表/端点与 `trait BlobBackend`；Android/iOS 原生 `artifact.file` FileCard 与系统分享（在 `W1-07`/`W2-05`/`W3-03` 换核时一次实现）；5×200 MiB 并发 RSS `< 30 MiB` 压测与 206/`download-ticket` 专项集测；生产部署收据 |
+| `2.2-W3-03` | 部分（**compat 已冻结**） | `1877168b`/`aed743b9`/`e5174eaf`/`33e80ef2`；`250f52a9`（`CoreHubStream.kt`）与 `abd8370e`（`CompatSessionRoutes.kt` 等 5,953 LOC）按红队 FIX-02 冻结，只许删不许扩（含 P10 已合入切片） | 待 `W1-07` 落地后 Android/iOS 直消费 6 大 Presenter + 物理删 `android/.../data/compat/` + 抽 `contracts/` |
+| `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx | OOB 救援演练留账；**A3 真实口径：修好 `rust_prod_lines()` 后当前仅 `berry-hub/src/relay.rs` 2,631 生产行 > 1,500（其余原报文件剔除 `mod tests` 后为 1,029–1,482 行；Web `useSSE.ts` 1,499 行贴线）**；拆 `relay.rs` 并清零；`rescue.sh` 适配 `W2-02` 的 `berry-shim` 守护 |
+
+---
+
+## 4. 复盘补充项与待办尾巴（由原 §4.3 迁入并更新）
+
+| 关联任务 | 复盘发现与已落地修复 | 仍需完成 / 出门口禁 |
+|---|---|---|
+| `2.2-W0-01` / `W1-06` | `1b9e5be3` 修 notice 水合折叠吞后续事件 + `DeliverySummary` 按消息判成败；`4b83043d` 启动回收 held / 唤醒 worker / `native_push` 全失败判错 | 4 类 legacy 告警、256 槽 mpsc、真实 `agent.notify` 入口、`key_template`；`hub-sla` 缺样本判失败与聚合时间窗 |
+| `2.2-W0-03` | `67a2fd41`/`7843aba4` Hub 侧 `hub.ping` 发送等待直方图并纳入 `hub-sla` p95≤50ms | 满载中继 p99 留账；`ping_enqueued` 单槽覆盖 / `try_send` 失败无样本 |
+| `2.2-W0-04` | `bceee92e`/`5643a521` Hub host-alert 兜底 + 自愈脚本 | AWS 异地 `age` 备份、restore drill 实跑、mysqldump PROCESS 警告、live blob tar 竞争 |
+| `2.2-W0-06` / `W3-05` / 架构门禁 | **A3 检查器计数 bug**：`rust_prod_lines()` 遇首个 `#[cfg(test)]` 即截断，`relay.rs:833` 单函数使 2,631 生产行被计成 832 行；按真实 `mod tests` 口径统计，其余原报文件实为 `config.rs` 1,029、`notify.rs` 1,343、`plan.rs` 1,228、`turn.rs` ~1,441、`projection.rs` 1,482、`state.rs` 1,477、`ws_runner.rs` 1,434、`berry-client-uniffi/lib.rs` 1,438（均未超 1,500） | 修检查器 + 拆 `relay.rs`（2,631 行）并把 CI 硬红线钉死 `≤ 1,500`；`ws_runner.rs` 仍零余量，改动前先按模块拆；CI 纳入 wasm 新鲜度与 A3 真计数 |
+| `2.2-W1-03` / `W1-06` | 生产 SLA 连续失败根因 `list_tool_call_events_before_many` 无 LIMIT 全 epoch 扫描；`bceee92e` 改类型索引 + 主键区间 + `read_pool`；迁移 `0045_session_events_type_seq_idx.sql` 补 `(session_id,epoch,event_type,seq)` 索引 | 持续观察内存与 timeline p95；仍有 `thinking.settled`/`JSON_EXTRACT` 慢查询；`hub-sla` 独立 fixture/CI 自测 |
+| `2.2-W1-06` | JSON 日志、OTLP、SQL/RPC 直方图、`--metrics-file` 已通过 | 见上表 4 条加固 |
+| 运维/验证 | nightly backup 成功但 restore drill 从未执行；`/version.json` 曾返回 SPA HTML（`W0-10` 后 nginx 已设 no-store，仍待 `web-swap.sh` 验收断言） | 真实混沌：Outbox SIGKILL / 满载 relay p99 / DR 还原 / OTA 篡改拒装；生产 `web-swap.sh` 验 `/version.json` |
+| `W1-04` / `W1-05` × `W1-08` | `W1-08`（P10）已抢先合入本机小网关与采集/中继；`W1-04`/`W1-05` 的 4×4 真流式、独立 Relay WS、密钥环尚未开工——P10 接管后原本直连的会话实际进入 `stream:false` 整包缓冲小网关 | **立即给已抢跑的 P10 补 `W1-04`+`W1-05`**，否则流式体验倒退且后续返工；`W1-08` 剩余见上表 |
+| `W1-07` / `W2-03` / `W3-02` × Web 布局专项 | 原 §8 布局专项要求深改旧 `HappyThread`/`workspace/store.ts`/`core-bridge/terminal.ts`，与 `W1-07` 极薄壳换核、`W3-02` 删 `core-bridge` 正面冲突（约 40–50% 白写）；且 D1–D17 未决 | 已将布局专项移入独立文档并在 **Berry 2.3**（`W1-07`/`W3-02` 后）一次性落地；Berry 2.2 只做纯 CSS/路由小修；D1–D17 必须在 2.3 该专项开工前拍板 |
+| `W2-02` × `W2-06` × `W2-08` | 原 DAG 先做单槽原地双换装（`W2-02`）与 Windows 绕过运行中 `.exe` 锁的方案（`W2-06`），随后 `W2-08` 用 `slot-a/slot-b + berry-shim` 全部推翻 | 已把 **P12 Phase 1 合并进 `W2-02`**（Ed25519 + `tar.zst` + 磁盘 A/B 双槽 + `berry-shim` + 确认窗自动回滚）；`W2-06` Windows 复用 A/B 双槽并顺延 Berry 2.4；`W2-08` Phase 2/3 排入 2.3 并补 6 条分布式契约（见 `berry-2.2-runtime-ab-upgrade.md` §9.4） |
+| `W0-09` × `W2-07` × `sensitive_paths.rs` | 代码层冲突：`sensitive_paths.rs` 在 `$HOME` 存在时把 `$HOME` 外全部路径判敏感（`send_file`/`file_put` 100% 误杀任意目录产物）；反向又漏了 `~/.berry-rust`/`*.credentials.env`；`local.rs:988` `read_file` 只查 `starts_with(cwd)`；`prepare_bot_home` 新目录 `canonicalize` 失败回落原路径 | `W0-09` 必须拆分「凭据防外泄黑名单」与「`$HOME` 目录约束」两张策略表；黑名单加入 `.berry-rust`/`*.credentials.env` 全机生效；`read_file` 过黑名单；`list_directory` 分页/预算/防环；`prepare_bot_home` 解析已存在父目录 symlink |
+| `W0-02` `?token=` | 代码实测：`berry-runner/src/ws.rs:415`、`berry-client-core/src/frame.rs:228`/`ws.rs:208`/`ws_browser.rs:272`、`berry-runner/src/mcp_http.rs:88` 仍在拼/收 `?token=` | 切 `BERRY_ALLOW_QUERY_TOKEN=deny` 前必须先迁完这 5 处自有客户端（与冒烟/终端脚本一起），否则老 Runner 全网掉线 |
+| P12 分布式契约 | 复盘发现只写 `active`/`candidate` 两种 role、无下行 in-flight 亲和路由、PTY 未定义、Hub 重启裂脑丢 A 事件、P10 网关切流空路由、共享状态文件 Lost Update | 已全部补进 `berry-2.2-runtime-ab-upgrade.md` §9.4（6 条契约） |
+
+---
+
+## 5. 文档重整记录（2027-01-01）
+
+本次对 2.2 计划的**无损/纠错重整**（不改 Owner 已确认方向，只消冲突、补缺口、拆文档、纠计数）：
+1. **拆分为 4 份单一职责文档**（避免 1,153 行巨石）：
+   - `berry-2.2-architecture.md`：目标 G0–G8、铁律 L-01–L-17、支柱 P1–P12、33 任务与 2.2/2.3/2.4 发布火车、兼容窗、机械门禁、27 硬指标、11 Owner 决策；
+   - `berry-2.2-ledger.md`：本文件（执行基线、交付收据、进度台账、复盘尾巴）；
+   - `berry-2.2-web-layout-zcode.md`：原 §8 布局专项（排入 Berry 2.3，换核后实施）；
+   - `berry-2.2-runtime-ab-upgrade.md`：原 §9 P12 A/B 升级（Phase 1 并入 `W2-02`，Phase 2/3 排入 2.3，并补 6 条分布式契约）。
+2. **消解 6 组硬冲突**：P10 固定端口 `18790` ↔ P12 双活端口隔离（改按代际动态回环端口）；冻结 `android/.../compat/` ↔ P10 兼容路由（已合入切片冻结、后续只走 W1-07）；`shared zod` ↔ `shared/` 删除（改为阶段门禁）；Wasm 420/450/570/15/20 KiB 互相打架（统一：裸核 ≤420 → 终态 ≤520 KiB，单 PR >20 KiB 阻断、单 Presenter ≤15 KiB）；`?token=` 立即切断 ↔ `warn→deny` 双轨（明确先迁自有客户端再切 deny）；Linux `polkit/sudo` 提权 ↔ 禁远程 sudo RPC（无头 Linux 只给 `permission_denied` + 人工终端引导，永不自动提权）。
+3. **纠错计数/引用/编号**：`四轮`→`五轮`、`30/32 项`→`33 项`、`十一大/24 项`→`十二大/27 项`、`Owner #1–#10/#1–#9`→`#1–#11`、`W2-07` 标 `P10`→`P11`、`§6 Web Parity`→`web-parity-baseline`、`W3-03` 错挂 Web W4→修正、`W3-05` `Web >800 LOC`→`≤1,500 LOC`；`W1-06` 由 `完成` 退回 `部分`；迁移号更新到 `0046`；A3 真实计数更新为仅 `relay.rs` 2,631 行。
+4. **补齐 DAG 依赖**：`W2-02` 吸收 P12 Phase 1；`W2-08` 依赖 `W1-03/W1-04/W1-05/W1-08/W2-02`；`W2-06` 依赖 `W2-02`（复用 A/B 槽位）并排 2.4；`W2-07` 补 `W1-01/W1-07/W2-05/W3-03` 移动端卡片依赖；`W3-05` 补 `W2-08`；`W0-02` 补 5 处自有客户端 `?token=` 迁移。
+5. **排期瘦身（发布火车）**：2.2 聚焦「止血 + 内核收口 + 网关补债 + 磁盘 A/B 升级底座 + 文件交付后端」；2.3 聚焦「极薄端壳换核 + 旧栈清零 + 双活排水 Cutover + Web 布局专项」；2.4 聚焦「Windows 全套运行时 + `berry-plugin` 接入 + P11 Phase 3」。全局 **WIP ≤ 3**：现有 `部分` 任务未结清剩余门禁前，不再新开 Wave 1/2/3 新坑。
