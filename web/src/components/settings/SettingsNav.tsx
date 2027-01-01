@@ -5,6 +5,7 @@ import { useFontScale } from '@/hooks/useFontScale'
 import { useComposerEnterBehavior } from '@/hooks/useComposerEnterBehavior'
 import { useAppContext } from '@/lib/app-context'
 import { isCoreModeEnabled } from '@/core-bridge/config'
+import { getOwnerNamespace } from '@/lib/ownerNamespace'
 import { settingsCategories } from '@/routes/settings/categories'
 import { ChevronRightIcon } from './SettingsPrimitives'
 
@@ -12,16 +13,14 @@ const OWNER_ONLY_CATEGORIES = new Set(['models', 'storage', 'usage'])
 // Berry 2.1 (`W4-5` / `CB-06`): hide retired legacy Voice & SQLite Storage tabs in Rust core mode.
 const CORE_RETIRED_CATEGORIES = new Set(['voice', 'storage'])
 
+/**
+ * The caller's namespace for owner-only settings entries (`'default'` = hub
+ * owner). Handles both the legacy JWT `ns` claim and Rust core mode's opaque
+ * bearer tokens, whose owner identity lives in the persisted core identity
+ * (`ownerNamespace.ts`).
+ */
 export function getNamespaceFromToken(token: string): string | null {
-    try {
-        const payload = token.split('.')[1]
-        if (!payload) return null
-        const base64 = payload.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(payload.length / 4) * 4, '=')
-        const decoded = JSON.parse(atob(base64)) as { ns?: unknown }
-        return typeof decoded.ns === 'string' ? decoded.ns : null
-    } catch {
-        return null
-    }
+    return getOwnerNamespace(token)
 }
 
 export function SettingsNav(props: { activeId?: string; mobile?: boolean }) {
