@@ -963,6 +963,43 @@ describe('computeTurnWorkHeaders', () => {
         expect(headers.has('t2')).toBe(false)
     })
 
+    it('uses the active turn start for the running header so both working clocks agree', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_300 }),
+            reasoning('r1', { createdAt: 1_400, invokedAt: 1_300, text: 'thinking' }),
+        ]
+        const headers = computeTurnWorkHeaders(blocks, true, 1_250)
+        expect(headers.get('r1')?.startedAt).toBe(1_250)
+        const done = computeTurnWorkHeaders(blocks, false, null)
+        expect(done.get('r1')?.startedAt).toBe(1_300)
+    })
+
+    it('keeps a steered message inside the same work turn', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
+            reasoning('r1', { createdAt: 1_100, invokedAt: 1_000, text: 'thinking' }),
+            { ...userText('steer', { createdAt: 1_200, invokedAt: 1_200, text: 'also check x' }), steered: true },
+            toolCall('t1', { createdAt: 1_300 }),
+            agentText('a1', { createdAt: 1_400, invokedAt: 1_000, text: 'done' }),
+        ]
+        const headers = computeTurnWorkHeaders(blocks, true, 1_000)
+        expect([...headers.keys()]).toEqual(['r1'])
+        expect(headers.size).toBe(1)
+    })
+
+    it('puts the single header on the first work-bearing run when a text preamble precedes an event', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
+            agentText('preamble', { createdAt: 1_100, invokedAt: 1_000, text: 'one moment' }),
+            agentEvent('e1', { type: 'message', message: 'notice' }),
+            toolCall('t1', { createdAt: 1_300 }),
+            agentText('a1', { createdAt: 1_600, invokedAt: 1_000, text: 'done' }),
+        ]
+        const headers = computeTurnWorkHeaders(blocks, true, 1_000)
+        expect([...headers.keys()]).toEqual(['t1'])
+        expect(headers.get('t1')).toMatchObject({ startedAt: 1_000, endedAt: 1_600, running: true })
+    })
+
     it('starts a fresh work clock for the next user prompt after a system event', () => {
         const blocks: VisibleChatBlock[] = [
             userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
