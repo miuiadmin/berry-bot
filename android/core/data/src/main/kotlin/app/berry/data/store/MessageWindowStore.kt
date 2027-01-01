@@ -2233,12 +2233,21 @@ class MessageWindowStore(
         val envelope = message.wire.content as? JsonObject ?: return null
         if ((envelope["role"] as? JsonPrimitive)?.contentOrNull != "agent") return null
         val payload = envelope["content"] as? JsonObject ?: return null
-        if ((payload["type"] as? JsonPrimitive)?.contentOrNull != AGENT_MESSAGE_PAYLOAD_TYPE) return null
+        val payloadType = (payload["type"] as? JsonPrimitive)?.contentOrNull
         val data = payload["data"] as? JsonObject ?: return null
-        val dataType = (data["type"] as? JsonPrimitive)?.contentOrNull
-        if (dataType != "message" && dataType != "reasoning") return null
-        if (data["live"] == JsonPrimitive(true)) return null
-        return (data["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (payloadType == AGENT_MESSAGE_PAYLOAD_TYPE) {
+            val dataType = (data["type"] as? JsonPrimitive)?.contentOrNull
+            if (dataType != "message" && dataType != "reasoning") return null
+            if (data["live"] == JsonPrimitive(true)) return null
+            return (data["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+        // Core-bridge settled answer (`output` envelope): the stream it closes is
+        // the top-level `streamId` marker (`shared/src/messages.ts`
+        // readClaudeSettledStreamMarker — the twin of getTextStreamId).
+        if (payloadType == "output" && (data["type"] as? JsonPrimitive)?.contentOrNull == "assistant") {
+            return (data["streamId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+        return null
     }
 
     /** A cached tool-call row that can still be enriched in place: its

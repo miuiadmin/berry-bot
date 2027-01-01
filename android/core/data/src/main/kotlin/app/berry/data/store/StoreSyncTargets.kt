@@ -235,6 +235,23 @@ class StoreSyncTargets(
         if (scope == SseSubscriptionKey.Global) onGlobalResume(resume)
     }
 
+    /**
+     * A live-stream gap on an open window: the window catches its tail up
+     * from the hub's pages without emptying (web `onStreamGap`). Only the
+     * session pipe owns a window; a global-pipe signal has nothing to catch
+     * up (the list refreshes through its own channel).
+     */
+    override fun onWindowGap(scope: SseSubscriptionKey, sessionId: String) {
+        if (scope !is SseSubscriptionKey.Session) return
+        val sid = scope.sessionId
+        if (sid != sessionId) return
+        val windows = messageWindows ?: return
+        this.scope.launch {
+            val store = windows.peek(sid) ?: return@launch
+            runCatching { store.recoverAfterGapResume() }
+        }
+    }
+
     override fun onBotsChanged(scope: SseSubscriptionKey, event: SyncEvent.BotsChanged) {
         bots?.scheduleRefresh()
     }

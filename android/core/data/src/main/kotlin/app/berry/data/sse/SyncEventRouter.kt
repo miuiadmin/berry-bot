@@ -87,6 +87,14 @@ interface SyncTargets {
 
     /** `bot-items-changed`: bot ledger changed (`GET /api/bots/:botId/items`). */
     fun onBotItemsChanged(scope: SseSubscriptionKey, event: SyncEvent.BotItemsChanged) {}
+
+    /**
+     * The session pipe lost its place in the live stream: the open message
+     * window catches up from its tail (`recoverAfterGapResume`). Never a
+     * clear — rows the window holds come from the hub's pages, not from the
+     * live frames.
+     */
+    fun onWindowGap(scope: SseSubscriptionKey, sessionId: String) {}
 }
 
 /**
@@ -108,6 +116,7 @@ class SyncEventRouter(private val targets: SyncTargets) {
                 }
             }
             is EngineEvent.Sync -> routeSync(scope, event.event, event.eventId)
+            is EngineEvent.WindowGap -> targets.onWindowGap(scope, event.sessionId)
         }
     }
 

@@ -89,7 +89,7 @@ import app.berry.data.api.ChatSessionApi
 import app.berry.data.sse.ConnectionState
 import app.berry.data.sse.EngineEvent
 import app.berry.data.sse.OutageNotice
-import app.berry.data.sse.SseEngine
+import app.berry.data.sse.HubStreamEngine
 import app.berry.data.sse.SseSubscriptionKey
 import app.berry.data.sse.SyncEventRouter
 import app.berry.data.send.AbortedSendNotice
@@ -1517,7 +1517,7 @@ class ChatViewModel internal constructor(
     private val machineStore: MachineListStore,
     private val lastSeenStore: LastSeenStore,
     private val messageWindows: MessageWindowStores,
-    private val sseEngine: SseEngine,
+    private val sseEngine: HubStreamEngine,
     private val syncTargets: SyncTargets,
     /**
      * `machine-agy-models-updated` fan-out ([AgyCatalogAnnouncements]): the model sheet's agy rows follow the

@@ -580,3 +580,55 @@ class BerryCoreMessagesSource(private val client: BerryCoreClient) : CoreMessage
     override suspend fun searchSessionMessagesJson(sessionId: String, q: String, limit: UInt?): String =
         client.searchSessionMessagesJson(sessionId, q, limit)
 }
+
+/**
+ * What the `:core:data` event bridge ([CoreHubStream][app.berry.data.core.CoreHubStream])
+ * needs from the Rust core ([BerryCoreClient]): connection status, core
+ * notifications (state changes / events / list changes) and the session
+ * view + subscribe/reconnect commands. Tests substitute a fake source.
+ */
+interface CoreStreamSource {
+    val notifications: SharedFlow<BerryCoreNotification>
+    /** `"connected"` / `"disconnected"` (core connection status). */
+    val connectionStatus: StateFlow<String>
+    suspend fun sessionViewJson(sessionId: String): String?
+    suspend fun syncFromSnapshotLightJson(sessionId: String): String
+    suspend fun openSession(sessionId: String, afterEpoch: Long? = null, afterSeq: Long? = null): String
+    suspend fun subscribeNamespace(namespace: String? = null)
+    suspend fun unsubscribeNamespace()
+    suspend fun reconnectNow()
+    /** Keep the WebSocket alive across drops (re-subscribes remembered sessions). */
+    suspend fun connectPersistent()
+    /** Stop streaming a session (sends `client.unsubscribe` and forgets it). */
+    suspend fun closeSession(sessionId: String)
+    /** Tell the hub whether the app is on screen (`client.visibility`). */
+    suspend fun setVisibility(visible: Boolean)
+}
+
+/** [CoreStreamSource] over a [BerryCoreClient]. */
+class BerryCoreStreamSource(private val client: BerryCoreClient) : CoreStreamSource {
+    override val notifications: SharedFlow<BerryCoreNotification> get() = client.notifications
+    override val connectionStatus: StateFlow<String> get() = client.connectionStatus
+
+    override suspend fun sessionViewJson(sessionId: String): String? = client.sessionViewJson(sessionId)
+
+    override suspend fun syncFromSnapshotLightJson(sessionId: String): String =
+        client.syncFromSnapshotLightJson(sessionId)
+
+    override suspend fun openSession(sessionId: String, afterEpoch: Long?, afterSeq: Long?): String =
+        client.openSession(sessionId, afterEpoch, afterSeq)
+
+    override suspend fun subscribeNamespace(namespace: String?) = client.subscribeNamespace(namespace)
+
+    override suspend fun unsubscribeNamespace() = client.unsubscribeNamespace()
+
+    override suspend fun reconnectNow() = client.connectWithReconnect()
+
+    override suspend fun connectPersistent() = client.connectPersistent()
+
+    override suspend fun closeSession(sessionId: String) {
+        runCatching { client.wsUnsubscribe(sessionId) }
+    }
+
+    override suspend fun setVisibility(visible: Boolean) = client.setVisibility(visible)
+}

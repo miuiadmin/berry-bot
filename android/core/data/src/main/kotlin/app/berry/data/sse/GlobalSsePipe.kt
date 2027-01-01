@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
  * (`sse.md#dual-subscription-model`).
  */
 class GlobalSsePipe(
-    private val sseEngine: SseEngine,
+    private val sseEngine: HubStreamEngine,
     targets: SyncTargets,
     private val scope: CoroutineScope,
 ) {

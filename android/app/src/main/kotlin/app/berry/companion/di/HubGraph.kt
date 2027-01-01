@@ -38,6 +38,7 @@ import app.berry.data.sse.OkHttpSseTransport
 import app.berry.data.telemetry.OkHttpTelemetryUplink
 import app.berry.data.telemetry.TelemetryOutboxStore
 import app.berry.data.network.NetworkProfileMonitor
+import app.berry.data.sse.HubStreamEngine
 import app.berry.data.sse.SseEngine
 import app.berry.data.sse.SseSubscriptionKey
 import app.berry.data.sse.SseTokenProvider
@@ -257,7 +258,7 @@ class HubGraph(
         recover = ::recoverWindowForTimelineStamp,
     )
 
-    val sseEngine: SseEngine = SseEngine(
+    val sseEngine: HubStreamEngine = SseEngine(
         baseUrlProvider = { endpointRouter.currentBaseUrl },
         transport = sseTransport,
         tokenProvider = SessionTokenProvider(session, credentialStore),

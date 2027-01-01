@@ -68,6 +68,15 @@ sealed interface EngineEvent {
      * (consumed by the engine) and never `Unknown` (dropped, mirroring web).
      */
     data class Sync(val event: SyncEvent, val eventId: String? = null) : EngineEvent
+
+    /**
+     * The engine lost its place in a session's live stream and asks the open
+     * message window for a tail catch-up (never a clear): the signal behind
+     * web's `onStreamGap` hook. The legacy [SseEngine] never emits it (its
+     * streams recover from the hub's own frames); `CoreHubStream` does when
+     * the core state machine flags a gap or a stream offset mismatch.
+     */
+    data class WindowGap(val sessionId: String) : EngineEvent
 }
 
 /**
@@ -160,7 +169,7 @@ class SseEngine(
      * changed stamp.
      */
     private val onHeartbeatTimeline: (SseSubscriptionKey, SyncEvent.Heartbeat.Timeline) -> Unit = { _, _ -> },
-) {
+) : HubStreamEngine {
     constructor(
         baseUrl: String,
         transport: SseTransport,
@@ -225,12 +234,12 @@ class SseEngine(
     }
 
     /** The per-key event stream. Stable across subscribe/unsubscribe cycles. */
-    fun events(key: SseSubscriptionKey): SharedFlow<EngineEvent> = subscription(key).events
+    override fun events(key: SseSubscriptionKey): SharedFlow<EngineEvent> = subscription(key).events
 
-    fun connectionState(key: SseSubscriptionKey): StateFlow<ConnectionState> = subscription(key).state.asStateFlow()
+    override fun connectionState(key: SseSubscriptionKey): StateFlow<ConnectionState> = subscription(key).state.asStateFlow()
 
     /** The reconnecting banner's delayed visibility; it takes no clock (class KDoc, audit B). */
-    fun reconnecting(key: SseSubscriptionKey) = connectionState(key).reconnectNotice()
+    override fun reconnecting(key: SseSubscriptionKey) = connectionState(key).reconnectNotice()
 
     /**
      * The same grace with the reason attached, for a banner that labels the outage. No clock is
@@ -238,7 +247,7 @@ class SseEngine(
      * reading on another domain. An auth-side outage (token refresh keeps failing before any
      * transport attempt) surfaces as [OutageNotice] with a null failure: visible, reason unknown.
      */
-    fun connectionOutageNotice(key: SseSubscriptionKey): Flow<OutageNotice?> =
+    override fun connectionOutageNotice(key: SseSubscriptionKey): Flow<OutageNotice?> =
         connectionState(key).reconnectOutageNotice()
 
     /**
@@ -249,7 +258,7 @@ class SseEngine(
      * pipe that would carry the updates is itself down, the reconnecting banner
      * is the one that speaks.
      */
-    fun streamConnected(key: SseSubscriptionKey): Flow<Boolean> =
+    override fun streamConnected(key: SseSubscriptionKey): Flow<Boolean> =
         connectionState(key)
             .map { it.phase == ConnectionState.Phase.Connected }
             .distinctUntilChanged()
@@ -274,7 +283,7 @@ class SseEngine(
      * a failure that happened while hidden does not show the moment the app is
      * back, exactly like the reconnecting banner's rule.
      */
-    fun authRefreshOutageNotice(): Flow<ConnectionFailure?> =
+    override fun authRefreshOutageNotice(): Flow<ConnectionFailure?> =
         authRefreshOutage
             .transformLatest { outage ->
                 val since = outage?.sinceMs
@@ -292,7 +301,7 @@ class SseEngine(
             .distinctUntilChanged()
 
     /** Cancellation joins the previous attempt before opening another socket. */
-    fun requestReconnect(key: SseSubscriptionKey) {
+    override fun requestReconnect(key: SseSubscriptionKey) {
         synchronized(lock) {
             val sub = subscriptions[key.key] ?: return
             if (sub.job?.isActive != true) return
@@ -302,7 +311,7 @@ class SseEngine(
     }
 
     /** Reconnects every active subscription immediately (e.g. after endpoint failover). */
-    fun reconnectAll() {
+    override fun reconnectAll() {
         synchronized(lock) {
             subscriptions.values
                 .filter { it.job?.isActive == true }
@@ -313,7 +322,7 @@ class SseEngine(
         }
     }
 
-    fun networkChanged(route: NetworkRoute) {
+    override fun networkChanged(route: NetworkRoute) {
         synchronized(lock) {
             val previous = networkRoute.value
             if (previous == route) {
@@ -342,7 +351,7 @@ class SseEngine(
 
     /** Starts the connection loop for [key]. No-op when already running. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun subscribe(key: SseSubscriptionKey) {
+    override fun subscribe(key: SseSubscriptionKey) {
         val sub = subscription(key)
         synchronized(lock) {
             if (sub.job?.isActive == true) {
@@ -360,7 +369,7 @@ class SseEngine(
     }
 
     /** Tears down [key]'s connection (the cursor is retained for resumes). */
-    fun unsubscribe(key: SseSubscriptionKey) {
+    override fun unsubscribe(key: SseSubscriptionKey) {
         val job = synchronized(lock) {
             val sub = subscriptions[key.key]
             sub?.job.also {
@@ -388,7 +397,7 @@ class SseEngine(
      * error surfacing. The banner grace restarts from the return, so a stream
      * the hub ended while hidden does not flash the banner on wake.
      */
-    fun setLifecycleForeground(foreground: Boolean) {
+    override fun setLifecycleForeground(foreground: Boolean) {
         synchronized(lock) {
             val resuming = foreground && !this.foreground.value
             this.foreground.value = foreground
