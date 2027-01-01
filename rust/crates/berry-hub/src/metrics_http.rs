@@ -166,7 +166,7 @@ fn render_sql_histograms() -> String {
         return String::new();
     }
     let mut out = String::from(
-        "# HELP berry_hub_sql_query_duration_seconds Store SQL operation duration in seconds by query label.\n         # TYPE berry_hub_sql_query_duration_seconds histogram\n",
+        "# HELP berry_hub_sql_query_duration_seconds Store SQL operation duration in seconds by query label.\n# TYPE berry_hub_sql_query_duration_seconds histogram\n",
     );
     for row in rows {
         let labels = format!("query=\"{}\"", prom_escape(&row.query));
@@ -275,7 +275,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
     let notice_outbox_pending: i64 = match tokio::time::timeout(
         std::time::Duration::from_secs(1),
         sqlx::query(
-            "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM notice_outbox WHERE state = 'pending'",
+            "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM notice_outbox WHERE state IN ('pending', 'held')",
         )
         .fetch_one(state.store.read_pool()),
     )
@@ -355,7 +355,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
             return String::new();
         }
         let mut out = String::from(
-            "# HELP berry_hub_rpc_duration_seconds Hub to Runner RPC duration in seconds by method and outcome.\n         # TYPE berry_hub_rpc_duration_seconds histogram\n",
+            "# HELP berry_hub_rpc_duration_seconds Hub to Runner RPC duration in seconds by method and outcome.\n# TYPE berry_hub_rpc_duration_seconds histogram\n",
         );
         for row in rows {
             let labels = format!(
@@ -398,6 +398,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         prom_escape(crate::http::build_label()),
         prom_escape(&state.config.hub_version),
     );
+    let otlp_dropped = crate::otlp_logs::dropped_total();
     let body = format!(
         "{build_info}# HELP berry_hub_runners_connected Number of online runner WebSocket connections.\n\
          # TYPE berry_hub_runners_connected gauge\n\
@@ -411,9 +412,12 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          # HELP berry_hub_broadcast_dropped_total Cumulative broadcast frames dropped due to slow subscribers.\n\
          # TYPE berry_hub_broadcast_dropped_total counter\n\
          berry_hub_broadcast_dropped_total {broadcast_dropped_total}\n\
-         # HELP berry_hub_notice_outbox_pending Number of pending rows in notice_outbox.\n\
+         # HELP berry_hub_notice_outbox_pending Number of pending or held rows in notice_outbox.\n\
          # TYPE berry_hub_notice_outbox_pending gauge\n\
          berry_hub_notice_outbox_pending {notice_outbox_pending}\n\
+         # HELP berry_hub_otlp_dropped_total OTLP log records dropped because the export queue was full or closed.\n\
+         # TYPE berry_hub_otlp_dropped_total counter\n\
+         berry_hub_otlp_dropped_total {otlp_dropped}\n\
          # HELP berry_hub_terminals_open Number of open PTY terminal bridges.\n\
          # TYPE berry_hub_terminals_open gauge\n\
          berry_hub_terminals_open {terminals_open}\n\

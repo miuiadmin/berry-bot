@@ -162,6 +162,7 @@ async fn main() -> ExitCode {
                 grace_ms = shutdown_grace.as_millis(),
                 "graceful shutdown timed out; exiting"
             );
+            berry_hub::otlp_logs::flush_on_exit(Duration::from_millis(500)).await;
             std::process::exit(0);
         }
     });
@@ -170,10 +171,13 @@ async fn main() -> ExitCode {
         let mut rx = shutdown_signal.subscribe();
         let _ = rx.wait_for(|stopping| *stopping).await;
     };
-    if let Err(err) = axum::serve(listener, app)
+    let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(drain)
-        .await
-    {
+        .await;
+    // Flush any OTLP log records queued since the last periodic tick before
+    // returning to systemd/process exit.
+    berry_hub::otlp_logs::flush_on_exit(Duration::from_secs(3)).await;
+    if let Err(err) = serve_result {
         tracing::error!(error = %err, "server error");
         return ExitCode::from(1);
     }

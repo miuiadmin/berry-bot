@@ -273,17 +273,24 @@ impl Store {
         session_id: &str,
         max_events: i64,
     ) -> Result<Vec<BerryEvent>> {
-        let _sql_timer = crate::sql_metrics::QueryTimer::start("events.lineage");
         let cap = max_events.clamp(1, 50_000) as usize;
-        let Some(session) = self.get_session(session_id).await? else {
+        // Untimed epoch-only lookup: the enclosing `events.list` timer covers
+        // this read, and nesting `sessions.get`/`events.lineage` timers here
+        // double-counted the same SQL work in Prometheus.
+        let session_epoch: Option<i64> =
+            sqlx::query_scalar("SELECT epoch FROM sessions WHERE id = ?")
+                .bind(session_id)
+                .fetch_optional(&self.read_pool)
+                .await?;
+        let Some(session_epoch) = session_epoch else {
             return Ok(Vec::new());
         };
         let mut chain: Vec<(String, i64, Option<i64>)> =
-            vec![(session_id.to_string(), session.epoch, None)];
+            vec![(session_id.to_string(), session_epoch, None)];
         let mut visited: HashSet<(String, i64)> = HashSet::new();
-        visited.insert((session_id.to_string(), session.epoch));
+        visited.insert((session_id.to_string(), session_epoch));
         let mut cur_sid = session_id.to_string();
-        let mut cur_epoch = session.epoch;
+        let mut cur_epoch = session_epoch;
         for _ in 0..32 {
             let cut_row = sqlx::query(
                 "SELECT parent_session_id, parent_epoch, cutoff_seq \

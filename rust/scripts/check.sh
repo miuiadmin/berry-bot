@@ -156,6 +156,16 @@ if ! bash "$SCRIPT_DIR/check-wasm-size.sh"; then
 fi
 
 # ---------------------------------------------------------------------------
+# 4d. hub-sla offline fixtures（healthy / slow / missing-sample / leading-space）
+# ---------------------------------------------------------------------------
+step "4d/7 hub-sla 自测（deploy/scripts/hub-sla.py --self-test）"
+if ! python3 "$SCRIPT_DIR/../deploy/scripts/hub-sla.py" --self-test; then
+    echo "" >&2
+    echo "FAIL: hub-sla.py 指标 SLA 自测失败（缺样本/慢样本/注释缩进）。" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
 # 5. clippy
 # ---------------------------------------------------------------------------
 step "5/7 cargo clippy --workspace --all-targets"

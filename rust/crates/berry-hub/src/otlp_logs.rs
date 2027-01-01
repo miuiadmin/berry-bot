@@ -6,10 +6,13 @@
 //! JSON via `BERRY_LOG_FORMAT=json`) is unchanged. The queue is bounded; a
 //! full queue drops records instead of slowing the hub.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
@@ -19,6 +22,16 @@ const QUEUE_CAPACITY: usize = 1024;
 const BATCH_MAX: usize = 200;
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 const POST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Records dropped before reaching the exporter queue (bounded `try_send`).
+static DROPPED: AtomicU64 = AtomicU64::new(0);
+static SHUTDOWN: OnceLock<watch::Sender<bool>> = OnceLock::new();
+static EXPORTER: OnceLock<Mutex<Option<JoinHandle<()>>>> = OnceLock::new();
+
+/// Total OTLP records dropped because the export queue was full or closed.
+pub fn dropped_total() -> u64 {
+    DROPPED.load(Ordering::Relaxed)
+}
 
 #[derive(Clone)]
 pub struct OtlpLayer {
@@ -138,7 +151,10 @@ where
             span.as_deref(),
         );
         // Bounded queue: dropping under pressure never blocks a hub task.
-        let _ = self.tx.try_send(record);
+        // Count drops so `/metrics` can expose loss instead of hiding it.
+        if self.tx.try_send(record).is_err() {
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -176,11 +192,35 @@ pub fn layer_from_env() -> Option<OtlpLayer> {
     }
     let handle = tokio::runtime::Handle::try_current().ok()?;
     let (tx, rx) = mpsc::channel::<Value>(QUEUE_CAPACITY);
-    handle.spawn(exporter_loop(url, rx));
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let _ = SHUTDOWN.set(shutdown_tx);
+    let task = handle.spawn(exporter_loop(url, rx, shutdown_rx));
+    if let Ok(mut slot) = EXPORTER.get_or_init(|| Mutex::new(None)).lock() {
+        *slot = Some(task);
+    }
     Some(OtlpLayer { tx })
 }
 
-async fn exporter_loop(url: String, mut rx: mpsc::Receiver<Value>) {
+/// Signal the exporter to drain queued records and flush its final batch.
+/// Called during graceful shutdown so records logged after the last periodic
+/// tick are not lost on process exit.
+pub async fn flush_on_exit(timeout: Duration) {
+    if let Some(tx) = SHUTDOWN.get() {
+        let _ = tx.send(true);
+    }
+    let handle = EXPORTER
+        .get()
+        .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
+    if let Some(handle) = handle {
+        let _ = tokio::time::timeout(timeout, handle).await;
+    }
+}
+
+async fn exporter_loop(
+    url: String,
+    mut rx: mpsc::Receiver<Value>,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let client = reqwest::Client::builder()
         .timeout(POST_TIMEOUT)
         .build()
@@ -205,6 +245,20 @@ async fn exporter_loop(url: String, mut rx: mpsc::Receiver<Value>) {
             },
             _ = ticker.tick() => {
                 flush_batch(&client, &url, &mut batch).await;
+            }
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    // Drain anything already queued, then flush the final
+                    // batch before returning (graceful exit flush).
+                    while let Ok(record) = rx.try_recv() {
+                        batch.push(record);
+                        if batch.len() >= BATCH_MAX {
+                            flush_batch(&client, &url, &mut batch).await;
+                        }
+                    }
+                    flush_batch(&client, &url, &mut batch).await;
+                    break;
+                }
             }
         }
     }
@@ -338,6 +392,85 @@ mod tests {
             attrs
                 .iter()
                 .any(|a| a["key"] == "tracing.span" && a["value"]["stringValue"] == "request")
+        );
+    }
+
+    #[tokio::test]
+    async fn exporter_loop_flushes_queued_records_on_shutdown() {
+        use std::sync::{Arc, Mutex as StdMutex};
+        #[derive(Clone)]
+        struct Seen(Arc<StdMutex<Option<Value>>>);
+        async fn collect(
+            axum::extract::State(seen): axum::extract::State<Seen>,
+            axum::Json(body): axum::Json<Value>,
+        ) -> axum::http::StatusCode {
+            *seen.0.lock().expect("seen lock") = Some(body);
+            axum::http::StatusCode::OK
+        }
+        let seen = Seen(Arc::new(StdMutex::new(None)));
+        let app = axum::Router::new()
+            .route("/v1/logs", axum::routing::post(collect))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind collector");
+        let addr = listener.local_addr().expect("collector addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let (tx, rx) = mpsc::channel::<Value>(8);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(exporter_loop(
+            format!("http://{addr}/v1/logs"),
+            rx,
+            shutdown_rx,
+        ));
+        tx.send(log_record(
+            &Level::ERROR,
+            "exit flush".to_string(),
+            &[],
+            None,
+        ))
+        .await
+        .expect("queue record");
+        shutdown_tx.send(true).expect("signal shutdown");
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .expect("exporter exits after shutdown")
+            .expect("exporter task");
+        let mut got = None;
+        for _ in 0..50 {
+            if let Some(body) = seen.0.lock().expect("seen lock").take() {
+                got = Some(body);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let body = got.expect("collector received final batch on shutdown");
+        assert_eq!(
+            body["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]["body"]["stringValue"],
+            "exit flush"
+        );
+        server.abort();
+    }
+
+    #[test]
+    fn full_queue_increments_dropped_counter() {
+        let (tx, _rx) = mpsc::channel::<Value>(1);
+        tx.try_send(json!({"already": "full"}))
+            .expect("fill bounded queue");
+        let before = dropped_total();
+        let subscriber = tracing_subscriber::registry()
+            .with(OtlpLayer { tx })
+            .with(tracing_subscriber::filter::LevelFilter::INFO);
+        let dispatch = tracing::dispatcher::Dispatch::new(subscriber);
+        tracing::dispatcher::with_default(&dispatch, || {
+            tracing::info!("this record is dropped");
+        });
+        assert_eq!(
+            dropped_total(),
+            before + 1,
+            "a full OTLP queue must count the lost record"
         );
     }
 }

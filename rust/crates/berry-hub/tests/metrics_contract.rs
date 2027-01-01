@@ -26,6 +26,25 @@ async fn metrics_reports_pending_notice_outbox_state() {
         )
         .await
         .expect("enqueue pending notice outbox row");
+    db.store
+        .enqueue_notice_outbox(
+            "notice-metrics-2",
+            "notice-metrics-2:sinks:all",
+            None,
+            "model.quota_exhausted",
+            "sinks",
+            "all",
+            Some(r#"{"code":"model.quota_exhausted"}"#),
+            1_000,
+        )
+        .await
+        .expect("enqueue second notice outbox row");
+    let claimed = db
+        .store
+        .claim_due_notice_outbox(2_000, 1)
+        .await
+        .expect("claim one outbox row");
+    assert_eq!(claimed.len(), 1, "one row becomes held");
 
     // Keep the outbox worker off so the seeded pending row stays pending for
     // the gauge assertion instead of racing the worker tick.
@@ -57,10 +76,20 @@ async fn metrics_reports_pending_notice_outbox_state() {
         .and_then(|line| line.split_whitespace().nth(1))
         .unwrap_or("<missing>");
     assert_eq!(
-        value, "1",
-        "pending notice_outbox gauge must count state='pending' rows"
+        value, "2",
+        "notice_outbox gauge must count both pending and held rows"
     );
     assert!(body.contains("berry_hub_build_info{build=\""));
+    assert!(
+        body.lines()
+            .filter(|line| line.contains("# HELP ") || line.contains("# TYPE "))
+            .all(|line| line.starts_with("# ")),
+        "Prometheus HELP/TYPE comments must start at column 0"
+    );
+    assert!(
+        body.contains("berry_hub_otlp_dropped_total "),
+        "OTLP dropped counter must be exposed"
+    );
     // The scrape itself is a request; the next scrape must expose its
     // normalized route in the duration histogram family.
     let second = client
