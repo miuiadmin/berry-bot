@@ -182,7 +182,7 @@ export function ModelPickerPopover(props: {
         })
         .filter((entry) => entry.models.length > 0)
     const rowClass = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)] disabled:cursor-not-allowed disabled:opacity-50'
-    const groupRowClass = 'sticky top-0 z-10 flex min-h-9 w-full items-center gap-2 border-b border-[var(--z-border)] bg-[var(--z-menu)] px-2 py-1.5 text-left text-ui-base font-semibold text-[var(--z-fg)] transition-colors hover:bg-[var(--z-hover)]'
+    const groupRowClass = 'sticky top-0 z-10 flex min-h-9 w-full items-center gap-2 border-b border-[var(--z-border)] bg-[var(--z-secondary)] px-2 py-1.5 text-left text-ui-base font-semibold text-[var(--z-fg)] transition-colors hover:bg-[var(--z-hover)]'
     const groupCountClass = 'shrink-0 rounded-md bg-[var(--z-secondary)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]'
 
     const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
