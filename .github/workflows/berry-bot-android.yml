@@ -101,7 +101,7 @@ jobs:
               # test still stops the build before lint completes.
               # Same tasks, same Robolectric jars, same lint scope: coverage and
               # toolchain are unchanged.
-              run: ./gradlew :core:protocol:test :core:data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+              run: ./gradlew :core:protocol:test :core:data:testDebugUnitTest :core:uniffi:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 
     # NOT A DOOR — it reports, it does not gate. The instrumented suite is the only place real window geometry is
     # measured, and on the hosted emulator two of its tests fail intermittently in a way that moves between facets:
