@@ -263,6 +263,53 @@ describe('AssistantMessageContent part window', () => {
         expect(screen.getByTestId('work-summary-group')).toBeTruthy()
         expect(screen.getByTestId('work-summary-toggle')).toHaveTextContent('Ran 1 command')
     })
+    it('keeps intermediate text and the tool/reasoning work after it inside the fold', () => {
+        const makeBash = (id: string, createdAt: number, command: string) => ({
+            kind: 'tool-call',
+            id,
+            localId: 'L1',
+            createdAt,
+            invokedAt: 1_000,
+            tool: {
+                id,
+                name: 'Bash',
+                state: 'completed',
+                input: { command },
+                createdAt,
+                startedAt: createdAt,
+                completedAt: createdAt + 50,
+                execStartedAt: null,
+                execCompletedAt: null,
+                description: null,
+                result: 'ok',
+            },
+            children: [],
+        })
+        const blocks = [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            { kind: 'agent-reasoning', id: 'r1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'first thinking' },
+            makeBash('b1', 1_100, "sed -n '1180,1400p' user/bins/files/main.rs"),
+            { kind: 'agent-text', id: 'mid', localId: null, createdAt: 1_200, invokedAt: 1_000, text: 'Next I will read the files app entry-point section.' },
+            { kind: 'agent-reasoning', id: 'r2', localId: null, createdAt: 1_300, invokedAt: 1_000, text: 'after text thinking' },
+            makeBash('b2', 1_400, 'grep -n "^fn \\|^struct \\|^impl " user/bins/files/main.rs'),
+        ]
+
+        const view = render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
+        const panel = screen.getByTestId('turn-work-collapse')
+        expect(panel).toHaveTextContent('Next I will read the files app entry-point section.')
+        expect(panel).toHaveTextContent("sed -n '1180,1400p'")
+        expect(panel).toHaveTextContent('after text thinking')
+        expect(panel).toHaveTextContent('grep -n')
+        expect(screen.getAllByTestId('work-summary-group')).toHaveLength(2)
+
+        view.rerender(<Harness thinking={false} activeTurnStartedAt={null} blocks={[
+            ...blocks,
+            { kind: 'agent-text', id: 'final', localId: null, createdAt: 1_600, invokedAt: 1_000, text: 'all finished' },
+        ] as never} />)
+        expect(screen.getByTestId('turn-work-header')).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getByText('all finished')).toBeTruthy()
+        expect(screen.getAllByTestId('work-summary-group')).toHaveLength(2)
+    })
     it('opens a work-only turn (no final reply text) by default, like ZCode', () => {
         render(<Harness blocks={[
             { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
