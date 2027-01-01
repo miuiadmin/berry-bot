@@ -632,6 +632,7 @@ export function useSSE(options: {
                     active: patch.active ?? current.active,
                     thinking: patch.thinking ?? current.thinking,
                     activeAt: patch.activeAt ?? current.activeAt,
+                    ...(Object.prototype.hasOwnProperty.call(patch, 'activeTurnStartedAt') ? { activeTurnStartedAt: patch.activeTurnStartedAt ?? null } : {}),
                     // Monotonic: stale versioned-patch replays can carry an
                     // older updatedAt; never move the list clock backward.
                     updatedAt: patch.updatedAt !== undefined

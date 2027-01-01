@@ -468,6 +468,7 @@ export function toSessionSummary(
         active: session.active,
         thinking: session.thinking,
         activeAt: session.activeAt,
+        activeTurnStartedAt: session.activeTurnStartedAt ?? null,
         updatedAt: session.updatedAt,
         contentRevision: session.contentRevision,
         readState: session.readState,

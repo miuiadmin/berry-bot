@@ -656,19 +656,24 @@ describe('useSSE scratchlist status invalidation', () => {
             agentState: null, thinkingAt: 0, activeTurnStartedAt: 1_000
         }
         queryClient.setQueryData(queryKeys.session('session-1'), { session: record })
+        queryClient.setQueryData(queryKeys.sessions, { sessions: [makeSummary({ id: 'session-1', thinking: false })] })
         const detail = () => queryClient.getQueryData<{ session: Session }>(queryKeys.session('session-1'))
+        const listRow = () => queryClient.getQueryData<{ sessions: SessionSummary[] }>(queryKeys.sessions)?.sessions[0]
 
         act(() => FakeEventSource.instances[0]?.simulateMessage({
             type: 'session-updated', sessionId: 'session-1',
             data: { thinking: true, activeTurnStartedAt: 2_000 }
         }))
         expect(detail()?.session).toMatchObject({ thinking: true, activeTurnStartedAt: 2_000 })
+        // The list row keeps the same start so an open-from-list seed does not restart the clock at zero.
+        expect(listRow()).toMatchObject({ thinking: true, activeTurnStartedAt: 2_000 })
 
         act(() => FakeEventSource.instances[0]?.simulateMessage({
             type: 'session-updated', sessionId: 'session-1',
             data: { thinking: false, activeTurnStartedAt: null }
         }))
         expect(detail()?.session).toMatchObject({ thinking: false, activeTurnStartedAt: null })
+        expect(listRow()).toMatchObject({ thinking: false, activeTurnStartedAt: null })
         unmount()
     })
 
