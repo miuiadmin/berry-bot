@@ -79,6 +79,7 @@ pub struct SessionAttentionSummary {
 /// `manualUnreadAt: number | null | undefined` (absent → fall back to the
 /// summary's own read state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ManualUnreadOverride {
     /// `manualUnreadAt` was not given: use `readState.manualUnread`.
     #[default]
@@ -92,6 +93,7 @@ pub enum ManualUnreadOverride {
 /// The attention dot a list row shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum AttentionKind {
     Permission,
     Input,
@@ -113,6 +115,7 @@ impl AttentionKind {
 /// What a job projection says about a session's work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum JobPrimaryState {
     Live,
     Stale,
@@ -132,6 +135,7 @@ impl JobPrimaryState {
 /// How loudly an in-progress session floats to the top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PinInProgressMode {
     Off,
     Jobs,

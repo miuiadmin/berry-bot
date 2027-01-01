@@ -1196,6 +1196,7 @@ impl NoticeState {
             notice_codes::TranscriptDefault::Always => true,
             notice_codes::TranscriptDefault::Never => in_transcript.unwrap_or(false),
             notice_codes::TranscriptDefault::TerminalOnly => in_transcript.unwrap_or(true),
+            _ => in_transcript.unwrap_or(false),
         };
         let notice_id = format!("notice:{}", event.event_id);
         let record = NoticeRecord {

@@ -58,6 +58,7 @@ pub struct AgentProfile {
 /// `AgentDirectoryScope`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum AgentDirectoryScope {
     Session,
     Machine,
@@ -66,6 +67,7 @@ pub enum AgentDirectoryScope {
 /// Which picker a flavor directory fills (legacy `AgentDirectorySection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum AgentDirectorySection {
     Models,
     Efforts,
@@ -106,6 +108,7 @@ pub struct AgentFlavorDirectory {
 /// A session gate on steering (legacy `supportsSession` predicates). Legacy
 /// stream-json Cursor sessions and non-ACP agy sessions cannot steer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SteeringGate {
     /// Every session of the flavor can steer.
     Always,

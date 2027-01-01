@@ -371,6 +371,7 @@ pub struct SessionCatalogRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum EventBatchKind {
     Events,
     SnapshotRequired,

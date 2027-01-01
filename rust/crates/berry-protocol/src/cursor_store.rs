@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Which Cursor store holds (or held) a session's data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum CursorStoreKind {
     /// `~/.cursor/acp-sessions/<id>/store.db`
     Acp,

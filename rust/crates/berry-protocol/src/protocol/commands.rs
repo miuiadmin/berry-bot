@@ -532,6 +532,7 @@ pub struct BotItemEventsResponse {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
+#[non_exhaustive]
 pub enum NeedsYouEntryDto {
     /// A worker's unanswered permission or question request.
     Request {

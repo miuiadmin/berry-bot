@@ -558,6 +558,9 @@ impl ReceiptTracker {
                                         reason: "it stopped before replying".to_string(),
                                     })
                                 }
+                                // A future `#[non_exhaustive]` outcome is not
+                                // evidence that the child stopped.
+                                _ => None,
                             }
                         } else if matches!(
                             found,

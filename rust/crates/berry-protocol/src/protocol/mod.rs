@@ -277,6 +277,7 @@ pub struct HealthResponse {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+#[non_exhaustive]
 pub enum SessionWorkspace {
     Simple,
     Worktree {

@@ -114,6 +114,7 @@ pub fn request_notice_local_id(session_id: &str, request_id: &str) -> String {
 /// What a child did with the message a receipt answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum SessionReceiptOutcome {
     Replied { text: String },
     NoReply,

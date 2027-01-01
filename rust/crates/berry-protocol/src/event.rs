@@ -16,6 +16,7 @@ fn default_schema_version() -> u16 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Channel {
     #[default]
     Transcript,
@@ -43,6 +44,7 @@ impl Channel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Origin {
     Live,
     Replay,
@@ -71,6 +73,7 @@ impl Origin {
 /// decodes to `Unknown` (G8 forward compatibility).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PromptWaitReason {
     /// The agent's own running turn holds the queue; ends when that turn finishes.
     #[serde(alias = "turn_active")]
@@ -114,6 +117,7 @@ impl PromptWaitReason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SourceKind {
     Agent,
     Hub,
@@ -240,6 +244,7 @@ impl BerryEvent {
 /// cursor moving instead of failing the stream.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
+#[non_exhaustive]
 pub enum BerryEventPayload {
     // ---- lifecycle -------------------------------------------------------
     #[serde(rename = "turn.started")]

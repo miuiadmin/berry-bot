@@ -32,6 +32,7 @@ pub struct ReadState {
 /// The kind of a queued read-state intent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum ReadIntentKind {
     Read,
     Unread,

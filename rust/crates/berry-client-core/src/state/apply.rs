@@ -1136,6 +1136,9 @@ impl SessionState {
                 // Forward compatibility: ignore the payload; the cursor has
                 // already advanced above.
             }
+            // `BerryEventPayload` is `#[non_exhaustive]`: a payload added by a
+            // newer protocol revision is ignored rather than breaking the fold.
+            _ => {}
         }
     }
 

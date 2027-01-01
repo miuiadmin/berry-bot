@@ -13,6 +13,7 @@ use crate::notice_codes::{NoticeFamily, NoticeTopic, Severity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum NoticeLifecycle {
     #[default]
     Instant,
@@ -53,6 +54,7 @@ pub struct NoticeScope {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum NoticeActor {
     #[default]
     Hub,
