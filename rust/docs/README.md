@@ -14,7 +14,7 @@
 | [`development.md`](development.md) | **开发者与 AI 工程基建指南**：Worktree 并行隔离、高频改动 SOP、模块拆分、常用命令 | 开发流程、门禁命令、拆分红线变化时 | 协议字段细则 |
 | `docs/README.md`（本文件） | **文档导航与写作规范** | 新增/迁移文档类型或目录时 | 架构细节、协议正文 |
 | [`architecture.md`](architecture.md) | **整体架构总览**：术语、crate 地图、数据流、状态归属、存储、环境变量、测试门禁 | 模块边界/数据流/新子系统/关键表/配置变化时 | 逐字段协议定义（去 protocol-v1）、带日期的研究结论 |
-| [`model-gateway.md`](model-gateway.md) | **随 Agent Runtime 的内置模型网关**：启动/环境、路由文件、hub 目录注册、上线步骤与 v1 边界 | 引擎行为、路由字段、注册/上线流程变化时 | 目录/中继协议全文（去 architecture/protocol-v1）、带日期的实施记录 |
+| [`model-gateway.md`](model-gateway.md) | **随 Agent Runtime 的内置模型网关**（2.2 P10 / `2.2-W1-08` 定位 + 2.1 现状）：启动/环境、路由文件、hub 目录注册、上线步骤与 v1 边界 | 引擎行为、路由字段、注册/上线流程变化时 | 目录/中继协议全文（去 architecture/protocol-v1）、带日期的实施记录 |
 | [`protocol-v1.md`](protocol-v1.md) | **规范**：REST/WS/SSE/帧/事件/游标/鉴权/语义 | 任何线上协议行为变化；与 `berry-protocol` + `schema/` 同步 | 实现状态/待办/事故故事 |
 | [`quickstart.md`](quickstart.md) | 本地构建/运行/测试/常见任务指南 | 构建命令、依赖、开发环境变化时 | 架构决策 |
 | [`adr/NNNN-*.md`](adr/) | **架构决策记录**：不可逆/有取舍的决定（如 drop legacy、FFI 形态、seedHistory 架构） | 新增重大取舍时；一旦接受只追加/标 superseded，不改历史 | 日常小改动 |

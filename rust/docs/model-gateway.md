@@ -1,10 +1,22 @@
 # 内置模型网关（Berry Agent Runtime 随行引擎）
 
-> 最后核对：2026-12-30 · 快照 `272269d8`（`rust-rewrite`）。
+> 最后核对：2027-01-01 · 快照 `55b38903`（`rust-rewrite`）。
 > 实现：`rust/crates/berry-runner/src/model_gateway/`（`mod.rs` / `server.rs` / `requests.rs` / `responses.rs` / `ir.rs`）。
-> 相关：`architecture.md` §3.1（目录、中继与机器代发）、`protocol-v1.md`（hub 侧 `/api/v1/relay/*` 与目录 REST）。
+> 相关：`architecture.md` §3.1（目录、中继与机器代发）、`protocol-v1.md`（hub 侧 `/api/v1/relay/*` 与目录 REST）、`plans/berry-2.2-architecture.md` **P10 / `2.2-W1-08`**。
 
-## 1. 它是什么
+## 0. 2.2 产品定位（Owner 2027-01-01 拍板 · `2.2-W1-08`）
+
+> **本文件 §1–§4 记录的是 2.1 现状实现**（手写路由文件、hub 目录发现/探测模型、hub 直连/代发）。以下为目标定位，实现改造以 `2.2-W1-08` 为准，完成后 §1–§4 随实现更新。
+
+- **每个 Agent Runtime 自带一个属于自己的小模型网关**：`berry-runner` 内置，回环 `127.0.0.1:18790`，四协议互转；**Agent 进程只连本机小网关**。
+- **全平台自动采集 → 全部上报 hub**：Runtime 自动读取本机所有支持平台（Claude Code / Codex / DSH / 其他 ACP 系：Pi、Cursor、OpenCode、Copilot、Agy 等）**自己配置的**模型渠道（地址、协议、密钥/令牌、配置的模型清单），全部上报 hub；**不调 `/v1/models` 发现/补模型**（平台配置声明什么就是什么），保留连通性探活（不列模型）。
+- **Hub 统一保管与分发**：所有密钥/令牌上收 hub 密封保存（`BERRY_SECRET_KEY`）；hub 按「渠道绑定的 Runtime」（默认=上报机，owner 可改绑）把 routes + key 经 WSS 下发到该 Runtime 的小网关（启动/变更/改绑即同步，推新撤旧）；手工源保留（需选服务 Runtime）。
+- **本机连接 + Hub 中继统一管理**：渠道绑定本机 → 本机网关直接出上游；渠道绑定别的 Runtime → 本机网关发起 → hub 中继（鉴权/审计/预算/熔断）→ 目标 Runtime 小网关 → 本机出上游。**上游连接永远由 Runtime 本机发起，hub 不直连上游。**
+- **模型全平台通用**：采集到的模型进统一清单，四协议转换在网关做，任何平台会话可选任何模型。
+- **Hub 模型设置**：按 `Runtime × 渠道 × 模型` 展示；**默认全部打开**；开关按条（Runtime×渠道×模型）独立 + 按模型名批量快捷 + 同名多源主源优先级/自动切换；每渠道可选服务 Runtime；平台配置为采集源唯一真相（重报刷新地址/模型/密钥），显示名/开关/服务 Runtime/优先级在 hub 调；手工源可自由编辑；清理旧 `origin=discovered` 模型。
+- **Web/Android**：修复 core 模式（不透明 bearer token）owner 判定让「模型设置」恢复可见；页面按新模型重做；Android 补 model-catalog 兼容路由。
+
+## 1. 它是什么（2.1 现状实现）
 
 一个**随 Agent Runtime 走的小型 Rust 协议转换引擎**：任何跑 `berry-runner` 的主机都有它（除非显式关掉），不另起容器、不另加 crate、不依赖外部网关软件。默认只监听回环 `127.0.0.1:18790`，随 runner 进程启动与退出。
 
