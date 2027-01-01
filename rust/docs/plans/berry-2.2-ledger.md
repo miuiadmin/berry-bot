@@ -55,6 +55,14 @@
 | Hub 双代际 (`runner_ab.rs` / `ws_runner` / `gateway_dispatch` / `terminal` / `http`) | `candidate_runners` / `draining_runners` 连接表与 `active_generations`；`role=candidate` 只在网关首轮 `hub.gateway.configure` 同步 ACK + `hub.cutover` 接受后切流，旧 active 移入 `draining` 并收 `hub.drain`；`role=draining` 仅在 `generation < active_generation` 时挂回，Hub 重启由 DB `machines.metadata.activeGeneration` 恢复（无新迁移）；旧 active 以过期 generation 重连自动降级 `draining`；`ActiveTurn.conn_id` 亲和路由让既有 turn 的审批/提问/取消/steer/plan/session 配置命中 draining owner；`terminal.exit(reason="runtime_upgraded")` 清 PTY；路由/凭据广播同时覆盖 active/candidate/draining；切流后重放该机无活跃 turn 的排队 prompt | 全链带库 E2E / 双机混沌演练（忙回合升级、坏 B 自动回退、Hub 重启 draining 重连、审批命中 A、0 空路由 503）；`relay`/`model_catalog` 等剩余 18790 假设核对；生产部署收据 |
 | 测试与门禁 | `berry-runner` 387 单测（含 `ab::tests` 6 条槽位安装/切流/确认/回滚/坏哈希/JSON 契约）、`berry-hub` 217 单测、`berry-protocol` 86 单测（含 A/B 协议 round-trip）、`berry-shim` 2 单测；`check-architecture.sh`、`check-env-docs.sh`（182 项）、`schema` 重生成、`wasm` 重建、`cargo fmt` | `check.sh` 全量（含 clippy 与带库测试）与远端 CI |
 
+**第二轮增量（同一首切片继续收口）**：
+
+- **候选重试与回滚原因**：`slot-state.json` 增 `lastRollbackReason`；`berry-shim` 在 `CandidateBooting` 阶段允许最多 2 次启动（20s 启动预算超时按失败计），仍失败或已 `CutoverConfirming` 即回滚 `lastGoodSlot` 并写明原因；
+- **Hub 失败回切**：active 在确认窗前/异常断开且仍存在存活 `draining` 连接时，`runner_ab::try_failback` 将最新 draining 代际提升回 `active`、清掉死连接名下 turn、持久化旧 `activeGeneration` 并下发新增协议 `hub.resume`（清除 Runner draining 标志、接受新流量）；否则保持原 offline 语义；
+- **代际隔离补强**：`permission-rules.json` 改为跨代 merge-on-write（`permission-rules.lock` 侧车 advisory lock + 重读合并 + `forgotten` 删除记录，增加双代合并单测）；`BERRY_TOOL_SOCK` 在 A/B 下落入 `run/gen-N/tool-sock/`；Agent 子进程注入本槽 `PATH` 前缀、`BERRY_CLI_BIN`、`BERRY_RUNTIME_SLOT` / `BERRY_RUNTIME_GEN` 与 `BERRY_RUNNER_MODEL_GATEWAY_URL`，并剥离 `BERRY_RUNNER_SHIM_SOCK`；活跃 `runner.hello` 也持久化 `activeGeneration`；
+- **Turn 落盘栅栏**：A/B 开启时 `turn.ended` 前先同步 `persist_state`（`atomic_write_json` 加 `fsync`）并把 `native_session_id` 同步上送 Hub（2s 超时保护），再发 `turn.ended`；
+- **带库集成测试**：新增 `berry-hub/tests/runner_ab.rs` 3 条（真实 Hub WebSocket + MySQL）：网关首轮 ACK 前不切流 → `hub.cutover` → 旧代 `hub.drain` + `activeGeneration` 落库 + 亲和查找 → 候选 crash 失败回切 `hub.resume`；候选网关 ACK 失败中止切流并 drain 候选；过期 active 重连自动降级 `draining`。
+
 ---
 
 ## 3. 33 项任务进度台账

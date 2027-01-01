@@ -418,6 +418,9 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
         methods::HUB_DRAIN => {
             crate::ab_commands::handle_drain(frame.params.clone(), shared).await;
         }
+        methods::HUB_RESUME => {
+            crate::ab_commands::handle_resume(shared).await;
+        }
         methods::HUB_CUTOVER => {
             crate::ab_commands::handle_cutover(frame.id.clone(), frame.params.clone(), shared)
                 .await;

@@ -30,7 +30,7 @@
 //! matched, and shell syntax the valve cannot parse safely is treated the
 //! same way.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -383,6 +383,9 @@ struct FileBody {
 pub struct PermissionRules {
     path: Option<PathBuf>,
     sessions: Mutex<HashMap<String, Vec<Rule>>>,
+    /// Sessions explicitly forgotten by this process, so a merge-on-write
+    /// save does not resurrect another generation's copy of their rules.
+    removed: Mutex<HashSet<String>>,
     enabled: bool,
 }
 
@@ -417,6 +420,7 @@ impl PermissionRules {
         Self {
             path,
             sessions: Mutex::new(sessions),
+            removed: Mutex::new(HashSet::new()),
             enabled,
         }
     }
@@ -479,6 +483,10 @@ impl PermissionRules {
             .sessions
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.removed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(session_id);
         let held = sessions.entry(session_id.to_string()).or_default();
         let mut added = false;
         for rule in rules {
@@ -505,23 +513,89 @@ impl PermissionRules {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let removed = sessions.remove(session_id).is_some();
         if removed {
+            self.removed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(session_id.to_string());
             self.save(&sessions);
         }
         removed
     }
 
+    /// Merge-on-write across generations (`P12`): an older draining runner
+    /// and the new active runner may both hold rules for different sessions.
+    /// Under a sidecar advisory lock, reload the file, apply this process's
+    /// sessions and forgotten ids, then atomically replace it, so a whole-file
+    /// write never drops another generation's rules.
     fn save(&self, sessions: &HashMap<String, Vec<Rule>>) {
         let Some(path) = &self.path else {
             return;
         };
+        let _guard = lock_rules_file(path);
+        let mut merged = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<FileBody>(&bytes).ok())
+            .filter(|body| body.version == RULES_VERSION)
+            .map(|body| body.sessions)
+            .unwrap_or_default();
+        {
+            let removed = self
+                .removed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for session_id in removed.iter() {
+                merged.remove(session_id);
+            }
+        }
+        for (session_id, rules) in sessions {
+            merged.insert(session_id.clone(), rules.clone());
+        }
         let body = FileBody {
             version: RULES_VERSION,
-            sessions: sessions.clone(),
+            sessions: merged,
         };
         if let Err(error) = crate::state::atomic_write_json(path, &body) {
             tracing::warn!(path = %path.display(), %error, "permission rules not written down; kept for this process only");
         }
     }
+}
+
+/// Cross-generation sidecar advisory lock for `permission-rules.json`.
+struct RulesFileLock {
+    #[allow(dead_code)]
+    file: std::fs::File,
+}
+
+impl Drop for RulesFileLock {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            unsafe {
+                libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
+
+fn lock_rules_file(path: &Path) -> Option<RulesFileLock> {
+    let lock_path = path.with_extension("lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc != 0 {
+            return None;
+        }
+    }
+    Some(RulesFileLock { file })
 }
 
 /// Read the kill switch: `off` / `0` / `false` / `no` disables remembered
@@ -964,6 +1038,33 @@ mod tests {
         for t in 0..5 {
             assert!(reopened.rules_of(&format!("s{t}")).is_empty());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_generations_merge_rules_on_save_without_losing_each_other() {
+        let dir =
+            std::env::temp_dir().join(format!("berry-permission-rules-ab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let c = ctx(&cwd, Some("default"));
+        let old_gen = PermissionRules::open(Some(dir.clone()));
+        let new_gen = PermissionRules::open(Some(dir.clone()));
+        assert!(old_gen.record_with("session-a", &c, &Subject::Command("echo a")));
+        assert!(new_gen.record_with("session-b", &c, &Subject::Command("echo b")));
+        let reopened = PermissionRules::open(Some(dir.clone()));
+        assert_eq!(reopened.rules_of("session-a").len(), 1);
+        assert_eq!(reopened.rules_of("session-b").len(), 1);
+        assert!(
+            reopened.allows_with("session-a", &c, &Subject::Command("echo a")),
+            "old generation's rules survive the new generation's save"
+        );
+        assert!(
+            reopened.allows_with("session-b", &c, &Subject::Command("echo b")),
+            "new generation's rules survive the old generation's save"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

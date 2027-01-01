@@ -494,6 +494,83 @@ impl AppState {
     }
 }
 
+/// If the active generation went away while an older generation is still
+/// connected as `draining`, return that generation to active service instead
+/// of marking the machine offline. Used on a candidate cutover whose B
+/// crashed before its confirmation window (or any active disconnect with a
+/// live draining fallback).
+pub(crate) async fn try_failback(state: &AppState, machine_id: &str, dead_conn_id: u64) -> bool {
+    let fallback = {
+        let mut draining = state.draining_runners.write().await;
+        let Some(list) = draining.get_mut(machine_id) else {
+            return false;
+        };
+        let Some(index) = list
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, handle)| handle.generation.unwrap_or(0))
+            .map(|(index, _)| index)
+        else {
+            draining.remove(machine_id);
+            return false;
+        };
+        let mut handle = list.remove(index);
+        if list.is_empty() {
+            draining.remove(machine_id);
+        }
+        handle.role = "active".to_string();
+        handle
+    };
+    let generation = fallback.generation.unwrap_or(0);
+    {
+        let _gate = state.queue_gate.lock().await;
+        let mut cleared_sessions = Vec::new();
+        {
+            let mut active = state.active_turns.write().await;
+            let remove: Vec<String> = active
+                .iter()
+                .filter(|(_, turn)| turn.conn_id == Some(dead_conn_id))
+                .map(|(session_id, _)| session_id.clone())
+                .collect();
+            for session_id in remove {
+                active.remove(&session_id);
+                cleared_sessions.push(session_id);
+            }
+        }
+        if !cleared_sessions.is_empty() {
+            let mut stale = state.stale_turns.write().await;
+            for session_id in &cleared_sessions {
+                stale.remove(session_id);
+            }
+        }
+    }
+    {
+        let mut runners = state.runners.write().await;
+        runners.insert(machine_id.to_string(), fallback.clone());
+    }
+    if generation > 0 {
+        state
+            .active_generations
+            .write()
+            .await
+            .insert(machine_id.to_string(), generation);
+        let _ = state
+            .store
+            .set_machine_active_generation(machine_id, generation)
+            .await;
+    }
+    send_runner_notification(&fallback, methods::HUB_RESUME, json!({}));
+    crate::list_changes::note_machine(state, machine_id).await;
+    tracing::warn!(
+        machine_id = %machine_id,
+        dead_conn_id,
+        fallback_conn_id = fallback.conn_id,
+        generation,
+        "active generation disconnected; failed back to a live draining generation"
+    );
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

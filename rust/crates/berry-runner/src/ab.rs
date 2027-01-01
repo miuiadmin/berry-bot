@@ -44,6 +44,10 @@ pub const DEFAULT_CONFIRM_MS: u64 = 30_000;
 pub const GATEWAY_PORT_FILE_ENV: &str = "BERRY_RUNNER_MODEL_GATEWAY_PORT_FILE";
 /// Explicit local gateway URL for agent launches (overrides bind/port file).
 pub const GATEWAY_URL_ENV: &str = "BERRY_RUNNER_MODEL_GATEWAY_URL";
+/// Slot/generation identity injected into spawned agent subprocesses so a
+/// draining turn still invokes the `berry` CLI from its own slot (`P12`).
+pub const CHILD_SLOT_ENV: &str = "BERRY_RUNTIME_SLOT";
+pub const CHILD_GEN_ENV: &str = "BERRY_RUNTIME_GEN";
 
 pub const DEFAULT_RUNTIME_ROOT_DIR: &str = "runtime";
 pub const SLOTS_DIR: &str = "slots";
@@ -144,6 +148,9 @@ pub struct SlotState {
     /// Generation active before the pending candidate cutover, for rollback.
     #[serde(default)]
     pub last_good_generation: u64,
+    /// Why the last automatic rollback happened (observed by the shim).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_rollback_reason: Option<String>,
     pub updated_at_ms: i64,
 }
 
@@ -160,6 +167,7 @@ impl SlotState {
             candidate_boot_attempts: 0,
             last_good_slot: slot,
             last_good_generation: generation,
+            last_rollback_reason: None,
             updated_at_ms: now_ms,
         }
     }
@@ -225,6 +233,21 @@ pub fn current_role() -> Role {
     env_nonempty(ROLE_ENV)
         .map(|raw| Role::parse(&raw))
         .unwrap_or(Role::Active)
+}
+
+/// The slot/generation exposed to agent subprocesses; `None` outside A/B.
+pub fn child_identity() -> Option<(String, u64)> {
+    if !enabled() {
+        return None;
+    }
+    let state = runtime_root().and_then(|root| SlotStore::new(root).load_state().ok());
+    let slot = current_slot()
+        .or_else(|| state.as_ref().map(|state| state.active_slot))
+        .unwrap_or(Slot::A);
+    let generation = current_generation()
+        .or_else(|| state.as_ref().map(|state| state.active_generation))
+        .unwrap_or(1);
+    Some((slot.as_str().to_string(), generation))
 }
 
 pub fn confirm_window_ms() -> u64 {
@@ -530,6 +553,7 @@ impl SlotStore {
         state.phase = "candidate_booting".to_string();
         state.confirmed = false;
         state.candidate_boot_attempts = 1;
+        state.last_rollback_reason = None;
         state.updated_at_ms = now_ms();
         self.save_state(&state)?;
         let _ = std::fs::create_dir_all(self.run_dir(generation));
@@ -610,6 +634,7 @@ impl SlotStore {
         state.candidate_generation = None;
         state.phase = "idle".to_string();
         state.confirmed = true;
+        state.last_rollback_reason = Some("rollback_candidate".to_string());
         state.updated_at_ms = now_ms();
         self.switch_current(good_slot)?;
         self.save_state(&state)?;
@@ -866,6 +891,10 @@ mod tests {
         assert_eq!(rolled.candidate_slot, None);
         assert_eq!(rolled.phase, "idle");
         assert!(rolled.confirmed);
+        assert_eq!(
+            rolled.last_rollback_reason.as_deref(),
+            Some("rollback_candidate")
+        );
         assert_eq!(
             std::fs::read_link(store.current_link()).unwrap(),
             PathBuf::from("slots/slot-a")

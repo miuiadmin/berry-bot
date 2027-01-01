@@ -460,6 +460,10 @@ pub fn write_file_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", path.display()))?;
     file.flush()
         .map_err(|e| format!("flush {}: {e}", path.display()))?;
+    // A/B handoff fence: the session state and `slot-state.json` written
+    // before `turn.ended` must be on stable storage before the next
+    // generation may resume the session.
+    let _ = file.sync_all();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

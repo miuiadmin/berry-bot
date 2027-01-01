@@ -96,6 +96,8 @@ struct SlotState {
     #[serde(default)]
     last_good_generation: u64,
     #[serde(default)]
+    last_rollback_reason: Option<String>,
+    #[serde(default)]
     updated_at_ms: i64,
 }
 
@@ -206,6 +208,7 @@ impl Layout {
             candidate_boot_attempts: 0,
             last_good_slot: Slot::A,
             last_good_generation: 1,
+            last_rollback_reason: None,
             updated_at_ms: now_ms(),
         };
         self.switch_current(Slot::A)?;
@@ -456,6 +459,7 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
         candidate_boot_attempts: 0,
         last_good_slot: Slot::A,
         last_good_generation: 1,
+        last_rollback_reason: None,
         updated_at_ms: now_ms(),
     });
     let initial_pass = if pass_args.is_empty() {
@@ -531,6 +535,41 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
                 Err(_) => false,
             };
             if child.role == "candidate" && !was_confirmed {
+                // Retry a candidate that died during CandidateBooting (before
+                // hub cutover) up to 2 boots; once cutover happened or after
+                // 2 failed boots, roll back to lastGoodSlot.
+                if let Ok(state) = layout.load_state()
+                    && state.phase == "candidate_booting"
+                    && state.candidate_slot == Some(child.slot)
+                    && state.candidate_generation == Some(child.generation)
+                    && state.candidate_boot_attempts < 2
+                {
+                    let mut retry = state.clone();
+                    retry.candidate_boot_attempts += 1;
+                    retry.updated_at_ms = now_ms();
+                    let _ = layout.save_state(&retry);
+                    match spawn_slot(
+                        &layout,
+                        child.slot,
+                        child.generation,
+                        "candidate",
+                        &initial_pass,
+                    ) {
+                        Ok(respawn) => {
+                            eprintln!(
+                                "berry-shim: candidate slot {} gen {} exited ({status}); retry {}/2",
+                                child.slot.as_str(),
+                                child.generation,
+                                retry.candidate_boot_attempts
+                            );
+                            children.push(respawn);
+                            continue;
+                        }
+                        Err(err) => {
+                            eprintln!("berry-shim: candidate retry could not start: {err}");
+                        }
+                    }
+                }
                 eprintln!(
                     "berry-shim: candidate slot {} gen {} exited before confirmation ({status}); rolling back",
                     child.slot.as_str(),
@@ -547,6 +586,7 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
                     candidate_boot_attempts: 0,
                     last_good_slot: child.slot.other(),
                     last_good_generation: child.generation.saturating_sub(1),
+                    last_rollback_reason: None,
                     updated_at_ms: now_ms(),
                 });
                 let good = state.last_good_slot;
@@ -566,6 +606,9 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
                     candidate_boot_attempts: state.candidate_boot_attempts,
                     last_good_slot: good,
                     last_good_generation: good_gen,
+                    last_rollback_reason: Some(format!(
+                        "candidate_exited_before_confirmation: {status}"
+                    )),
                     updated_at_ms: now_ms(),
                 };
                 let _ = layout.switch_current(good);

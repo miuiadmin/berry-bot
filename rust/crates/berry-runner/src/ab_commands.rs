@@ -20,6 +20,11 @@ pub(crate) async fn handle_drain(params: Option<Value>, shared: &Arc<Shared>) {
     shared.begin_drain();
 }
 
+/// `hub.resume` (hub -> generation returned to active after a failed cutover).
+pub(crate) async fn handle_resume(shared: &Arc<Shared>) {
+    shared.resume_active();
+}
+
 /// `hub.cutover` (hub -> candidate runner request): switch local `current`
 /// slot, notify the shim and start the health confirmation window.
 pub(crate) async fn handle_cutover(

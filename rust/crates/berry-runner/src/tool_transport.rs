@@ -131,6 +131,7 @@ const AGENT_STRIPPED_SECRET_ENVS: &[&str] = &[
     "BERRY_ADMIN_TOKEN",
     "BERRY_AUTH_TOKEN",
     "DATABASE_URL",
+    "BERRY_RUNNER_SHIM_SOCK",
 ];
 
 /// Strip sensitive Runner/Hub host credentials from a child agent command and
@@ -150,10 +151,31 @@ pub fn attach_env(cmd: &mut tokio::process::Command, handle: &Option<ToolTranspo
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
+        // P12: a turn running on a draining slot keeps invoking the `berry`
+        // CLI beside that slot's `berry-runner`, never the new active slot's.
+        if let Ok(current_path) = std::env::var("PATH") {
+            let mut parts = vec![dir.to_path_buf()];
+            parts.extend(std::env::split_paths(&current_path));
+            if let Ok(joined) = std::env::join_paths(parts) {
+                cmd.env("PATH", joined);
+            }
+        } else {
+            cmd.env("PATH", dir);
+        }
         let sibling = dir.join(if cfg!(windows) { "berry.exe" } else { "berry" });
         if sibling.is_file() {
             cmd.env("BERRY_CLI_BIN", sibling);
         }
+    }
+    if let Some((slot, generation)) = crate::ab::child_identity() {
+        cmd.env(crate::ab::CHILD_SLOT_ENV, slot);
+        cmd.env(crate::ab::CHILD_GEN_ENV, generation.to_string());
+        // Each generation's agent subprocesses are pinned to that generation's
+        // own dynamic loopback gateway (`P10 × P12`), never the sibling slot's.
+        cmd.env(
+            crate::ab::GATEWAY_URL_ENV,
+            crate::model_launch::local_gateway_base(),
+        );
     }
 }
 
@@ -166,7 +188,12 @@ impl Drop for ToolTransportHandle {
 
 #[cfg(unix)]
 pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<ToolTransportHandle> {
-    let dir = PathBuf::from("/tmp/br");
+    let dir = std::env::var(crate::ab::RUN_DIR_ENV)
+        .ok()
+        .map(|raw| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| PathBuf::from(raw).join("tool-sock"))
+        .unwrap_or_else(|| PathBuf::from("/tmp/br"));
     std::fs::create_dir_all(&dir)?;
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
 

@@ -287,6 +287,9 @@ impl Shared {
         let shared = self.clone();
         tokio::spawn(async move {
             loop {
+                if !shared.is_draining() || shared.shutdown.is_cancelled() {
+                    return;
+                }
                 if shared.is_idle() {
                     // Let the last receipt/event settle before shutting down.
                     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -301,6 +304,18 @@ impl Shared {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         });
+    }
+
+    /// A failed candidate cutover returned this generation to active service:
+    /// clear the drain flag so new prompts are accepted again and the drain
+    /// watcher exits without shutting the process down.
+    pub(crate) fn resume_active(&self) {
+        self.draining.store(false, Ordering::SeqCst);
+        tracing::info!(
+            slot = ?crate::ab::current_slot().map(|slot| slot.as_str()),
+            generation = ?crate::ab::current_generation(),
+            "hub.resume received: returning this generation to active service"
+        );
     }
 
     /// Stop everything: the turns, the questions, the asks. For a runner that

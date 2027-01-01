@@ -94,6 +94,10 @@ pub mod methods {
     /// or prompt is routed to this generation any more; keep finishing the
     /// turns already in flight at your own pace, then exit cleanly.
     pub const HUB_DRAIN: &str = "hub.drain";
+    /// hub -> retiring runner notification: a failed cutover returned this
+    /// generation to active service; clear the local drain flag and keep
+    /// accepting traffic (`P12` automatic rollback).
+    pub const HUB_RESUME: &str = "hub.resume";
     pub const HUB_PING: &str = "hub.ping";
 
     // client -> hub

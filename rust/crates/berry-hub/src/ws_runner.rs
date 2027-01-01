@@ -440,70 +440,87 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 .unwrap_or(false)
         };
         if is_current {
-            if let Err(err) = state.store.mark_machine_offline(&mid).await {
-                tracing::warn!(error = %err, machine_id = %mid, "failed to mark machine offline");
-            }
-            crate::activity::record_observation(
-                &state,
-                namespace.as_deref().unwrap_or("default"),
-                None,
-                Some(&mid),
-                "machine.offline",
-                Some(&mid),
-                None,
-            )
-            .await;
-            crate::list_changes::note_machine(&state, &mid).await;
-            // Prompts this connection carried and the runner never accepted
-            // (no `accepted` receipt: their messages are still `sent`) go back
-            // to the queue at once — before the active-placeholder sweep
-            // below, so their unstarted placeholders are dropped here and not
-            // suspended for a runner that will never report them.
-            crate::queue::reclaim_unaccepted_prompts(&state, &mid, conn_id).await;
-            // No runner is online for this machine anymore: clear its sessions'
-            // active-turn tracking (unless a newer connection took over and
-            // reported the turns it still runs). Queued prompts stay in the
-            // durable `session_prompt_queue` table and are retried when the
-            // runner reconnects (`runner.hello`).
-            // A runner that keeps its turns may well come back still running
-            // them: they wait for its word (`keeps_turns`), and no longer
-            // than the hub waits for a runner that never comes back
-            // (`queue::SUSPENDED_TURN_MAX_MS`).
-            crate::queue::clear_machine_active_turns_if_current(&state, &mid, conn_id, keeps_turns)
-                .await;
-            // Running background tasks cannot survive the runner process
-            // going away: tombstone them with `background.lost` (D-08). A
-            // runner that keeps its turns across a reconnect may well still be
-            // running them, so for it this waits for its next hello, which
-            // says which turns — and so which tasks — are still alive.
-            if still_current().await && !keeps_turns {
-                crate::queue::mark_runner_background_lost(&state, &mid, &[], "runner_offline")
-                    .await;
-            }
-            let mut guard = state.runners.write().await;
-            if guard
-                .get(&mid)
-                .map(|h| h.conn_id == conn_id)
-                .unwrap_or(false)
-            {
-                guard.remove(&mid);
+            if crate::runner_ab::try_failback(&state, &mid, conn_id).await {
+                crate::queue::reclaim_unaccepted_prompts(&state, &mid, conn_id).await;
+                crate::list_changes::note_machine(&state, &mid).await;
+                crate::queue_wait::spawn_prompt_wait_sync_for_machine(&state, mid.clone());
+                let flush_state = state.clone();
+                let flush_mid = mid.clone();
+                tokio::spawn(async move {
+                    let _gate = flush_state.queue_gate.lock().await;
+                    crate::queue::dispatch_machine_queues_locked(&flush_state, &flush_mid).await;
+                });
             } else {
-                // Taken over while this ran: the machine is online, whatever
-                // was marked of it a moment ago.
-                drop(guard);
-                if let Err(err) = state
-                    .store
-                    .upsert_machine(NewMachine {
-                        id: mid.clone(),
-                        online: true,
-                        ..Default::default()
-                    })
-                    .await
-                {
-                    tracing::warn!(error = %err, machine_id = %mid, "failed to mark machine online again");
+                if let Err(err) = state.store.mark_machine_offline(&mid).await {
+                    tracing::warn!(error = %err, machine_id = %mid, "failed to mark machine offline");
                 }
+                crate::activity::record_observation(
+                    &state,
+                    namespace.as_deref().unwrap_or("default"),
+                    None,
+                    Some(&mid),
+                    "machine.offline",
+                    Some(&mid),
+                    None,
+                )
+                .await;
+                crate::list_changes::note_machine(&state, &mid).await;
+                // Prompts this connection carried and the runner never accepted
+                // (no `accepted` receipt: their messages are still `sent`) go back
+                // to the queue at once — before the active-placeholder sweep
+                // below, so their unstarted placeholders are dropped here and not
+                // suspended for a runner that will never report them.
+                crate::queue::reclaim_unaccepted_prompts(&state, &mid, conn_id).await;
+                // No runner is online for this machine anymore: clear its sessions'
+                // active-turn tracking (unless a newer connection took over and
+                // reported the turns it still runs). Queued prompts stay in the
+                // durable `session_prompt_queue` table and are retried when the
+                // runner reconnects (`runner.hello`).
+                // A runner that keeps its turns may well come back still running
+                // them: they wait for its word (`keeps_turns`), and no longer
+                // than the hub waits for a runner that never comes back
+                // (`queue::SUSPENDED_TURN_MAX_MS`).
+                crate::queue::clear_machine_active_turns_if_current(
+                    &state,
+                    &mid,
+                    conn_id,
+                    keeps_turns,
+                )
+                .await;
+                // Running background tasks cannot survive the runner process
+                // going away: tombstone them with `background.lost` (D-08). A
+                // runner that keeps its turns across a reconnect may well still be
+                // running them, so for it this waits for its next hello, which
+                // says which turns — and so which tasks — are still alive.
+                if still_current().await && !keeps_turns {
+                    crate::queue::mark_runner_background_lost(&state, &mid, &[], "runner_offline")
+                        .await;
+                }
+                let mut guard = state.runners.write().await;
+                if guard
+                    .get(&mid)
+                    .map(|h| h.conn_id == conn_id)
+                    .unwrap_or(false)
+                {
+                    guard.remove(&mid);
+                } else {
+                    // Taken over while this ran: the machine is online, whatever
+                    // was marked of it a moment ago.
+                    drop(guard);
+                    if let Err(err) = state
+                        .store
+                        .upsert_machine(NewMachine {
+                            id: mid.clone(),
+                            online: true,
+                            ..Default::default()
+                        })
+                        .await
+                    {
+                        tracing::warn!(error = %err, machine_id = %mid, "failed to mark machine online again");
+                    }
+                }
+                crate::queue_wait::spawn_prompt_wait_sync_for_machine(&state, mid.clone());
             }
-            crate::queue_wait::spawn_prompt_wait_sync_for_machine(&state, mid.clone());
         }
     }
 
@@ -909,6 +926,17 @@ async fn handle_hello(
             .write()
             .await
             .insert(machine_id.clone(), generation);
+        if let Err(err) = state
+            .store
+            .set_machine_active_generation(&machine_id, generation)
+            .await
+        {
+            tracing::warn!(
+                error = %err,
+                machine_id = %machine_id,
+                "failed to persist active generation on active hello"
+            );
+        }
     }
     // A newly connected runner clears any pending `drain-then-upgrade` hold on
     // this machine and advances the pure `berry-domain` handshake state machine.

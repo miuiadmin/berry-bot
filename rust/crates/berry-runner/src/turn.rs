@@ -607,6 +607,32 @@ impl TurnRunner {
         Some(state)
     }
 
+    /// A/B handoff fence (`P12`): persist the session state (fsync'd by
+    /// `atomic_write_json`) and durably hand the native session id to the Hub
+    /// before `turn.ended` is emitted, so the next generation resuming this
+    /// session never reads a half-written native id or transcript pointer.
+    async fn flush_before_turn_end(&self, cwd: Option<&Path>) {
+        self.persist_state(cwd);
+        if !crate::ab::enabled() {
+            return;
+        }
+        if let (Some(binder), Some(native)) =
+            (self.native_session_binder.clone(), self.native_session_id())
+            && !self.native_hand_up.is_bound()
+            && tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                self.native_hand_up.waiting(binder, native),
+            )
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                session_id = %self.session_id,
+                "native session id hand-up timed out before turn.ended"
+            );
+        }
+    }
+
     /// Record a newly discovered native session id (persists + hook).
     fn observe_native_session_id(&self, native: &str) {
         let native = native.trim();
@@ -1041,8 +1067,8 @@ impl TurnRunner {
                         signal: None,
                     }),
                 );
+                self.flush_before_turn_end(cwd.as_deref()).await;
                 emit(ended).await;
-                self.persist_state(cwd.as_deref());
                 return outcome;
             }
         }
@@ -1362,8 +1388,8 @@ impl TurnRunner {
                 signal: None,
             }),
         );
+        self.flush_before_turn_end(cwd.as_deref()).await;
         emit(ended).await;
-        self.persist_state(cwd.as_deref());
         outcome
     }
 
