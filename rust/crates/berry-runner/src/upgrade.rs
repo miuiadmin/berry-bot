@@ -152,7 +152,7 @@ fn urlencode(raw: &str) -> String {
 fn verify_ota_manifest_header(
     headers: &reqwest::header::HeaderMap,
     params: &RunnerUpgradeParams,
-) -> Result<(), RpcError> {
+) -> Result<Option<crate::ota_verify::VerifiedOtaManifest>, RpcError> {
     use base64::Engine as _;
     let require_sig = std::env::var("BERRY_OTA_REQUIRE_SIGNATURE")
         .ok()
@@ -165,7 +165,7 @@ fn verify_ota_manifest_header(
                 "BERRY_OTA_REQUIRE_SIGNATURE is enabled but X-Berry-Ota-Manifest header is missing",
             ));
         }
-        return Ok(());
+        return Ok(None);
     };
     let b64 = raw_header.to_str().map_err(|err| {
         RpcError::new(
@@ -187,60 +187,156 @@ fn verify_ota_manifest_header(
             format!("OTA manifest Ed25519 verification failed: {err}"),
         )
     })?;
-    if !verified.sha256.eq_ignore_ascii_case(params.sha256.trim()) {
-        return Err(RpcError::new(
-            "upgrade_signature_mismatch",
-            format!(
-                "verified OTA manifest sha256 ({}) does not match build sha256 ({})",
-                verified.sha256,
-                params.sha256.trim()
-            ),
-        ));
+    let expects_package = params
+        .package_sha256
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|sha| !sha.is_empty());
+    if verified.is_tar_zstd() {
+        let Some(package_sha) = params
+            .package_sha256
+            .as_deref()
+            .map(str::trim)
+            .filter(|sha| !sha.is_empty())
+        else {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                "signed tar.zst manifest arrived but packageSha256 is missing",
+            ));
+        };
+        if !verified.sha256.eq_ignore_ascii_case(package_sha) {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                format!(
+                    "verified package sha256 ({}) does not match packageSha256 ({package_sha})",
+                    verified.sha256
+                ),
+            ));
+        }
+        if params.package_size.unwrap_or(0) > 0
+            && verified.size != params.package_size.unwrap_or(0) as u64
+        {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                format!(
+                    "verified package size ({}) does not match packageSize ({:?})",
+                    verified.size, params.package_size
+                ),
+            ));
+        }
+        let runner = verified
+            .file(crate::ota_package::RUNNER_ENTRY)
+            .ok_or_else(|| {
+                RpcError::new(
+                    "upgrade_signature_invalid",
+                    "signed tar.zst manifest is missing berry-runner identity",
+                )
+            })?;
+        if !runner.sha256.eq_ignore_ascii_case(params.sha256.trim()) {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                format!(
+                    "verified berry-runner sha256 ({}) does not match build sha256 ({})",
+                    runner.sha256,
+                    params.sha256.trim()
+                ),
+            ));
+        }
+        if params.size > 0 && runner.size != params.size as u64 {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                format!(
+                    "verified berry-runner size ({}) does not match build size ({})",
+                    runner.size, params.size
+                ),
+            ));
+        }
+    } else {
+        if expects_package {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                "params describe a tar.zst package but the signed manifest is not one",
+            ));
+        }
+        if !verified.sha256.eq_ignore_ascii_case(params.sha256.trim()) {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                format!(
+                    "verified OTA manifest sha256 ({}) does not match build sha256 ({})",
+                    verified.sha256,
+                    params.sha256.trim()
+                ),
+            ));
+        }
+        if let Ok(expected_size) = u64::try_from(params.size)
+            && expected_size > 0
+            && verified.size != expected_size
+        {
+            return Err(RpcError::new(
+                "upgrade_signature_mismatch",
+                format!(
+                    "verified OTA manifest size ({}) does not match build size ({})",
+                    verified.size, params.size
+                ),
+            ));
+        }
     }
-    if let Ok(expected_size) = u64::try_from(params.size)
-        && expected_size > 0
-        && verified.size != expected_size
-    {
-        return Err(RpcError::new(
-            "upgrade_signature_mismatch",
-            format!(
-                "verified OTA manifest size ({}) does not match build size ({})",
-                verified.size, params.size
-            ),
-        ));
-    }
-    Ok(())
+    Ok(Some(verified))
 }
 
 /// Whether something is running on this runner.
 pub type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Fetch the build and put it, checked, beside `target` as `<target>.next`.
-/// What went wrong is the error's message; nothing is left on disk when
-/// something did.
-async fn stage_beside(
+/// What downloaded bytes must hash to and may weigh, for either a bare
+/// executable build or a signed `tar.zst` package.
+fn expected_content(params: &RunnerUpgradeParams) -> Result<(String, u64), RpcError> {
+    if let Some(sha) = params
+        .package_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+    {
+        let size = params.package_size.unwrap_or(0);
+        if size <= 0 {
+            return Err(RpcError::new(
+                "upgrade_corrupt",
+                "package build is missing a positive packageSize",
+            ));
+        }
+        return Ok((sha.to_ascii_lowercase(), size as u64));
+    }
+    Ok((
+        params.sha256.trim().to_ascii_lowercase(),
+        params.size.max(0) as u64,
+    ))
+}
+
+/// Fetch the build's bytes into `partial`, verify the signed manifest when
+/// supplied and check the downloaded content against the hash/size the hub
+/// stated (archive hash/size for a package, executable hash/size otherwise).
+async fn fetch_checked(
     client: &reqwest::Client,
-    target: &Path,
+    partial: &Path,
     origin: &str,
     params: &RunnerUpgradeParams,
-) -> Result<(), RpcError> {
-    let partial = beside(target, ".download");
+) -> Result<Option<crate::ota_verify::VerifiedOtaManifest>, RpcError> {
+    let (expected_sha, expected_size) = expected_content(params)?;
     let url = format!(
         "{origin}/api/v1/runner-builds/{}/content",
         urlencode(params.build_id.trim())
     );
-    let cap = usize::try_from(params.size)
-        .ok()
-        .filter(|size| *size > 0)
-        .map(|size| size.saturating_add(1))
-        .unwrap_or(usize::try_from(MAX_BUILD_BYTES).unwrap_or(usize::MAX));
-    // Berry 2.1 (`RC-P4`): resume an existing partial `.download` via HTTP
-    // `Range: bytes=<offset>-` when present and smaller than the expected cap.
-    let existing_len: u64 = tokio::fs::metadata(&partial)
+    let cap = if expected_size > 0 {
+        usize::try_from(expected_size.saturating_add(1)).unwrap_or(usize::MAX)
+    } else {
+        usize::try_from(MAX_BUILD_BYTES).unwrap_or(usize::MAX)
+    };
+    let existing_len: u64 = tokio::fs::metadata(partial)
         .await
         .ok()
         .map(|m| m.len())
-        .filter(|len| *len > 0 && (*len as usize) < cap)
+        .filter(|len| {
+            *len > 0 && (*len as usize) < cap && (expected_size == 0 || *len < expected_size)
+        })
         .unwrap_or(0);
     let mut req = client.get(&url).header(
         reqwest::header::AUTHORIZATION,
@@ -274,10 +370,18 @@ async fn stage_beside(
             ),
         ));
     }
-    // Berry 2.1 (`RC-P4`): verify an Ed25519 signed OTA manifest when supplied
-    // via `X-Berry-Ota-Manifest` (base64 JSON) — and fail closed whenever
-    // `BERRY_OTA_REQUIRE_SIGNATURE=1` is enforced on the host.
-    verify_ota_manifest_header(fetched.headers(), params)?;
+    let manifest = verify_ota_manifest_header(fetched.headers(), params)?;
+    let expects_package = params
+        .package_sha256
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|sha| !sha.is_empty());
+    if expects_package && manifest.is_none() {
+        return Err(RpcError::new(
+            "upgrade_signature_missing",
+            "a signed tar.zst package requires the X-Berry-Ota-Manifest header",
+        ));
+    }
     let write_failed = |err: std::io::Error| {
         RpcError::new(
             "upgrade_write_failed",
@@ -288,16 +392,21 @@ async fn stage_beside(
     let mut written: usize = 0;
     let resumed = existing_len > 0 && fetched.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let mut file = if resumed {
-        let prefix = tokio::fs::read(&partial).await.map_err(write_failed)?;
+        let prefix = tokio::fs::read(partial).await.map_err(write_failed)?;
         hasher.update(&prefix);
         written = prefix.len();
         tokio::fs::OpenOptions::new()
             .append(true)
-            .open(&partial)
+            .open(partial)
             .await
             .map_err(write_failed)?
     } else {
-        tokio::fs::File::create(&partial)
+        if let Some(parent) = partial.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(write_failed)?;
+        }
+        tokio::fs::File::create(partial)
             .await
             .map_err(write_failed)?
     };
@@ -338,26 +447,55 @@ async fn stage_beside(
     let flushed = file.flush().await;
     drop(file);
     if let Some(err) = failed {
-        let _ = tokio::fs::remove_file(&partial).await;
+        let _ = tokio::fs::remove_file(partial).await;
         return Err(err);
     }
     if let Err(err) = flushed {
-        let _ = tokio::fs::remove_file(&partial).await;
+        let _ = tokio::fs::remove_file(partial).await;
         return Err(write_failed(err));
     }
     if too_large {
-        let _ = tokio::fs::remove_file(&partial).await;
+        let _ = tokio::fs::remove_file(partial).await;
         return Err(RpcError::new(
             "upgrade_corrupt",
             "the build is larger than the hub said it is",
         ));
     }
     let digest = hex::encode(hasher.finalize());
-    if !digest.eq_ignore_ascii_case(params.sha256.trim()) {
-        let _ = tokio::fs::remove_file(&partial).await;
+    if !digest.eq_ignore_ascii_case(&expected_sha) {
+        let _ = tokio::fs::remove_file(partial).await;
         return Err(RpcError::new(
             "upgrade_corrupt",
             "the build fetched does not hash to what the hub said it would",
+        ));
+    }
+    Ok(manifest)
+}
+
+/// Fetch the build and put it, checked, beside `target` as `<target>.next`.
+/// What went wrong is the error's message; nothing is left on disk when
+/// something did. Signed dual-binary packages are only installed into A/B
+/// slots by [`upgrade_ab`]; a single-slot runner refuses them instead of
+/// installing a half pair.
+async fn stage_beside(
+    client: &reqwest::Client,
+    target: &Path,
+    origin: &str,
+    params: &RunnerUpgradeParams,
+) -> Result<(), RpcError> {
+    let partial = beside(target, ".download");
+    let manifest = fetch_checked(client, &partial, origin, params).await?;
+    let is_package = params
+        .package_sha256
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|sha| !sha.is_empty())
+        || manifest.as_ref().is_some_and(|m| m.is_tar_zstd());
+    if is_package {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(RpcError::new(
+            "upgrade_unsupported",
+            "signed tar.zst packages require berry-shim A/B slots",
         ));
     }
     #[cfg(unix)]
@@ -375,16 +513,21 @@ async fn stage_beside(
     }
     let staged = beside(target, ".next");
     let stamp = beside(target, ".next.sha256");
-    // Berry 2.1 (`RC-P4`): verify Darwin Mach-O code signature before promoting
-    // `.download` -> `.next`.
     if let Err(err) = crate::ota_verify::verify_darwin_codesign(&partial) {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(RpcError::new("upgrade_codesign_failed", err));
     }
+    let write_failed = |err: std::io::Error| {
+        RpcError::new(
+            "upgrade_write_failed",
+            format!("the build could not be written beside the executable: {err}"),
+        )
+    };
     if let Err(err) = tokio::fs::rename(&partial, &staged).await {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(write_failed(err));
     }
+    let digest = params.sha256.trim().to_ascii_lowercase();
     if let Err(err) = tokio::fs::write(&stamp, format!("{digest}\n")).await {
         let _ = tokio::fs::remove_file(&staged).await;
         return Err(write_failed(err));
@@ -393,7 +536,6 @@ async fn stage_beside(
         build_id = %params.build_id,
         version = params.version.as_deref().unwrap_or(""),
         sha256 = %digest,
-        size = written,
         "a build of this runner is put beside its executable"
     );
     Ok(())
@@ -717,12 +859,18 @@ async fn upgrade_ab(
     }
     // Reuse an already installed candidate of the same hash instead of
     // downloading tens of megabytes again.
+    let expects_package = params
+        .package_sha256
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|sha| !sha.is_empty());
     let mut slot = state.candidate_slot.filter(|slot| {
         store
             .read_manifest(*slot)
             .ok()
             .and_then(|manifest| manifest.sha256)
             .is_some_and(|sha| sha.eq_ignore_ascii_case(wanted))
+            && (!expects_package || store.slot_has_cli(*slot))
     });
     let generation;
     if let Some(existing) = slot {
@@ -745,28 +893,67 @@ async fn upgrade_ab(
                 "the hub has no http origin to fetch the build from",
             ));
         };
-        let incoming = store
-            .root()
-            .join(format!(".incoming-{}.bin", &wanted[..wanted.len().min(16)]));
+        let incoming = store.root().join(format!(
+            ".incoming-{}.download",
+            &wanted[..wanted.len().min(16)]
+        ));
+        let unpack_dir = store.root().join(format!(
+            ".incoming-{}-unpacked",
+            &wanted[..wanted.len().min(16)]
+        ));
         let _ = std::fs::remove_file(&incoming);
-        let _ = std::fs::remove_file(beside(&incoming, ".next"));
-        let result = stage_beside(crate::relay_calls::http(), &incoming, &origin, params).await;
-        if let Err(err) = result {
+        let _ = std::fs::remove_dir_all(&unpack_dir);
+        let manifest =
+            match fetch_checked(crate::relay_calls::http(), &incoming, &origin, params).await {
+                Ok(manifest) => manifest,
+                Err(err) => {
+                    let _ = std::fs::remove_file(&incoming);
+                    return Err(err);
+                }
+            };
+        let installed = if expects_package || manifest.as_ref().is_some_and(|m| m.is_tar_zstd()) {
+            let Some(manifest) = manifest else {
+                let _ = std::fs::remove_file(&incoming);
+                return Err(RpcError::new(
+                    "upgrade_signature_missing",
+                    "a signed tar.zst package requires the X-Berry-Ota-Manifest header",
+                ));
+            };
+            let unpacked =
+                match crate::ota_package::unpack_tar_zstd(&incoming, &unpack_dir, &manifest) {
+                    Ok(unpacked) => unpacked,
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&incoming);
+                        let _ = std::fs::remove_dir_all(&unpack_dir);
+                        return Err(RpcError::new("upgrade_package_invalid", err));
+                    }
+                };
+            let cli_sha = match manifest.file(crate::ota_package::CLI_ENTRY) {
+                Some(spec) => spec.sha256.clone(),
+                None => {
+                    let _ = std::fs::remove_file(&incoming);
+                    let _ = std::fs::remove_dir_all(&unpack_dir);
+                    return Err(RpcError::new(
+                        "upgrade_package_invalid",
+                        "signed package manifest is missing the berry CLI identity",
+                    ));
+                }
+            };
+            let installed = store.install_candidate_bundle(
+                &unpacked.runner,
+                &unpacked.cli,
+                wanted,
+                &cli_sha,
+                params.version.as_deref(),
+            );
             let _ = std::fs::remove_file(&incoming);
-            let _ = std::fs::remove_file(beside(&incoming, ".next"));
-            return Err(err);
-        }
-        if let Err(err) = std::fs::rename(beside(&incoming, ".next"), &incoming) {
+            let _ = std::fs::remove_dir_all(&unpack_dir);
+            installed
+        } else {
+            let installed = store.install_candidate(&incoming, wanted, params.version.as_deref());
             let _ = std::fs::remove_file(&incoming);
-            let _ = std::fs::remove_file(beside(&incoming, ".next"));
-            return Err(RpcError::new(
-                "upgrade_write_failed",
-                format!("could not finalize downloaded build: {err}"),
-            ));
-        }
-        let _ = std::fs::remove_file(beside(&incoming, ".next.sha256"));
-        let installed = store.install_candidate(&incoming, wanted, params.version.as_deref());
-        let _ = std::fs::remove_file(&incoming);
+            installed
+        };
         let (installed_slot, installed_generation, _state) = installed.map_err(|err| {
             RpcError::new(
                 "upgrade_slot_failed",
@@ -922,6 +1109,14 @@ mod tests {
 
     /// Answer one request with `body` and hand back what was asked for.
     async fn serve_once(status: &'static str, body: Vec<u8>) -> (String, Arc<Mutex<String>>) {
+        serve_once_with_headers(status, Vec::new(), body).await
+    }
+
+    async fn serve_once_with_headers(
+        status: &'static str,
+        extra_headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    ) -> (String, Arc<Mutex<String>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -942,10 +1137,14 @@ mod tests {
                 }
             }
             *seen.lock().unwrap() = String::from_utf8_lossy(&request).to_string();
-            let head = format!(
-                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            let mut head = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n",
                 body.len()
             );
+            for (name, value) in extra_headers {
+                head.push_str(&format!("{name}: {value}\r\n"));
+            }
+            head.push_str("\r\n");
             socket.write_all(head.as_bytes()).await.unwrap();
             socket.write_all(&body).await.unwrap();
         });
@@ -958,6 +1157,8 @@ mod tests {
             version: Some("test".to_string()),
             sha256: sha256.to_string(),
             size,
+            package_sha256: None,
+            package_size: None,
             download_token: "a-grant".to_string(),
         }
     }
@@ -1126,6 +1327,96 @@ mod tests {
         )
         .await;
         assert_eq!(answer.unwrap_err().code, "upgrade_fetch_failed");
+        assert!(!beside(&exe, ".download").exists());
+        clean(&exe);
+    }
+
+    #[tokio::test]
+    async fn a_package_without_signed_manifest_is_refused_before_staging() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let exe = stand_in("pkg-no-manifest", b"the build running");
+        let body = b"\x28\xb5\x2f\xfd-unsigned-package".to_vec();
+        let (origin, _) = serve_once("200 OK", body.clone()).await;
+        let mut p = params("pkg 1", &"b".repeat(64), 10);
+        p.package_sha256 = Some(sha(&body));
+        p.package_size = Some(body.len() as i64);
+        let err = stage_beside(&client, &exe, &origin, &p).await.unwrap_err();
+        assert_eq!(err.code, "upgrade_signature_missing");
+        assert!(!beside(&exe, ".next").exists());
+        clean(&exe);
+    }
+
+    #[tokio::test]
+    async fn a_build_with_an_invalid_ota_manifest_header_is_refused() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let exe = stand_in("bad-manifest", b"the build running");
+        let (origin, _) = serve_once_with_headers(
+            "200 OK",
+            vec![(
+                "x-berry-ota-manifest".to_string(),
+                "not-base64!!".to_string(),
+            )],
+            b"the build fetched".to_vec(),
+        )
+        .await;
+        let err = stage_beside(
+            &client,
+            &exe,
+            &origin,
+            &params("build 1", &sha(b"the build fetched"), 17),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "upgrade_signature_invalid");
+        assert!(!beside(&exe, ".next").exists());
+        clean(&exe);
+    }
+
+    #[tokio::test]
+    async fn a_partial_download_resumes_with_range_and_hashes_prefix_plus_suffix() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let exe = stand_in("resume", b"the build running");
+        let body = b"the build fetched".to_vec();
+        std::fs::write(beside(&exe, ".download"), &body[..5]).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let body_for_server = body.clone();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let lower = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            assert!(lower.contains("range: bytes=5-"), "{lower}");
+            let suffix = &body_for_server[5..];
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\ncontent-length: {}\r\ncontent-range: bytes 5-{}/{}\r\nconnection: close\r\n\r\n",
+                suffix.len(),
+                body_for_server.len() - 1,
+                body_for_server.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(suffix).await.unwrap();
+        });
+        stage_beside(
+            &client,
+            &exe,
+            &origin,
+            &params("build 1", &sha(&body), body.len() as i64),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(beside(&exe, ".next")).unwrap(), body);
         assert!(!beside(&exe, ".download").exists());
         clean(&exe);
     }

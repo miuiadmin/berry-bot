@@ -122,6 +122,9 @@ pub struct SlotManifest {
     pub slot: Slot,
     #[serde(default)]
     pub sha256: Option<String>,
+    /// The sibling `berry` CLI's SHA-256 for a signed dual-binary package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_sha256: Option<String>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
@@ -440,9 +443,22 @@ impl SlotStore {
             make_executable(&bin)?;
         }
         let sha = sha256_file(&bin).ok();
+        let sibling_cli = current_exe
+            .parent()
+            .map(|parent| parent.join(CLI_BIN))
+            .filter(|path| path.is_file());
+        let cli_sha = sibling_cli.as_ref().and_then(|path| {
+            let dest = slot_dir.join(CLI_BIN);
+            if path != &dest {
+                std::fs::copy(path, &dest).ok()?;
+                make_executable(&dest).ok()?;
+            }
+            sha256_file(&dest).ok()
+        });
         let manifest = SlotManifest {
             slot,
             sha256: sha,
+            cli_sha256: cli_sha,
             version: Some(env!("CARGO_PKG_VERSION").to_string()),
             build_label: crate::upgrade::build_label().map(str::to_string),
             installed_at_ms: now_ms(),
@@ -493,6 +509,40 @@ impl SlotStore {
         sha256: &str,
         version: Option<&str>,
     ) -> Result<(Slot, u64, SlotState), String> {
+        self.install_candidate_with(source_build, sha256, version, None)
+    }
+
+    /// Install a signed dual-binary package (`berry-runner` + `berry`) into
+    /// the inactive slot atomically: both executables are staged and verified
+    /// against the signed manifest before the slot directory is swapped.
+    pub fn install_candidate_bundle(
+        &self,
+        runner_source: &Path,
+        cli_source: &Path,
+        sha256: &str,
+        cli_sha256: &str,
+        version: Option<&str>,
+    ) -> Result<(Slot, u64, SlotState), String> {
+        self.install_candidate_with(
+            runner_source,
+            sha256,
+            version,
+            Some((cli_source, cli_sha256)),
+        )
+    }
+
+    /// Whether a slot already carries its sibling `berry` CLI.
+    pub fn slot_has_cli(&self, slot: Slot) -> bool {
+        self.slot_dir(slot).join(CLI_BIN).is_file()
+    }
+
+    fn install_candidate_with(
+        &self,
+        source_build: &Path,
+        sha256: &str,
+        version: Option<&str>,
+        cli_bundle: Option<(&Path, &str)>,
+    ) -> Result<(Slot, u64, SlotState), String> {
         let mut state = self.load_state_or_none().ok_or_else(|| {
             "runtime slot layout is not initialized (no slot-state.json)".to_string()
         })?;
@@ -530,18 +580,50 @@ impl SlotStore {
                 sha256.trim()
             ));
         }
-        // Keep the sibling CLI if one sits beside the running runtime.
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(parent) = exe.parent()
-        {
-            let sibling_cli = parent.join(CLI_BIN);
-            if sibling_cli.is_file() {
-                let _ = std::fs::copy(&sibling_cli, stage_dir.join(CLI_BIN));
+        let cli_sha = if let Some((cli_source, expected_cli_sha)) = cli_bundle {
+            let staged_cli = stage_dir.join(CLI_BIN);
+            if let Err(err) = std::fs::copy(cli_source, &staged_cli) {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return Err(format!("copy berry CLI into slot: {err}"));
             }
-        }
+            if let Err(err) = make_executable(&staged_cli) {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return Err(err);
+            }
+            let actual_cli_sha = match sha256_file(&staged_cli) {
+                Ok(sha) => sha,
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&stage_dir);
+                    return Err(err);
+                }
+            };
+            if !actual_cli_sha.eq_ignore_ascii_case(expected_cli_sha.trim()) {
+                let _ = std::fs::remove_dir_all(&stage_dir);
+                return Err(format!(
+                    "staged berry CLI hash {actual_cli_sha} does not match expected {}",
+                    expected_cli_sha.trim()
+                ));
+            }
+            Some(actual_cli_sha)
+        } else {
+            // Keep the sibling CLI if one sits beside the running runtime.
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(parent) = exe.parent()
+            {
+                let sibling_cli = parent.join(CLI_BIN);
+                if sibling_cli.is_file() {
+                    let dest = stage_dir.join(CLI_BIN);
+                    if std::fs::copy(&sibling_cli, &dest).is_ok() {
+                        let _ = make_executable(&dest);
+                    }
+                }
+            }
+            None
+        };
         let manifest = SlotManifest {
             slot,
             sha256: Some(actual_sha.clone()),
+            cli_sha256: cli_sha,
             version: version.map(str::to_string),
             build_label: crate::upgrade::build_label().map(str::to_string),
             installed_at_ms: now_ms(),
@@ -961,5 +1043,49 @@ mod tests {
         assert_eq!(parsed.active_slot, Slot::B);
         assert_eq!(parsed.candidate_slot, None);
         assert_eq!(parsed.last_good_generation, 0);
+    }
+
+    #[test]
+    fn install_candidate_bundle_stages_runner_and_cli_together() {
+        let root = temp_root("bundle");
+        let store = SlotStore::new(&root);
+        let cur = root.join("current-bin");
+        write_fake(&cur, b"runner-v1");
+        store.ensure_initialized(&cur).unwrap();
+        let runner = root.join("incoming-runner");
+        write_fake(&runner, b"runner-v2");
+        let cli = root.join("incoming-cli");
+        write_fake(&cli, b"cli-v2");
+        let sha = sha256_file(&runner).unwrap();
+        let cli_sha = sha256_file(&cli).unwrap();
+
+        let (slot, generation, state) = store
+            .install_candidate_bundle(&runner, &cli, &sha, &cli_sha, Some("v2"))
+            .unwrap();
+        assert_eq!(slot, Slot::B);
+        assert_eq!(generation, 2);
+        assert_eq!(state.phase, "candidate_booting");
+        assert_eq!(
+            std::fs::read(store.slot_dir(Slot::B).join(RUNNER_BIN)).unwrap(),
+            b"runner-v2"
+        );
+        assert_eq!(
+            std::fs::read(store.slot_dir(Slot::B).join(CLI_BIN)).unwrap(),
+            b"cli-v2"
+        );
+        assert!(store.slot_has_cli(Slot::B));
+        let manifest = store.read_manifest(Slot::B).unwrap();
+        assert_eq!(manifest.sha256.as_deref(), Some(sha.as_str()));
+        assert_eq!(manifest.cli_sha256.as_deref(), Some(cli_sha.as_str()));
+
+        // A wrong CLI hash refuses the whole bundle before the slot swaps.
+        let bad_cli = root.join("incoming-bad-cli");
+        write_fake(&bad_cli, b"tampered");
+        let err = store
+            .install_candidate_bundle(&runner, &bad_cli, &sha, &cli_sha, Some("v3"))
+            .unwrap_err();
+        assert!(err.contains("does not match"), "{err}");
+        assert_eq!(store.load_state().unwrap().active_slot, Slot::A);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

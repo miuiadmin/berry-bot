@@ -7,10 +7,12 @@
 #
 # 用法：
 #   bash rust/deploy/scripts/publish-runner-build.sh <berry-runner 可执行文件> <platform> <version> [hub-api-url] [选项]
+#   bash rust/deploy/scripts/publish-runner-build.sh <signed.tar.zst> <platform> <version> [hub-api-url] --manifest <ota-manifest.json> [选项]
 #   platform  darwin-arm64、linux-x64、linux-arm64 …（与 runner 在 hello 里报的 buildPlatform 一致）
 #   version   这份构建的名字（构建脚本编进 runner 的提交短哈希）
 #   hub-api-url  默认 http://127.0.0.1:8787 —— 在中枢主机上运行时直接走本机，不经 nginx
 # 选项：
+#   --manifest <path>        签名 tar.zst 包的 Ed25519 清单信封；传入即按 format=tar.zst 上传
 #   --env-file <path>        从这个 hub.env 读 BERRY_CLIENT_TOKEN
 #   --upgrade-mode <m>       发布后对同平台在线机器请求升级：stalled（默认：只切没人驱动的回合并恢复它们，正在作答的不动）/
 #                            drain（扣三分钟新派发，等在途回合结束）/ resume（强制更新且恢复切掉的回合）/
@@ -18,13 +20,14 @@
 # 令牌：环境变量 BERRY_CLIENT_TOKEN（管理员），或用 --env-file 指向中枢的 hub.env 从中读取
 set -euo pipefail
 
-BIN=""; PLATFORM=""; VERSION=""; URL="http://127.0.0.1:8787"; ENV_FILE=""; UPGRADE_MODE="stalled"; POS=0
+BIN=""; PLATFORM=""; VERSION=""; URL="http://127.0.0.1:8787"; ENV_FILE=""; UPGRADE_MODE="stalled"; MANIFEST_FILE=""; POS=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --manifest) MANIFEST_FILE="${2:?--manifest 需要一个路径}"; shift 2 ;;
     --env-file) ENV_FILE="${2:?--env-file 需要一个路径}"; shift 2 ;;
     --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 stalled|drain|resume|forced|idle|none}"; shift 2 ;;
     --upgrade-mode=*) UPGRADE_MODE="${1#*=}"; shift ;;
-    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --*) echo "未知选项：$1" >&2; exit 2 ;;
     *)
       POS=$((POS + 1))
@@ -39,8 +42,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$UPGRADE_MODE" in stalled|drain|resume|forced|idle|none) ;; *) echo "✗ --upgrade-mode 只能是 stalled、drain、resume、forced、idle 或 none" >&2; exit 2 ;; esac
-[ -n "$BIN" ] && [ -n "$PLATFORM" ] && [ -n "$VERSION" ] || { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
-[ -f "$BIN" ] && [ -x "$BIN" ] || { echo "✗ 不是可执行文件：$BIN" >&2; exit 2; }
+[ -n "$BIN" ] && [ -n "$PLATFORM" ] && [ -n "$VERSION" ] || { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ -f "$BIN" ] || { echo "✗ 文件不存在：$BIN" >&2; exit 2; }
+BUILD_FORMAT="exe"
+if [ -n "$MANIFEST_FILE" ] || case "$BIN" in *.tar.zst) true;; *) false;; esac; then
+  BUILD_FORMAT="tar.zst"
+  [ -n "$MANIFEST_FILE" ] && [ -f "$MANIFEST_FILE" ] || { echo "✗ tar.zst 包必须用 --manifest 指定签名清单" >&2; exit 2; }
+else
+  [ -x "$BIN" ] || { echo "✗ 不是可执行文件：$BIN" >&2; exit 2; }
+fi
 
 if [ -z "${BERRY_CLIENT_TOKEN:-}" ] && [ -n "$ENV_FILE" ]; then
   BERRY_CLIENT_TOKEN="$(grep -E '^BERRY_CLIENT_TOKEN=' "$ENV_FILE" | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//')"
@@ -62,17 +72,45 @@ urlencode() {
 sha_cmd() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 size_cmd() { if command -v stat >/dev/null 2>&1; then { stat -c%s "$1" 2>/dev/null || stat -f%z "$1"; }; else wc -c < "$1" | tr -d ' '; fi; }
 SHA="$(sha_cmd "$BIN" | awk '{print $1}')"
+EXPECTED_SHA="$SHA"
+if [ "$BUILD_FORMAT" = "tar.zst" ]; then
+  EXPECTED_SHA="$(python3 - "$MANIFEST_FILE" <<'PY'
+import json, sys
+try:
+    env = json.load(open(sys.argv[1], encoding="utf-8"))
+    payload = json.loads(env["payload"])
+    sha = payload["files"]["berry-runner"]["sha256"]
+    assert len(sha) == 64
+    print(sha)
+except Exception as e:
+    raise SystemExit(f"bad OTA manifest: {e}")
+PY
+)"
+  MANIFEST_HEADER="$(base64 < "$MANIFEST_FILE" | tr -d '\n')"
+fi
 OUT="$(mktemp -t publish-runner-build.XXXXXX)"
 trap 'rm -f "$OUT"' EXIT
 
-echo "== 放到中枢：$PLATFORM $VERSION（$SHA，$(size_cmd "$BIN") 字节）→ $URL"
-HTTP="$(curl -sS -o "$OUT" -w '%{http_code}' -X POST \
-  -H "Authorization: Bearer ${BERRY_CLIENT_TOKEN}" -H 'Content-Type: application/octet-stream' \
-  --data-binary "@$BIN" \
-  "$URL/api/v1/runner-builds?platform=$(urlencode "$PLATFORM")&version=$(urlencode "$VERSION")")"
+echo "== 放到中枢：$PLATFORM $VERSION format=$BUILD_FORMAT（archive $SHA，$(size_cmd "$BIN") 字节；runner $EXPECTED_SHA）→ $URL"
+UPLOAD_URL="$URL/api/v1/runner-builds?platform=$(urlencode "$PLATFORM")&version=$(urlencode "$VERSION")"
+if [ "$BUILD_FORMAT" = "tar.zst" ]; then
+  UPLOAD_URL="$UPLOAD_URL&format=tar.zst"
+fi
+if [ -n "${MANIFEST_HEADER:-}" ]; then
+  HTTP="$(curl -sS -o "$OUT" -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer ${BERRY_CLIENT_TOKEN}" -H 'Content-Type: application/octet-stream' \
+    -H "X-Berry-Ota-Manifest: $MANIFEST_HEADER" \
+    --data-binary "@$BIN" \
+    "$UPLOAD_URL")"
+else
+  HTTP="$(curl -sS -o "$OUT" -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer ${BERRY_CLIENT_TOKEN}" -H 'Content-Type: application/octet-stream' \
+    --data-binary "@$BIN" \
+    "$UPLOAD_URL")"
+fi
 cat "$OUT"; echo
 [ "$HTTP" = "201" ] || { echo "✗ 中枢答 HTTP $HTTP" >&2; exit 1; }
-echo "✔ 已放上；该平台的机器下次升级即到这一份（sha256 与上面一致: $([ "$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["sha256"])' "$OUT" 2>/dev/null)" = "$SHA" ] && echo 是 || echo 否)）"
+echo "✔ 已放上；该平台的机器下次升级即到这一份（sha256 与上面一致: $([ "$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["sha256"])' "$OUT" 2>/dev/null)" = "$EXPECTED_SHA" ] && echo 是 || echo 否)）"
 
 # A build put on the hub is not an update anyone sees until a machine takes it.
 # Ask the machines of this platform now — `stalled` by default, so a turn

@@ -29,6 +29,7 @@ berry-protocol = { path = "../berry-protocol" }
 serde.workspace = true
 serde_json.workspace = true
 zstd = "0.13"
+tar = "0.4"
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

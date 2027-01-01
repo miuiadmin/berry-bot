@@ -43,3 +43,4 @@ jwt-simple = { version = "0.15", default-features = false, features = ["pure-rus
 [dev-dependencies]
 tokio-tungstenite.workspace = true
 tower.workspace = true
+tar = "0.4"

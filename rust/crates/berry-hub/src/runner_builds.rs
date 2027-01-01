@@ -31,6 +31,9 @@ use serde_json::{Value, json};
 use crate::error::ApiError;
 use crate::files::read_limited_body;
 use crate::http::require_client;
+use crate::runner_packages::{
+    ByteRange, begin_machine_upgrade, manifest_header, parse_range, plan_upload,
+};
 use crate::state::{ActiveTurn, AppState, now_ms, runner_request};
 
 /// The most one build may be: a runner is some tens of megabytes.
@@ -71,14 +74,24 @@ pub struct BuildGrant {
 
 /// A build as the hub states it to a client.
 fn build_json(build: &RunnerBuildRow) -> Value {
-    json!({
+    let mut value = json!({
         "id": build.id,
         "platform": build.platform,
         "version": build.version,
         "sha256": build.sha256,
         "size": build.size,
         "createdAt": build.created_at,
-    })
+    });
+    if let Some(format) = &build.package_format {
+        value["packageFormat"] = json!(format);
+    }
+    if let Some(sha) = &build.package_sha256 {
+        value["packageSha256"] = json!(sha);
+    }
+    if let Some(size) = build.package_size {
+        value["packageSize"] = json!(size);
+    }
+    value
 }
 
 /// A platform name as the hub states it: `darwin-arm64`, `linux-x64`.
@@ -138,6 +151,17 @@ async fn upload_runner_build(
                 "version is required: a name for the build, at most 64 characters",
             )
         })?;
+    let format = query
+        .get("format")
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "exe".to_string());
+    if format != "exe" && format != "tar.zst" {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "format must be exe or tar.zst",
+        ));
+    }
     if let Some(len) = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -150,24 +174,41 @@ async fn upload_runner_build(
         ));
     }
     let bytes = read_limited_body(body, MAX_BUILD_BYTES, "build_too_large").await?;
-    if !looks_executable(&bytes) {
+    if format == "exe" && !looks_executable(&bytes) {
         return Err(ApiError::unsupported_media_type(
             "not_an_executable",
             "the body must be the runner's executable, not an archive of it",
         ));
     }
+    let planned = plan_upload(
+        &bytes,
+        &format,
+        headers.get("x-berry-ota-manifest"),
+        &version,
+    )?;
     let put = state.blobs.put_bytes(&bytes).await.map_err(|err| {
         tracing::error!(error = %err, "blob write failed");
         ApiError::internal("failed to store the build")
     })?;
+    let expected_blob = planned
+        .package_sha256
+        .as_deref()
+        .unwrap_or(planned.runner_sha256.as_str());
+    if !put.sha256.eq_ignore_ascii_case(expected_blob) {
+        return Err(ApiError::internal("stored build hash mismatch"));
+    }
     let row = state
         .store
         .insert_runner_build(&NewRunnerBuild {
             id: None,
             platform: platform.clone(),
             version: version.clone(),
-            sha256: put.sha256,
-            size: bytes.len() as i64,
+            sha256: planned.runner_sha256,
+            size: planned.runner_size,
+            package_format: planned.package_format,
+            package_sha256: planned.package_sha256,
+            package_size: planned.package_size,
+            ota_manifest: planned.ota_manifest,
         })
         .await
         .map_err(ApiError::from_store)?;
@@ -275,7 +316,11 @@ async fn download_runner_build(
         let caller = require_client(&state, &headers).await?;
         crate::auth::require_admin(&caller)?;
     }
-    let bytes = match state.blobs.read_bytes(&build.sha256).await {
+    let content_sha = build
+        .package_sha256
+        .as_deref()
+        .unwrap_or(build.sha256.as_str());
+    let bytes = match state.blobs.read_bytes(content_sha).await {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
             return Err(ApiError::not_found(
@@ -288,18 +333,49 @@ async fn download_runner_build(
             return Err(ApiError::internal("failed to read build content"));
         }
     };
-    let length = HeaderValue::from_str(&bytes.len().to_string())
+    let total = bytes.len();
+    let range = parse_range(headers.get(header::RANGE), total);
+    if range == ByteRange::Unsatisfiable {
+        return Err(ApiError::new(
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            "range_not_satisfiable",
+            format!("requested range is outside the {total}-byte build"),
+        ));
+    }
+    let (status, body_bytes, content_range) = match range {
+        ByteRange::Partial { start, end } => (
+            StatusCode::PARTIAL_CONTENT,
+            bytes[start..=end].to_vec(),
+            Some(format!("bytes {start}-{end}/{total}")),
+        ),
+        ByteRange::Full | ByteRange::Unsatisfiable => (StatusCode::OK, bytes, None),
+    };
+    let length = HeaderValue::from_str(&body_bytes.len().to_string())
         .unwrap_or_else(|_| HeaderValue::from_static("0"));
-    let etag = HeaderValue::from_str(&format!("\"{}\"", build.sha256))
+    let etag = HeaderValue::from_str(&format!("\"{content_sha}\""))
         .unwrap_or_else(|_| HeaderValue::from_static("\"0\""));
-    let mut resp = Response::builder()
-        .status(StatusCode::OK)
+    let mut builder = Response::builder()
+        .status(status)
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_DISPOSITION, "attachment")
         .header(header::CONTENT_LENGTH, length)
         .header(header::ETAG, etag)
+        .header(header::ACCEPT_RANGES, "bytes")
         .header("x-content-type-options", "nosniff")
-        .body(Body::from(bytes))
+        .header(
+            "x-berry-build-format",
+            build.package_format.as_deref().unwrap_or("exe"),
+        );
+    if let Some(content_range) = content_range {
+        builder = builder.header(header::CONTENT_RANGE, content_range);
+    }
+    if let Some(raw_manifest) = &build.ota_manifest
+        && let Some(header_value) = manifest_header(raw_manifest)
+    {
+        builder = builder.header("x-berry-ota-manifest", header_value);
+    }
+    let mut resp = builder
+        .body(Body::from(body_bytes))
         .map_err(|_| ApiError::internal("failed to build download response"))?;
     resp.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -461,6 +537,19 @@ async fn upgrade_due(state: &AppState, machine_id: &str) -> Result<Due, ApiError
     if own.sha256.as_deref() == Some(build.sha256.as_str()) {
         return Ok(Due::Current(build));
     }
+    if build.package_format.as_deref() == Some("tar.zst")
+        && !machine
+            .capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.get("otaTarZstd"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        return Err(ApiError::conflict(
+            "build_package_unsupported",
+            "the newest runner build is a signed tar.zst package, but this runner cannot install it; migrate the machine to berry-shim A/B slots first",
+        ));
+    }
     Ok(Due::Upgrade { handle, build })
 }
 
@@ -488,6 +577,8 @@ async fn send_upgrade(
             version: Some(build.version.clone()),
             sha256: build.sha256.clone(),
             size: build.size,
+            package_sha256: build.package_sha256.clone(),
+            package_size: build.package_size,
             download_token: token,
         }),
         UPGRADE_TIMEOUT,
@@ -582,6 +673,12 @@ async fn upgrade_runner(
         .ok_or_else(|| {
             ApiError::not_found("machine_not_found", format!("machine {id} not found"))
         })?;
+    let Some(_upgrade_guard) = begin_machine_upgrade(&id) else {
+        return Err(ApiError::conflict(
+            "upgrade_in_progress",
+            "an upgrade of this machine's runner is already in flight",
+        ));
+    };
     let (handle, build) = match upgrade_due(&state, &id).await? {
         Due::Current(build) => {
             return Ok(Json(json!({
@@ -1067,11 +1164,15 @@ pub async fn bring_runners_to_builds(state: &AppState) -> usize {
         if asked_recently(&machine_id, &build.sha256) {
             continue;
         }
+        let Some(upgrade_guard) = begin_machine_upgrade(&machine_id) else {
+            continue;
+        };
         note_asked(&machine_id, &build.sha256);
         sent += 1;
         let state = state.clone();
         let id = machine_id.clone();
         tokio::spawn(async move {
+            let _upgrade_guard = upgrade_guard;
             match send_upgrade(&state, &handle, &build).await {
                 Ok(sent) => tracing::info!(
                     machine_id = %id,

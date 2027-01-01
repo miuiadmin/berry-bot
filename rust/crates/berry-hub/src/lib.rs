@@ -52,6 +52,7 @@ pub mod relay_metrics;
 pub mod rpc_metrics;
 pub mod runner_ab;
 pub mod runner_builds;
+pub mod runner_packages;
 pub mod search_usage_http;
 pub mod session_events;
 pub(crate) mod session_fence;

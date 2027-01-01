@@ -642,6 +642,10 @@ pub struct RunnerCapabilities {
     /// Model calls handed to this runner may carry a zstd-packed body.
     #[serde(skip_serializing_if = "is_false")]
     pub relay_body_zstd: bool,
+    /// This runner can install a signed `tar.zst` package carrying both
+    /// `berry-runner` and its matching `berry` CLI into an A/B slot (`P12`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub ota_tar_zstd: bool,
     /// This runner sends an `accepted` receipt when it takes a prompt and
     /// keeps the message `sent` until then.
     #[serde(skip_serializing_if = "is_false")]
@@ -1069,6 +1073,13 @@ pub struct RunnerUpgradeParams {
     pub sha256: String,
     /// The executable's size in bytes: what is fetched may not be larger.
     pub size: i64,
+    /// When the build content is a signed `tar.zst` package instead of a
+    /// bare executable: the package archive's SHA-256 and size. `sha256` /
+    /// `size` keep describing the runner executable inside the package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_size: Option<i64>,
     /// A bearer token the runner fetches the build with, good for a while.
     pub download_token: String,
 }

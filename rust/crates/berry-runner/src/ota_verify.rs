@@ -8,6 +8,7 @@ use base64::Engine as _;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Embedded Ed25519 release signing public key (SPKI PEM).
 pub const OTA_PUBLIC_KEY_PEM: &str = include_str!("../ota-public.pem");
@@ -27,11 +28,35 @@ struct SignedEnvelope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtaFileSpec {
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// The package format names understood in a signed OTA manifest payload.
+pub const PACKAGE_TAR_ZSTD: &str = "tar.zst";
+pub const PACKAGE_EXE: &str = "exe";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedOtaManifest {
     pub version: String,
     pub sha256: String,
     pub size: u64,
+    /// `tar.zst` for a signed dual-binary package; `None` for a bare exe.
+    pub package: Option<String>,
+    /// Per-file identities inside a `tar.zst` package.
+    pub files: BTreeMap<String, OtaFileSpec>,
     pub payload: Value,
+}
+
+impl VerifiedOtaManifest {
+    pub fn is_tar_zstd(&self) -> bool {
+        self.package.as_deref() == Some(PACKAGE_TAR_ZSTD)
+    }
+
+    pub fn file(&self, name: &str) -> Option<&OtaFileSpec> {
+        self.files.get(name)
+    }
 }
 
 /// Extract the 32-byte raw Ed25519 public key from a standard SPKI PEM block.
@@ -101,10 +126,59 @@ pub fn verify_signed_manifest_with_key(
         .and_then(Value::as_u64)
         .filter(|s| *s > 0)
         .ok_or_else(|| "OTA payload missing positive size".to_string())?;
+    let package = match payload.get("package") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => {
+            let name = raw.trim().to_ascii_lowercase();
+            if name != PACKAGE_TAR_ZSTD && name != PACKAGE_EXE {
+                return Err(format!("unsupported OTA package format `{raw}`"));
+            }
+            Some(name)
+        }
+        Some(_) => return Err("OTA payload package must be a string".to_string()),
+    };
+    let mut files = BTreeMap::new();
+    if let Some(raw_files) = payload.get("files") {
+        let object = raw_files
+            .as_object()
+            .ok_or_else(|| "OTA payload files must be an object".to_string())?;
+        for (name, raw_spec) in object {
+            let sha256 = raw_spec
+                .get("sha256")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| format!("OTA payload file `{name}` has invalid sha256"))?
+                .to_ascii_lowercase();
+            let file_size = raw_spec
+                .get("size")
+                .and_then(Value::as_u64)
+                .filter(|s| *s > 0)
+                .ok_or_else(|| format!("OTA payload file `{name}` has invalid size"))?;
+            files.insert(
+                name.clone(),
+                OtaFileSpec {
+                    sha256,
+                    size: file_size,
+                },
+            );
+        }
+    }
+    if package.as_deref() == Some(PACKAGE_TAR_ZSTD) {
+        for required in ["berry-runner", "berry"] {
+            if !files.contains_key(required) {
+                return Err(format!(
+                    "tar.zst OTA manifest missing file `{required}` identity"
+                ));
+            }
+        }
+    }
     Ok(VerifiedOtaManifest {
         version,
         sha256,
         size,
+        package,
+        files,
         payload,
     })
 }
@@ -188,6 +262,7 @@ mod tests {
             .expect("valid manifest must pass");
         assert_eq!(verified.version, "20261230-berry-2.1-test");
         assert_eq!(verified.size, 123456);
+        assert!(!verified.is_tar_zstd());
 
         // Tampering with payload must fail Ed25519 verification.
         let tampered = envelope.replace("123456", "999999");
@@ -196,5 +271,52 @@ mod tests {
         // Oversized (> 16 KiB) manifest must be rejected immediately.
         let huge = vec![b' '; MAX_MANIFEST_BYTES + 1];
         assert!(verify_signed_manifest_with_key(&huge, &pubkey).is_err());
+    }
+
+    #[test]
+    fn parses_signed_tar_zst_package_manifest_and_requires_both_binaries() {
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let mut pubkey = [0u8; 32];
+        pubkey.copy_from_slice(pair.public_key().as_ref());
+        let payload = serde_json::json!({
+            "version": "20270102-test",
+            "sha256": "a".repeat(64),
+            "size": 4096,
+            "package": "tar.zst",
+            "files": {
+                "berry-runner": {"sha256": "b".repeat(64), "size": 2048},
+                "berry": {"sha256": "c".repeat(64), "size": 1024}
+            }
+        })
+        .to_string();
+        let sig = pair.sign(payload.as_bytes());
+        let envelope = serde_json::json!({
+            "payload": payload,
+            "signature": base64::engine::general_purpose::STANDARD.encode(sig.as_ref()),
+        })
+        .to_string();
+        let verified =
+            verify_signed_manifest_with_key(envelope.as_bytes(), &pubkey).expect("valid package");
+        assert!(verified.is_tar_zstd());
+        assert_eq!(verified.file("berry-runner").unwrap().size, 2048);
+        assert_eq!(verified.file("berry").unwrap().sha256, "c".repeat(64));
+
+        let missing_cli = serde_json::json!({
+            "version": "20270102-test",
+            "sha256": "a".repeat(64),
+            "size": 4096,
+            "package": "tar.zst",
+            "files": {"berry-runner": {"sha256": "b".repeat(64), "size": 2048}}
+        })
+        .to_string();
+        let sig = pair.sign(missing_cli.as_bytes());
+        let envelope = serde_json::json!({
+            "payload": missing_cli,
+            "signature": base64::engine::general_purpose::STANDARD.encode(sig.as_ref()),
+        })
+        .to_string();
+        assert!(verify_signed_manifest_with_key(envelope.as_bytes(), &pubkey).is_err());
     }
 }

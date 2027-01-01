@@ -7,7 +7,7 @@ use sqlx::mysql::MySqlRow;
 use crate::store::{gen_id, now_ms};
 use crate::{Result, Store, StoreError};
 
-const BUILD_COLUMNS: &str = "id, platform, version, sha256, size, created_at";
+const BUILD_COLUMNS: &str = "id, platform, version, sha256, size, package_format, package_sha256, package_size, ota_manifest, created_at";
 
 /// One build of the runner, for one platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,11 +20,18 @@ pub struct RunnerBuildRow {
     /// The executable's SHA-256, hex: what a machine checks what it got against.
     pub sha256: String,
     pub size: i64,
+    /// `tar.zst` for a signed dual-binary package; `None` for a raw executable.
+    pub package_format: Option<String>,
+    /// The package archive's SHA-256 when `package_format` is set.
+    pub package_sha256: Option<String>,
+    pub package_size: Option<i64>,
+    /// Raw signed JSON envelope served as `X-Berry-Ota-Manifest`.
+    pub ota_manifest: Option<String>,
     pub created_at: i64,
 }
 
 /// A build as its caller states it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NewRunnerBuild {
     /// The caller's own id for the build; one is generated when `None`.
     pub id: Option<String>,
@@ -32,6 +39,10 @@ pub struct NewRunnerBuild {
     pub version: String,
     pub sha256: String,
     pub size: i64,
+    pub package_format: Option<String>,
+    pub package_sha256: Option<String>,
+    pub package_size: Option<i64>,
+    pub ota_manifest: Option<String>,
 }
 
 fn row_to_build(row: &MySqlRow) -> Result<RunnerBuildRow> {
@@ -41,6 +52,10 @@ fn row_to_build(row: &MySqlRow) -> Result<RunnerBuildRow> {
         version: row.try_get("version")?,
         sha256: row.try_get("sha256")?,
         size: row.try_get("size")?,
+        package_format: row.try_get("package_format")?,
+        package_sha256: row.try_get("package_sha256")?,
+        package_size: row.try_get("package_size")?,
+        ota_manifest: row.try_get("ota_manifest")?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -88,14 +103,18 @@ impl Store {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| gen_id("build"));
         let inserted = sqlx::query(
-            "INSERT INTO runner_builds (id, platform, version, sha256, size, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO runner_builds (id, platform, version, sha256, size, package_format, \
+             package_sha256, package_size, ota_manifest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&new.platform)
         .bind(&new.version)
         .bind(&new.sha256)
         .bind(new.size)
+        .bind(&new.package_format)
+        .bind(&new.package_sha256)
+        .bind(new.package_size)
+        .bind(&new.ota_manifest)
         .bind(now_ms())
         .execute(&self.pool)
         .await;

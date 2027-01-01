@@ -50,6 +50,7 @@ async fn a_machine_shows_the_build_its_runner_said_it_is_on() {
             version: "49529b23".into(),
             sha256: kept.clone(),
             size: 18_322_096,
+            ..Default::default()
         })
         .await
         .expect("a build the hub keeps");
@@ -126,6 +127,7 @@ async fn a_look_that_finds_another_running_stands_aside() {
             version: "test-newest".into(),
             sha256: newest.clone(),
             size: 18_322_096,
+            ..Default::default()
         })
         .await
         .expect("the newest build");
@@ -341,6 +343,7 @@ async fn an_upgrade_without_a_mode_cuts_the_stalled_turns_only() {
             version: "mode-test-newest".into(),
             sha256: newest.clone(),
             size: 18_322_096,
+            ..Default::default()
         })
         .await
         .expect("the newest build");

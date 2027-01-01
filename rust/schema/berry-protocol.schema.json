@@ -41170,6 +41170,10 @@
               "description": "This runner can have its agent setups and keys read (`hub.collect`).",
               "type": "boolean"
             },
+            "otaTarZstd": {
+              "description": "This runner can install a signed `tar.zst` package carrying both\n`berry-runner` and its matching `berry` CLI into an A/B slot (`P12`).",
+              "type": "boolean"
+            },
             "platform": {
               "type": [
                 "string",

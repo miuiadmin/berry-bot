@@ -792,6 +792,9 @@ async fn run_once_inner(
                     // This runner's embedded model gateway takes route+key
                     // pushes from the hub without a restart (`2.2-W1-08`).
                     gateway_routes: true,
+                    // A/B runners under berry-shim can install signed
+                    // `tar.zst` packages carrying berry-runner + berry CLI.
+                    ota_tar_zstd: crate::ab::enabled(),
                     // This runner answers `hub.local`: what its working
                     // directories hold (skills, files, Git) for the page.
                     local_reads: true,
