@@ -110,6 +110,14 @@
   - 新增带库测试 `files.rs::blob_quota_reclaims_expired_then_507_and_metrics_report_usage`（过期回收后放行、仍超 507、同 sha 去重免费、metrics 数值）；`files` 8 测 + `metrics_contract` 2 测全绿；`protocol-v1.md` 补配置/507/Range 文档。
   - 剩余（2.3/2.4/发布）：Android/iOS 原生 FileCard、Phase 3 外链/BlobBackend（排 2.4）、5×200 MiB 并发 RSS 压测实跑与生产部署收据。
 
+**第六轮增量（W0-06 完成 + W3-05 A3 清零，`c461780d` / `f197ead6` / `91a8273a`）**：
+
+- **`2.2-W0-06` 完成**：
+  - `check-architecture.sh::rust_prod_lines()` 改为只认顶层 `^#\[cfg(test)\]`（嵌套 `#[cfg(test)]` helper 不再截断计数）；`architecture-limits.json` 增禁 overrides 守卫；A7 正则支持 3 段 Action；A7b 校验根 `rust-toolchain.toml`=1.97.0 与 `rust-check.yml`/`rust-release.yml` 一致。
+  - 全仓严格 clippy `cargo clippy --locked --workspace --all-targets -- -D warnings` **0 告警**（`c461780d`/`f197ead6` 清掉无用 format、生命周期、冗余闭包、参数过多、match 简化、tests 后 item、大枚举、collapsible if、Default 后赋字段等告警）；CI 已有 nextest/cargo-audit/UniFFI 绑定校验/strict clippy/mysql:8.4（本轮由 8.0 升 8.4）。
+  - 协议公共枚举 31 个全部加 `#[non_exhaustive]`（`91a8273a`），在 `berry-domain`/`berry-client-core`/`berry-store`/`berry-hub` 补 4 处未知 payload/outcome 兜底；schema 生成无差异；browser wasm 重建新鲜（指纹 `35464e7842ec…`）；protocol 87 / domain 28 / client-core 15 单测全绿。
+- **`2.2-W3-05` 部分推进**：`berry-hub/src/relay.rs` 2,631 生产行拆为 `relay.rs`（路由主体 1,316 行）+ `relay/limits.rs`（336）+ `relay/machine.rs`（686）+ `relay/body.rs`（315），全仓 Rust 生产文件 **0 个 >1,500 行**（`ws_runner.rs` 1,472、Web `useSSE.ts` 1,499 仍贴线）；relay 单测 14 + `model_relay` 13 + `relay_via_machine` 9 全绿。剩余：`rescue.sh` 适配 `berry-shim` 守护 + OOB 实机演练留账。
+
 ---
 
 ## 3. 33 项任务进度台账
@@ -123,7 +131,7 @@
 | `2.2-W0-03` | 部分 | `6b03fc77` `RunnerRelayOpenParams` 携带 `chunkCount+bodySha256`、缺片 502 `relay_chunks_incomplete`、30s TTL/64 MiB 上限、`out_rx` 优先 `relay_rx`；7 MiB E2E；`67a2fd41`/`7843aba4` `hub.ping` 发送等待直方图 + `hub-sla` p95≤50ms 门禁 | 满载中继压力下 `hub.ping` p99 实测留账；`ping_enqueued` 单槽覆盖/`try_send` 失败盲区；独立 `/ws/v1/runner-relay` 归 `W1-04` |
 | `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` + `restore-drill --hub-bin`；`bceee92e` Hub host-alert 兜底；`5643a521`/`e57cba97` 自愈 watchdog、冷却与告警窗口 | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；`restore-drill` 生产首次实跑与 `/health 200` 留账；mysqldump `PROCESS` 警告；live blob 备份 tar 竞争（`file changed as we read it`） |
 | `2.2-W0-05` | 部分（约 65–70%） | `b1ac3a46` 斩断 `agentUpdate.ts` → `facade` 静态链、抽无 Zod `agentConfigDescriptors.ts` 使入口 Zod 归零、删 `@elevenlabs/*` 与 `@simplewebauthn/browser` 及 passkey/voice 入口文件；`vendor-voice` `488.4 KB → 0 KB`，`index-*.js` `1,103.7 KB → 754.0 KB` raw（-349.7 KB） | `index-*.js` 现 `754 KB` raw，距门禁 `≤ 550 KB` raw 还差 **204 KB**；`web/src/` 仍残存 28 个 Voice/Dictation/Passkey 生产文件（约 4,849 LOC）未物理清除 |
-| `2.2-W0-06` | 部分（工具链/CI/门禁基底已交付 `40c86958`） | `21402a2c` 恢复 `berry-client-uniffi` 编译；`berry-client-uniffi` 已在 `default-members`；`rust-check.yml` 已有 nextest/cargo-audit/UniFFI/严格 clippy/mysql:8.4；A7 3 段 Action 正则 + 禁 overrides + 工具链锁已入 `check-architecture.sh` | `rust_prod_lines()` 顶层 `#[cfg(test)]` 计数 bug + 拆 `relay.rs`（2,631→≤1,500，并入 W3-05）；协议公共枚举 `#[non_exhaustive]`；`-D warnings`/`-D dead_code` 全仓 0 告警收口 |
+| `2.2-W0-06` | 完成（`c461780d` / `f197ead6` / `91a8273a` / `40c86958`） | `berry-client-uniffi` 在 `default-members`；根 `rust-toolchain.toml`=1.97.0 + 双 workflow 钉死；CI nextest/cargo-audit/UniFFI/strict clippy/mysql:8.4；A7 3 段 Action 正则 + 禁 overrides + A7b 工具链守卫；`rust_prod_lines()` 顶层 `#[cfg(test)]` 修复，A3 真计数全仓 0 超限（relay 拆分）；严格 clippy `-D warnings` 全仓 0 告警；31 个协议公共枚举 `#[non_exhaustive]` + 4 处未知值兜底；schema 无差异、wasm 重建新鲜 | 持续保持门禁 0 红；后续新增协议枚举一律 `#[non_exhaustive]` |
 | `2.2-W0-07` | 未开工 | — | `.wasm` 与粗指纹仍在 git（2.08 MB blob）；改造 4 条构建链为 `wasm32` 闭环内容寻址缓存后移出 git；过渡期 `≤ 570 KiB` 棘轮 |
 | `2.2-W0-08` | 完成（`40c86958`） | 根 `rust-toolchain.toml`=1.97.0 + CI 双 workflow 钉死；`rust/scripts/next-migration.sh` 分配器（≥0048）；`check-merge-swallow.sh` 合流防吞没；`check-retired-dirs.py` 退役目录 0 引用；`check-plan-doc-shas.py` 计划 SHA 可达；`check-env-docs.sh --generate` 生成 `env-vars.gen.md`（185 变量，忽略 `env_remove`）；`architecture.yml` 强制 pitfalls 自测/parity 基线/退役目录/计划 SHA/env 文档/合流自测；web parity 基线重生成 143 routes 并清 0 findings | 后续 W3-04 删除 `shared/`/`*-next/` 后把目录加入 `retired-dirs.json` 并重跑扫描 |
 | `2.2-W0-09` | 未开工 | — | 取消目录白名单；**`sensitive_paths.rs` 拆分（凭据防外泄黑名单加入 `.berry-rust`/`*.credentials.env`，与 `$HOME` 目录约束解耦，解除与 P11 的冲突）**；`local.rs` `read_file` 过敏感黑名单、`list_directory` 分页/预算/防环、`prepare_bot_home` 解析父目录 symlink；`permission_denied`/`symlink_loop`；`SUDO_ASKPASS=/bin/false` 且无远程 sudo RPC；清 `WorkspaceBrowser` 空 roots 死路与 `rescue.sh --cwd` |
@@ -135,7 +143,7 @@
 | `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core（含 `SqliteStorage`、PTY 等）；`1877168b` Android `:core:uniffi` 绑定；`aed743b9` slice 1 | 移回 `default-members`；清零 `berry-client-uniffi/src/helpers.rs` 的 `block_on`/`thread::park`；接 `W1-07` 强类型 `TimelinePatch`；`macos-14` XCFramework CI 与杀进程恢复测试 |
 | `2.2-W2-07`（P11） | 部分（后端主体+磁盘硬帽已完成 `52090071`） | `e8899978` files/流式/206/票据/清理/CLI/Web FileCard；本切片新增 `BERRY_BLOB_MAX_TOTAL_BYTES` 配额锁+过期回收+507 `blob_quota_exceeded`、`/metrics` 的 `berry_hub_blob_bytes_total`/`berry_hub_file_transfers_total`、带库配额集成测试 | Android/iOS 原生 FileCard 与系统分享（W1-07/W2-05/W3-03 换核时）；Phase 3 `file_share_links`/`trait BlobBackend`（排 2.4）；5×200 MiB 并发 RSS `< 30 MiB` 压测与 206/`download-ticket` 专项集测实跑；生产部署收据 |
 | `2.2-W3-03` | 部分（**compat 已冻结**） | `1877168b`/`aed743b9`/`e5174eaf`/`33e80ef2`；`250f52a9`（`CoreHubStream.kt`）与 `abd8370e`（`CompatSessionRoutes.kt` 等 5,953 LOC）按红队 FIX-02 冻结，只许删不许扩（含 P10 已合入切片） | 待 `W1-07` 落地后 Android/iOS 直消费 6 大 Presenter + 物理删 `android/.../data/compat/` + 抽 `contracts/` |
-| `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx | OOB 救援演练留账；**A3 真实口径：修好 `rust_prod_lines()` 后当前仅 `berry-hub/src/relay.rs` 2,631 生产行 > 1,500（其余原报文件剔除 `mod tests` 后为 1,029–1,482 行；Web `useSSE.ts` 1,499 行贴线）**；拆 `relay.rs` 并清零；`rescue.sh` 适配 `W2-02` 的 `berry-shim` 守护 |
+| `2.2-W3-05` | 部分（A3 已清零 `c461780d`） | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx；`relay.rs` 2,631→拆分后 `relay.rs` 1,316 + `relay/{limits 336,machine 686,body 315}`，`ws_runner.rs` 1,472、Web `useSSE.ts` 1,499 均 ≤1,500，全仓 Rust 生产文件 0 个超限 | `rescue.sh` 适配 `W2-02` 的 `berry-shim` 守护 + OOB 实机演练留账；`ws_runner`/`useSSE` 贴线文件后续改动前先拆 |
 
 ---
 
