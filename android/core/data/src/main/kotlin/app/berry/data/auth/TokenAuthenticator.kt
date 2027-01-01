@@ -117,12 +117,46 @@ class TokenAuthenticator(
      * refresh is impossible right now.
      */
     suspend fun ensureFreshToken(): String? {
-        currentJwt()?.takeIf { !isStale(it) || isOpaqueBearer(it) }?.let { return it }
+        val fresh = currentJwt()?.takeIf { !isStale(it) || isOpaqueBearer(it) }
+        // An opaque Rust-hub bearer with an unknown owner identity still goes
+        // through the /me probe once so the owner gate has a value to read.
+        if (fresh != null && !needsOwnerProbe(fresh)) return fresh
         return withContext(Dispatchers.IO) {
             mutex.withLock {
-                currentJwt()?.takeIf { !isStale(it) || isOpaqueBearer(it) } ?: exchangeLocked()
+                val again = currentJwt()?.takeIf { !isStale(it) || isOpaqueBearer(it) }
+                if (again != null && !needsOwnerProbe(again)) again else exchangeLocked()
             }
         }
+    }
+
+    /**
+     * Whether the caller is the hub owner for owner-only UI gates: the
+     * persisted identity from `/api/v1/auth/me` first, the legacy JWT `ns`
+     * claim otherwise (fail-closed). The endpoints' own 403 stays the real
+     * enforcement.
+     */
+    fun isOwnerNamespace(): Boolean {
+        val stored = try {
+            credentialStore.get(hubUrl)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        stored?.owner?.let { return it }
+        return JwtPeek.peek(currentJwt().orEmpty())?.ns == "default"
+    }
+
+    private fun needsOwnerProbe(token: String): Boolean {
+        if (!isOpaqueBearer(token)) return false
+        val stored = try {
+            credentialStore.get(hubUrl)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
+        }
+        return stored?.owner == null
     }
 
     /**
@@ -201,8 +235,12 @@ class TokenAuthenticator(
                     return null
                 }
                 val token = authResponseFromMe(accessToken, me).token
+                val owner = me.scopes == "admin" ||
+                    me.user == null && me.scopes != "client" ||
+                    me.namespace == "default" ||
+                    me.user?.namespace == "default"
                 rejectedSecret = null
-                persistToken(credentials, token)
+                persistToken(credentials, token, owner = owner)
                 return token
             }
         }
@@ -233,9 +271,15 @@ class TokenAuthenticator(
         }
     }
 
-    private fun persistToken(credentials: HubCredentials, token: String) {
+    private fun persistToken(credentials: HubCredentials, token: String, owner: Boolean? = null) {
         try {
-            credentialStore.set(credentials.copy(jwt = token, jwtObtainedAtMs = nowMs()))
+            credentialStore.set(
+                credentials.copy(
+                    jwt = token,
+                    jwtObtainedAtMs = nowMs(),
+                    owner = owner ?: credentials.owner,
+                )
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
