@@ -16,6 +16,70 @@ use crate::queue::{
 };
 use crate::state::{ActiveTurn, AppState, broadcast_event, now_ms};
 
+/// A prompt command the runner answered without ever starting a turn: it
+/// was already completed by this runner earlier under the same
+/// `clientMessageId` (the runner's bounded dedup table), so the hub's
+/// dispatch placeholder is not a real turn. Settle it as a turn end would —
+/// mark the prompt taken so reconciliation cannot hand it back out, clear
+/// the placeholder, append `turn.ended` so clients stop waiting, and release
+/// the session's next queued prompt. `false` when no unstarted placeholder
+/// belongs to `command_id` (a normal turn's own end, or an unrelated
+/// receipt).
+pub(crate) async fn settle_duplicate_prompt(state: &AppState, command_id: &str) -> bool {
+    let taken = {
+        let mut guard = state.active_turns.write().await;
+        let session_id = guard.iter().find_map(|(session_id, turn)| {
+            (!turn.started && turn.command_id.as_deref() == Some(command_id))
+                .then(|| session_id.clone())
+        });
+        let Some(session_id) = session_id else {
+            return false;
+        };
+        guard.remove(&session_id).map(|turn| (session_id, turn))
+    };
+    let Some((session_id, turn)) = taken else {
+        return false;
+    };
+    state.stale_turns.write().await.remove(&session_id);
+    if let Some(message_id) = turn.prompt_message_id.as_deref() {
+        let now = now_ms();
+        if let Err(err) = state
+            .store
+            .mark_message_invoked(&session_id, message_id, now)
+            .await
+        {
+            tracing::warn!(
+                error = %err,
+                session_id = %session_id,
+                message_id,
+                "failed to mark a duplicate prompt taken"
+            );
+        }
+        if let Err(err) = state
+            .store
+            .set_message_delivery_state(&session_id, message_id, "dispatched")
+            .await
+        {
+            tracing::warn!(
+                error = %err,
+                session_id = %session_id,
+                message_id,
+                "failed to settle a duplicate prompt"
+            );
+        }
+    }
+    sync_active_turn(state, &session_id).await;
+    crate::queue::end_turns_as(
+        state,
+        vec![(session_id, turn)],
+        "cancelled",
+        "duplicate_prompt",
+        "the prompt was already completed on this runner",
+    )
+    .await;
+    true
+}
+
 /// Take back every prompt of the session that was handed out before the
 /// runner connected (`connected_at`), not older than `since_created_at`, and
 /// that no agent ever took — not counting `held`, the prompt the connection

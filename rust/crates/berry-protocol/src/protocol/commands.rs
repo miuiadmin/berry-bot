@@ -733,7 +733,7 @@ pub struct RunnerEventBatch {
 #[serde(rename_all = "camelCase")]
 pub struct RunnerCommandReceipt {
     pub command_id: String,
-    /// `accepted` | `applied` | `rejected` | `failed`
+    /// `accepted` | `applied` | `rejected` | `failed` | `duplicate`
     pub state: String,
     #[serde(default)]
     pub error: Option<RpcError>,

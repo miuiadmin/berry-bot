@@ -1140,7 +1140,7 @@ async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &
 /// End turns from the hub's side with an explicit outcome: `error` carries
 /// `said` as its error text; `cancelled` is a user stop that could not reach
 /// an offline runner.
-async fn end_turns_as(
+pub(crate) async fn end_turns_as(
     state: &AppState,
     turns: Vec<(String, ActiveTurn)>,
     outcome: &str,
@@ -1150,6 +1150,11 @@ async fn end_turns_as(
     let mut ended: Vec<(String, BerryEvent)> = Vec::new();
     for (session_id, turn) in turns {
         let now = now_ms();
+        let since = if turn.started {
+            turn.started_at_ms
+        } else {
+            turn.waiting_since_ms
+        };
         let mut event = build_hub_event(
             &session_id,
             "turn.ended",
@@ -1161,7 +1166,7 @@ async fn end_turns_as(
                 outcome: outcome.to_string(),
                 stop_reason: Some(reason.to_string()),
                 num_turns: None,
-                duration_ms: Some((now - turn.started_at_ms).max(0)),
+                duration_ms: Some((now - since).max(0)),
                 error: (outcome == "error").then(|| said.to_string()),
 
                 error_id: None,

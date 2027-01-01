@@ -14,7 +14,7 @@ use crate::ws_runner::{RUNNER_EVENT_MAX_BATCH, respond_runner_error};
 use crate::ws_util::{rpc_error, rpc_result, send_value};
 
 const MAX_COMMAND_ID_CHARS: usize = 128;
-const RECEIPT_STATES: &[&str] = &["accepted", "applied", "rejected", "failed"];
+const RECEIPT_STATES: &[&str] = &["accepted", "applied", "rejected", "failed", "duplicate"];
 
 pub(crate) fn hub_welcome(state: &AppState) -> HubWelcome {
     HubWelcome {
@@ -246,6 +246,20 @@ pub(crate) async fn handle_command_receipt(
             command_id = %receipt.command_id,
             state = %receipt.state,
             "receipt for a command sent before this hub started"
+        );
+    }
+    // A prompt the runner says it already completed (its bounded dedup table)
+    // comes back without a turn or any turn event: a `duplicate` receipt from
+    // a runner that names it, or an `applied` receipt while the dispatch
+    // placeholder is still unstarted (older runners). Settle the placeholder
+    // so the session is not stuck "starting" and reconciliation does not hand
+    // the same prompt out forever.
+    if matches!(receipt.state.as_str(), "duplicate" | "applied")
+        && crate::queue_reconcile::settle_duplicate_prompt(state, &receipt.command_id).await
+    {
+        tracing::info!(
+            command_id = %receipt.command_id,
+            "a duplicate prompt the runner already completed is settled"
         );
     }
     // A prompt's `accepted` receipt says the runner received the command: its
