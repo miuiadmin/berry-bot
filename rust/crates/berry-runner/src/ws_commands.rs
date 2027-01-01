@@ -91,7 +91,7 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                             client_message_id = %cmid,
                             "skipping duplicate prompt already completed on this runner"
                         );
-                        send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
+                        send_receipt(&shared.outbox, &params.command_id, "duplicate", None).await;
                         return;
                     }
                     // The hub's receipt of the hand-over: sent before the turn
@@ -1458,7 +1458,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
         // Record non-cancelled completed prompts in the local dedup table so
         // reconnect replays after a lost receipt cannot run the prompt twice;
         // cancelled turns (e.g. cut by a `resume` upgrade) stay runnable.
-        if outcome.outcome != "cancelled"
+        if outcome.outcome == "completed"
             && let Some(cmid) = prompt_client_message_id.as_deref()
         {
             lock_or_recover(&task_shared.prompt_dedup).record(&session_id, cmid);

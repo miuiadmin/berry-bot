@@ -1138,7 +1138,7 @@ async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &
 /// End turns from the hub's side with an explicit outcome: `error` carries
 /// `said` as its error text; `cancelled` is a user stop that could not reach
 /// an offline runner.
-async fn end_turns_as(
+pub(crate) async fn end_turns_as(
     state: &AppState,
     turns: Vec<(String, ActiveTurn)>,
     outcome: &str,
