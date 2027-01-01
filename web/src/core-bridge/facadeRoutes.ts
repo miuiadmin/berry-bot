@@ -956,13 +956,16 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             ? 'before'
             : (afterSeq !== null || afterAt !== null ? 'after' : 'latest')
     const bridge = ctx.facade.ensureBridge(ctx.token)
-    // Use the cached DTO when one exists: a fresh GET /sessions/{id} on every
-    // latest page was one serial round trip before the timeline page on every
-    // cold/warm open. The timeline response itself carries the fresh epoch and
-    // journal head; `readThroughRevision` is taken from its `lastSeq` below.
-    const dto = await ensureSessionDto(ctx, bridge, sessionId)
+    // Fast-path for `latest`: never block `/timeline` on a serial
+    // `GET /sessions/{id}` round trip when the DTO is not yet cached (cold /
+    // deep-link opens). `/timeline` carries its own authoritative `epoch` and
+    // `lastSeq`. Cursor-bounded (`before`/`after`) reads still resolve `epoch`.
+    const cachedDto = bridge.getSessionDto(sessionId)
+    const dto = direction === 'latest'
+        ? cachedDto
+        : (cachedDto ?? await ensureSessionDto(ctx, bridge, sessionId))
     const vm = viewFor(bridge, sessionId)
-    let epoch = dto.epoch || vm?.raw.epoch || 0
+    let epoch = dto?.epoch || vm?.raw.epoch || 0
     const now = ctx.facade.now()
 
     // A position-only cursor from before the timeline (or a caller without a
@@ -988,18 +991,11 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         if (untilSeq !== null) hubQuery.before = `${epoch}:${untilSeq + 1}`
     }
 
-    // The page an open is painted from (the old window's first page: twenty
-    // rows, a cold open's or a cached re-entry's) waits for the session's
-    // view. The view publishes its rows — the recent tool cards, the current
-    // usage — as its snapshot applies; answered ahead of it, the page painted
-    // a tail that then changed under the reader, which on a slow device read
-    // as the chat flashing between older and newer rows.
-    const viewSettled = direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT
-        ? bridge.whenSnapshotApplied(sessionId).catch(() => false)
-        : Promise.resolve(true)
-    // The scheduled sends still waiting for their time are the hub's tasks;
-    // read alongside the page they are shown on, so the page does not wait
-    // for them (and a failure to read them hides the schedules, not the page).
+    // First-paint fast path (`direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT`):
+    // NEVER block showing the latest messages behind `/snapshot` (WS/WASM) or
+    // `/tasks`. Paint the REST `/timeline` rows immediately while WS/snapshot
+    // finishes connecting in the background and overlays live updates.
+    const isFastFirstPaint = direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT
     const scheduledTasks = direction === 'latest'
         ? coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/tasks`).catch(() => null)
         : Promise.resolve(null)
@@ -1010,7 +1006,6 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         direction,
         rows: isRecord(raw) && Array.isArray(raw.rows) ? raw.rows.length : 0,
     })
-    await viewSettled
     if (!isRecord(raw)) {
         throw bridgeHttpError(502, 'core_bad_timeline', 'the hub answered the timeline with no page')
     }
@@ -1018,7 +1013,7 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         // The session's epoch moved under a cached cursor: the window is
         // rebuilt from a fresh first page, never patched.
         const fresh = await fetchSessionDto(ctx, bridge, sessionId).catch(() => dto)
-        const page = { ...emptyMessagesPage(direction, limit, fresh.epoch ?? epoch), reset: true }
+        const page = { ...emptyMessagesPage(direction, limit, fresh?.epoch ?? epoch), reset: true }
         return { body: { messages: [], page } }
     }
     if (raw.kind !== 'timeline') {
@@ -1106,13 +1101,25 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             // the read watermark on. The watermark itself is never the
             // receipt: handed back, a session could be opened for ever and
             // its new activity would never count as read.
-            readThroughRevision: Math.max(0, Math.trunc(transcriptHead ?? lastSeq ?? dto.lastSeq))
+            readThroughRevision: Math.max(0, Math.trunc(transcriptHead ?? lastSeq ?? dto?.lastSeq ?? 0))
         }
         // After the page's own arithmetic: a row that is only a schedule has
         // no journal position and must not move the page's bounds. Its id is
         // the one the sent row will have, so the row is replaced in place.
-        const pending = pendingScheduledTasks(await scheduledTasks)
-        void settleGoneSchedules(ctx, sessionId, pending).catch(() => {})
+        // On first-paint (`limit <= 20`), never let a slow `/tasks` tail delay
+        // painting the already-returned latest messages: use `/tasks` if it
+        // finished alongside `/timeline` (within 30ms), else paint immediately
+        // and let background reconcile/SSE populate pending schedules.
+        const rawTasks = isFastFirstPaint
+            ? await Promise.race([
+                scheduledTasks,
+                new Promise<null>((resolve) => { setTimeout(() => resolve(null), 30) })
+            ])
+            : await scheduledTasks
+        const pending = pendingScheduledTasks(rawTasks)
+        if (rawTasks !== null) {
+            void settleGoneSchedules(ctx, sessionId, pending).catch(() => {})
+        }
         const scheduled = pending.map((task) => scheduledRow(task)) as unknown as PageRow[]
         return { body: { messages: [...messages, ...scheduled], page } }
     }

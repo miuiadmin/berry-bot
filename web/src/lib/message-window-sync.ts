@@ -371,7 +371,7 @@ export async function runTailSync(api: ApiClient, sessionId: string): Promise<vo
                     oldestPositionAt: context.page.nextBeforeAt,
                     oldestPositionSeq: context.page.nextBeforeSeq
                 })
-            })
+            }, true)
             if (armReconcile) {
                 for (const message of response.messages) heldIds.add(message.id)
                 openReconciles.set(sessionId, { requested: false, cursor: initialCursor, epochChanged, epoch: response.page.epoch, heldIds })

@@ -179,8 +179,6 @@ export function isDefaultSessionListView(view: SessionListView): boolean {
         && view.unreadOnly === DEFAULT_SESSION_LIST_VIEW.unreadOnly
         && view.compactRows === DEFAULT_SESSION_LIST_VIEW.compactRows
         && view.showPresenceBadge === DEFAULT_SESSION_LIST_VIEW.showPresenceBadge
-        && view.eagerLoading === DEFAULT_SESSION_LIST_VIEW.eagerLoading
-        && view.baselineMode === DEFAULT_SESSION_LIST_VIEW.baselineMode
 }
 
 export function useSessionListView(): {
