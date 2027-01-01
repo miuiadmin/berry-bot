@@ -2,7 +2,7 @@
 
 > - **实测基线快照**：`db87af0a`（2026-12-31 生产 Hub `08e57b97` / Web `db87af0a` / Runner `db87af0a` 三端在线实测）——**§2 与 §5 的审计/量化数字均以此为准**。
 > - **执行基线（2027-01-01 红队复核快照）**：`origin/main = rust-rewrite`（动态追踪最新 tip；生产 Hub `dbaf8283`、Web `41eb3e60`、Runner 主机 B `1affae58` / 主机 A `20261230-berry-2.1-aa60a75c`，详见 §0.1；基线指针不重写 §5 实测列）。
-> - **评审方式**：三轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀 10 条机械铁律）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱，收敛为 **9 大支柱 / 29 项任务 / 20 项硬指标**；2027-01-01 起增补 **P10 随行模型网关 / `2.2-W1-08`**，现为 **10 大支柱 / 30 项任务 / 20 项硬指标**）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent：3 路 ZCode 原理提取 + 5 路 Berry 现状审计并行 → 综合路线 → 对抗核验，见 §8）。
+> - **评审方式**：三轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀 10 条机械铁律）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱，收敛为 **9 大支柱 / 29 项任务 / 20 项硬指标**；2027-01-01 起增补 **P10 随行模型网关 / `2.2-W1-08`**，现为 **10 大支柱 / 32 项任务 / 20 项硬指标**）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent：3 路 ZCode 原理提取 + 5 路 Berry 现状审计并行 → 综合路线 → 对抗核验，见 §8）。
 > - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
 >
 > **★2.2 总纲（Owner 2027-01-01 拍板 · 已确认）**：Berry 2.2 = **彻底全面转 Rust、彻底淘汰旧栈、全面迁移**。终态定义：协议/事件/状态机/存储/调度/通知/模型网关/中继/鉴权/CLI/工具/Runner/Web 数据层/移动端数据内核 **100% 为 Rust（含 Wasm/UniFFI 产物）**；旧 TS 栈与旧实现（`web/src/core-bridge`、TS 影子状态、`shared/` TS、`android-next/`、`ios-next/`、旧 MCP 胶水、Bun 运行时路径、旧 TS 工作流/脚本）**物理删除至 0 文件/0 引用**。不保留双轨、不保留“旧实现回退”、不把新逻辑写回 TS/Bun；Web 与移动端只允许保留**无业务逻辑的原生呈现 UI 薄壳**（React/TS、Compose、SwiftUI）。
@@ -280,7 +280,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 ---
 
-## 4. 四波段 31 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
+## 4. 四波段 32 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
 
 ### Wave 0 · P0 止血、安全边界与零静默失效（1–2 周）
 
@@ -296,6 +296,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W0-08` | P1 | **（3 天复盘新增）** 工程底座加固：`rust-toolchain.toml`、迁移号分配器、合流防吞没检查、`env-vars.gen.md` 代码生成与规则自测 CI | — | 本地与 CI 锁死同一 Rust 版本；`config_schema.rs` 自动生成 `env-vars.gen.md`（忽略 `env_remove`）；`architecture.yml` 强制 `check-pitfalls.test.ts` + `gen-web-parity-baseline --check` + 退役目录 0 引用扫描 + 计划文档 SHA 可达校验 |
 | `2.2-W0-09` | P0 | **（Owner 2027-01-01 新增）机器级 Runtime 无运行目录 + 防 DoS/提权隔离**：取消目录白名单；`local.rs` 补 `permission_denied`(403)/`symlink_loop`(400)、分页(`limit=500`)/5s 预算/`(dev,ino)` 防环/`Semaphore(4)`；子进程 `SUDO_ASKPASS=/bin/false` 且**严禁远程代执行 sudo RPC**；清 `WorkspaceBrowser` 空 roots 死路与 `rescue.sh --cwd` | `W0-02` | **必须待 `W0-02` Per-Machine 隔离生效后再放开白名单**；无 `--cwd`/`BERRY_WORKSPACE_ROOTS` 启动可浏览 `/` 及任意路径建会话；macOS/Linux `permission_denied` 引导测试绿（Windows 归 `W2-06`）；`PermissionMode::Auto` 永不触发 OS 提权 |
 | `2.2-W0-10` | P0 | **（Owner 2027-01-01 新增）全栈统一版本与构建身份系统（防缓存雪崩版）**：根 `VERSION` + `berry-protocol/src/version.rs` 纯结构（**禁 `build.rs`**）；仅 5 叶产物 crate `build.rs` 监听 `BERRY_BUILD_STAMP`；保 `/health` 顶层 `"build"` 兼容；Android `versionCode` 守 epoch 下界；`/version.json`（nginx `no-store`）仅触发 `swRegistration.update()` | — | 仅改 `BERRY_BUILD_STAMP` 不触发 `berry-protocol` 重编；`/health`（保留 `"build"`）、`/api/v1/version`、`/api/v1/machines`、`berry-runner --version` 与 `/version.json` 一致返回 `BuildStamp`；`check-version-sync.sh` 绿；部署脚本全仓拒 `-dirty` |
+| `2.2-W0-11` | P1 | **（Owner 2027-01-01 追加）设置 →「设备」页面展示每个 Agent Runtime 的实时健康信息**：runner `hostHealth`（CPU 使用率/核数/load1、内存已用/总量/%、磁盘已用/总量/%、uptime、collectedAt）经 `runner.hello` / `runner.heartbeat` 上报 → Hub `MachineDto.health` 下发 → Web 设置 → 设备（`/settings/machines`）每个 runtime 卡片展示 CPU/内存/磁盘占用条与数值、运行时长、更新时间；离线/无数据/过期有明确状态；约 20s 自动刷新 + 手动刷新；移动端设备页同源消费 `MachineDto.health` | `W0-10` | `GET /api/v1/machines` 含每台 `health`（缺项为 null 不伪造 0）；Web 设备页 `machines.test.tsx` 覆盖在线/离线/无数据/过期与 CPU/内存/磁盘渲染；runner `host_health` 解析测试 + Hub heartbeat 合并测试绿；macOS/Linux 实测采样，不新增重依赖、不阻塞心跳；保有现有 Settings → 机器状态页兼容 |
 
 ### Wave 1 · 统一核心平面（3–4 周）
 
@@ -345,6 +346,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W0-03` | 部分 | `6b03fc77` `RunnerRelayOpenParams` 携带 `chunkCount+bodySha256`，Runner 校验缺片/哈希不符回 `relay_chunks_incomplete`（Hub 映射 502）；chunk 序列化失败不再静默跳过；Runner `req_chunks` 30s TTL、64 MiB 全局限额、断连清空；Runner WS writer 控制帧 `out_rx` 先于中继 `relay_rx`；7 MiB 分片 E2E 断言 502 与完整性字段；`67a2fd41`/`7843aba4` `hub.ping`→`hub.pong` RTT 信息指标 + Hub 侧控制帧发送等待直方图 `berry_hub_runner_ping_send_wait_seconds`；`hub-sla` 对发送等待 p95≤50ms 门禁 + 集成测试 | 满载中继压力下实测 p99 留账（指标与门禁已上线）；独立 `/ws/v1/runner-relay` 归 W1-04 |
 | `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` 精准 unit 失败告警 + `restore-drill --hub-bin`；`bceee92e` `POST /api/v1/notify/host-alert` + `hub-alert.sh` 经 Hub 非 ServerChan 通道兜底（ServerChan 额度耗尽时 SLA/unit 告警不再全丢，生产 `--test` 通过）；`5643a521`/`e57cba97` 自愈 watchdog、精确 unit 冷却与告警窗口 | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；周度演练 `/health 200` 留账；restore-drill 首次实跑；夜间 mysqldump `PROCESS` 权限警告；live blob 备份 tar `file changed as we read it` 一致性方案 |
 | `2.2-W0-10` | 部分（主链已通） | 本批交付：根 `VERSION` + `check-version-sync.sh`；`berry-protocol::version` 纯结构（禁 `build.rs` 0 缓存失效）；`berry-hub`/`berry-runner`/`berry-cli` 叶产物 `build.rs` 注入 `BuildStamp`；`/health`（保 `"build"`）+ `GET /api/v1/version`；`runner.hello` 上报 `runtimeBuild`；`berry version` JSON；Web `__WEB_BUILD__` + `dist/version.json` + About 页展示；nginx `/version.json`/`index.html`/`sw.js` `no-store`；`build-release.sh`/`deploy-web.sh` 自动注入 `BERRY_BUILD_*` | 机器列表展示每台 `runtimeBuild` 详情、`shellUpdate.ts` 接入 `/version.json` 探针触发 `swRegistration.update()`、`web-swap.sh` 验 `/version.json` 200/`no-store`、移动端 `BuildConfig`/`xcconfig` 接线 |
+| `2.2-W0-11` | 部分 | `aae80a36` 已落数据链与独立页：runner `host_health.rs` 采样（CPU%/load/内存/磁盘/uptime）、`ws_runner_heartbeat.rs` 将 `runner.heartbeat` 的 `hostHealth` 合并进 capabilities/`/api/v1/machines`、Web 新增 Settings →「机器状态」(`/settings/health`) 页面及测试 | 按新需求把 CPU/内存/磁盘/Uptime/更新时间展示接入 Settings →「设备」(`/settings/machines`) 每个 runtime 卡片（当前设备页仅设备/升级管理，不含健康指标）；补齐离线/无数据/过期态与自动/手动刷新；移动端设备页消费同源 `MachineDto.health` |
 | `2.2-W1-06` | 完成 | `80663165` 指标驱动 SLA（p95/必需族/构建匹配）；`cde5056f` HTTP route latency 直方图；`7d571ded` ingest lag + append tx 直方图；`f683e98d` relay call/first-byte 直方图；`45c9f2cb` route 直方图 128 系列上限与标签归一测试；`e39e3735` hub→runner RPC latency 直方图（有界方法/结局标签）；`--metrics-file` 离线 SLA 注入（高延迟夹具退出 1）；`8dc58e6a` `BERRY_LOG_FORMAT=json` NDJSON 日志开关（current span 字段）；`f5523ca8` SQL 查询延迟直方图 `berry_hub_sql_query_duration_seconds{query=...}`（静态有界标签 + RAII QueryTimer）；`b85339b7`/`0debe059` OTLP/HTTP JSON 日志导出（`BERRY_OTLP_LOGS_URL`，有界队列 1024 + 2s/200 条批，本地 collector 投递测试通过） | 无（OTLP 采集端接入按部署环境设置 URL 即启用） |
 | `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + `0043_native_push.sql`（含 `push_key`） | FCM 经海外 Runner 中继真机 E2E 与生产推送收据 |
 | `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core（含 `SqliteStorage`、PTY 等）；`1877168b` Android `:core:uniffi` 绑定；`aed743b9` slice 1 | 移回 `default-members`、清零 `lib.rs` 中 `block_on`/`thread::park`、接 `W1-07` 强类型 `TimelinePatch`、`macos-14` XCFramework CI 与杀进程恢复测试 |
@@ -436,7 +438,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 ## 8. Web 布局原理 × ZCode 对齐专项（P6 子计划 · 2027-01-01 Workflow 对抗核验）
 
-> **定位**：并入 2.2 计划，作为 P6「Web 极薄 React 呈现壳」的布局子计划；不改变 §3 十大支柱、§4 四波段 30 项编号与 §5 的 20 项硬指标。落地按 8.7 的 W0–W5 叠加进现有 Wave 0–3 验收门禁。
+> **定位**：并入 2.2 计划，作为 P6「Web 极薄 React 呈现壳」的布局子计划；不改变 §3 十大支柱、§4 四波段 32 项编号与 §5 的 20 项硬指标。落地按 8.7 的 W0–W5 叠加进现有 Wave 0–3 验收门禁。
 > **审计基线/方法**：2027-01-01 磁盘当前实现（`3e1066b7` 之后）；10-agent Workflow：3 路 ZCode 原理提取 + 5 路 Berry 现状审计并行 → 综合路线 → 对抗式核验；原始 8 份只读审计工件不随仓库提交。
 > **编号说明**：本节 D1–D17 是布局专项决策编号，勿与 §2 的域 D1–D7 或 §6 的 Owner #1–#10 混淆；L-01–L10 铁律仍以 §1.2 为准。Berry 代码路径省略前缀 `web/src/`；ZCode 参考根目录为 `/Users/murongcheng/code/zcode-research/src/packages/ui/src`（文档在 `src/docs/ui`）。
 > **待拍板**：8.9 的布局专项 D1–D17 尚未并入 §6 Owner 已确认 #1–#9；实施前按 §6 同一流程确认（尤其 D1/D3/D6/D7/D9/D10/D12/D15/D17）。
