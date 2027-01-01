@@ -28,6 +28,11 @@ STATE="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}"      # 「down 自 <epo
 COUNT_DIR="${BERRY_ALERT_COUNT_DIR:-/var/lib/berry-hub-alert}"  # serverchan.<YYYYMMDD>：这一天从这台主机发出去几条
 COOL_DISK="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.disk"
 COOL_BACKUP="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.backup"
+COOL_UNIT_DIR="${BERRY_ALERT_UNIT_COOL_DIR:-/run/berry-hub-alert-unit-cool}"
+UNIT_COOLDOWN_SECS="${BERRY_ALERT_UNIT_COOLDOWN_SECS:-3600}"
+FAIL_WINDOW_FILE="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.window"
+FAIL_WINDOW_SECS="${BERRY_ALERT_WINDOW_SECS:-300}"
+FAIL_WINDOW_THRESHOLD="${BERRY_ALERT_WINDOW_THRESHOLD:-3}"
 ALERT_AFTER_SECS="${BERRY_ALERT_AFTER_SECS:-120}"
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
 hub_token="${BERRY_ALERT_HUB_TOKEN:-}"
@@ -122,6 +127,13 @@ if [ "${1:-}" = "--test" ]; then
   [ "$SENT" = 1 ] && exit 0 || exit 1
 fi
 
+if [ "${1:-}" = "--message" ]; then
+  MSG="${2:-}"
+  [ -n "$MSG" ] || { echo "berry-hub-alert: --message requires text" >&2; exit 2; }
+  send "$MSG"
+  [ "$SENT" = 1 ] && exit 0 || exit 1
+fi
+
 if [ "${1:-}" = "--unit" ]; then
   UNIT="${2:-}"
   case "$UNIT" in
@@ -134,39 +146,61 @@ if [ "${1:-}" = "--unit" ]; then
     *.service|*.timer|*.target|*.socket) ;;
     *) UNIT="$UNIT.service" ;;
   esac
+  mkdir -p "$COOL_UNIT_DIR" 2>/dev/null || true
+  unit_cool="$COOL_UNIT_DIR/$UNIT"
+  if ! is_cooled "$unit_cool" "$UNIT_COOLDOWN_SECS"; then
+    say "unit alert suppressed by ${UNIT_COOLDOWN_SECS}s cooldown: $UNIT"
+    exit 0
+  fi
   detail="$(systemctl show "$UNIT" -p ActiveState -p Result -p ExecMainStatus -p NRestarts --no-pager 2>/dev/null | tr '\n' ' ')"
   tail_log="$(journalctl -u "$UNIT" -n 8 --no-pager -o short-iso 2>/dev/null | cut -c1-220)"
   send "🔴 单元失败：$UNIT
 ${detail:-systemctl show returned no detail}
 ${tail_log:-journalctl returned no log}"
-  [ "$SENT" = 1 ] && exit 0 || exit 1
+  if [ "$SENT" = 1 ]; then
+    touch "$unit_cool" 2>/dev/null || true
+    exit 0
+  fi
+  exit 1
 fi
 
 now=$(date +%s)
-if curl -fsS -m 10 "$URL/health" 2>/dev/null | grep -q '"status":"ok"'; then
+health_resp=$(curl -sS -m 6 -w $'\n%{http_code}' "$URL/health" 2>/dev/null || printf '\n000')
+health_code=$(printf '%s' "$health_resp" | tail -n 1)
+health_body=$(printf '%s' "$health_resp" | sed '$d')
+if [ "$health_code" = "200" ] && printf '%s' "$health_body" | grep -q '"status":"ok"'; then
   if [ -f "$STATE" ]; then
     read -r since alerted < "$STATE"
     mins=$(( (now - since) / 60 ))
     [ "$alerted" = 1 ] && send "✅ 恢复：$URL/health 又通了，中断约 $mins 分钟。"
-    rm -f "$STATE"; say "recovered after ${mins} min"
+    rm -f "$STATE" "$FAIL_WINDOW_FILE"; say "recovered after ${mins} min"
   fi
 else
+  # Sliding 5-minute failure window so intermittent pool saturation / fluke 200s
+  # cannot erase an active outage incident.
+  tmp_win="${FAIL_WINDOW_FILE}.tmp.$$"
+  {
+    awk -v cutoff=$((now - FAIL_WINDOW_SECS)) '$1 >= cutoff {print}' "$FAIL_WINDOW_FILE" 2>/dev/null || true
+    echo "$now"
+  } > "$tmp_win" 2>/dev/null && mv -f "$tmp_win" "$FAIL_WINDOW_FILE" 2>/dev/null || rm -f "$tmp_win"
+  win_fails=$(wc -l < "$FAIL_WINDOW_FILE" 2>/dev/null | tr -dc '0-9')
+  win_fails=${win_fails:-1}
   if [ ! -f "$STATE" ]; then
-    echo "$now 0" > "$STATE"; say "$URL/health did not answer; counting"
-  else
-    read -r since alerted < "$STATE"
-    if [ "$alerted" != 1 ] && [ $(( now - since )) -ge "$ALERT_AFTER_SECS" ]; then
-      send "🔴 不通：$URL/health 已经 $(( (now - since) / 60 )) 分钟没有应答。
-nginx=$(systemctl is-active nginx)　中枢=$(systemctl is-active berry-rust-hub)（重启 $(systemctl show berry-rust-hub -p NRestarts --value) 次）　根分区剩余 $(df -h / | awk 'NR==2{print $4}')
-Server酱：今天这台主机已发 $(serverchan_today) 条（免费档一天 5 条，这一条算下一条）
-$(journalctl -t berry-hub-rescue --no-pager -o short-iso -n 3 2>/dev/null | cut -c1-170)"
-      mins=$(( (now - since) / 60 ))
-      if [ "$SENT" = 1 ]; then
-        echo "$since 1" > "$STATE"
-        say "alert pushed: down for $mins min"
-      else
-        say "alert NOT pushed — no channel took it, will retry next tick: down for $mins min"
-      fi
+    echo "$now 0" > "$STATE"; say "$URL/health degraded/unreachable (HTTP $health_code); window_fails=$win_fails"
+  fi
+  read -r since alerted < "$STATE"
+  if [ "$alerted" != 1 ] && { [ $(( now - since )) -ge "$ALERT_AFTER_SECS" ] || [ "$win_fails" -ge "$FAIL_WINDOW_THRESHOLD" ]; }; then
+    mysql_state="$(mysqladmin --connect-timeout=2 ping >/dev/null 2>&1 && echo alive || echo down)"
+    send "🔴 不通：$URL/health 异常（HTTP ${health_code}，${FAIL_WINDOW_SECS}s 内失败 ${win_fails} 次，持续 $(( (now - since) / 60 )) 分钟）。
+nginx=$(systemctl is-active nginx)　中枢=$(systemctl is-active berry-rust-hub)（重启 $(systemctl show berry-rust-hub -p NRestarts --value) 次）　MySQL=${mysql_state}　根分区剩余 $(df -h / | awk 'NR==2{print $4}')
+健康摘要：$(printf '%s' "$health_body" | tr '\n' ' ' | cut -c1-220)
+$(journalctl -t berry-hub-watch -t berry-hub-rescue --no-pager -o short-iso -n 4 2>/dev/null | cut -c1-170)"
+    mins=$(( (now - since) / 60 ))
+    if [ "$SENT" = 1 ]; then
+      echo "$since 1" > "$STATE"
+      say "alert pushed: HTTP $health_code, window_fails=$win_fails, down ${mins}m"
+    else
+      say "alert NOT pushed — no channel took it, will retry next tick: HTTP $health_code"
     fi
   fi
 fi

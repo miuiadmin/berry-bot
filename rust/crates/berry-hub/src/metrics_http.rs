@@ -269,14 +269,21 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
     let broadcast_dropped_total = state
         .broadcast_dropped_total
         .load(std::sync::atomic::Ordering::Relaxed);
-    let notice_outbox_pending: i64 = sqlx::query(
-        "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM notice_outbox WHERE state = 'pending'",
+    // Best-effort 1s DB probes: `/metrics` MUST NEVER fail with HTTP 500 when
+    // MySQL pools are saturated, otherwise pure-memory pool & 5xx gauges go blind
+    // during the exact outage operators need to diagnose.
+    let notice_outbox_pending: i64 = match tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        sqlx::query(
+            "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM notice_outbox WHERE state = 'pending'",
+        )
+        .fetch_one(state.store.read_pool()),
     )
-    .fetch_one(state.store.read_pool())
     .await
-    .map_err(ApiError::from_db)?
-    .try_get::<i64, _>("cnt")
-    .map_err(ApiError::from_db)?;
+    {
+        Ok(Ok(row)) => row.try_get::<i64, _>("cnt").unwrap_or(-1),
+        _ => -1,
+    };
     let terminals_open = state
         .terminals
         .lock()
@@ -312,15 +319,18 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
     // (reads `information_schema.tables` metadata, zero full-table scans).
     let mut table_bytes_lines = String::new();
     let mut table_rows_lines = String::new();
-    if let Ok(rows) = sqlx::query(
+    if let Ok(Ok(rows)) = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        sqlx::query(
         "SELECT TABLE_NAME, CAST(COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS SIGNED) AS total_bytes, \
                 CAST(COALESCE(TABLE_ROWS, 0) AS SIGNED) AS est_rows \
          FROM information_schema.tables \
         WHERE TABLE_SCHEMA = DATABASE() \
           AND TABLE_NAME IN ('sessions', 'session_events', 'session_state', 'session_state_blobs', 'session_checkpoints', 'session_tool_records', 'commands', 'model_call_audit') \
         ORDER BY TABLE_NAME ASC",
+        )
+        .fetch_all(state.store.read_pool()),
     )
-    .fetch_all(state.store.read_pool())
     .await
     {
         for row in rows {

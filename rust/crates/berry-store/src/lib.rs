@@ -88,7 +88,7 @@ pub use session_tasks::{
 };
 pub use settings::{HubAuditRow, HubSettingRow};
 pub use sql_metrics::{SQL_BUCKETS, SqlQuerySnapshot, sql_query_snapshots};
-pub use store::Store;
+pub use store::{DbPoolHealth, DbPoolSnapshot, DbSinglePoolSnapshot, Store};
 pub use telemetry::{
     NewTelemetryEvent, TelemetryBucket, TelemetryEventRow, TelemetryFilter, TelemetrySummary,
 };

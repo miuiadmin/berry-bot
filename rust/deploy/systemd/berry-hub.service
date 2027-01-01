@@ -5,7 +5,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
+WatchdogSec=45s
 User=berry
 Group=berry
 EnvironmentFile=/etc/berry/hub.env
