@@ -24,13 +24,14 @@ RESTART_LOG="${BERRY_HUB_WATCH_RESTART_LOG:-/run/berry-hub-watch.restarts}"
 FAIL_THRESHOLD="${BERRY_HUB_WATCH_FAIL_THRESHOLD:-3}"
 RESTART_WINDOW_SECS="${BERRY_HUB_WATCH_RESTART_WINDOW_SECS:-600}"
 MAX_RESTARTS_IN_WINDOW="${BERRY_HUB_WATCH_MAX_RESTARTS:-2}"
-ALERT_BIN="${BERRY_HUB_ALERT_BIN:-/usr/local/bin/berry-hub-alert}"
+ALERT_BIN="${BERRY_HUB_ALERT_BIN:-/usr/local/sbin/berry-hub-alert}"
 EVIDENCE_DIR="${BERRY_HUB_EVIDENCE_DIR:-/var/log}"
 
 say() { echo "berry-hub-watch: $*"; logger -t berry-hub-watch "$*" 2>/dev/null || true; }
 sha12() { sha256sum "$1" 2>/dev/null | cut -c1-12; }
 
 mysql_is_alive() {
+  systemctl is-active --quiet berry-mysql 2>/dev/null && return 0
   if command -v mysqladmin >/dev/null 2>&1; then
     mysqladmin --connect-timeout=2 ping >/dev/null 2>&1 && return 0
   fi
