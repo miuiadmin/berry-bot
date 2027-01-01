@@ -23,6 +23,7 @@
 | [`plans/berry-2.1-architecture.md`](plans/berry-2.1-architecture.md) | **Berry 2.1 架构蓝图与路线图**：2.0 实证复盘、7 大结构硬债、P1–P6 支柱、Wave 0–3 实施计划与量化门禁 | 2.1 决策拍板或各波段收口验收时 | 日常流水与凭据 |
 | [`plans/berry-2.1-parity-addendum.md`](plans/berry-2.1-parity-addendum.md) | **Berry 2.1 Legacy Parity 归并**：旧 TS 栈 93 项未移植缺口的逐项去向（吸收/新增/替代/不做/延后/暂停）、5 个新增任务、Web Parity 100% 门禁 | 缺口去向/优先级/状态变化时；W2-04 门禁验收时 |
 | [`plans/berry-2.1-w0-06-salvage-ledger.md`](plans/berry-2.1-w0-06-salvage-ledger.md) | **2.1-W0-06 打捞台账**：旧栈删除后哪些契约/fixture/模板被打捞到本仓、W0-04 删除清单逐项处置 | 打捞新增/收口时 |
+| [`plans/berry-2.2-layout-principles-zcode-alignment.md`](plans/berry-2.2-layout-principles-zcode-alignment.md) | **Berry 布局原理 × ZCode 对齐路线**：Workflow 8 路审计 + 对抗核验后的 P0/P1/P2 路线、已对齐清单、波次与 D1–D17 决策 | 布局/工作台/路由/滚动/终端保活架构改动前 | 已验证的逐项事实与验收矩阵 |
 | [`parity/README.md`](parity/README.md) | **Parity 冻结基线**：旧 Web 功能面清单（148 路由 / 旧 SSE 事件面）+ 6 份旧契约 fixture + 再生成命令 | W2-04 删 core-bridge 前重生成；之后只读冻结 |
 | `~/code/test/文档/技术调研/*.md` | **带日期的研究/复盘/计划/避坑**（本地知识库） | 每次大复盘/方案产出；必须写快照 SHA 与证据 | 作为产品规范真源（应由 architecture/protocol 吸收） |
 | `~/code/test/文档/运维状态/*.md` | 切流记录、未完成事项聚合、服务器/运维状态 | 每次部署/运维事件；进度对账 | 代码设计细节 |
