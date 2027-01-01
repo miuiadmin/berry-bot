@@ -36,7 +36,7 @@ pub fn opencode_config_path() -> Option<PathBuf> {
 
 /// Strip `//` line comments and `/* ... */` block comments outside strings,
 /// as JSONC allows in `.jsonc` configs.
-pub fn strip_jsonc_comments(text: &str) -> String {
+pub(super) fn strip_jsonc_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let mut in_string = false;

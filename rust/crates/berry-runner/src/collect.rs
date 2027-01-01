@@ -19,9 +19,11 @@ use berry_protocol::{
     CollectedClaudeSetup, CollectedGateway,
 };
 
+mod acp_json;
 mod dsh;
 mod opencode;
 mod pi;
+pub use acp_json::*;
 pub use dsh::*;
 pub use opencode::*;
 pub use pi::*;
@@ -101,6 +103,15 @@ pub fn collect(request: &CollectModelSetupRequest) -> CollectModelSetupResponse 
         response.gateways.extend(collect_opencode(&text, |name| {
             non_blank(std::env::var(name).ok())
         }));
+    }
+    for (platform, path) in acp_config_paths() {
+        if let Some(text) = read_to_string(Some(path)) {
+            response
+                .gateways
+                .extend(collect_acp_json(&platform, &text, |name| {
+                    non_blank(std::env::var(name).ok())
+                }));
+        }
     }
     response
 }

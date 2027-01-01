@@ -25,7 +25,8 @@
 - **只砍发现、保留探活**：`discover` / `absorb_listing` / `/sources/{id}/discover` 已删；`berry-probe` 只做一 token 请求连通性探活（无声明模型时 `skipped/no-model`）；迁移 `0046_purge_discovered_models.sql` 清 `origin=discovered`、把剩余隐藏模型设为显示、bump catalog revision。
 - **Web**：模型设置网关卡新增「服务 Runtime」选择器并移除「读取网关模型列表」按钮；模型弹窗首屏只显示当前渠道全部模型并按组展开；切换渠道页面按渠道分组可点击选中/展开，组头显示 (a) 服务 Runtime 机器 (b) 模型协议 (c) 渠道名；`/api/v1/models` 行新增 `sourceRuntime`/`sourceProtocol` 并透传到选项。
 - **Android**：模型设置网关卡新增「服务 Runtime」选择（清除/改绑）并移除「读取网关模型列表」按钮；wire/catalog option 透传 `sourceRuntime`/`sourceProtocol`（含 Pi 行）。模型选择器按 P10 交互：带渠道元数据时首屏只展开当前渠道全部模型并显示 `Runtime · … / 协议 · …` 头，点击头进入「切换渠道」页——渠道分组可点击选中/展开到模型，组头显示 Runtime 机器、协议、渠道名；旧数据（无元数据）保持原分组列表兼容。
-- **仍待**：其余 ACP 平台采集器（Cursor/Copilot/Agy）；Web/Android 产物与 hub/runner 新构建的部署上线。
+- **ACP 系**：Pi / OpenCode 已专用解析；Cursor / Copilot / Agy 走通用 JSON/JSONC `providers`/`provider` 表解析（`~/.cursor/cli-config.json`、`~/.cursor/config.json`、`$XDG_CONFIG_HOME/github-copilot/config.json(c)`、`~/.agy/config.json` / `$XDG_CONFIG_HOME/agy/config.json`，有则采、无则空）。
+- **仍待**：Web/Android 产物与 hub/runner 新构建的部署上线（注意：其他线的 `a1e850ed` 已手工部署到生产且未在 `origin/rust-rewrite`，合入前需先对账）。
 
 ## 1. 它是什么（2.1 现状实现）
 
