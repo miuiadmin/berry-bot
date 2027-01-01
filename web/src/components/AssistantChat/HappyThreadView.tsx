@@ -744,7 +744,7 @@ export function useHappyThreadView(ctx: any) {
             onNestedScrollFollowChange: handleNestedScrollFollowChange,
             loadOlderMessagesPreservingScroll: loadOlderFromConsumer
         }}>
-            <ThreadPrimitive.Root className="relative flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">
+            <ThreadPrimitive.Root className="relative flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-clip">
                 {hasSearchTarget ? (
                     <div
                         data-testid="search-match-navigation"

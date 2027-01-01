@@ -85,7 +85,7 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
             <MessagePrimitive.Root
                 id={elementId}
                 data-berry-message-role="system-note"
-                className="happy-message min-w-0 w-full max-w-full overflow-x-hidden scroll-mt-4 px-1"
+                className="happy-message min-w-0 w-full max-w-full overflow-x-clip scroll-mt-4 px-1"
             >
                 <NoticeCard
                     inline
@@ -159,7 +159,7 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
                 id={elementId}
                 data-berry-message-role="user"
                 data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
-                className="happy-message scroll-mt-4 px-1 min-w-0 max-w-full overflow-x-hidden"
+                className="happy-message scroll-mt-4 px-1 min-w-0 max-w-full overflow-x-clip"
             >
                 <div className="ml-auto mr-1 w-full max-w-[92%]">
                     <CliOutputBlock text={cliText} />
@@ -188,7 +188,7 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
             id={elementId}
             data-berry-message-role="user"
             data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
-            className="happy-message flex min-w-0 w-full max-w-full overflow-x-hidden flex-col items-end scroll-mt-4"
+            className="happy-message flex min-w-0 w-full max-w-full overflow-x-clip flex-col items-end scroll-mt-4"
         >
             <UserBubbleRow state={sendState}>
                 <div className={getUserBubbleClassName(status)}>

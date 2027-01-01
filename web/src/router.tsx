@@ -503,7 +503,7 @@ export function SessionsPage() {
                         onShow={showSidebar}
                     />
                 ) : null}
-                <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">
+                <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-clip">
                     <Outlet />
                 </div>
             </main>
