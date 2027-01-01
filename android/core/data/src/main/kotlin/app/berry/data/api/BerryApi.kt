@@ -1,6 +1,13 @@
 package app.berry.data.api
 
 import java.util.UUID
+import app.berry.data.compat.CompatHost
+import app.berry.data.compat.CompatTimeout
+import app.berry.data.compat.CoreCompatCallbacks
+import app.berry.data.compat.LegacyCompatRouter
+import app.berry.data.compat.CompatHostState
+import java.util.concurrent.ConcurrentHashMap
+import okio.Buffer
 
 import app.berry.data.clock.HubClock
 import app.berry.data.store.BotApi
@@ -367,6 +374,105 @@ class BerryApi internal constructor(
     /** Normalized hub origin this instance talks to. */
     val hubUrl: String = baseUrl.toString().removeSuffix("/")
 
+    // ------------------------------------------------------ legacy→v1 compat --
+
+    private val compatRouter = LegacyCompatRouter()
+    private val compatState = CompatHostState()
+    private val compatOnlineMachines = ConcurrentHashMap<String, Set<String>>()
+    private val compatSessionDtos = ConcurrentHashMap<String, JsonObject>()
+
+    /**
+     * Route legacy `/api/...` calls through the Berry Protocol v1 compat layer
+     * (the Android twin of web's `?core=rust` facade). Off until
+     * [enableLegacyCompat] is called by the hub graph; legacy JVM tests keep
+     * talking to their mock servers untouched.
+     */
+    fun enableLegacyCompat(callbacks: CoreCompatCallbacks = CoreCompatCallbacks()) {
+        compatState.callbacks = callbacks
+    }
+
+    val legacyCompatEnabled: Boolean get() = compatState.callbacks != null
+
+    private val compatHost = object : CompatHost {
+        override suspend fun v1(
+            method: String,
+            path: String,
+            query: Map<String, String?>,
+            body: String?,
+            tier: CompatTimeout,
+        ): String = compatV1(method, path, query, body, tier)
+
+        override suspend fun viewJson(sessionId: String): String? =
+            compatState.callbacks?.viewJson?.invoke(sessionId)
+
+        override fun publish(sessionId: String, event: app.berry.protocol.wire.SyncEvent) {
+            compatState.callbacks?.publish?.invoke(sessionId, event)
+        }
+
+        override fun setVisibility(visible: Boolean) {
+            compatState.callbacks?.setVisibility?.invoke(visible) ?: Unit
+        }
+
+        override fun now(): Long = clockMs()
+
+        override fun namespace(): String? = compatState.callbacks?.namespace?.invoke()
+
+        override fun appVersion(): String = compatState.callbacks?.appVersion?.invoke() ?: ""
+
+        override fun cachedOnlineMachineIds(): Set<String>? = compatOnlineMachines[hubUrl]
+
+        override fun rememberOnlineMachineIds(ids: Set<String>?) {
+            if (ids == null) compatOnlineMachines.remove(hubUrl) else compatOnlineMachines[hubUrl] = ids
+        }
+
+        override fun rememberSessionDto(sessionId: String, dto: JsonObject) {
+            compatSessionDtos[sessionId] = dto
+            if (compatSessionDtos.size > 512) {
+                val iterator = compatSessionDtos.keys.iterator()
+                if (iterator.hasNext()) {
+                    iterator.next()
+                    iterator.remove()
+                }
+            }
+        }
+
+        override fun cachedSessionDto(sessionId: String): JsonObject? = compatSessionDtos[sessionId]
+    }
+
+    private suspend fun compatV1(
+        method: String,
+        path: String,
+        query: Map<String, String?>,
+        body: String?,
+        tier: CompatTimeout,
+    ): String {
+        val builder = baseUrl.newBuilder()
+        for (segment in path.split('/')) {
+            if (segment.isNotEmpty()) {
+                builder.addPathSegment(java.net.URLDecoder.decode(segment, "UTF-8"))
+            }
+        }
+        for ((key, value) in query) {
+            if (value != null) builder.addQueryParameter(key, value)
+        }
+        val requestBody = body?.toRequestBody(JSON_MEDIA_TYPE)
+        val callTier = when (tier) {
+            CompatTimeout.DEFAULT -> CallTimeoutTier.DEFAULT
+            CompatTimeout.MODEL_SWITCH -> CallTimeoutTier.MODEL_SWITCH
+            CompatTimeout.ARCHIVE -> CallTimeoutTier.ARCHIVE
+            CompatTimeout.FORK_CONFIRM -> CallTimeoutTier.FORK_CONFIRM
+            CompatTimeout.EXEMPT -> CallTimeoutTier.EXEMPT
+        }
+        return executeRaw(method, builder.build(), requestBody, client, callTier)
+    }
+
+    private fun isLegacyCompatPath(segments: List<String>): Boolean {
+        if (segments.size < 2 || segments[0] != "api") return false
+        val second = segments[1]
+        if (second == "v1" || second == "auth" || second == "passkey") return false
+        return true
+    }
+
     /** Short-timeout client for `POST /api/visibility` (shares pool & dispatcher). */
     internal val visibilityClient: OkHttpClient = client.newBuilder()
         .callTimeout(callTimeouts.visibilityMs, TimeUnit.MILLISECONDS)
@@ -482,8 +588,26 @@ class BerryApi internal constructor(
         tier: CallTimeoutTier,
         cancellableBodyRead: Boolean = false,
         bearer: String? = null,
-    ): String =
-        executeRawWith(method, url, body, baseClient, tier, cancellableBodyRead, bearer = bearer, read = ::readResponseText)
+    ): String {
+        if (compatState.callbacks != null && bearer == null) {
+            val segments = url.pathSegments.filter { it.isNotEmpty() }
+            if (isLegacyCompatPath(segments)) {
+                val bodyText = body?.let { requestBody ->
+                    val buffer = Buffer()
+                    requestBody.writeTo(buffer)
+                    buffer.readUtf8()
+                }
+                val query = LinkedHashMap<String, String>()
+                for (name in url.queryParameterNames) {
+                    url.queryParameter(name)?.let { query[name] = it }
+                }
+                val response = compatRouter.handle(compatHost, method, segments, query, bodyText)
+                if (response.status >= 400) throw ApiError.from(response.status, response.body)
+                return response.body
+            }
+        }
+        return executeRawWith(method, url, body, baseClient, tier, cancellableBodyRead, bearer = bearer, read = ::readResponseText)
+    }
 
     /** [executeRaw] with the response read whole by [read] — status included, for an endpoint that reads the hub's refusal as its answer. */
     private suspend fun <T> executeRawWith(
