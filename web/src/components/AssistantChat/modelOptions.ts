@@ -259,10 +259,21 @@ export function buildClaudeCatalogPickerOptions(args: {
                 const value = parsed
                     ? normalizedCurrent
                     : (args.currentSourceId ? claudeCatalogValue(args.currentSourceId, normalizedCurrent) : normalizedCurrent)
+                const metaRow = (args.currentSourceId
+                    ? args.models.find((row) => row.sourceId === args.currentSourceId)
+                    : undefined)
+                    ?? args.models.find((row) => {
+                        const parsedRow = parseClaudeCatalogValue(row.value)
+                        return (parsedRow?.model ?? row.value) === rawModel
+                    })
+                const fallbackSourceId = metaRow?.sourceId ?? args.currentSourceId ?? undefined
                 options.splice(1, 0, {
                     value,
                     label: getClaudeModelLabel(rawModel) ?? rawModel,
-                    ...(args.currentSourceId ? { sourceId: args.currentSourceId } : {}),
+                    ...(metaRow?.sourceName ? { group: metaRow.sourceName } : {}),
+                    ...(fallbackSourceId ? { sourceId: fallbackSourceId } : {}),
+                    ...(metaRow?.sourceRuntime ? { sourceRuntime: metaRow.sourceRuntime } : {}),
+                    ...(metaRow?.sourceProtocol ? { sourceProtocol: metaRow.sourceProtocol } : {}),
                     isCurrent: true,
                 })
             }
@@ -332,11 +343,20 @@ export function buildDshCatalogPickerOptions(args: {
             options[0] = { ...options[0], isCurrent: true }
         } else {
             const parsedCurrent = parseDshModelValue(normalizedCurrent)
+            const targetModelId = parsedCurrent?.modelId ?? normalizedCurrent
             let matchIdx = options.findIndex((option) => option.value === normalizedCurrent)
             if (matchIdx < 0 && args.currentSourceId) {
-                const targetModelId = parsedCurrent?.modelId ?? normalizedCurrent
                 matchIdx = options.findIndex((option) => {
                     if (option.sourceId !== args.currentSourceId || !option.value) return false
+                    const parsed = parseDshModelValue(option.value)
+                    return parsed?.modelId === targetModelId
+                })
+            }
+            // The source a session names may have been merged into another id
+            // (or a route renamed): the model itself still names its row.
+            if (matchIdx < 0) {
+                matchIdx = options.findIndex((option) => {
+                    if (!option.value) return false
                     const parsed = parseDshModelValue(option.value)
                     return parsed?.modelId === targetModelId
                 })
@@ -344,10 +364,21 @@ export function buildDshCatalogPickerOptions(args: {
             if (matchIdx >= 0) {
                 options[matchIdx] = { ...options[matchIdx], isCurrent: true }
             } else {
+                const metaRow = (args.currentSourceId
+                    ? args.models.find((row) => row.sourceId === args.currentSourceId)
+                    : undefined)
+                    ?? args.models.find((row) => {
+                        const parsed = parseDshModelValue(row.modelId)
+                        return (parsed?.modelId ?? row.modelId) === targetModelId
+                    })
+                const fallbackSourceId = metaRow?.sourceId ?? args.currentSourceId ?? undefined
                 options.splice(1, 0, {
                     value: normalizedCurrent,
-                    label: parsedCurrent?.modelId ?? normalizedCurrent,
-                    ...(args.currentSourceId ? { sourceId: args.currentSourceId } : {}),
+                    label: targetModelId,
+                    ...(metaRow?.sourceName ? { group: metaRow.sourceName } : {}),
+                    ...(fallbackSourceId ? { sourceId: fallbackSourceId } : {}),
+                    ...(metaRow?.sourceRuntime ? { sourceRuntime: metaRow.sourceRuntime } : {}),
+                    ...(metaRow?.sourceProtocol ? { sourceProtocol: metaRow.sourceProtocol } : {}),
                     isCurrent: true,
                 })
             }
