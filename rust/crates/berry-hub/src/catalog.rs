@@ -173,7 +173,7 @@ pub fn filter_models_for_agent(models: &[ModelInfo], agent: Option<&str>) -> Vec
 }
 
 const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
-const CODEX_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+const CODEX_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
 
 #[allow(clippy::too_many_arguments)]
 fn entry(

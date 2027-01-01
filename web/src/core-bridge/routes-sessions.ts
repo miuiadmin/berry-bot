@@ -26,7 +26,7 @@
  *     (`model_unavailable`, `reasonCode`) reaches the page as it came.
  */
 
-import { CREATABLE_AGENT_FLAVORS } from '@berry/protocol'
+import { CREATABLE_AGENT_FLAVORS, effortIntensityRank } from '@berry/protocol'
 import { isCoreBridgeError, isRecord } from './index'
 import {
     badRequest,

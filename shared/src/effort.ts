@@ -19,10 +19,66 @@ export const CLAUDE_EFFORT_LEVELS = Object.keys(CLAUDE_EFFORT_LABELS) as ClaudeE
  */
 export const DEFAULT_CLAUDE_EFFORT: ClaudeEffortLevel = 'max'
 
-/** 升序档位表里的最高一档；空表返回 null（没有可选项时就不传）。 */
+/**
+ * Single canonical ascending intensity order across every Berry agent & picker:
+ *   default/auto (-1) → off/none (0) → minimal (1) → low (2) → medium (3)
+ *   → high (4) → xhigh (5) → max (6) → ultra (7) → unknown (100).
+ * `max` always sits strictly above `xhigh` and immediately below `ultra`.
+ */
+export const EFFORT_INTENSITY_RANK: Readonly<Record<string, number>> = {
+    default: -1,
+    auto: -1,
+    off: 0,
+    none: 0,
+    disabled: 0,
+    minimal: 1,
+    min: 1,
+    low: 2,
+    medium: 3,
+    med: 3,
+    normal: 3,
+    high: 4,
+    xhigh: 5,
+    extra_high: 5,
+    'extra-high': 5,
+    max: 6,
+    maximum: 6,
+    ultra: 7,
+}
+
+export function effortIntensityRank(value: string | null | undefined): number {
+    if (value == null) return -1
+    const normalized = value.trim().toLowerCase()
+    if (!normalized) return -1
+    return EFFORT_INTENSITY_RANK[normalized] ?? 100
+}
+
+/** Sort effort option rows strictly by canonical ascending intensity (preserving ties). */
+export function sortEffortOptions<T extends { value: string | null }>(options: readonly T[]): T[] {
+    return options
+        .map((option, index) => ({
+            option,
+            index,
+            rank: effortIntensityRank(option.value),
+        }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+        .map((entry) => entry.option)
+}
+
+/** 按规范强度序返回档位表里的最高一档（不再盲取末项）；空表返回 null。 */
 export function highestEffortLevel<T extends string>(levels: readonly T[] | null | undefined): T | null {
     if (!levels || levels.length === 0) return null
-    return levels[levels.length - 1] ?? null
+    let best: T | null = null
+    let bestRank = Number.NEGATIVE_INFINITY
+    for (const level of levels) {
+        const rank = effortIntensityRank(level)
+        const effectiveRank = rank === 100 ? -2 : rank
+        if (best === null || effectiveRank >= bestRank) {
+            best = level
+            bestRank = effectiveRank
+        }
+    }
+    return best
 }
 
 /**

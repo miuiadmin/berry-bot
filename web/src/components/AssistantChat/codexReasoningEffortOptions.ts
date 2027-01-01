@@ -1,4 +1,4 @@
-import { requiresRuntimeEffortOptions, usesFixedEffortOptions } from '@berry/protocol'
+import { effortIntensityRank, requiresRuntimeEffortOptions, sortEffortOptions, usesFixedEffortOptions } from '@berry/protocol'
 
 export type CodexComposerReasoningEffortOption = {
     value: string | null
@@ -73,31 +73,12 @@ function formatCodexReasoningEffortLabel(effort: string): string {
         ?? `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`
 }
 
-const EFFORT_INTENSITY_RANK: Record<string, number> = {
-    off: 0,
-    none: 0,
-    disabled: 0,
-    minimal: 1,
-    min: 1,
-    low: 2,
-    medium: 3,
-    med: 3,
-    normal: 3,
-    high: 4,
-    xhigh: 5,
-    extra_high: 5,
-    'extra-high': 5,
-    max: 6,
-    maximum: 6,
-    ultra: 7
-}
-
 export function sortReasoningEffortOptions<T extends { value: string }>(options: readonly T[]): T[] {
     return options
         .map((option, index) => ({
             option,
             index,
-            rank: EFFORT_INTENSITY_RANK[option.value.trim().toLowerCase()] ?? 100
+            rank: effortIntensityRank(option.value)
         }))
         .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
         .map((entry) => entry.option)
@@ -108,29 +89,25 @@ function buildDynamicReasoningEffortOptions(
     dynamicOptions: ComposerReasoningEffortSourceOption[],
     options: { defaultEntry: boolean } = { defaultEntry: true }
 ): CodexComposerReasoningEffortOption[] {
-    const filteredOptions = sortReasoningEffortOptions(
-        dynamicOptions.filter(
-            (option) => normalizeCodexComposerReasoningEffort(option.value) !== null
-        )
-    )
-    const optionValues = new Set(filteredOptions.map((option) => option.value))
-    const effortOptions: CodexComposerReasoningEffortOption[] = options.defaultEntry
-        ? [{ value: null, label: 'Default' }]
-        : []
-
+    const explicitOptions: CodexComposerReasoningEffortOption[] = dynamicOptions
+        .filter((option) => normalizeCodexComposerReasoningEffort(option.value) !== null)
+        .map((option) => ({
+            value: option.value,
+            label: option.name ?? formatCodexReasoningEffortLabel(option.value)
+        }))
+    const optionValues = new Set(explicitOptions.map((option) => option.value?.trim().toLowerCase()))
     if (currentEffort && !optionValues.has(currentEffort)) {
-        effortOptions.push({
+        explicitOptions.push({
             value: currentEffort,
             label: formatCodexReasoningEffortLabel(currentEffort)
         })
     }
-
-    effortOptions.push(...filteredOptions.map((option) => ({
-        value: option.value,
-        label: option.name ?? formatCodexReasoningEffortLabel(option.value)
-    })))
-
-    return effortOptions
+    // Sort AFTER merging `currentEffort` so an out-of-preset value like `max`
+    // or `ultra` lands in its scientific intensity slot (never before `low`).
+    const sortedExplicit = sortEffortOptions(explicitOptions)
+    return options.defaultEntry
+        ? [{ value: null, label: 'Default' }, ...sortedExplicit]
+        : sortedExplicit
 }
 
 export function getCodexComposerReasoningEffortOptions(
@@ -177,24 +154,18 @@ export function getCodexComposerReasoningEffortOptions(
         return buildDynamicReasoningEffortOptions(normalizedCurrentEffort, dynamicOptions)
     }
 
-    const options: CodexComposerReasoningEffortOption[] = [
-        { value: null, label: 'Default' }
-    ]
-
+    const explicitOptions: CodexComposerReasoningEffortOption[] = CODEX_REASONING_EFFORT_PRESETS.map((effort) => ({
+        value: effort,
+        label: CODEX_REASONING_EFFORT_LABELS[effort]
+    }))
     if (
         normalizedCurrentEffort
         && !(CODEX_REASONING_EFFORT_PRESETS as readonly string[]).includes(normalizedCurrentEffort)
     ) {
-        options.push({
+        explicitOptions.push({
             value: normalizedCurrentEffort,
             label: formatCodexReasoningEffortLabel(normalizedCurrentEffort)
         })
     }
-
-    options.push(...CODEX_REASONING_EFFORT_PRESETS.map((effort) => ({
-        value: effort,
-        label: CODEX_REASONING_EFFORT_LABELS[effort]
-    })))
-
-    return options
+    return [{ value: null, label: 'Default' }, ...sortEffortOptions(explicitOptions)]
 }

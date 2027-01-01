@@ -35,9 +35,9 @@ pub struct PickerRow {
     pub efforts: Vec<String>,
 }
 
-fn effort_rank(level: &str) -> (usize, String) {
-    let lower = level.trim().to_ascii_lowercase();
-    let rank = match lower.as_str() {
+fn effort_intensity_rank(value: &str) -> i32 {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "default" | "auto" | "" => -1,
         "off" | "none" | "disabled" => 0,
         "minimal" | "min" => 1,
         "low" => 2,
@@ -47,12 +47,11 @@ fn effort_rank(level: &str) -> (usize, String) {
         "max" | "maximum" => 6,
         "ultra" => 7,
         _ => 100,
-    };
-    (rank, lower)
+    }
 }
 
 pub(crate) fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
-    let mut keys: Vec<String> = model
+    let mut out: Vec<String> = model
         .dsh_model
         .as_ref()
         .and_then(|dsh| dsh.get("reasoningEfforts"))
@@ -60,10 +59,15 @@ pub(crate) fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
         .map(|efforts| efforts.keys().cloned().collect())
         .unwrap_or_default();
     // `serde_json::Map` iterates keys in alphabetical BTreeMap order
-    // (`high`, `low`, `max`, `medium`, `xhigh`); sort by semantic intensity
-    // so sliders and pickers always go from weakest to strongest (`max` at top).
-    keys.sort_by_key(|k| effort_rank(k));
-    keys
+    // (`high`, `low`, `max`, `medium`, `xhigh`); sort strictly by canonical
+    // ascending intensity so `max` always sits above `xhigh` and below `ultra`.
+    out.sort_by(|a, b| {
+        let ra = effort_intensity_rank(a);
+        let rb = effort_intensity_rank(b);
+        ra.cmp(&rb)
+            .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+    });
+    out
 }
 
 /// The rows with a value seen before left out. A model is filed in the

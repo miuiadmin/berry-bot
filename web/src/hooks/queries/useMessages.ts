@@ -9,6 +9,7 @@ import {
     getMessageWindowLoadStatus,
     getMessageWindowState,
     getTimelineView,
+    INITIAL_PAGE_SIZE,
     loadMessageContext,
     setMessageWindowTargetLock,
     retryTailSyncMessages,
@@ -219,6 +220,12 @@ export function useMessages(
             beginSessionOpenTrace(sessionId, getMessageWindowState(sessionId).messages.length > 0)
         }
         void (async () => {
+            // Overlap network with IndexedDB hydration on deep-link / cold opens:
+            // kick off the lightweight first-page REST prefetch BEFORE awaiting
+            // IDB so the latest messages are already in flight immediately.
+            if (typeof api.prefetchMessages === 'function') {
+                api.prefetchMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
+            }
             // Let the persisted window land before the first network page:
             // otherwise the page is applied to an empty state and replaces the
             // cached rows (the re-entry flash).
