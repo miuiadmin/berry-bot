@@ -257,8 +257,11 @@ pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
             event.payload,
             berry_protocol::BerryEventPayload::Notice { .. }
         );
-    let mut enqueued_any = false;
-    for mut record in records.into_iter().filter(should_notify) {
+    let notify_records: Vec<_> = records.into_iter().filter(should_notify).collect();
+    // Direct Notice rows were committed by the append transaction; wake the
+    // worker anyway so they do not wait for the two-second poll tick.
+    let mut enqueued_any = direct_notice_in_tx && !notify_records.is_empty();
+    for mut record in notify_records {
         if direct_notice_in_tx {
             continue;
         }
@@ -326,13 +329,11 @@ pub fn spawn_worker(state: AppState) {
         return;
     }
     tokio::spawn(async move {
-        // On a fresh hub start, any `held` row whose delivery lease expired was
-        // claimed by a previous process that exited mid-delivery; reclaim only
-        // aged rows so an overlapping hub swap does not steal in-flight sends.
-        if let Ok(reclaimed) = state
-            .store
-            .reclaim_stale_held_notice_outbox(now_ms().saturating_sub(OUTBOX_HELD_LEASE_MS))
-            .await
+        // hub-swap stops the old process before starting this one, so any
+        // `held` row is an orphan from a crash/swap that exited mid-delivery.
+        // Reclaim all of them immediately; per-tick reclaim below keeps the
+        // 5-minute lease for overlapping-process safety.
+        if let Ok(reclaimed) = state.store.reclaim_all_held_notice_outbox().await
             && reclaimed > 0
         {
             tracing::info!(
@@ -630,6 +631,12 @@ async fn deliver_one(
                     .await?;
             if result.sent == 0 && result.failed == 0 {
                 return Ok(DeliveryResult::NoReceiver);
+            }
+            if result.sent == 0 {
+                return Err(format!(
+                    "native push failed for all {} devices",
+                    result.failed
+                ));
             }
             if result.failed > 0 {
                 tracing::warn!(
