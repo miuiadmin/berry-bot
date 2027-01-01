@@ -399,4 +399,49 @@ describe('SessionWorkspaceLayout narrow overlay', () => {
         await act(async () => { await Promise.resolve() })
         await waitFor(() => expect(screen.getByTestId('workspace-terminal-tab')).toBeTruthy())
     })
+
+    it('falls back to the full-screen workspace when the measured container is narrower than chat + pane', async () => {
+        const store = getWorkspaceStore(S)
+        openWorkspaceTab(S, { kind: 'terminal' }, { workspacePath: '/work/project' })
+        locationState.pathname = '/sessions/s1/terminal'
+
+        const originalMatchMedia = window.matchMedia
+        const originalScreenWidth = window.screen.width
+        Object.defineProperty(window, 'matchMedia', {
+            writable: true,
+            configurable: true,
+            value: vi.fn().mockImplementation((query: string) => ({
+                matches: query.includes('min-width: 1200px') || query.includes('pointer: fine'),
+                media: query,
+                onchange: null,
+                addListener: vi.fn(),
+                removeListener: vi.fn(),
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+                dispatchEvent: vi.fn(() => false),
+            })),
+        })
+        Object.defineProperty(window.screen, 'width', { configurable: true, value: 1440 })
+        const originalRect = HTMLElement.prototype.getBoundingClientRect
+        const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            const width = this.getAttribute('data-testid') === 'session-workspace-layout' ? 800 : 0
+            return { width, height: 800, top: 0, left: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+        })
+
+        try {
+            const { container } = wrap(
+                <SessionWorkspaceLayout sessionId={S} workspacePath="/work/project">
+                    <div data-testid="chat-stub">chat</div>
+                </SessionWorkspaceLayout>,
+            )
+            await waitFor(() => expect(screen.getByTestId('workspace-narrow-overlay')).toBeTruthy())
+            expect(container.querySelector('[data-workspace-pane="docked"]')).toBeNull()
+            expect(store.getState().collapsed).toBe(false)
+        } finally {
+            rectSpy.mockRestore()
+            HTMLElement.prototype.getBoundingClientRect = originalRect
+            Object.defineProperty(window, 'matchMedia', { writable: true, configurable: true, value: originalMatchMedia })
+            Object.defineProperty(window.screen, 'width', { configurable: true, value: originalScreenWidth })
+        }
+    })
 })

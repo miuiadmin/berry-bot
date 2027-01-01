@@ -39,6 +39,7 @@ function setScreenWidth(width: number) {
 describe('useSessionFilesPanelAvailable', () => {
     const originalWidth = window.screen.width
     const originalMatchMedia = window.matchMedia
+    const originalTouchPoints = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints')
 
     afterEach(() => {
         cleanup()
@@ -48,6 +49,11 @@ describe('useSessionFilesPanelAvailable', () => {
             configurable: true,
             value: originalMatchMedia,
         })
+        if (originalTouchPoints) {
+            Object.defineProperty(navigator, 'maxTouchPoints', originalTouchPoints)
+        } else {
+            Reflect.deleteProperty(navigator, 'maxTouchPoints')
+        }
     })
 
     it('refuses the docked side-by-side layout on a phone even when the page reports a desktop viewport', () => {
@@ -74,6 +80,14 @@ describe('useSessionFilesPanelAvailable', () => {
     it('never docks on a touch-primary screen, even when the viewport and screen report desktop sizes', () => {
         mockViewport({ wide: true, finePointer: false })
         setScreenWidth(1440)
+        render(<Harness />)
+        expect(screen.getByTestId('docked')).toHaveTextContent('false')
+    })
+
+    it('never docks when the device exposes touch points, even if media queries claim a desktop mouse', () => {
+        mockViewport({ wide: true, finePointer: true })
+        setScreenWidth(1440)
+        Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 })
         render(<Harness />)
         expect(screen.getByTestId('docked')).toHaveTextContent('false')
     })

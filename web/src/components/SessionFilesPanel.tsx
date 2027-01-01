@@ -11,6 +11,8 @@ export const SESSION_FILES_PANEL_QUERY = '(min-width: 1200px)'
 export const SESSION_FILES_PANEL_MIN_SCREEN_WIDTH = 1024
 /** Touch-first devices use the full-screen workspace even if their viewport lies about its width. */
 export const SESSION_FILES_PANEL_POINTER_QUERY = '(hover: hover) and (pointer: fine)'
+/** The workspace container itself must fit the 424px chat plus the 480px default pane. */
+export const SESSION_FILES_PANEL_MIN_CONTAINER_WIDTH = 904
 
 export const SESSION_FILES_PANEL_RESIZE = {
     storageKey: 'berry-files-panel-width',
@@ -27,6 +29,12 @@ function screenSupportsDockedPanel(): boolean {
     return screenWidth >= SESSION_FILES_PANEL_MIN_SCREEN_WIDTH
 }
 
+/** Desktop browsers expose no touch points; phones/tablets do even in desktop-site mode. */
+function touchSupportsDockedPanel(): boolean {
+    if (typeof navigator === 'undefined') return true
+    return (navigator.maxTouchPoints ?? 0) === 0
+}
+
 function primaryPointerSupportsDockedPanel(): boolean {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
     try {
@@ -37,7 +45,10 @@ function primaryPointerSupportsDockedPanel(): boolean {
 }
 
 function viewportSupportsDockedPanel(mql: Pick<MediaQueryList, 'matches'>): boolean {
-    return mql.matches && screenSupportsDockedPanel() && primaryPointerSupportsDockedPanel()
+    return mql.matches
+        && screenSupportsDockedPanel()
+        && primaryPointerSupportsDockedPanel()
+        && touchSupportsDockedPanel()
 }
 
 export function useSessionFilesPanelAvailable(): boolean {

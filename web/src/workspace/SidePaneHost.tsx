@@ -1,9 +1,9 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from '@/lib/use-translation'
 import { useSidebarResize } from '@/hooks/useSidebarResize'
-import { SESSION_FILES_PANEL_RESIZE, useSessionFilesPanelAvailable } from '@/components/SessionFilesPanel'
+import { SESSION_FILES_PANEL_MIN_CONTAINER_WIDTH, SESSION_FILES_PANEL_RESIZE, useSessionFilesPanelAvailable } from '@/components/SessionFilesPanel'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { LoadingState } from '@/components/LoadingState'
 import {
@@ -240,7 +240,26 @@ export function SessionWorkspaceLayout(props: {
 }) {
     const { sessionId, workspacePath, children } = props
     const store = useSessionWorkspaceStore(sessionId)
-    const wide = useSessionFilesPanelAvailable()
+    const dockableViewport = useSessionFilesPanelAvailable()
+    const rootRef = useRef<HTMLDivElement>(null)
+    const [containerWidth, setContainerWidth] = useState<number | null>(null)
+
+    // Media queries can describe a desktop viewport while the actual session
+    // container is phone-sized (desktop-site / embedded browsers). Trust the
+    // measured container: docking only when it can hold chat + pane.
+    useLayoutEffect(() => {
+        const el = rootRef.current
+        if (!el) return
+        const measure = () => setContainerWidth(el.getBoundingClientRect().width)
+        measure()
+        if (typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(measure)
+        observer.observe(el)
+        return () => observer.disconnect()
+    }, [])
+
+    const wide = dockableViewport
+        && (containerWidth === null || containerWidth >= SESSION_FILES_PANEL_MIN_CONTAINER_WIDTH)
 
     useEffect(() => {
         registerSessionWorkspacePath(sessionId, workspacePath)
@@ -249,7 +268,11 @@ export function SessionWorkspaceLayout(props: {
     const overlayOpen = !wide && !store.collapsed && store.tabs.length > 0
 
     return (
-        <div className="relative flex h-full min-h-0 min-w-0 w-full max-w-full overflow-x-hidden">
+        <div
+            ref={rootRef}
+            data-testid="session-workspace-layout"
+            className="relative flex h-full min-h-0 min-w-0 w-full max-w-full overflow-x-hidden"
+        >
             <div
                 id="session-workspace-chat"
                 className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden"
