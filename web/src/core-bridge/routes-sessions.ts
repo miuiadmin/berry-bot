@@ -206,9 +206,36 @@ function handleMachineListDirectory(): HandlerResult {
     return { body: { success: true, entries: [] } }
 }
 
+const EFFORT_INTENSITY_RANK: Record<string, number> = {
+    off: 0,
+    none: 0,
+    disabled: 0,
+    minimal: 1,
+    min: 1,
+    low: 2,
+    medium: 3,
+    med: 3,
+    normal: 3,
+    high: 4,
+    xhigh: 5,
+    extra_high: 5,
+    'extra-high': 5,
+    max: 6,
+    maximum: 6,
+    ultra: 7
+}
+
 function modelEfforts(model: Record<string, unknown>): string[] {
     if (!Array.isArray(model.reasoningEffortOptions)) return []
-    return model.reasoningEffortOptions.filter((value): value is string => typeof value === 'string' && value.length > 0)
+    return model.reasoningEffortOptions
+        .filter((value): value is string => typeof value === 'string' && value.length > 0)
+        .map((value, index) => ({
+            value,
+            index,
+            rank: EFFORT_INTENSITY_RANK[value.trim().toLowerCase()] ?? 100
+        }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+        .map((entry) => entry.value)
 }
 
 function modelName(model: Record<string, unknown>, id: string): string {

@@ -132,6 +132,22 @@ describe('getCodexComposerReasoningEffortOptions', () => {
             { value: 'ultra', label: 'Ultra' }
         ])
     })
+
+    it('sorts alphabetically ordered hub effort options into ascending intensity order with Max at the top', () => {
+        expect(getCodexComposerReasoningEffortOptions('low', 'dsh', [
+            { value: 'high' },
+            { value: 'low' },
+            { value: 'max' },
+            { value: 'medium' },
+            { value: 'xhigh' }
+        ])).toEqual([
+            { value: 'low', label: 'Low' },
+            { value: 'medium', label: 'Medium' },
+            { value: 'high', label: 'High' },
+            { value: 'xhigh', label: 'XHigh' },
+            { value: 'max', label: 'Max' }
+        ])
+    })
 })
 
 describe('getCodexComposerReasoningEffortOptions — dsh thought_level', () => {

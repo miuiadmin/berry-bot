@@ -34,14 +34,35 @@ pub struct PickerRow {
     pub efforts: Vec<String>,
 }
 
+fn effort_rank(level: &str) -> (usize, String) {
+    let lower = level.trim().to_ascii_lowercase();
+    let rank = match lower.as_str() {
+        "off" | "none" | "disabled" => 0,
+        "minimal" | "min" => 1,
+        "low" => 2,
+        "medium" | "med" | "normal" => 3,
+        "high" => 4,
+        "xhigh" | "extra_high" | "extra-high" => 5,
+        "max" | "maximum" => 6,
+        "ultra" => 7,
+        _ => 100,
+    };
+    (rank, lower)
+}
+
 pub(crate) fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
-    model
+    let mut keys: Vec<String> = model
         .dsh_model
         .as_ref()
         .and_then(|dsh| dsh.get("reasoningEfforts"))
         .and_then(serde_json::Value::as_object)
         .map(|efforts| efforts.keys().cloned().collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // `serde_json::Map` iterates keys in alphabetical BTreeMap order
+    // (`high`, `low`, `max`, `medium`, `xhigh`); sort by semantic intensity
+    // so sliders and pickers always go from weakest to strongest (`max` at top).
+    keys.sort_by_key(|k| effort_rank(k));
+    keys
 }
 
 /// The rows with a value seen before left out. A model is filed in the
@@ -456,6 +477,37 @@ pub fn picker_rows_without_machine(snap: &Snapshot, agent: &str) -> Vec<PickerRo
                 })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn efforts_of_orders_by_intensity_not_alphabetically() {
+        let model: ModelCatalogModel = serde_json::from_value(serde_json::json!({
+            "id": "m1",
+            "sourceId": "src_1",
+            "model": "gemini-4-neon",
+            "agents": ["dsh"],
+            "shownInPicker": true,
+            "dshModel": {
+                "id": "gemini-4-neon",
+                "reasoningEfforts": {
+                    "high": "high",
+                    "low": "low",
+                    "max": "max",
+                    "medium": "medium",
+                    "xhigh": "xhigh"
+                }
+            }
+        }))
+        .expect("model");
+        assert_eq!(
+            efforts_of(&model),
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+    }
 }
 
 pub(super) fn entry_models<'a>(snap: &'a Snapshot, source_id: &str) -> Vec<&'a ModelCatalogModel> {

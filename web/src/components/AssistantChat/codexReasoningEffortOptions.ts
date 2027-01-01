@@ -73,13 +73,45 @@ function formatCodexReasoningEffortLabel(effort: string): string {
         ?? `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`
 }
 
+const EFFORT_INTENSITY_RANK: Record<string, number> = {
+    off: 0,
+    none: 0,
+    disabled: 0,
+    minimal: 1,
+    min: 1,
+    low: 2,
+    medium: 3,
+    med: 3,
+    normal: 3,
+    high: 4,
+    xhigh: 5,
+    extra_high: 5,
+    'extra-high': 5,
+    max: 6,
+    maximum: 6,
+    ultra: 7
+}
+
+export function sortReasoningEffortOptions<T extends { value: string }>(options: readonly T[]): T[] {
+    return options
+        .map((option, index) => ({
+            option,
+            index,
+            rank: EFFORT_INTENSITY_RANK[option.value.trim().toLowerCase()] ?? 100
+        }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+        .map((entry) => entry.option)
+}
+
 function buildDynamicReasoningEffortOptions(
     currentEffort: string | null,
     dynamicOptions: ComposerReasoningEffortSourceOption[],
     options: { defaultEntry: boolean } = { defaultEntry: true }
 ): CodexComposerReasoningEffortOption[] {
-    const filteredOptions = dynamicOptions.filter(
-        (option) => normalizeCodexComposerReasoningEffort(option.value) !== null
+    const filteredOptions = sortReasoningEffortOptions(
+        dynamicOptions.filter(
+            (option) => normalizeCodexComposerReasoningEffort(option.value) !== null
+        )
     )
     const optionValues = new Set(filteredOptions.map((option) => option.value))
     const effortOptions: CodexComposerReasoningEffortOption[] = options.defaultEntry
