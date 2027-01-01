@@ -20,6 +20,7 @@ class LegacyCompatRouter {
         addAll(searchRoutes)
         addAll(flavorRoutes)
         addAll(machineRoutes)
+        addAll(catalogRoutes)
     }
 
     private val byMethod: Map<String, List<CompatRoute>> = routes.groupBy { it.method }

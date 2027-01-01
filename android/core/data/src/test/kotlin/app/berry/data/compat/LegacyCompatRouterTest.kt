@@ -374,6 +374,48 @@ class LegacyCompatRouterTest {
     }
 
     @Test
+    fun modelCatalogStatusMapsBrokenAndForwardsCatalogWrites() = runBlocking {
+        val host = FakeHost { method, path, query, body ->
+            when {
+                method == "GET" && path == "/api/v1/model-catalog" ->
+                    """{"disabled":false,"broken":"migration failed: x","unreadable":false,"catalog":{"revision":1,"updatedAt":2,"sources":[],"models":[]},"machines":[]}"""
+                method == "GET" && path == "/api/v1/model-catalog/calls" -> {
+                    assertEquals("m-1", query["machineId"])
+                    """{"calls":[],"retainedDays":7}"""
+                }
+                method == "PATCH" && path == "/api/v1/model-catalog/sources/src_1" -> {
+                    val req = Json.parseToJsonElement(body!!).jsonObject
+                    assertEquals("New", req.text("name"))
+                    """{"disabled":false,"catalog":null,"machines":[]}"""
+                }
+                method == "POST" && path == "/api/v1/model-catalog/models/shown" -> {
+                    val req = Json.parseToJsonElement(body!!).jsonObject
+                    assertEquals(false, req.bool("shown"))
+                    assertEquals("m_1", req.stringList("ids").single())
+                    """{"disabled":false,"catalog":null,"machines":[]}"""
+                }
+                method == "POST" && path == "/api/v1/model-catalog/machines/mach_1/probe" -> """{"disabled":false,"catalog":null,"machines":[]}"""
+                method == "DELETE" && path == "/api/v1/model-catalog/machines/mach_1" -> """{"disabled":false,"catalog":null,"machines":[]}"""
+                else -> error("unexpected $method $path")
+            }
+        }
+        val status = Json.parseToJsonElement(call(host, "GET", "/api/model-catalog").body).jsonObject
+        assertEquals("migration-failed", status.text("broken"))
+        assertEquals("migration failed: x", status.text("brokenReason"))
+        val calls = Json.parseToJsonElement(
+            call(host, "GET", "/api/model-catalog/calls", mapOf("machineId" to "m-1")).body,
+        ).jsonObject
+        assertEquals(7L, calls.long("retainedDays"))
+        val patched = Json.parseToJsonElement(
+            call(host, "PATCH", "/api/model-catalog/sources/src_1", body = """{"name":"New"}""").body,
+        ).jsonObject
+        assertEquals(false, patched.bool("disabled"))
+        assertEquals(200, call(host, "POST", "/api/model-catalog/models/shown", body = """{"ids":["m_1"],"shown":false}""").status)
+        assertEquals(200, call(host, "POST", "/api/model-catalog/machines/mach_1/probe").status)
+        assertEquals(200, call(host, "DELETE", "/api/model-catalog/machines/mach_1").status)
+    }
+
+    @Test
     fun flavorModelsProjectV1CatalogForClaudeAndCodex() = runBlocking {
         val host = FakeHost { _, path, query, _ ->
             assertEquals("/api/v1/models", path)

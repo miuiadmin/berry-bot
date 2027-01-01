@@ -386,8 +386,9 @@ class TokenAuthenticatorTest {
     @Test
     fun `an opaque Rust hub bearer token is not proactively refreshed`() {
         // The Rust hub's token IS the durable access token (no JWT exp claim):
-        // a fresh entry must not call /api/v1/auth/me before every connect.
-        store.set(HubCredentials(hubUrl, accessToken, jwt = accessToken))
+        // once its identity has been resolved (owner recorded), a fresh entry
+        // must not call /api/v1/auth/me before every connect.
+        store.set(HubCredentials(hubUrl, accessToken, jwt = accessToken, owner = true))
         val authenticator = TokenAuthenticator(hubUrl, store, OkHttpClient(), events)
 
         assertEquals(accessToken, runBlocking { authenticator.ensureFreshToken() })
@@ -424,5 +425,40 @@ class TokenAuthenticatorTest {
         assertNull(runBlocking { authenticator.ensureFreshToken() })
         assertEquals(listOf(AuthTerminalReason.MISSING_CREDENTIALS), events.reasons)
         assertEquals(0, server.requestCount)
+    }
+
+    // ------------------------------------------- owner identity (Rust hub) --
+
+    @Test
+    fun `opaque admin token records the owner identity from me`() = runBlocking {
+        val token = "a".repeat(64)
+        store.set(HubCredentials(hubUrl = hubUrl, accessToken = token, jwt = token))
+        val hub = HubSession(server.url("/"), store, events).also { session = it }
+        server.enqueue(adminMeOk())
+
+        assertEquals(token, hub.ensureFreshToken())
+        assertTrue(hub.authenticator.isOwnerNamespace())
+        assertEquals(true, store.get(hubUrl)?.owner)
+        val auth = server.takeRequest()
+        assertEquals("/api/v1/auth/me", auth.path)
+        assertEquals("Bearer $token", auth.getHeader("Authorization"))
+    }
+
+    @Test
+    fun `opaque user token in another namespace is not owner`() = runBlocking {
+        val token = "b".repeat(64)
+        store.set(HubCredentials(hubUrl = hubUrl, accessToken = token, jwt = token))
+        val hub = HubSession(server.url("/"), store, events).also { session = it }
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"user":{"id":"u1","username":"bob","namespace":"team-x"},"scopes":"client"}"""),
+        )
+
+        assertEquals(token, hub.ensureFreshToken())
+        assertEquals(false, hub.authenticator.isOwnerNamespace())
+        assertEquals(false, store.get(hubUrl)?.owner)
+        server.takeRequest()
+        Unit
     }
 }

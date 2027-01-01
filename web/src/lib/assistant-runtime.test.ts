@@ -999,7 +999,6 @@ describe('computeTurnWorkHeaders', () => {
         expect([...headers.keys()]).toEqual(['t1'])
         expect(headers.get('t1')).toMatchObject({ startedAt: 1_000, endedAt: 1_600, running: true })
     })
-
     it('starts a fresh work clock for the next user prompt after a system event', () => {
         const blocks: VisibleChatBlock[] = [
             userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),

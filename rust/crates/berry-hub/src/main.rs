@@ -118,6 +118,7 @@ async fn main() -> ExitCode {
     // wrote down.
     berry_hub::notify::restore_serverchan_budget(&state).await;
     berry_hub::state::spawn_background_tasks(&state);
+    berry_hub::watchdog::spawn_liveness_watchdog(state.clone());
 
     let listener = match TcpListener::bind(&config.bind).await {
         Ok(listener) => listener,
@@ -137,6 +138,7 @@ async fn main() -> ExitCode {
         build = %berry_hub::http::build_label(),
         "berry-hub listening"
     );
+    berry_hub::watchdog::sd_notify("READY=1");
 
     let shutdown_signal = state.shutdown.clone();
     // A started relay stream may outlive the stop signal by the configured

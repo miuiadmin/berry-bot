@@ -73,6 +73,11 @@ class SettingsViewModel(
     val hubUrl: String,
     /** Current JWT for the active hub (blocking-safe: called on a worker). */
     private val authValueProvider: suspend () -> String?,
+    /**
+     * Rust-core owner check: reads the identity `/api/v1/auth/me` gave for
+     * the opaque bearer token (null → fall back to the JWT `ns` peek).
+     */
+    private val ownerProvider: (suspend () -> Boolean)? = null,
     private val fetchHealth: suspend () -> HubHealthResponse,
     /** Owner-only `GET /api/hub-settings`; fetched once the owner check passes. */
     private val fetchHubSettings: suspend () -> HubSettings,
@@ -143,7 +148,10 @@ class SettingsViewModel(
 
     init {
         scope.launch {
-            mutableIsOwner.value = isOwnerNamespace(runCatching { authValueProvider() }.getOrNull())
+            val resolved = ownerProvider?.let { provider ->
+                runCatching { provider() }.getOrNull()
+            }
+            mutableIsOwner.value = resolved ?: isOwnerNamespace(runCatching { authValueProvider() }.getOrNull())
             if (probeHealth && mutableIsOwner.value) refreshCursorRetry()
         }
         if (probeHealth) {

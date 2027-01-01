@@ -376,7 +376,8 @@ class HubGraph(
 
     /** Web Machines badge source. Use the refreshed session token, not global settings or the pairing value. */
     suspend fun machineModelConfigStates(): Map<String, String> {
-        if (!isOwnerNamespace(session.ensureFreshToken())) return emptyMap()
+        session.ensureFreshToken()
+        if (!session.authenticator.isOwnerNamespace()) return emptyMap()
         return session.api.getAgentModelConfig().machines.associate { it.machineId to it.state }
     }
 

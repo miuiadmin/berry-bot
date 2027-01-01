@@ -74,10 +74,16 @@ impl ApiError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
     }
 
+    pub fn service_unavailable(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, code, message)
+    }
+
     /// Map a store error: missing session -> 404, invalid input -> 400,
-    /// conflict -> 409, everything else -> 500.
+    /// conflict -> 409, pool exhaustion/query timeout -> 503 + Retry-After,
+    /// everything else -> 500.
     pub fn from_store(err: StoreError) -> Self {
         match err {
+            StoreError::Db(db_err) => Self::from_db(db_err),
             StoreError::SessionNotFound(id) => {
                 Self::not_found("session_not_found", format!("session {id} not found"))
             }
@@ -106,6 +112,36 @@ impl ApiError {
     }
 
     pub fn from_db(err: sqlx::Error) -> Self {
+        match &err {
+            sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => {
+                tracing::error!(error = %err, "database connection pool exhausted");
+                return Self::service_unavailable(
+                    "db_pool_exhausted",
+                    "database connection pool is temporarily saturated; please retry shortly",
+                )
+                .with_retry_after(5);
+            }
+            sqlx::Error::Database(db_err) => {
+                let code = db_err.code();
+                // MySQL 3024 (ER_QUERY_TIMEOUT / max_execution_time), 1205 (lock wait),
+                // 1040 (too many connections), 1213 (deadlock).
+                if matches!(code.as_deref(), Some("HY000" | "08004" | "40001"))
+                    && (db_err
+                        .message()
+                        .contains("maximum statement execution time")
+                        || db_err.message().contains("Lock wait timeout")
+                        || db_err.message().contains("Too many connections"))
+                {
+                    tracing::warn!(error = %err, "database query/overload timeout");
+                    return Self::service_unavailable(
+                        "db_query_timeout",
+                        "database is busy or query exceeded time limit; please retry",
+                    )
+                    .with_retry_after(3);
+                }
+            }
+            _ => {}
+        }
         tracing::error!(error = %err, "database error");
         Self::internal("internal database error")
     }

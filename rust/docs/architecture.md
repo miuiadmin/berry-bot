@@ -291,6 +291,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_BUILD_GIT_SHA` | 编译期注入 | 8 位短提交 SHA（脏树带 `-dirty`），编入 `BuildStamp`（`2.2-W0-10`/P9）。 |
 | `BERRY_BUILD_DATE` | 编译期注入 | RFC 3339 UTC 构建时间戳，编入 `BuildStamp` 与前端 `/version.json`（`2.2-W0-10`/P9）。 |
 | `BERRY_BUILD_CHANNEL` | `prod`/`dev` | 构建发布渠道（`prod`/`canary`/`dev`），编入 `BuildStamp`（`2.2-W0-10`/P9）。 |
+| `BERRY_WATCHDOG_FAIL_LIMIT` | `6`（60s） | 进程内活性看门狗连续双池探活失败阈值（范围 `2..=60`，每 10s 一次）；仅在检测到进程内连接池卡死（`size>0 && idle==0`）达阈值时主动 `exit(75)` 触发 systemd 重启自愈，MySQL 自身离线时不触发重启动荡。 |
 | `BERRY_HUB_URLS` | （空） | 逗号分隔的 Runner 多 Hub 备选入口列表（如 `https://berry.ucyy.cn,https://agent.supertoken.lol:8443`）；主入口建连失败时自动轮转故障切换（`2.1-W3-05`/`RC-M10`）。 |
 | `BERRY_WORKSPACE_ROOTS` | （默认回退 `cwd`） | 逗号/分号分隔的 Runner 工作区根目录列表；经 `runner.hello` 的 `capabilities.workspaceRoots` 上报 Hub 供前端工作区浏览（`2.1-W1-06`/`RC-M8`）。 |
 | `BERRY_HUB_TOKEN` | — | 共用回退 token；下列具体 token 未设时使用。 |

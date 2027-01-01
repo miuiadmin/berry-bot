@@ -14,7 +14,7 @@
 | [`development.md`](development.md) | **开发者与 AI 工程基建指南**：Worktree 并行隔离、高频改动 SOP、模块拆分、常用命令 | 开发流程、门禁命令、拆分红线变化时 | 协议字段细则 |
 | `docs/README.md`（本文件） | **文档导航与写作规范** | 新增/迁移文档类型或目录时 | 架构细节、协议正文 |
 | [`architecture.md`](architecture.md) | **整体架构总览**：术语、crate 地图、数据流、状态归属、存储、环境变量、测试门禁 | 模块边界/数据流/新子系统/关键表/配置变化时 | 逐字段协议定义（去 protocol-v1）、带日期的研究结论 |
-| [`model-gateway.md`](model-gateway.md) | **随 Agent Runtime 的内置模型网关**：启动/环境、路由文件、hub 目录注册、上线步骤与 v1 边界 | 引擎行为、路由字段、注册/上线流程变化时 | 目录/中继协议全文（去 architecture/protocol-v1）、带日期的实施记录 |
+| [`model-gateway.md`](model-gateway.md) | **随 Agent Runtime 的内置模型网关**（2.2 P10 / `2.2-W1-08` 定位 + 2.1 现状）：启动/环境、路由文件、hub 目录注册、上线步骤与 v1 边界 | 引擎行为、路由字段、注册/上线流程变化时 | 目录/中继协议全文（去 architecture/protocol-v1）、带日期的实施记录 |
 | [`protocol-v1.md`](protocol-v1.md) | **规范**：REST/WS/SSE/帧/事件/游标/鉴权/语义 | 任何线上协议行为变化；与 `berry-protocol` + `schema/` 同步 | 实现状态/待办/事故故事 |
 | [`quickstart.md`](quickstart.md) | 本地构建/运行/测试/常见任务指南 | 构建命令、依赖、开发环境变化时 | 架构决策 |
 | [`adr/NNNN-*.md`](adr/) | **架构决策记录**：不可逆/有取舍的决定（如 drop legacy、FFI 形态、seedHistory 架构） | 新增重大取舍时；一旦接受只追加/标 superseded，不改历史 | 日常小改动 |
@@ -23,7 +23,7 @@
 | [`plans/berry-2.1-architecture.md`](plans/berry-2.1-architecture.md) | **Berry 2.1 架构蓝图与路线图**：2.0 实证复盘、7 大结构硬债、P1–P6 支柱、Wave 0–3 实施计划与量化门禁 | 2.1 决策拍板或各波段收口验收时 | 日常流水与凭据 |
 | [`plans/berry-2.1-parity-addendum.md`](plans/berry-2.1-parity-addendum.md) | **Berry 2.1 Legacy Parity 归并**：旧 TS 栈 93 项未移植缺口的逐项去向（吸收/新增/替代/不做/延后/暂停）、5 个新增任务、Web Parity 100% 门禁 | 缺口去向/优先级/状态变化时；W2-04 门禁验收时 |
 | [`plans/berry-2.1-w0-06-salvage-ledger.md`](plans/berry-2.1-w0-06-salvage-ledger.md) | **2.1-W0-06 打捞台账**：旧栈删除后哪些契约/fixture/模板被打捞到本仓、W0-04 删除清单逐项处置 | 打捞新增/收口时 |
-| [`plans/berry-2.2-layout-principles-zcode-alignment.md`](plans/berry-2.2-layout-principles-zcode-alignment.md) | **Berry 布局原理 × ZCode 对齐路线**：Workflow 8 路审计 + 对抗核验后的 P0/P1/P2 路线、已对齐清单、波次与 D1–D17 决策 | 布局/工作台/路由/滚动/终端保活架构改动前 | 已验证的逐项事实与验收矩阵 |
+| [`plans/berry-2.2-architecture.md`](plans/berry-2.2-architecture.md) | **Berry 2.2 架构演进计划**（含 **§8 Web 布局原理 × ZCode 对齐专项**：Workflow 8 路审计 + 对抗核验后的 P0/P1/P2、已对齐清单、W0–W5 波次与 D1–D17 决策） | 2.2 决策/实施/验收；布局/工作台/路由/滚动/终端保活架构改动前 | 已验证的逐项事实与验收矩阵 |
 | [`parity/README.md`](parity/README.md) | **Parity 冻结基线**：旧 Web 功能面清单（148 路由 / 旧 SSE 事件面）+ 6 份旧契约 fixture + 再生成命令 | W2-04 删 core-bridge 前重生成；之后只读冻结 |
 | `~/code/test/文档/技术调研/*.md` | **带日期的研究/复盘/计划/避坑**（本地知识库） | 每次大复盘/方案产出；必须写快照 SHA 与证据 | 作为产品规范真源（应由 architecture/protocol 吸收） |
 | `~/code/test/文档/运维状态/*.md` | 切流记录、未完成事项聚合、服务器/运维状态 | 每次部署/运维事件；进度对账 | 代码设计细节 |

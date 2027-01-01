@@ -36,6 +36,15 @@ data class HubCredentials(
     val jwt: String? = null,
     /** Epoch ms when [jwt] was obtained, or null. */
     val jwtObtainedAtMs: Long? = null,
+    /**
+     * Whether the caller is the hub owner (the legacy owner gate: hub namespace
+     * `default` / the static admin token). Filled from `GET /api/v1/auth/me`
+     * (`scopes: "admin"` or a user in the `default` namespace) because Rust
+     * hub bearer tokens are opaque and carry no JWT `ns` claim to read.
+     * Null until the identity has been resolved (legacy JWT entries fall back
+     * to peeking the token's `ns` claim).
+     */
+    val owner: Boolean? = null,
 ) {
 
     /**
