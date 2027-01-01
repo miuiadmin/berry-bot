@@ -305,7 +305,11 @@ if overrides:
 def rust_prod_lines(text: str) -> int:
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        if re.match(r"^\s*#\[cfg\(test\)\]\s*$", line):
+        # Only a top-level test module starts production's end: nested
+        # `#[cfg(test)]` attributes on helpers inside functions must not
+        # truncate the count (relay.rs had one at line 833 and was reported
+        # as 832 production lines instead of 2,631).
+        if re.match(r"^#\[cfg\(test\)\]", line):
             return i
     return len(lines)
 
