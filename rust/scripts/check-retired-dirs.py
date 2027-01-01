@@ -100,7 +100,7 @@ def self_test() -> int:
             print("self-test: clean tree rejected", file=sys.stderr)
             return 1
         (root / "rust/crates/demo/src/lib.rs").write_text(
-            'use "oldstack/x";\n', encoding="utf-8"
+            'use "oldstack/src/x.ts";\n', encoding="utf-8"
         )
         if not check(root):
             print("self-test: reference to retired directory passed", file=sys.stderr)
