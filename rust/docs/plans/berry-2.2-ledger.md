@@ -118,6 +118,12 @@
   - 协议公共枚举 31 个全部加 `#[non_exhaustive]`（`91a8273a`），在 `berry-domain`/`berry-client-core`/`berry-store`/`berry-hub` 补 4 处未知 payload/outcome 兜底；schema 生成无差异；browser wasm 重建新鲜（指纹 `35464e7842ec…`）；protocol 87 / domain 28 / client-core 15 单测全绿。
 - **`2.2-W3-05` 部分推进**：`berry-hub/src/relay.rs` 2,631 生产行拆为 `relay.rs`（路由主体 1,316 行）+ `relay/limits.rs`（336）+ `relay/machine.rs`（686）+ `relay/body.rs`（315），全仓 Rust 生产文件 **0 个 >1,500 行**（`ws_runner.rs` 1,472、Web `useSSE.ts` 1,499 仍贴线）；relay 单测 14 + `model_relay` 13 + `relay_via_machine` 9 全绿。剩余：`rescue.sh` 适配 `berry-shim` 守护 + OOB 实机演练留账。
 
+**第七轮增量（主线收敛：生产 tip 合流锚点 + `rust-rewrite` 退役）**：
+
+- **生产 tip `71005e13` 并入 `main` 历史（`8af48805`）**：用 `-s ours` 保留 main 较新的 2.2 树并把 `71005e13` 变成 `main` 祖先（满足 `deploy-guard` 的“线上构建必须是待上提交祖先”），合并说明声明 `Revert` 以通过 merge-swallow 门禁；生产独有且 main 缺失的 queued-wait 交接时钟修复另行移植（`db3f67d6`）：`ActiveTurn.waiting_since_ms` 在 dispatch/steer/reconcile/hello/hydration 处填充，`turn_notices` 以 hand-off 计等待延迟、不再从 epoch 0 起算；补 `queued_wait_ms` 单测；`hydrate_active_turns` 抽出 `state_hydrate.rs` 保持 A3 ≤1,500 行。生产线的 22 个提交其余均为 main 已有平行等价提交（模型选择器 channel summary 等保留在历史 `71005e13` 分支点，可随时从历史取回）。
+- **部署/CI/文档统一指向 `main`（`570d4b01`）**：`deploy-hub.sh` / `deploy-runner.sh` / `deploy-web.sh` / `lib/hub-ssh.sh`（`hub_tip()` 读 `refs/heads/main`）/ `selftest.sh` 夹具分支、`.github/workflows/rust-check.yml` push 分支、`AGENTS.md`、`rust/deploy/README.md`、`rust/docs/development.md`、`rust/docs/quickstart.md`、`rust/docs/model-gateway.md` 全部由 `rust-rewrite` 改为 `main`；`rust/deploy/scripts/selftest.sh` **30 项全绿**，`check.sh --quick` 全绿。
+- **远端 `rust-rewrite` 退役**：验证 `origin/rust-rewrite`（`3d702e09`）与生产 `71005e13` 都是新 `main` 祖先，随后删除远端 `refs/heads/rust-rewrite`；后续唯一远端主线 = `main`。本地旧 `rust-rewrite` 分支名仅留在旧工作树，不再推送。
+
 ---
 
 ## 3. 33 项任务进度台账
