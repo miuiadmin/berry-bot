@@ -546,6 +546,12 @@ impl CallRecord {
             }
         }
         self.note_breaker(&row);
+        crate::relay_metrics::observe_call(
+            &self.agent,
+            outcome,
+            row.ms.max(0) as f64 / 1000.0,
+            row.first_byte_ms.map(|ms| ms.max(0) as f64 / 1000.0),
+        );
         let store = self.store.clone();
         let namespace = self.namespace.clone().unwrap_or_default();
         let agent = self.agent.clone();

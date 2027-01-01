@@ -12,6 +12,7 @@ use sqlx::Row;
 use crate::alerts::{HTTP_DURATION_BUCKETS, HttpHistogramSnapshot};
 use crate::error::ApiError;
 use crate::http::require_client;
+use crate::relay_metrics::{RELAY_BUCKETS, call_snapshots, first_byte_snapshots};
 use crate::state::{AppState, now_ms};
 use berry_store::{INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots};
 
@@ -127,6 +128,67 @@ fn render_store_histograms() -> String {
     out
 }
 
+fn render_relay_histograms() -> String {
+    let mut out = String::new();
+    let calls = call_snapshots();
+    if !calls.is_empty() {
+        out.push_str("# HELP berry_hub_relay_call_seconds Finished model relay call duration in seconds by agent and outcome.\n# TYPE berry_hub_relay_call_seconds histogram\n");
+        for row in calls {
+            let labels = format!(
+                "agent=\"{}\",outcome=\"{}\"",
+                prom_escape(&row.agent),
+                prom_escape(row.outcome.as_deref().unwrap_or("other")),
+            );
+            let mut cumulative = 0u64;
+            for (index, bound) in RELAY_BUCKETS.iter().enumerate() {
+                cumulative += row.buckets[index];
+                out.push_str(&format!(
+                    "berry_hub_relay_call_seconds_bucket{{{labels},le=\"{bound}\"}} {cumulative}\n"
+                ));
+            }
+            cumulative += row.buckets[RELAY_BUCKETS.len()];
+            out.push_str(&format!(
+                "berry_hub_relay_call_seconds_bucket{{{labels},le=\"+Inf\"}} {cumulative}\n"
+            ));
+            out.push_str(&format!(
+                "berry_hub_relay_call_seconds_sum{{{labels}}} {:.6}\n",
+                row.sum
+            ));
+            out.push_str(&format!(
+                "berry_hub_relay_call_seconds_count{{{labels}}} {}\n",
+                row.count
+            ));
+        }
+    }
+    let first = first_byte_snapshots();
+    if !first.is_empty() {
+        out.push_str("# HELP berry_hub_relay_first_byte_seconds Model relay first-byte latency in seconds by agent.\n# TYPE berry_hub_relay_first_byte_seconds histogram\n");
+        for row in first {
+            let labels = format!("agent=\"{}\"", prom_escape(&row.agent));
+            let mut cumulative = 0u64;
+            for (index, bound) in RELAY_BUCKETS.iter().enumerate() {
+                cumulative += row.buckets[index];
+                out.push_str(&format!(
+                    "berry_hub_relay_first_byte_seconds_bucket{{{labels},le=\"{bound}\"}} {cumulative}\n"
+                ));
+            }
+            cumulative += row.buckets[RELAY_BUCKETS.len()];
+            out.push_str(&format!(
+                "berry_hub_relay_first_byte_seconds_bucket{{{labels},le=\"+Inf\"}} {cumulative}\n"
+            ));
+            out.push_str(&format!(
+                "berry_hub_relay_first_byte_seconds_sum{{{labels}}} {:.6}\n",
+                row.sum
+            ));
+            out.push_str(&format!(
+                "berry_hub_relay_first_byte_seconds_count{{{labels}}} {}\n",
+                row.count
+            ));
+        }
+    }
+    out
+}
+
 async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let _caller = require_client(&state, &headers).await?;
 
@@ -214,6 +276,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
 
     let http_histogram_lines = render_http_histograms(&state.http_metrics.histogram_snapshots());
     let store_histogram_lines = render_store_histograms();
+    let relay_histogram_lines = render_relay_histograms();
     let build_info = format!(
         "# HELP berry_hub_build_info Hub build and version info.\n\
          # TYPE berry_hub_build_info gauge\n\
@@ -275,7 +338,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          {table_bytes_lines}\
          # HELP berry_hub_mysql_table_rows Estimated row count per core MySQL table (information_schema).\n\
          # TYPE berry_hub_mysql_table_rows gauge\n\
-         {table_rows_lines}{http_histogram_lines}{store_histogram_lines}"
+         {table_rows_lines}{http_histogram_lines}{store_histogram_lines}{relay_histogram_lines}"
     );
 
     Ok((

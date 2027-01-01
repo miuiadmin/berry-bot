@@ -44,6 +44,7 @@ pub mod queue_reconcile;
 pub(crate) mod queue_wait;
 pub mod receipts;
 pub mod relay;
+pub mod relay_metrics;
 pub mod runner_builds;
 pub mod search_usage_http;
 pub mod session_events;
