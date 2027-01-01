@@ -6,6 +6,9 @@
 # 推送走哪条由 /etc/berry/alert.env 决定（都不设 = 只记日志；设了几条就各发一份）：
 #   BERRY_ALERT_SERVERCHAN_SENDKEY=…   Server酱 Turbo（推到微信）。主机在大陆：Telegram 不通，这个通。
 #                                      免费档每天 5 条、按 SendKey 计，和中枢自己的 BERRY_SERVERCHAN_SENDKEY 共用这份额度。
+#   BERRY_ALERT_HUB_URL=…               本机 Hub 地址（默认 http://127.0.0.1:8787）；配好后告警也走
+#                                       Hub 已配置的非 ServerChan 通道（Telegram/webhook），并读取
+#                                       /etc/berry/hub.env 的 BERRY_CLIENT_TOKEN 鉴权（不打印 token）。
 #   BERRY_ALERT_WEBHOOK_URL=…          任何接收 POST {"text": "…"} 的地址
 #   BERRY_ALERT_TELEGRAM_BOT_TOKEN=…   Telegram Bot API，和 BERRY_ALERT_TELEGRAM_CHAT_ID 一起设。
 #                                      主机直连 api.telegram.org 不通，要再把 BERRY_ALERT_TELEGRAM_API_BASE
@@ -27,6 +30,10 @@ COOL_DISK="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.disk"
 COOL_BACKUP="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.backup"
 ALERT_AFTER_SECS="${BERRY_ALERT_AFTER_SECS:-120}"
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
+hub_token="${BERRY_ALERT_HUB_TOKEN:-}"
+if [ -z "$hub_token" ] && [ -r /etc/berry/hub.env ]; then
+  hub_token="$(sed -n 's/^BERRY_CLIENT_TOKEN=//p' /etc/berry/hub.env | tail -1 | tr -d '\r')"
+fi
 
 say() { logger -t berry-hub-alert -- "$*" 2>/dev/null || true; echo "berry-hub-alert: $*"; }
 serverchan_today() {  # 今天（北京时间）这台主机发出去几条；serverchan_today inc 再记一条
@@ -57,6 +64,14 @@ if code:
     sys.stderr.write("Server酱拒收：code %s %s\n" % (code, reply.get("message", "")))
     sys.exit(1)' <<<"$body"
 }
+send_hub() {  # send_hub <text>：经本机 Hub 的非 ServerChan 通道发（Token 从 hub.env 读，不打印）
+  [ -n "${hub_token:-}" ] || return 1
+  local payload
+  payload="$(python3 -c 'import json,sys; print(json.dumps({"title":"Berry 中枢","text":sys.argv[1]}))' "$1")" || return 1
+  curl -fsS --max-time 25 -X POST "${BERRY_ALERT_HUB_URL:-http://127.0.0.1:8787}/api/v1/notify/host-alert" \
+    -H "Authorization: Bearer $hub_token" -H 'content-type: application/json' \
+    -d "$payload" >/dev/null 2>&1
+}
 send_telegram() {  # send_telegram <text>：0 = Telegram 收下了
   local body
   body="$(curl -fsS --max-time 10 -X POST \
@@ -75,6 +90,9 @@ if not reply.get("ok"):
 SENT=0
 send() {  # send <text>：各通道各发一份；SENT = 1 表示至少有一条发出去了
   local text="$1" sent=0
+  if [ -n "${hub_token:-}" ]; then
+    send_hub "$text" && sent=1 || say "Hub 告警通道没发出去（$ENV_FILE / /etc/berry/hub.env）"
+  fi
   if [ -n "${BERRY_ALERT_SERVERCHAN_SENDKEY:-}" ]; then
     if send_serverchan "$text"; then
       sent=1

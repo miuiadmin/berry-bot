@@ -331,3 +331,52 @@ async fn a_fork_a_rewind_a_rebuild_and_a_deletion_carry_the_tool_records() {
         "the source keeps its own"
     );
 }
+
+#[tokio::test]
+async fn tool_lookback_finds_started_calls_and_skips_calls_without_a_start() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    session(store, "s-tools").await;
+    let session_row = store
+        .get_session("s-tools")
+        .await
+        .expect("get session")
+        .expect("session exists");
+    let append = async |ev: BerryEvent| -> i64 {
+        store
+            .append_event("s-tools", ev)
+            .await
+            .expect("append")
+            .event
+            .seq
+            .expect("seq")
+    };
+    let _ = append(turn_started()).await;
+    let started_seq = append(started("call-a", "ls")).await;
+    let completed_seq = append(completed("call-a", "done")).await;
+    let orphan_seq = append(completed("call-dsh", "no start")).await;
+
+    let rows = store
+        .list_tool_call_events_before_many(
+            "s-tools",
+            session_row.epoch,
+            &[
+                ("call-a".to_string(), completed_seq),
+                ("call-dsh".to_string(), orphan_seq),
+            ],
+            256,
+        )
+        .await
+        .expect("lookback");
+    let a = rows.get("call-a").expect("call-a lookback rows");
+    assert_eq!(a.len(), 1, "{a:?}");
+    assert_eq!(a[0].seq, started_seq);
+    assert_eq!(a[0].event_type, "tool.started");
+    assert!(
+        !rows.contains_key("call-dsh"),
+        "a call without tool.started is not returned: {rows:?}"
+    );
+}

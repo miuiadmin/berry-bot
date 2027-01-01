@@ -354,3 +354,51 @@ async fn hub_without_notify_config_skips_notifier() {
     hub.abort();
     db.cleanup().await;
 }
+
+/// Host watchdog alerts use the hub's configured non-ServerChan sinks so a
+/// spent ServerChan quota cannot silence unit/SLA failures.
+#[tokio::test]
+async fn host_alert_endpoint_delivers_through_hub_webhook() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let fake = FakeSink::start().await;
+    let mut config = test_config(None);
+    config.notify = NotifyConfig {
+        webhook_url: Some(format!("{}/hook", fake.base)),
+        timeout_ms: 2000,
+        ..NotifyConfig::default()
+    };
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = Client::new();
+    let refused = client
+        .post(hub.url("/api/v1/notify/host-alert"))
+        .json(&json!({"title": "Berry 中枢", "text": "SLA failed"}))
+        .send()
+        .await
+        .expect("POST without auth");
+    assert_eq!(refused.status(), 401);
+    let resp = client
+        .post(hub.url("/api/v1/notify/host-alert"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"title": "Berry 中枢", "text": "SLA failed"}))
+        .send()
+        .await
+        .expect("POST host-alert");
+    assert_eq!(
+        resp.status(),
+        200,
+        "{}",
+        resp.text().await.unwrap_or_default()
+    );
+    let requests = fake.wait_for_count(1, WAIT).await;
+    let body = requests[0].json();
+    assert_eq!(body["kind"], "host.alert");
+    assert_eq!(body["title"], "Berry 中枢");
+    assert_eq!(body["text"], "SLA failed");
+    hub.abort();
+    db.cleanup().await;
+}
