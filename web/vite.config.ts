@@ -140,10 +140,6 @@ function getVendorChunkName(id: string): string | undefined {
     // stack. Left unclaimed, assistant-ui/markdown land in the lazy shared
     // chunks rollup auto-creates for the chat surface (MarkdownRenderer-*).
 
-    if (id.includes('/node_modules/@elevenlabs/react/')) {
-        return 'vendor-voice'
-    }
-
     return undefined
 }
 

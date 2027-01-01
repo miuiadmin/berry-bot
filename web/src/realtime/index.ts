@@ -16,8 +16,7 @@ export {
 export { realtimeClientTools, registerSessionStore } from './realtimeClientTools'
 
 // Voice session components
-export { RealtimeVoiceSession, type RealtimeVoiceSessionProps } from './RealtimeVoiceSession'
-export { VoiceBackendSession, type VoiceBackendSessionProps } from './VoiceBackendSession'
+export { VoiceBackendSession, type VoiceBackendSessionProps, type RealtimeVoiceSessionProps } from './VoiceBackendSession'
 
 // Voice hooks
 export { voiceHooks, registerVoiceHooksStore } from './hooks/voiceHooks'

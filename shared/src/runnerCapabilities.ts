@@ -12,7 +12,7 @@ import { RPC_METHODS } from './rpcMethods'
  * socket-side advertisement, a runner upgraded in place would never get its
  * new capabilities observed by the hub.
  */
-import { getBuiltinAgentConfigDescriptors } from './agentConfig'
+import { getBuiltinAgentConfigDescriptors } from './agentConfigDescriptors'
 
 export const RUNNER_CAPABILITIES = {
     codexSharedRuntime: true as const,

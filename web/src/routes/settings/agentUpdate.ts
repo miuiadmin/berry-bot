@@ -1,6 +1,5 @@
 
 import { isCoreModeEnabled } from '@/core-bridge/config'
-import { coreRunnerReleaseVersion } from '@/core-bridge/facade'
 
 const AGENT_UPDATE_CHECK_TIMEOUT_MS = 8000
 // This same-origin public index is a display hint, never an install source. The
@@ -8,7 +7,10 @@ const AGENT_UPDATE_CHECK_TIMEOUT_MS = 8000
 // On the Rust core the hint is the hub's own newest runner build, asked of the
 // core by the bridge.
 export async function publishedAgentVersion(signal: AbortSignal): Promise<string> {
-    if (isCoreModeEnabled()) return (await coreRunnerReleaseVersion(signal)) ?? ''
+    if (isCoreModeEnabled()) {
+        const { coreRunnerReleaseVersion } = await import('@/core-bridge/facade')
+        return (await coreRunnerReleaseVersion(signal)) ?? ''
+    }
     const controller = new AbortController()
     const abort = () => controller.abort()
     if (signal.aborted) abort()

@@ -1,6 +1,8 @@
 import { z } from 'zod'
-import { AGENT_FLAVORS, type AgentFlavor } from './modes'
-import { getEffortConfigField, getModelConfigField, getSettingsConfigFields, usesNativePermissionSelect, usesYoloToggleCreateForm } from './flavors'
+export {
+    getAgentConfigDescriptor,
+    getBuiltinAgentConfigDescriptors,
+} from './agentConfigDescriptors'
 
 export const AgentConfigFieldIdSchema = z.enum([
     'model',
@@ -41,48 +43,3 @@ export const AgentConfigDescriptorSchema = z.object({
     fields: z.array(AgentConfigFieldDescriptorSchema)
 })
 export type AgentConfigDescriptor = z.infer<typeof AgentConfigDescriptorSchema>
-
-const PERMISSION: AgentConfigFieldDescriptor = {
-    id: 'permission', section: 'permission', kind: 'select', optionSource: 'static', availability: 'both'
-}
-const MANAGED_PERMISSION: AgentConfigFieldDescriptor = {
-    id: 'permission',
-    section: 'permission',
-    kind: 'status',
-    availability: 'managed',
-    unavailableReason: 'Managed by agent'
-}
-
-function fields(...fields: AgentConfigFieldDescriptor[]): AgentConfigFieldDescriptor[] {
-    return fields
-}
-
-function descriptorFields(flavor: AgentFlavor): AgentConfigFieldDescriptor[] {
-    const built: AgentConfigFieldDescriptor[] = []
-    const model = getModelConfigField(flavor)
-    if (model) {
-        built.push({ id: 'model', section: 'model', ...model, availability: 'both' })
-    }
-    const effort = getEffortConfigField(flavor)
-    if (effort) {
-        built.push({ id: 'effort', section: 'effort', ...effort, availability: 'both' })
-    }
-    // A flavor created with the YOLO toggle still takes a mode later, so its field is a select there too.
-    built.push(usesNativePermissionSelect(flavor) || usesYoloToggleCreateForm(flavor) ? PERMISSION : MANAGED_PERMISSION)
-    for (const { id, kind, optionSource } of getSettingsConfigFields(flavor)) {
-        built.push({ id, section: 'settings', kind, optionSource, availability: 'both' })
-    }
-    return fields(...built)
-}
-
-const BUILTIN_DESCRIPTORS = Object.fromEntries(
-    AGENT_FLAVORS.map((flavor) => [flavor, descriptorFields(flavor)])
-) as Record<AgentFlavor, AgentConfigFieldDescriptor[]>
-
-export function getAgentConfigDescriptor(flavor: AgentFlavor): AgentConfigDescriptor {
-    return { flavor, fields: BUILTIN_DESCRIPTORS[flavor] }
-}
-
-export function getBuiltinAgentConfigDescriptors(): AgentConfigDescriptor[] {
-    return AGENT_FLAVORS.map(getAgentConfigDescriptor)
-}

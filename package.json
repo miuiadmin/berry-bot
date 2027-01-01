@@ -9,8 +9,7 @@
     ],
     "packageManager": "bun@1.4.4",
     "scripts": {
-        "build:passkey-site": "bun web/scripts/build-passkey-site.ts",
-        "build:site": "bun run --cwd website build && bun run --cwd docs docs:build && cp -r docs/.vitepress/dist website/dist/public/docs && bun website/scripts/generate-llms.ts && bun run build:passkey-site",
+        "build:site": "bun run --cwd website build && bun run --cwd docs docs:build && cp -r docs/.vitepress/dist website/dist/public/docs && bun website/scripts/generate-llms.ts",
         "build:web": "cd web && bun run build",
         "dev:web": "cd web && bun run dev",
         "typecheck": "bun run typecheck:web",

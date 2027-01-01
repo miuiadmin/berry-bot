@@ -1,8 +1,6 @@
 import { VOICE_LANGUAGE_KEY } from '@/lib/storageKeys'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { RealtimeConnection } from '@elevenlabs/client'
 import {
-    ELEVENLABS_REALTIME_TRANSCRIPTION_MODEL,
     type TranscriptionMode,
     type TranscriptionProvider
 } from '@berry/protocol/voice'
@@ -26,7 +24,7 @@ function realtimeBrowserSupport(provider: TranscriptionProvider | null): boolean
     if (typeof navigator.mediaDevices?.getUserMedia !== 'function') return false
     if (provider === 'openai') return typeof RTCPeerConnection !== 'undefined'
     if (provider === 'deepgram') return typeof WebSocket !== 'undefined' && typeof MediaRecorder !== 'undefined'
-    return provider === 'elevenlabs'
+    return false
 }
 
 export function useRealtimeDictation(config: {
@@ -40,7 +38,7 @@ export function useRealtimeDictation(config: {
 }) {
     const supported = config.api !== null
         && config.mode === 'realtime'
-        && ['openai', 'elevenlabs', 'deepgram', 'browser-local'].includes(config.provider ?? '')
+        && ['openai', 'deepgram', 'browser-local'].includes(config.provider ?? '')
         && realtimeBrowserSupport(config.provider)
     const [status, setStatus] = useState<ConversationStatus>('disconnected')
     const [error, setError] = useState<string | null>(null)
@@ -52,10 +50,6 @@ export function useRealtimeDictation(config: {
     const partialRef = useRef('')
     const onFinalTranscriptRef = useRef(config.onFinalTranscript)
     const onTextChangeRef = useRef(config.onTextChange)
-    const elevenLabsRef = useRef<RealtimeConnection | null>(null)
-    const elevenLabsActiveRef = useRef(false)
-    const elevenLabsFinalizedRef = useRef(false)
-    const resolveElevenLabsCommitRef = useRef<(() => void) | null>(null)
     onFinalTranscriptRef.current = config.onFinalTranscript
     onTextChangeRef.current = config.onTextChange
 
@@ -154,9 +148,6 @@ export function useRealtimeDictation(config: {
                 draftRevisionAtStart: pendingSend.draftRevisionAtStart,
             })
         }
-        elevenLabsActiveRef.current = false
-        resolveElevenLabsCommitRef.current?.()
-        resolveElevenLabsCommitRef.current = null
         sessionRef.current?.cancel()
         sessionRef.current = null
         if (!mountedRef.current) return
@@ -191,84 +182,6 @@ export function useRealtimeDictation(config: {
         }
 
         try {
-            if (provider === 'elevenlabs') {
-                const { token } = await config.api.fetchRealtimeTranscriptionToken('elevenlabs', language, controller.signal)
-                if (operationRef.current !== operation) return
-                // The Scribe SDK only downloads when ElevenLabs dictation is
-                // actually started; other providers never pay for it.
-                const { CommitStrategy, RealtimeEvents, Scribe } = await import('@elevenlabs/client')
-                if (operationRef.current !== operation) return
-                elevenLabsActiveRef.current = true
-                elevenLabsFinalizedRef.current = false
-                const elevenLabs = Scribe.connect({
-                    token,
-                    modelId: ELEVENLABS_REALTIME_TRANSCRIPTION_MODEL,
-                    commitStrategy: CommitStrategy.MANUAL,
-                    languageCode: language?.split('-')[0]?.toLowerCase(),
-                    microphone: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-                })
-                elevenLabsRef.current = elevenLabs
-                elevenLabs.on(RealtimeEvents.SESSION_STARTED, () => {
-                    if (mountedRef.current && elevenLabsActiveRef.current) setStatus('connected')
-                })
-                elevenLabs.on(RealtimeEvents.PARTIAL_TRANSCRIPT, ({ text }) => {
-                    if (elevenLabsActiveRef.current && elevenLabsRef.current === elevenLabs) updatePartial(text)
-                })
-                elevenLabs.on(RealtimeEvents.COMMITTED_TRANSCRIPT, ({ text }) => {
-                    if (!elevenLabsActiveRef.current || elevenLabsRef.current !== elevenLabs) return
-                    elevenLabsFinalizedRef.current = true
-                    elevenLabsActiveRef.current = false
-                    void finish(text)
-                    resolveElevenLabsCommitRef.current?.()
-                    resolveElevenLabsCommitRef.current = null
-                })
-                elevenLabs.on(RealtimeEvents.ERROR, ({ error }) => {
-                    if (elevenLabsActiveRef.current && elevenLabsRef.current === elevenLabs) fail(new Error(error))
-                })
-                elevenLabs.on(RealtimeEvents.CLOSE, () => {
-                    if (elevenLabsRef.current !== elevenLabs) return
-                    elevenLabsRef.current = null
-                    if (!elevenLabsActiveRef.current) return
-                    const partial = partialRef.current
-                    elevenLabsActiveRef.current = false
-                    resolveElevenLabsCommitRef.current?.()
-                    resolveElevenLabsCommitRef.current = null
-                    sessionRef.current = null
-                    void finish(partial)
-                    if (mountedRef.current) {
-                        setError('ElevenLabs realtime transcription disconnected')
-                        setStatus('error')
-                    }
-                })
-                sessionRef.current = {
-                    stop: async () => {
-                        if (mountedRef.current) setStatus('connecting')
-                        const committed = new Promise<void>((resolve) => {
-                            resolveElevenLabsCommitRef.current = resolve
-                        })
-                        try {
-                            elevenLabs.commit()
-                            await Promise.race([
-                                committed,
-                                new Promise<void>((resolve) => setTimeout(resolve, 2_500))
-                            ])
-                        } finally {
-                            if (elevenLabsActiveRef.current && !elevenLabsFinalizedRef.current) finish(partialRef.current)
-                            elevenLabsActiveRef.current = false
-                            resolveElevenLabsCommitRef.current = null
-                            elevenLabs.close()
-                            if (elevenLabsRef.current === elevenLabs) elevenLabsRef.current = null
-                        }
-                    },
-                    cancel: () => {
-                        elevenLabsActiveRef.current = false
-                        elevenLabs.close()
-                        if (elevenLabsRef.current === elevenLabs) elevenLabsRef.current = null
-                    }
-                }
-                return
-            }
-
             const getToken = async () => {
                 if (operationRef.current !== operation) throw new Error('Realtime transcription cancelled')
                 const result = await config.api!.fetchRealtimeTranscriptionToken(
@@ -299,11 +212,6 @@ export function useRealtimeDictation(config: {
             operationRef.current += 1
             startAbortRef.current?.abort()
             startAbortRef.current = null
-            if (elevenLabsActiveRef.current) {
-                elevenLabsActiveRef.current = false
-                elevenLabsRef.current?.close()
-                elevenLabsRef.current = null
-            }
             setStatus('disconnected')
             return
         }
@@ -335,12 +243,8 @@ export function useRealtimeDictation(config: {
             operationRef.current += 1
             startAbortRef.current?.abort()
             startAbortRef.current = null
-            elevenLabsActiveRef.current = false
-            resolveElevenLabsCommitRef.current?.()
             sessionRef.current?.cancel()
             sessionRef.current = null
-            elevenLabsRef.current?.close()
-            elevenLabsRef.current = null
         }
     }, [])
 

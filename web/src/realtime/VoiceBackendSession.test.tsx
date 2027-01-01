@@ -19,17 +19,6 @@ vi.mock('@/api/voice', () => ({
     fetchVoiceBackend: (api: ApiClient) => fetchVoiceBackendMock(api),
 }))
 
-vi.mock('@/realtime/RealtimeVoiceSession', async () => {
-    const { useEffect } = await import('react')
-    return {
-        // Mirrors the real backend: registration happens in a mount effect.
-        RealtimeVoiceSession: ({ onRegistered }: { onRegistered?: () => void }) => {
-            useEffect(() => { onRegistered?.() }, [onRegistered])
-            return <div data-testid="elevenlabs-session" />
-        },
-    }
-})
-
 vi.mock('@/realtime/GeminiLiveVoiceSession', () => ({
     GeminiLiveVoiceSession: () => <div data-testid="gemini-session" />,
 }))
@@ -88,14 +77,13 @@ describe('VoiceBackendSession', () => {
         })
 
         expect(fetchVoiceBackendMock).toHaveBeenCalledWith(api)
-        expect(view.queryByTestId('elevenlabs-session')).toBeNull()
         expect(view.queryByTestId('gemini-session')).toBeNull()
         expect(view.queryByTestId('qwen-session')).toBeNull()
         expect(onReadyChange).not.toHaveBeenCalled()
     })
 
     it('reports the detected backend as ready without mounting it', async () => {
-        fetchVoiceBackendMock.mockResolvedValue({ backend: 'elevenlabs', backends: ['elevenlabs'] })
+        fetchVoiceBackendMock.mockResolvedValue({ backend: 'gemini-live', backends: ['gemini-live'] })
         const onStatusChange = vi.fn()
         const onReadyChange = vi.fn()
 
@@ -116,12 +104,12 @@ describe('VoiceBackendSession', () => {
             expect(onReadyChange).toHaveBeenCalledWith(true)
         })
         // But nothing mounted until voice is actually requested.
-        expect(view.queryByTestId('elevenlabs-session')).toBeNull()
+        expect(view.queryByTestId('gemini-session')).toBeNull()
         expect(onStatusChange).not.toHaveBeenCalled()
     })
 
     it('does not mount any backend chunk before a mount request arrives', async () => {
-        fetchVoiceBackendMock.mockResolvedValue({ backend: 'elevenlabs', backends: ['elevenlabs'] })
+        fetchVoiceBackendMock.mockResolvedValue({ backend: 'gemini-live', backends: ['gemini-live'] })
 
         const view = render(
             <VoiceBackendSession api={api} micMuted={false} onStatusChange={vi.fn()} />
@@ -133,7 +121,7 @@ describe('VoiceBackendSession', () => {
         await act(async () => {
             await Promise.resolve()
         })
-        expect(view.queryByTestId('elevenlabs-session')).toBeNull()
+        expect(view.queryByTestId('gemini-session')).toBeNull()
     })
 
     it('dispatches the ready event once the requested backend registers', async () => {
@@ -162,7 +150,7 @@ describe('VoiceBackendSession', () => {
         localStorage.clear()
         fetchVoiceBackendMock.mockResolvedValue({
             backend: 'qwen-realtime',
-            backends: ['qwen-realtime', 'elevenlabs'],
+            backends: ['qwen-realtime', 'gemini-live'],
         })
 
         const view = render(
@@ -176,13 +164,13 @@ describe('VoiceBackendSession', () => {
             expect(view.getByTestId('qwen-session')).toBeTruthy()
         })
 
-        localStorage.setItem('berry-voice-backend', 'elevenlabs')
+        localStorage.setItem('berry-voice-backend', 'gemini-live')
         act(() => {
             window.dispatchEvent(new Event('berry-voice-backends-refresh'))
         })
 
         await waitFor(() => {
-            expect(view.getByTestId('elevenlabs-session')).toBeTruthy()
+            expect(view.getByTestId('gemini-session')).toBeTruthy()
         })
         expect(view.queryByTestId('qwen-session')).toBeNull()
     })

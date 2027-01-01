@@ -1,23 +1,31 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import type { RealtimeVoiceSessionProps } from './RealtimeVoiceSession'
 import { getVoiceSession } from './RealtimeSession'
 import { fetchVoiceBackend } from '@/api/voice'
 import { resolveSelectedVoiceBackend } from '@/lib/voicePickerPreferences'
 import { VOICE_BACKEND_MOUNT_REQUEST_EVENT, VOICE_BACKEND_READY_EVENT } from './voiceBackendEvents'
 import type { ApiClient } from '@/api/client'
+import type { Session } from '@/types/api'
+import type { StatusCallback } from './types'
 import type { VoiceBackendType } from '@berry/protocol/voice'
 
+export interface RealtimeVoiceSessionProps {
+    api: ApiClient
+    micMuted?: boolean
+    onStatusChange?: StatusCallback
+    onRegistered?: () => void
+    getSession?: (sessionId: string) => Session | null
+    sendMessage?: (sessionId: string, message: string) => void
+    approvePermission?: (sessionId: string, requestId: string) => Promise<void>
+    denyPermission?: (sessionId: string, requestId: string) => Promise<void>
+}
+
 // Lazy-load every backend so its SDK chunk only downloads when voice is
-// actually used; ElevenLabs used to be a static import (and an eager ~128KB
-// gzip vendor chunk on every session open).
+// actually used.
 const GeminiLiveVoiceSession = lazy(() =>
     import('./GeminiLiveVoiceSession').then((m) => ({ default: m.GeminiLiveVoiceSession }))
 )
 const QwenVoiceSession = lazy(() =>
     import('./QwenVoiceSession').then((m) => ({ default: m.QwenVoiceSession }))
-)
-const RealtimeVoiceSession = lazy(() =>
-    import('./RealtimeVoiceSession').then((m) => ({ default: m.RealtimeVoiceSession }))
 )
 
 export type VoiceBackendSessionProps = RealtimeVoiceSessionProps & {
@@ -106,9 +114,5 @@ export function VoiceBackendSession(props: VoiceBackendSessionProps) {
         )
     }
 
-    return (
-        <Suspense fallback={null}>
-            <RealtimeVoiceSession {...props} onRegistered={handleRegistered} />
-        </Suspense>
-    )
+    return null
 }
