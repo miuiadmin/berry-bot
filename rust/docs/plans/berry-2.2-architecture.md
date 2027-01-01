@@ -272,7 +272,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 数据层 UniFFI 换核 | `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；双端真机登录/发消息/断点续传/原生推送 E2E 绿 |
 | `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成 0 遗留旧栈 TS（仅呈现 UI 可为 TS/React） | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；旧栈 TS/业务逻辑 0 引用、0 文件；全 CI 与规则自测 100% 绿 |
 | `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store 6 个 + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
-| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 14/14 达标 |
+| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 18/18 达标 |
 
 ---
 
@@ -285,12 +285,12 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367` outbox claim 加 `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 改走 durable Outbox | 其余 P0 告警入 Outbox 并删除 256 槽 mpsc；outbox 与 `append_events` 同事务；500→200/SIGKILL 故障注入 E2E；`/metrics` 列名实查 |
 | `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` 精准 unit 失败告警 + `restore-drill --hub-bin` | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；周度演练 `/health 200` 留账 |
 | `2.2-W1-06` | 部分 | `80663165` 指标驱动 SLA（p95/必需族/构建匹配）；`cde5056f` HTTP route latency 直方图；`7d571ded` ingest lag + append tx 直方图；`f683e98d` relay call/first-byte 直方图 | SQL/RPC/JSON+OTLP 日志补齐；基数有界断言；`hub-sla.py` 注入高延迟必报警退出非零 |
-| `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + 迁移 `0043_native_push.sql` | §6 决策 2 待 Owner 确认；FCM 经海外 Runner 中继真机 E2E；设备 `push_key` 迁移与生产推送收据 |
+| `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + 迁移 `0043_native_push.sql` | FCM 经海外 Runner 中继真机 E2E（§6 #2 已拍板）；设备 `push_key` 迁移与生产推送收据 |
 | `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core；`1877168b` Android `:core:uniffi` 绑定与包装；`aed743b9` Android core-backed session list/detail + `CoreSessionStore`（slice 1） | `SqliteStorage`、33 缺失核心方法、22 domain 辅助、PTY、Outbox 附件与删清；`kotlinc`/`swiftc` CI；杀进程恢复测试 |
 | `2.2-W3-03` | 部分 | `1877168b`, `aed743b9`（见 W2-05）；`e5174eaf` slice 2（Rust-hub auth compat + core message projection + `CoreMessagesApi`）；`33e80ef2` Android JVM gate 纳入 `:core:uniffi` | Android/iOS 数据层全量换核与真机 E2E；`contracts/` 抽离；`shared/`/`*-next/` 物理删除 |
 | `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx | OOB 真机救援演练留账；A3 巨石清零（基线 6 个 Rust 生产文件 >1,500 行） |
 
-## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（16 项硬指标）
+## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（18 项硬指标）
 
 > 实测列冻结于 `db87af0a`（见页首）；当前执行基线 `eb396355` 与生产对账见 §0.1，不改写本表。
 
@@ -312,20 +312,22 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **CI 墙钟与 A3 巨石合规** | 45m 串行（`mysql:8.0`）；6 生产文件 > 1,500 行 | **`≤ 5m` 并行（`mysql:8.4`）；0 文件 > 1,500 行** | `rust-check.yml` + A3 硬阻断 |
 | **Git 二进制 Wasm 污染与空刷** | 3 天 27 次提交写 **71.1 MB**；31 次 hash 48% 空刷 | **`0 MB` 二进制入库 / `0` 次无关 hash 空刷** | `build-wasm-pkg.sh` 闭环缓存 + gitignore |
 | **工程防回归（接线/Env/防吞没/UI 视口）** | 6 项半成品潜伏；`architecture.md` 33 次冲突；4 浮层被裁 | **0 死代码未接线 / 自动生成 Env 文档 / 393px E2E 绿** | `-D dead_code` + `env-vars.gen.md` + Playwright 393px |
+| **机器级 Runtime 目录访问与提权（P8 / #6）** | 强绑 `--workspace-root`/`BERRY_ALLOWED_ROOTS`；无权报错卡死 | **0 运行目录限制，一次启动全盘任意目录建会话 + 无权走 OS 提权** | 零 root 启动 E2E + `permission_denied` 提权引导测试 |
+| **全栈纯 Rust 化与旧栈物理清零（#7）** | 残留 `core-bridge`/旧 MCP/`shared/`/`*-next/`/旧鉴权兼容 | **全栈业务核心 100% 纯 Rust；0 旧兼容壳 / 0 遗留旧栈** | 退役目录 0 文件 + 旧路由/旧 Token 0 命中门禁 |
 
 ---
 
-## 6. Owner 决策（已确认 2 条 · 待确认 5 条；2027-01-01）
+## 6. Owner 拍板定稿（7 / 7 全部已确认生效）
 
-> 第 **6、7** 条为 Owner 2027-01-01 已拍板，即刻生效（#6 → `2.2-W0-09`；#7 → 全部 2.2 任务终态总纲）。第 **1–5** 条仍是建议方案，**正式确认前不作为约束或验收依据**；Owner 确认后在对应行标「已确认」并在 §0.1 记日期。受影响的 `W0-02`/`W0-04`/`W2-02`/`W2-04`/`W2-06` 在确认前可做不依赖该决策的机械部分，不得按未决条目的口径对外宣称已定。
+> 全部 **7 项** Owner 拍板均已正式确认并即刻生效（#1–#5 于 2026-12-31 逐项确认；#6–#7 于 2027-01-01 确认生效），作为全部 2.2 Wave 0–3 实施与验收的唯一约束口径。
 
-| 决策项 | 关联任务 | 结论 / 建议（状态） | 落地约束 |
+| 决策项 | 关联任务 | Owner 拍板结论（全部已确认） | 落地约束 |
 |---|---|---|---|
-| **1. 旧鉴权与 `?token=` 退场** | `2.2-W0-02` | **立即切断 `?token=` 并将旧 HS256 JWT 降级为 `Caller::User`** | 生产 WS/SSE/Terminal 仅接受 `Authorization: Bearer` 与 30s `stream-ticket`；`BERRY_LEGACY_JWT_SECRET_FILE` 严禁再默认提权为 `Caller::Admin`，仅按其 `ns`/`uid` 映射至普通租户。 |
-| **2. FCM 穿透国内网络出口** | `2.2-W2-04` | **复用海外 Runner / 节点中继出网** | 与现役 Telegram 中继一致，经海外节点/Runner 加密中继转发 FCM v1 请求，零新增独立代理机器。 |
-| **3. 异地加密备份落点** | `2.2-W0-04` | **AWS `47.130.2.49` 备机 `age` 加密 `rsync`** | `nightly-backup.sh` 产出后先用离线公钥 `age` 加密，再通过免密 SSH `rsync` 同步至 AWS 备机并保留滚动保留期（异地 RPO `≤ 24h`）；私钥绝不落盘泉州中枢机。 |
-| **4. OTA Ed25519 签名密钥策略** | `2.2-W2-02` | **生成全新 Ed25519 密钥对做双钥过渡轮换** | `ota_verify.rs` 支持 `[old_pubkey, new_pubkey]` 双钥验证窗；CI 接入新离线私钥签发过渡包携带新公钥，全网 Runner 完成换装后再退役旧 `ota-public.pem` 公钥（`13f77491…`）并开启默认 `BERRY_OTA_REQUIRE_SIGNATURE=1`。 |
-| **5. Windows Runner 范围** | `2.2-W2-06` | **2.2 必选：同步交付 `windows-x64` 全套运行时** | Wave 2 必选补齐 Windows Named Pipe `ToolTransport`、Job Object 进程树强杀、Windows OTA 原子换装与 `host_health`，`rust-release.yml` 与 CI 锁死 4 架构矩阵（`linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`）。 |
+| **1. 旧鉴权与 `?token=` 退场** | `2.2-W0-02` | **✅ 已确认（2026-12-31）：立即切断 `?token=` 并将旧 HS256 JWT 降级为 `Caller::User`** | 生产 WS/SSE/Terminal 仅接受 `Authorization: Bearer` 与 30s `stream-ticket`；`BERRY_LEGACY_JWT_SECRET_FILE` 严禁再默认提权为 `Caller::Admin`，仅按其 `ns`/`uid` 映射至普通租户。 |
+| **2. FCM 穿透国内网络出口** | `2.2-W2-04` | **✅ 已确认（2026-12-31）：复用海外 Runner / 节点中继出网** | 与现役 Telegram 中继一致，经海外节点/Runner 加密中继转发 FCM v1 请求，零新增独立代理机器。 |
+| **3. 异地加密备份落点** | `2.2-W0-04` | **✅ 已确认（2026-12-31）：AWS `47.130.2.49` 备机 `age` 加密 `rsync`** | `nightly-backup.sh` 产出后先用离线公钥 `age` 加密，再通过免密 SSH `rsync` 同步至 AWS 备机并保留滚动保留期（异地 RPO `≤ 24h`）；私钥绝不落盘泉州中枢机。 |
+| **4. OTA Ed25519 签名密钥策略** | `2.2-W2-02` | **✅ 已确认（2026-12-31）：生成全新 Ed25519 密钥对做双钥过渡轮换** | `ota_verify.rs` 支持 `[old_pubkey, new_pubkey]` 双钥验证窗；CI 接入新离线私钥签发过渡包携带新公钥，全网 Runner 完成换装后再退役旧 `ota-public.pem` 公钥（`13f77491…`）并开启默认 `BERRY_OTA_REQUIRE_SIGNATURE=1`。 |
+| **5. Windows Runner 范围** | `2.2-W2-06` | **✅ 已确认（2026-12-31）：2.2 必选，同步交付 `windows-x64` 全套运行时** | Wave 2 必选补齐 Windows Named Pipe `ToolTransport`、Job Object 进程树强杀、Windows OTA 原子换装与 `host_health`，`rust-release.yml` 与 CI 锁死 4 架构矩阵（`linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`）。 |
 | **6. Agent Runtime 目录与权限模型** | `2.2-W0-09` | **✅ 已确认（2027-01-01）：机器级常驻 Runtime，一次启动即可；不再需要“运行目录”，取消目录白名单，任意目录可读/可打开工作区新建会话；无权限走 OS 提权/授权** | 去掉 `--cwd`/`BERRY_WORKSPACE_ROOTS`/`BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` 作为默认限制（`workspaceRoots` 仅作 UI 快捷入口，可为空）；Hub/Runner 接受任意合法绝对路径 `cwd`；只校验路径合法性与存在性；权限不足返回 `permission_denied` + OS 授权入口（macOS TCC/FDA、Linux polkit/sudo、Windows UAC）；多租户隔离靠 per-machine 凭据绑定，不靠目录白名单 |
 | **7. 彻底全面转 Rust，彻底淘汰旧栈** | 全部任务（`W2-03`/`W3-01`/`W3-02`/`W3-04`/`W3-06` 为终态门） | **✅ 已确认（2027-01-01）：全面迁移到 Rust，旧 TS 栈/旧实现全部物理淘汰；不留双轨、不留旧回退** | 终态门禁：`core-bridge` = 0 文件、旧 TS 影子状态 = 0 LOC、`shared/` = 0 文件、`android-next/ios-next` = 0 文件、旧 MCP 胶水/明文 `SESSION_TOKEN` = 0、旧 TS 栈与旧工作流 0 引用；业务逻辑/状态/协议/存储/数据层/CLI/Runtime 100% Rust（Wasm/UniFFI），仅 Web 与移动端保无业务逻辑原生呈现 UI；任何缺失功能在 Rust 层实现，禁止写回 TS/Bun/旧桥接 |
 
@@ -340,4 +342,3 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `source_seq` 唯一/去重约束 | **不做（改文档删声明）** | 幂等已由 `event_id` 保证；加唯一约束会挡 runner 重启后 `source_seq` 复用。删除 2.0 总账里的「未做」声明（本批已订正）。 |
 | `session_state.tools` 旧列 | **不专项；下次迁移顺手 DROP** | 0042 已清空数据（约 33 MB）；列保留是为了可回滚，不单开任务。 |
 | 60s/900s 等运维细节、历史 2.0 回执 | 归各自 SOP/台账 | 不再在 2.2 计划里重复记账。 |
-
