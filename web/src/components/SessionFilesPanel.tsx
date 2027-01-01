@@ -13,6 +13,8 @@ export const SESSION_FILES_PANEL_MIN_SCREEN_WIDTH = 1024
 export const SESSION_FILES_PANEL_POINTER_QUERY = '(hover: hover) and (pointer: fine)'
 /** The workspace container itself must fit the 424px chat plus the 480px default pane. */
 export const SESSION_FILES_PANEL_MIN_CONTAINER_WIDTH = 904
+/** Android WebViews can report no touch points and a desktop pointer; the UA still names the phone. */
+export const SESSION_FILES_PANEL_MOBILE_UA = /Android|iPhone|iPad|iPod|Mobile|Windows Phone|HarmonyOS|OpenHarmony/i
 
 export const SESSION_FILES_PANEL_RESIZE = {
     storageKey: 'berry-files-panel-width',
@@ -35,6 +37,11 @@ function touchSupportsDockedPanel(): boolean {
     return (navigator.maxTouchPoints ?? 0) === 0
 }
 
+function userAgentSupportsDockedPanel(): boolean {
+    if (typeof navigator === 'undefined') return true
+    return !SESSION_FILES_PANEL_MOBILE_UA.test(navigator.userAgent || '')
+}
+
 function primaryPointerSupportsDockedPanel(): boolean {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
     try {
@@ -49,6 +56,7 @@ function viewportSupportsDockedPanel(mql: Pick<MediaQueryList, 'matches'>): bool
         && screenSupportsDockedPanel()
         && primaryPointerSupportsDockedPanel()
         && touchSupportsDockedPanel()
+        && userAgentSupportsDockedPanel()
 }
 
 export function useSessionFilesPanelAvailable(): boolean {

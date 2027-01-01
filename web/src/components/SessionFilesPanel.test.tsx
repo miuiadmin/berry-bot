@@ -91,4 +91,25 @@ describe('useSessionFilesPanelAvailable', () => {
         render(<Harness />)
         expect(screen.getByTestId('docked')).toHaveTextContent('false')
     })
+
+    it('never docks in an Android WebView even when it claims a desktop viewport, screen and pointer', () => {
+        mockViewport({ wide: true, finePointer: true })
+        setScreenWidth(1440)
+        Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 0 })
+        const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent')
+        Object.defineProperty(navigator, 'userAgent', {
+            configurable: true,
+            value: 'Mozilla/5.0 (Linux; Android 10; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.0.0 Mobile Safari/537.36',
+        })
+        try {
+            render(<Harness />)
+            expect(screen.getByTestId('docked')).toHaveTextContent('false')
+        } finally {
+            if (originalUA) {
+                Object.defineProperty(navigator, 'userAgent', originalUA)
+            } else {
+                Reflect.deleteProperty(navigator, 'userAgent')
+            }
+        }
+    })
 })
