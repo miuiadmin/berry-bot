@@ -11,8 +11,8 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use berry_protocol::{
-    API_VERSION, AnyFrame, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, HubWelcome,
-    PROTOCOL_VERSION, RunnerEventBatch, RunnerHello, methods,
+    AnyFrame, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, RunnerEventBatch,
+    RunnerHello, methods,
 };
 use berry_store::{AppendOutcome, NewMachine};
 use futures_util::{FutureExt, StreamExt};
@@ -23,7 +23,9 @@ use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
 use crate::auth::{bearer_from_headers, token_matches};
 use crate::error::ApiError;
 use crate::state::{AppState, CONNECTION_BUFFER, RunnerHandle, broadcast_event, now_ms};
-use crate::ws_runner_state::{handle_command_receipt, handle_session_state, project_event};
+use crate::ws_runner_state::{
+    handle_command_receipt, handle_session_state, hub_welcome, project_event,
+};
 use crate::ws_util::{notification, rpc_error, rpc_result, send_value, with_runner_ws_limits};
 
 /// Maximum events accepted in one `runner.event` batch (M-11). Larger batches
@@ -255,6 +257,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // runner for 20 s the connection is dropped (machine offline; prompts are
     // re-queued when it reconnects).
     let mut last_rx = Instant::now();
+    let mut last_ping_sent: Option<Instant> = None;
     let ping_period = Duration::from_secs(5);
     // Runners heartbeat every 15 s; configurable via `BERRY_RUNNER_SILENCE_LIMIT_SECS`
     // (default 45 s = three heartbeats, clamped 15..=300 s; owner-13 / A-05).
@@ -296,7 +299,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                     break;
                 }
                 if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({}))) {
-                    let _ = out_tx.try_send(frame);
+                    if out_tx.try_send(frame).is_ok() {
+                        last_ping_sent = Some(Instant::now());
+                    }
                 }
             }
             incoming = stream.next() => {
@@ -324,6 +329,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                             &shutdown,
                             &out_tx,
                             &relay_tx,
+                            &mut last_ping_sent,
                             text.as_str(),
                         ))
                         .catch_unwind()
@@ -516,6 +522,7 @@ async fn handle_frame(
     shutdown: &Arc<Notify>,
     out_tx: &mpsc::Sender<String>,
     relay_tx: &mpsc::Sender<String>,
+    last_ping_sent: &mut Option<Instant>,
     text: &str,
 ) -> bool {
     let frame: AnyFrame = match serde_json::from_str(text) {
@@ -615,6 +622,12 @@ async fn handle_frame(
             crate::relay::runner_relay_frame(state, conn_id, method.as_str(), params);
             true
         }
+        methods::HUB_PONG => {
+            if let Some(sent) = last_ping_sent.take() {
+                crate::rpc_metrics::observe_ping_rtt(sent.elapsed().as_secs_f64());
+            }
+            true
+        }
         other => {
             tracing::debug!(method = %other, "unknown runner method");
             if let Some(id) = id {
@@ -706,24 +719,6 @@ async fn handle_spool_drained(
         crate::queue_wait::spawn_prompt_wait_sync_for_machine(state, pending.machine_id.clone());
     }
     keep
-}
-
-fn hub_welcome(state: &AppState) -> HubWelcome {
-    HubWelcome {
-        hub_version: state.config.hub_version.clone(),
-        protocol_version: PROTOCOL_VERSION,
-        api_version: API_VERSION,
-        // What this hub promises the runner; a runner that knows a name acts
-        // on it and one that does not ignores it.
-        limits: Some(json!({"eventBatchMax": RUNNER_EVENT_MAX_BATCH})),
-        capabilities: Some(json!({
-            "eventBatchAck": true,
-            "acceptedReceipt": true,
-            "activeTurns": true,
-            "steer": true,
-            "relayBodyZstd": true,
-        })),
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

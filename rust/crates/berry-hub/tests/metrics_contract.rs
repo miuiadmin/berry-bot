@@ -106,3 +106,64 @@ async fn metrics_reports_pending_notice_outbox_state() {
         refused.status().as_u16()
     );
 }
+
+/// W0-03: the hub's periodic `hub.ping` / runner `hub.pong` round trip is
+/// measured and exposed; hub-sla turns a p95 above 50ms into a failure.
+#[tokio::test]
+async fn hub_ping_pong_records_round_trip_histogram() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let mut runner = connect_runner(&hub, "m-ping").await;
+    let ping = recv_until_method(&mut runner, "hub.ping", std::time::Duration::from_secs(8))
+        .await
+        .expect("hub.ping arrives within the 5s ping tick");
+    assert_eq!(ping["method"], "hub.ping");
+    send_json(
+        &mut runner,
+        &serde_json::json!({"method": "hub.pong", "params": {"machineId": "m-ping"}}),
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let body = loop {
+        let scraped = client
+            .get(hub.url("/metrics"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        if scraped.contains("berry_hub_runner_ping_rtt_seconds_count ")
+            || tokio::time::Instant::now() >= deadline
+        {
+            break scraped;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert!(
+        body.contains("berry_hub_runner_ping_rtt_seconds_bucket{le=\"0.05\"}"),
+        "ping RTT histogram must be exposed: {body}"
+    );
+    let count_line = body
+        .lines()
+        .find(|line| line.starts_with("berry_hub_runner_ping_rtt_seconds_count "))
+        .expect("ping rtt count");
+    let count: u64 = count_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0);
+    assert!(
+        count >= 1,
+        "at least one ping round trip recorded: {count_line}"
+    );
+    hub.abort();
+    db.cleanup().await;
+}

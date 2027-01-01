@@ -41,6 +41,33 @@ fn metrics() -> &'static Mutex<HashMap<(String, String), Histogram>> {
     METRICS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn ping_rtt_metrics() -> &'static Mutex<Histogram> {
+    static PING_RTT: OnceLock<Mutex<Histogram>> = OnceLock::new();
+    PING_RTT.get_or_init(|| Mutex::new(Histogram::default()))
+}
+
+/// Record the round trip from sending `hub.ping` to receiving `hub.pong`.
+pub fn observe_ping_rtt(seconds: f64) {
+    ping_rtt_metrics()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .observe(seconds);
+}
+
+/// Snapshot of the hub.ping -> hub.pong round-trip histogram.
+pub fn ping_rtt_snapshot() -> RpcHistogramSnapshot {
+    let histogram = ping_rtt_metrics()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    RpcHistogramSnapshot {
+        method: "hub.ping".to_string(),
+        outcome: "pong".to_string(),
+        buckets: histogram.buckets,
+        count: histogram.count,
+        sum: histogram.sum,
+    }
+}
+
 fn normalize_method(method: &str) -> &'static str {
     match method {
         "hub.command.prompt" => "hub.command.prompt",
@@ -125,5 +152,9 @@ mod tests {
         histogram.observe(10.0);
         assert_eq!(histogram.count, 3);
         assert_eq!(histogram.buckets.iter().sum::<u64>(), 3);
+        observe_ping_rtt(0.02);
+        let ping = ping_rtt_snapshot();
+        assert_eq!(ping.method, "hub.ping");
+        assert!(ping.count >= 1);
     }
 }

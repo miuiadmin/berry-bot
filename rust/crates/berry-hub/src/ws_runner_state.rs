@@ -2,19 +2,37 @@
 //! handlers extracted from `ws_runner.rs` (graduating `ws_runner.rs` < 1,500 lines).
 
 use berry_protocol::{
-    BerryEvent, BerryEventPayload, RunnerCommandReceipt, RunnerSessionStateParams,
-    native_session_metadata_key,
+    API_VERSION, BerryEvent, BerryEventPayload, HubWelcome, PROTOCOL_VERSION, RunnerCommandReceipt,
+    RunnerSessionStateParams, native_session_metadata_key,
 };
 use berry_store::NewMessage as StoreNewMessage;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::state::{AppState, now_ms};
-use crate::ws_runner::respond_runner_error;
+use crate::ws_runner::{RUNNER_EVENT_MAX_BATCH, respond_runner_error};
 use crate::ws_util::{rpc_error, rpc_result, send_value};
 
 const MAX_COMMAND_ID_CHARS: usize = 128;
 const RECEIPT_STATES: &[&str] = &["accepted", "applied", "rejected", "failed"];
+
+pub(crate) fn hub_welcome(state: &AppState) -> HubWelcome {
+    HubWelcome {
+        hub_version: state.config.hub_version.clone(),
+        protocol_version: PROTOCOL_VERSION,
+        api_version: API_VERSION,
+        // What this hub promises the runner; a runner that knows a name acts
+        // on it and one that does not ignores it.
+        limits: Some(json!({"eventBatchMax": RUNNER_EVENT_MAX_BATCH})),
+        capabilities: Some(json!({
+            "eventBatchAck": true,
+            "acceptedReceipt": true,
+            "activeTurns": true,
+            "steer": true,
+            "relayBodyZstd": true,
+        })),
+    }
+}
 
 pub(crate) async fn project_event(state: &AppState, session_id: &str, event: &BerryEvent) {
     if let BerryEventPayload::MessageSettled {

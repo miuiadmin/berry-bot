@@ -93,6 +93,39 @@ REQUIRED_METRIC_FAMILIES = (
 )
 
 
+def parse_ping_rtt_p95(metrics_text: str) -> tuple[str, int] | None:
+    """p95 upper bucket of berry_hub_runner_ping_rtt_seconds, if observed."""
+    pattern = re.compile(
+        r'^berry_hub_runner_ping_rtt_seconds_bucket\{le="([^"]*)"\}\s+(\S+)$'
+    )
+    by_le: dict[str, int] = {}
+    for line in metrics_text.splitlines():
+        match = pattern.match(line.strip())
+        if not match:
+            continue
+        le, raw_count = match.groups()
+        try:
+            by_le[le] = int(float(raw_count))
+        except ValueError:
+            continue
+    total = by_le.get("+Inf", 0)
+    if total <= 0:
+        return None
+    target = 0.95 * total
+    ordered = []
+    for le, count in by_le.items():
+        if le == "+Inf":
+            ordered.append((float("inf"), "+Inf", count))
+        else:
+            try:
+                ordered.append((float(le), le, count))
+            except ValueError:
+                continue
+    ordered.sort()
+    p95 = next((le for _, le, count in ordered if count >= target), "+Inf")
+    return p95, total
+
+
 def evaluate_metrics(
     metrics_text: str,
     health_build: str | None,
@@ -132,6 +165,14 @@ def evaluate_metrics(
         print(f"[metrics] {label} p95<={le}s count={count} (budget <= {budget_ms}ms)")
         if le == "+Inf" or float(le) * 1000.0 > budget_ms:
             failures.append(f"{label} p95 bucket {le}s > {budget_ms}ms")
+    ping = parse_ping_rtt_p95(metrics_text)
+    if ping is None:
+        print("[metrics] ping rtt histogram not observed yet")
+    else:
+        le, count = ping
+        print(f"[metrics] ping rtt p95<={le}s count={count} (budget <= 50ms)")
+        if le == "+Inf" or float(le) * 1000.0 > 50.0:
+            failures.append(f"ping rtt p95 bucket {le}s > 50ms")
     return failures
 
 
