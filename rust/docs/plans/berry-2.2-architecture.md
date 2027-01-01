@@ -209,7 +209,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 - **目标设计**：
   1. **UniFFI 回归主干与能力 100% 对齐**：恢复 `berry-client-uniffi` 进 `rust/Cargo.toml` 默认 CI 校验（修 `MachinesChanged` E0004、解决 Kotlin 2.x 异常签名）；暴露 `SqliteStorage`、`load/save_persisted_state`、33 个缺失核心方法、22 个 `berry-domain` 辅助、Outbox 附件与删除、stream-ticket、`/ws/v1/terminal` PTY；用无锁快照读替代 `thread::park` 阻塞调用；CI 自动运行 `kotlinc`/`swiftc` 绑定编译检查。
   2. **Hub 原生推送平面**：迁移 `devices` 表增 `push_key`、`namespace`、`platform`、`device_id` 列；在 `notice_planner.rs` 增 `native_push` 通道实现 APNs HTTP/2 + FCM v1（含经海外 Runner 中继穿透 GFW 的可选出口）+ `berry-push-v1` E2E 载荷加密，复用现有 `POST /api/v1/devices` 契约。
-  3. **抽离 `contracts/` → 换核 → 物理退役 `shared/`**：将 `toolSemantics.v1.json`、`fixtures/`、`tokens/`、`icons/` 抽至纯静态、无 TS 源码的 `contracts/`，完成 Android/iOS 数据层换核与真机验证后，**物理删除 `shared/`、`android-next/`、`ios-next/`**，达成全仓 **0 遗留 TS**。
+  3. **抽离 `contracts/` → 换核 → 物理退役 `shared/`**：将 `toolSemantics.v1.json`、`fixtures/`、`tokens/`、`icons/` 抽至纯静态、无 TS 源码的 `contracts/`，完成 Android/iOS 数据层换核与真机验证后，**物理删除 `shared/`、`android-next/`、`ios-next/`**，达成 **0 遗留旧栈 TS**（仅 `web`/`website`/`docs` 的呈现 UI 可为 TS/React，不含业务逻辑）。
 - **硬指标**：Android/iOS 业务核心/数据层/协议/存储 100% 经 Rust（UniFFI）——杀进程重启后游标与含附件 Outbox 100% 恢复；真机 APNs/FCM E2E 推送端到端送达；全仓 `shared/` + `android-next/` + `ios-next/` = **0 文件 / 0 引用**；旧 TS 实现（含 `shared/` 全部 250 文件）物理删除；原生 Compose/SwiftUI 仅保留呈现 UI。
 - **明确非目标**：不重做 Android Compose / iOS SwiftUI 界面，严格坚持「换核不换 UI」。
 
@@ -270,7 +270,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-01` | P0 | 4 家 Adapter 注入 `berry` CLI 引导并物理删除 4,616 LOC 旧 MCP 胶水与明文 `SESSION_TOKEN` | `W2-01`, `W2-02`, `W2-06` | `berry-runner/src` 中 `BERRY_SESSION_TOKEN` = 0 命中；4 端全工具 E2E 绿 |
 | `2.2-W3-02` | P0 | Web Strangler Stage 4：物理删 `core-bridge` 与 23.7K LOC TS 影子状态，只留 `≤ 2K` 无业务逻辑原生 v1 呈现薄壳 + 拆 `SessionChat` | `W2-03` | `core-bridge` = **0 文件/0 LOC（0 Legacy RouteDef）**；旧 TS 影子状态 = **0 LOC**；`index-*.js ≤ 350 KB`、`SessionChat ≤ 350 KB`；全部 Web 单测与 E2E 绿 |
 | `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 数据层 UniFFI 换核 | `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；双端真机登录/发消息/断点续传/原生推送 E2E 绿 |
-| `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成全仓 0 遗留 TS | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；全 CI 与规则自测 100% 绿 |
+| `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成 0 遗留旧栈 TS（仅呈现 UI 可为 TS/React） | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；旧栈 TS/业务逻辑 0 引用、0 文件；全 CI 与规则自测 100% 绿 |
 | `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store 6 个 + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
 | `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 14/14 达标 |
 
