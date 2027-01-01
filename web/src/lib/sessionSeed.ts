@@ -101,6 +101,18 @@ export function sessionSeedFromSummary(summary: SessionSummary): Session {
         // the schema default and SessionHeader's `activeAt || updatedAt`
         // fallback chain handles it like a legacy null.
         activeAt: summary.activeAt ?? 0,
+        // Opening a running session must keep the running clock continuous:
+        // seed the turn start from the row instead of letting the first
+        // render fall back to "now" (which restarted the working timer at 0).
+        ...(summary.thinking
+            ? {
+                activeTurnStartedAt: summary.activeTurnStartedAt
+                    ?? (summary.activeAt && summary.activeAt > 0 ? summary.activeAt : null)
+                    ?? (summary.lastUserMessageAt && summary.lastUserMessageAt > 0 ? summary.lastUserMessageAt : null),
+                thinkingAt: summary.activeTurnStartedAt
+                    ?? (summary.activeAt && summary.activeAt > 0 ? summary.activeAt : 0)
+            }
+            : { activeTurnStartedAt: null, thinkingAt: 0 }),
         metadata: seedMetadata(summary.metadata),
         // Version watermarks are always present even in slim rows (the SSE
         // patch gates compare against them; omitting would drop patches).
@@ -120,8 +132,6 @@ export function sessionSeedFromSummary(summary: SessionSummary): Session {
         namespace: '',
         seq: 0,
         agentState: null,
-        thinkingAt: 0,
-        activeTurnStartedAt: undefined,
         backgroundTasks: undefined,
         todos: undefined,
         teamState: undefined,

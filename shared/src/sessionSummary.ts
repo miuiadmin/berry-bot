@@ -100,6 +100,8 @@ export type SessionSummary = {
     active: boolean
     thinking: boolean
     activeAt: number
+    /** Epoch ms when the current/last turn started; carried so an opened page can show the real working clock before detail loads. */
+    activeTurnStartedAt?: number | null
     updatedAt: number
     /** Creation time is the stable order key before the first user message. */
     createdAt?: number

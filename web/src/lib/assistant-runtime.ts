@@ -396,53 +396,86 @@ export function computeTurnWorkHeaders(
     isRunning: boolean,
     activeTurnStartedAt: number | null,
 ): Map<string, TurnWorkHeader> {
-    type Group = {
+    type Run = {
         firstId: string
-        startedAt: number | null
-        endedAt: number | null
         hasWork: boolean
-        durationMs?: number
         tools: ToolCallBlock[]
         toolsAtLastText: ToolCallBlock[] | null
         hasGroupedTools: boolean
         hasGroupedToolsAtLastText: boolean
     }
-    const groups: Group[] = []
-    let current: Group | null = null
+    type Turn = {
+        startedAt: number | null
+        endedAt: number | null
+        hasWork: boolean
+        durationMs?: number
+        runs: Run[]
+    }
+    const turns: Turn[] = []
+    let current: Turn | null = null
+    let currentRun: Run | null = null
+    let runOpen = false
     let latestUserInvokedAt: number | null = null
-    const flush = () => {
-        if (current) groups.push(current)
+    const flushTurn = () => {
+        if (current) turns.push(current)
         current = null
+        currentRun = null
+        runOpen = false
     }
     for (const block of blocks) {
-        if (visibleBlockRole(block) !== 'assistant') {
-            flush()
-            if (block.kind === 'user-text') latestUserInvokedAt = block.invokedAt ?? null
+        const role = visibleBlockRole(block)
+        if (role !== 'assistant') {
+            if (role === 'user' || block.kind === 'user-text') {
+                // A new prompt starts a new turn. Everything the previous turn
+                // did (even across system/event rows) stays one turn with one
+                // work clock.
+                flushTurn()
+                if (block.kind === 'user-text') {
+                    latestUserInvokedAt = block.invokedAt ?? block.createdAt
+                }
+            } else {
+                // System / event rows split assistant-ui's contiguous messages
+                // but not the turn: the next assistant message is a continuation
+                // of the same task and shares its single work header.
+                runOpen = false
+            }
             continue
         }
         const timestamp = getBlockPresentationTimestamp(block)
         if (!current) {
             current = {
-                firstId: block.id,
                 startedAt: latestUserInvokedAt ?? block.invokedAt ?? block.createdAt,
                 endedAt: timestamp,
+                hasWork: false,
+                runs: [],
+            }
+        }
+        current.endedAt = Math.max(current.endedAt ?? 0, timestamp)
+        if (!runOpen || !currentRun) {
+            currentRun = {
+                firstId: block.id,
                 hasWork: false,
                 tools: [],
                 toolsAtLastText: null,
                 hasGroupedTools: false,
                 hasGroupedToolsAtLastText: false,
             }
+            current.runs.push(currentRun)
+            runOpen = true
         }
-        current.endedAt = Math.max(current.endedAt ?? 0, timestamp)
-        if (blockHasWork(block)) current.hasWork = true
+        const run = currentRun
+        if (blockHasWork(block)) {
+            run.hasWork = true
+            current.hasWork = true
+        }
         if (block.kind === 'agent-text') {
-            current.toolsAtLastText = current.tools.slice()
-            current.hasGroupedToolsAtLastText = current.hasGroupedTools
+            run.toolsAtLastText = run.tools.slice()
+            run.hasGroupedToolsAtLastText = run.hasGroupedTools
         } else if (block.kind === 'tool-group') {
-            current.tools.push(...block.tools)
-            current.hasGroupedTools = true
+            run.tools.push(...block.tools)
+            run.hasGroupedTools = true
         } else if (block.kind === 'tool-call') {
-            current.tools.push(block)
+            run.tools.push(block)
         }
         const durationCandidate = block.kind === 'tool-group'
             ? block.roundSummary?.durationMs
@@ -454,31 +487,37 @@ export function computeTurnWorkHeaders(
                 : Math.max(current.durationMs, durationCandidate)
         }
     }
-    flush()
+    flushTurn()
     const headers = new Map<string, TurnWorkHeader>()
-    for (let index = 0; index < groups.length; index += 1) {
-        const group = groups[index]!
-        if (!group.hasWork) continue
+    for (let index = 0; index < turns.length; index += 1) {
+        const turn = turns[index]!
+        if (!turn.hasWork) continue
+        // The header belongs to the first message run that actually carries
+        // work: a plain text preamble followed by tool work still gets one
+        // "Worked for" panel, and later runs in the same turn never get a
+        // second clock of their own.
+        const headerRun = turn.runs.find((run) => run.hasWork)
+        if (!headerRun) continue
         let running = false
         if (isRunning) {
             if (activeTurnStartedAt !== null) {
-                running = (group.endedAt ?? 0) >= activeTurnStartedAt
-                    || (group.startedAt ?? 0) >= activeTurnStartedAt
+                running = (turn.endedAt ?? 0) >= activeTurnStartedAt
+                    || (turn.startedAt ?? 0) >= activeTurnStartedAt
             } else {
-                running = index === groups.length - 1
+                running = index === turns.length - 1
             }
         }
-        let durationMs = group.durationMs
-        if (durationMs === undefined && group.startedAt !== null && group.endedAt !== null && group.endedAt >= group.startedAt) {
-            durationMs = group.endedAt - group.startedAt
+        let durationMs = turn.durationMs
+        if (durationMs === undefined && turn.startedAt !== null && turn.endedAt !== null && turn.endedAt >= turn.startedAt) {
+            durationMs = turn.endedAt - turn.startedAt
         }
-        headers.set(group.firstId, {
-            startedAt: group.startedAt,
-            endedAt: group.endedAt,
+        headers.set(headerRun.firstId, {
+            startedAt: turn.startedAt,
+            endedAt: turn.endedAt,
             durationMs,
             running,
-            tools: group.toolsAtLastText ?? group.tools,
-            hasGroupedTools: group.toolsAtLastText !== null ? group.hasGroupedToolsAtLastText : group.hasGroupedTools,
+            tools: headerRun.toolsAtLastText ?? headerRun.tools,
+            hasGroupedTools: headerRun.toolsAtLastText !== null ? headerRun.hasGroupedToolsAtLastText : headerRun.hasGroupedTools,
         })
     }
     return headers

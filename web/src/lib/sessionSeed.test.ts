@@ -12,6 +12,7 @@ function fullRow(): SessionSummary {
         active: true,
         thinking: true,
         activeAt: 1234,
+        activeTurnStartedAt: 1200,
         updatedAt: 2000,
         createdAt: 1000,
         lastUserMessageAt: 1900,
@@ -71,6 +72,7 @@ describe('sessionSeedFromSummary', () => {
             active: true,
             thinking: true,
             activeAt: 1234,
+            activeTurnStartedAt: 1200,
             updatedAt: 2000,
             createdAt: 1000,
             pinned: true,
@@ -98,6 +100,20 @@ describe('sessionSeedFromSummary', () => {
     it('keeps null metadata null', () => {
         const row = { ...fullRow(), id: 's-nullmeta', metadata: null }
         expect(sessionSeedFromSummary(row).metadata).toBeNull()
+    })
+
+    it('seeds the running turn clock from the list row instead of restarting at zero', () => {
+        const fromExplicit = sessionSeedFromSummary({ ...fullRow(), activeTurnStartedAt: 1_200 } as SessionSummary)
+        expect(fromExplicit.activeTurnStartedAt).toBe(1_200)
+        expect(fromExplicit.thinkingAt).toBe(1_200)
+        // Older rows without the explicit field fall back to their active start
+        // (or the latest user message).
+        const fromActiveAt = sessionSeedFromSummary({ ...fullRow(), activeTurnStartedAt: undefined, activeAt: 1_500 } as SessionSummary)
+        expect(fromActiveAt.activeTurnStartedAt).toBe(1_500)
+        const fromUserMessage = sessionSeedFromSummary({ ...fullRow(), activeTurnStartedAt: undefined, activeAt: 0, lastUserMessageAt: 1_600 } as SessionSummary)
+        expect(fromUserMessage.activeTurnStartedAt).toBe(1_600)
+        const stopped = sessionSeedFromSummary({ ...fullRow(), thinking: false, activeAt: 1_700 } as SessionSummary)
+        expect(stopped.activeTurnStartedAt).toBeNull()
     })
 
     it('materializes schema defaults for keys a slim row omits', () => {
