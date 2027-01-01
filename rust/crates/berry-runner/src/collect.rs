@@ -20,8 +20,10 @@ use berry_protocol::{
 };
 
 mod dsh;
+mod opencode;
 mod pi;
 pub use dsh::*;
+pub use opencode::*;
 pub use pi::*;
 
 /// The three keys of a Claude Code `env` block that are not model seats.
@@ -92,6 +94,11 @@ pub fn collect(request: &CollectModelSetupRequest) -> CollectModelSetupResponse 
     }
     if let Some(text) = read_to_string(pi_models_path()) {
         response.gateways.extend(collect_pi(&text, |name| {
+            non_blank(std::env::var(name).ok())
+        }));
+    }
+    if let Some(text) = read_to_string(opencode_config_path()) {
+        response.gateways.extend(collect_opencode(&text, |name| {
             non_blank(std::env::var(name).ok())
         }));
     }
