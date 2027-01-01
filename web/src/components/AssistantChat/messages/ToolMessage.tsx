@@ -393,7 +393,7 @@ function HappyNestedBlockList(props: {
                 if (block.kind === 'cli-output') {
                     const alignClass = block.source === 'user' ? 'ml-auto w-full max-w-[92%]' : ''
                     return (
-                        <div key={`cli:${block.id}`} className="px-1 min-w-0 max-w-full overflow-x-hidden">
+                        <div key={`cli:${block.id}`} className="px-1 min-w-0 max-w-full overflow-x-clip">
                             <div className={alignClass}>
                                 <CliOutputBlock text={block.text} />
                             </div>
@@ -570,7 +570,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
 
     if (isToolGroupBlock(artifact)) {
         return (
-            <div data-berry-share-exclude="true" className="py-1 min-w-0 max-w-full overflow-x-hidden">
+            <div data-berry-share-exclude="true" className="py-1 min-w-0 max-w-full overflow-x-clip">
                 <ToolGroupCard
                     block={artifact}
                     metadata={ctx.metadata}
@@ -581,7 +581,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
 
     if (isGeneratedImageBlock(artifact)) {
         return (
-            <div className="py-1 min-w-0 max-w-full overflow-x-hidden">
+            <div className="py-1 min-w-0 max-w-full overflow-x-clip">
                 <GeneratedImageCard block={artifact} />
             </div>
         )
@@ -589,7 +589,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
 
     if (isDeliveredFileBlock(artifact)) {
         return (
-            <div className="py-1 min-w-0 max-w-full overflow-x-hidden">
+            <div className="py-1 min-w-0 max-w-full overflow-x-clip">
                 <DeliveredFileCard block={artifact} />
             </div>
         )
@@ -604,7 +604,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
         const hasDetails = hasArgsText || hasResult
 
         return (
-            <div data-berry-share-exclude="true" className="py-1 min-w-0 max-w-full overflow-x-hidden">
+            <div data-berry-share-exclude="true" className="py-1 min-w-0 max-w-full overflow-x-clip">
                 <FlatFallbackTool
                     label={t('tool.label', { name: props.toolName ?? '' })}
                     errorLabel={props.isError ? t('tool.errorLabel') : null}
@@ -628,7 +628,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
     const taskChildren = isTask ? splitTaskChildren(block) : null
 
     return (
-        <div data-berry-share-exclude="true" className="py-1 min-w-0 max-w-full overflow-x-hidden">
+        <div data-berry-share-exclude="true" className="py-1 min-w-0 max-w-full overflow-x-clip">
             <ToolCard
                 api={ctx.api}
                 sessionId={ctx.sessionId}

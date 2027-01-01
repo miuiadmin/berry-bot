@@ -663,7 +663,7 @@ export function useSessionChatView(ctx: any) {
         // (440px, see BotLedgerSheet) plus a gap, so the header's buttons and the composer's send key
         // reflow into the remaining width instead of sitting under the sheet. Below sm: the ledger
         // is a full-screen modal and nothing is padded.
-        <div className={`flex h-full min-h-0 min-w-0 w-full max-w-full flex-col overflow-x-hidden${homeBot && ledgerOpen ? ' sm:pr-[452px]' : ''}`}>
+        <div className={`flex h-full min-h-0 min-w-0 w-full max-w-full flex-col overflow-x-clip${homeBot && ledgerOpen ? ' sm:pr-[452px]' : ''}`}>
             <SessionHeader
                 session={props.session}
                 fileChanges={latestFileChanges}

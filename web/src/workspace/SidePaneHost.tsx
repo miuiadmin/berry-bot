@@ -271,11 +271,11 @@ export function SessionWorkspaceLayout(props: {
         <div
             ref={rootRef}
             data-testid="session-workspace-layout"
-            className="relative flex h-full min-h-0 min-w-0 w-full max-w-full overflow-x-hidden"
+            className="relative flex h-full min-h-0 min-w-0 w-full max-w-full overflow-x-clip"
         >
             <div
                 id="session-workspace-chat"
-                className={`${overlayOpen ? 'hidden' : 'flex'} min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden`}
+                className={`${overlayOpen ? 'hidden' : 'flex'} min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-clip`}
                 inert={overlayOpen}
             >
                 {children}
