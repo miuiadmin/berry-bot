@@ -4,7 +4,7 @@
 # 为什么要有这个脚本：2026-12-28 一天里生产中枢因换装停机三次（一次 53 分钟），都是会话各自从
 # 自己的工作树出构建、手工 install + restart、换完不看日志：构建落后于数据库、带重复的迁移编号、
 # 或者从落后于 tip 的树出构建把别人的改动顶掉。这个脚本把这件事收成一条命令：
-#   1. 只从 refs/heads/rust-rewrite 的当前 tip 开一个干净的工作树构建（不带任何未提交改动）；
+#   1. 只从 refs/heads/main 的当前 tip 开一个干净的工作树构建（不带任何未提交改动）；
 #   2. tip 动了就停（构建之后、上传之后各看一次；除非 --allow-stale），并且线上的构建必须是这次要上的提交的
 #      祖先、换装时主机侧拿到锁后再核对一次线上没被别人换过（hub-swap.sh --expect-live）——
 #      别人刚部署的东西不能被旧构建顶掉；
@@ -69,7 +69,7 @@ while [ $# -gt 0 ]; do
 done
 die() { echo "✗ $*" >&2; exit "${2:-5}"; }
 
-TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 rust-rewrite"
+TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 main"
 [ -n "$LABEL" ] || LABEL=$(git -C "$REPO_DIR" rev-parse --short "$TIP")
 STAMP=$(date +%Y%m%d-%H%M%S)
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/berry-deploy-$LABEL-XXXXXX")

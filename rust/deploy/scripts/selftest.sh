@@ -336,14 +336,14 @@ test_deploy_guard() {
   . "$SCRIPT_DIR/lib/deploy-guard.sh"
   local t; t="$(mktemp -d "${TMPDIR:-/tmp}/berry-selftest-guard.XXXXXX")"
   local g; g=(git -C "$t" -c user.name=selftest -c user.email=selftest@local)
-  git -C "$t" init -q -b rust-rewrite 2>/dev/null || git -C "$t" init -q
+  git -C "$t" init -q -b main 2>/dev/null || git -C "$t" init -q
   "${g[@]}" commit -q --allow-empty -m c1
   "${g[@]}" commit -q --allow-empty -m c2
   local c1 c2; c2=$(git -C "$t" rev-parse --short=8 HEAD); c1=$(git -C "$t" rev-parse --short=8 HEAD~1)
   "${g[@]}" checkout -q -b side
   "${g[@]}" commit -q --allow-empty -m s1
   local side; side=$(git -C "$t" rev-parse --short=8 HEAD)
-  "${g[@]}" checkout -q rust-rewrite
+  "${g[@]}" checkout -q main
   "${g[@]}" commit -q --allow-empty -m c3
   local tip; tip=$(git -C "$t" rev-parse HEAD)
   expect_rc 0 "线上是 tip 的祖先（$c1）→ 放行" live_build_is_ancestor "$t" "$c1" "$tip"

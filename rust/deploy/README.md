@@ -11,7 +11,7 @@
 - `scripts/migrate.sh` — 旧 Berry SQLite + Claude/Codex/OpenCode/Pi/Cursor 本地会话 → MySQL（默认 dry-run，`--apply` 写入；显式 `--legacy <path>` 默认只选旧库来源）
 - `scripts/smoke.sh` — 已运行栈的 API 冒烟检查；`quick.env` 的 `WEB_ENABLED=0`/未设时默认跳过 web 检查（显式 `--web <url>` 仍检查；显式传 `--web` 时 web-next 原型额外查 `/config`、`/pkg`，旧 Web 壳只查首页）
 - `scripts/backup.sh` — MySQL dump + blobs + env + SHA256SUMS 备份（保留最近 N 份）
-- `scripts/deploy-hub.sh` — **生产中枢的换装入口**：从 `rust-rewrite` 的 tip 开干净工作树交叉构建 → 上传 → 主机侧 `host/hub-swap.sh`（迁移预检、锁、备份、换、健康门禁、不过就回滚、台账）。换装前三道闸：构建之后、上传之后各核对一次分支 tip 动没动（动了就停，`--allow-stale` 才继续）；线上 `/health` 报的构建必须是待上提交的祖先（`lib/deploy-guard.sh`：线上跑着别的分支上的构建时拒绝上传）；主机侧拿到锁后再核对线上构建还是上传前读到的那个（`--expect-live`，变了就不换，退出码 3）。主机侧脚本取自 tip 的工作树，不是运行这个脚本的目录。`--check-only` 只做迁移预检；`--rollback [--to prev|last-good|prev-<label>]`（`--list` / `--dry-run` / `--no-smoke` / `--note <原因>`）退回一个已有构建（只换二进制，迁移快照对账）
+- `scripts/deploy-hub.sh` — **生产中枢的换装入口**：从 `main` 的 tip 开干净工作树交叉构建 → 上传 → 主机侧 `host/hub-swap.sh`（迁移预检、锁、备份、换、健康门禁、不过就回滚、台账）。换装前三道闸：构建之后、上传之后各核对一次分支 tip 动没动（动了就停，`--allow-stale` 才继续）；线上 `/health` 报的构建必须是待上提交的祖先（`lib/deploy-guard.sh`：线上跑着别的分支上的构建时拒绝上传）；主机侧拿到锁后再核对线上构建还是上传前读到的那个（`--expect-live`，变了就不换，退出码 3）。主机侧脚本取自 tip 的工作树，不是运行这个脚本的目录。`--check-only` 只做迁移预检；`--rollback [--to prev|last-good|prev-<label>]`（`--list` / `--dry-run` / `--no-smoke` / `--note <原因>`）退回一个已有构建（只换二进制，迁移快照对账）
 - `scripts/host/hub-swap.sh` — 主机侧换装脚本（`deploy-hub.sh` 调用，也可对一个已上传的目录直接调；`--status` 看现状，`--dry-run` 只预检，`--expect-live <构建>` 拿到锁后核对线上构建、对不上不换）；换装时把该构建的迁移文件快照到 `/opt/berry-rust/migrations/<构建 sha12>/` 供回滚对账
 - `scripts/host/hub-rollback.sh` — 主机侧回滚脚本（`deploy-hub.sh --rollback` 调用）：把中枢换回 `berry-hub.prev-*` / `berry-hub.last-good`（只换二进制、不碰 `_sqlx_migrations`）；若目标构建有迁移快照就逐条比生产库 `_sqlx_migrations`（缺/改 → 拒绝，退出码 3），库里更新迁移由 ignore_missing 容忍；换完过同一套健康门禁 + API 冒烟，不过就把回滚前的构建放回去（退出码 1）；回滚前的构建留作 `berry-hub.rollback-from-<时间>`；台账 `op=rollback`
 - `scripts/selftest.sh` — 部署/迁移脚本的**沙盒自测**（临时目录 + 假 systemctl/curl/mysql/mysqldump，不碰生产、不需要 docker；`check.sh` 之后的 CI 步骤同跑）：backup 裁剪不删根 + SHA256SUMS 可验；hub-swap 迁移预检的四种拒绝（重号 / 改内容 / VersionMissing / 同内容换号）与放行，真换一遍（`--expect-live` 一致换好、上传期间线上构建变了拒绝 3 且台账 `refused`、同一个提交先被上了不拦、中枢不回答不拦）；lib/deploy-guard 的祖先核对（祖先放行、别的分支拒绝、对不上提交只提示）；web-swap 换装/入口变了拒绝/核对不过回滚；hub-rollback 迁移快照对账拒收与回滚成功写台账；restore-drill 参数护栏
@@ -20,7 +20,7 @@
 - `scripts/host/hub-smoke.py` — 换装门禁的第二半：中枢起来了还要能用——机器回连、WebSocket 握手、会话列表、建一个临时会话再删掉（不调用模型）；`hub-swap.sh` 换装后自动跑，`hub-swap.sh --smoke` 随时可单独跑
 - `scripts/host/hub-prune.sh` — **回滚件的保留策略**：每类（`berry-hub.prev-*`、`berry-importer.prev-*`、`web.prev-*`、`/root/berry-stage` 下的暂存目录）只留复制时间最近的 N 份（默认 10，`BERRY_DEPLOY_KEEP_ROLLBACK`；0 = 不清理），其余删掉——删的都只是能由提交重新构建出来的东西。`hub-swap.sh` / `web-swap.sh` 换好之后自动跑；单独跑默认是**干跑**（只列不删），`--apply` 才删。永远不碰在跑的、`last-good`、`bad.*`、换装备份和每日备份、复制不到 60 分钟的（可能是正在进行的换装）、放着 env 备份 / `*.pre-*` / `*.bak*` / `*.sql*` 的暂存目录，以及 `/root/berry-stage` 下散放的文件。2026-12-28 一天留下 103 个 `.prev-*`（2.1 GB）、71 个 `web.prev-*`（1.1 GB）、64 个暂存目录（1.7 GB），此前没有任何东西清理。
 - `scripts/prod-smoke.py` — **真 agent 生产冒烟**（换完中枢 / runner 后像用户那样走一遍）：在一台真机器（默认「主机 A」的 claude）上建临时会话 → 发一条中文 prompt 要求用 Read 工具读文件并用中文回答 → 等 `turn.ended` completed，确认出现 `tool.started` 与 `message.settled` → 归档并删除会话。需要 `BERRY_CLIENT_TOKEN`；默认对 `https://berry.ucyy.cn`、超时 180 秒
-- `scripts/deploy-runner.sh` — **Runner 构建的发布入口**：从 `rust-rewrite` 的 tip 开干净工作树构建本机 runner（标签 = tip 短哈希）→ 经跳板上传 → 主机 `publish-runner-build.sh` 放到中枢 `runner_builds`；各机器在升级循环空闲时自动换上。`--build-only` 只构建
+- `scripts/deploy-runner.sh` — **Runner 构建的发布入口**：从 `main` 的 tip 开干净工作树构建本机 runner（标签 = tip 短哈希）→ 经跳板上传 → 主机 `publish-runner-build.sh` 放到中枢 `runner_builds`；各机器在升级循环空闲时自动换上。`--build-only` 只构建
 - `scripts/deploy-web.sh` — **旧 Web 壳的换装入口**：从 tip 的干净工作树构建（主工作树的 `web/`、`shared/` 有未提交改动就不部署）→ 主机侧 `host/web-swap.sh`（线上入口仍是构建时看到的那个才换；经 nginx 核对，不过就回滚）
 - `scripts/host/hub-alert.sh` — 每分钟看 `/health` 通不通（连续 2 分钟不通才推、恢复再推）、根分区剩余、最近一份备份的新旧；通道在 `/etc/berry/alert.env`（Server酱 SendKey、webhook 或 Telegram，模板 `env/alert.env.example`；都没配只记日志，退出码 0 = 至少一条发出去了）。主机在大陆，**Telegram 直连不通**（要经 `BERRY_ALERT_TELEGRAM_API_BASE` 指到的入口），Server酱通。`hub-alert.sh --test` 发一条测试。**Server酱免费档每天 5 条、按 SendKey 计**，和中枢自己的 `BERRY_SERVERCHAN_SENDKEY`（`notify.rs`，推权限请求/提问/回合失败）共用——所以中枢那边启用时必须设 `BERRY_SERVERCHAN_DAILY_CAP`（生产上是 2，给告警留 3 条）。Server酱和 Telegram 拒收时也回 HTTP 200，两处都按返回 JSON 里的 `code`/`ok` 判成败，被拒收的不占额度；Server酱 说额度用完（`code 40001`）后中枢当天不再试。额度没有查询接口：主机这边今天发了几条记在 `/var/lib/berry-hub-alert/`、每发一条写一行日志，中枢那边看 `serverchan took the push`。中枢的 Telegram 通知在自己发不出去时交给一台在线 runner 代发（同 Web Push 经机器发 FCM 的路）；中枢自己起的告警（`alerts.rs`）走 Web Push 和 webhook/Telegram，不走 Server酱。接通道的做法见 `.agents/skills/berry-notify-channel/SKILL.md`
 - `scripts/host/nightly-backup.sh` — 每日 03:30 备份 Rust 栈的 MySQL、blobs、hub.env 到 `/root/berry-backups-nightly`（留 7 份；换装时的备份只留 7 份，单独放才不会被挤掉）；`berry-rust-backup.timer`
@@ -47,7 +47,7 @@ bash rust/deploy/scripts/migrate.sh --apply      # 导入
 2026-12-28 一天里生产中枢因换装停机三次（最长 53 分钟）：会话各自从自己的工作树出构建、手工 `install` + `restart`、换完不看日志。自那之后换中枢只走一条命令：
 
 ```bash
-bash rust/deploy/scripts/deploy-hub.sh                 # 从 rust-rewrite 的 tip 构建并换上；退出码就是结果
+bash rust/deploy/scripts/deploy-hub.sh                 # 从 main 的 tip 构建并换上；退出码就是结果
 bash rust/deploy/scripts/deploy-hub.sh --check-only    # 不构建：只看 tip 的迁移目录能不能上生产
 bash rust/deploy/scripts/deploy-hub.sh --build-only    # 只构建
 ```

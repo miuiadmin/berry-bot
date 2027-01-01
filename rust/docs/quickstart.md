@@ -331,7 +331,7 @@ cron 示例：`17 4 * * * /opt/berry/scripts/backup.sh --mysql ... --backup-dir 
 
 ### 3.5 升级与回滚
 
-- 升级：只用 `bash rust/deploy/scripts/deploy-hub.sh`（从 `rust-rewrite` 的 tip 构建 → 迁移预检 → 备份 → 换装 → 健康门禁 → 台账；细则见 [`../deploy/README.md`](../deploy/README.md)）。不要手工 `install`/`mv` 中枢二进制。MySQL 迁移由新 hub 启动时自动执行，必须「只增不改、让上一个构建还能跑」（只加表、加可空列）。
+- 升级：只用 `bash rust/deploy/scripts/deploy-hub.sh`（从 `main` 的 tip 构建 → 迁移预检 → 备份 → 换装 → 健康门禁 → 台账；细则见 [`../deploy/README.md`](../deploy/README.md)）。不要手工 `install`/`mv` 中枢二进制。MySQL 迁移由新 hub 启动时自动执行，必须「只增不改、让上一个构建还能跑」（只加表、加可空列）。
 - 回滚：**常规是只换二进制、不碰数据库。** `deploy-hub.sh` 门禁不过会自动退回上一个构建；手工回滚走一个入口：`bash rust/deploy/scripts/deploy-hub.sh --rollback [--to prev|last-good|prev-<label>]`（`--list` 看可回滚的构建、`--dry-run` 只校验；`--to prev` 是最近一次换装留下的回滚件）。它若找到目标构建的迁移快照（`/opt/berry-rust/migrations/<sha12>/`）会逐条对生产库 `_sqlx_migrations`，对不上就拒绝（退出码 3），换完过健康门禁与冒烟，不过就把回滚前的构建放回去。对 98437059 之后的构建，中枢启动时容忍库里多出的迁移，所以带「只增」迁移的版本回滚不需要动 `_sqlx_migrations`——**也不要删它的行**：库里的结构已经变了，让旧构建对着新结构起来只会静默写错。
   - 新版本带了不兼容的迁移（删列、改名、改类型、改约束）时，旧构建会起不来（日志 `migration … previously applied but is missing / has been modified`，主机的自愈会把 last-good 换回去）。此时先往前修：出一个不带该迁移的新构建。
   - **按备份恢复 MySQL 与 blobs 是最后手段**：会丢掉备份之后的所有数据。只有确认可以接受时才做，做之前先把当前库 `mysqldump` 一份留档。每次升级前必须先有当天的备份（`deploy-hub.sh` 换装前会做）。

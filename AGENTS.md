@@ -1,7 +1,7 @@
 # AGENTS.md
 
 > **Berry Bot 开发与 AI Agent 协作手册**（当前主线：Rust 栈）
-> 最后整理：2026-12-29 · 快照 `rust-rewrite` HEAD `10db730d`。
+> 最后整理：2026-12-29 · 快照 `main` HEAD `10db730d`。
 > 原则：这里只放**每次任务都必须遵守的约束与入口**；架构细节看 `rust/docs/architecture.md`，协议看 `rust/docs/protocol-v1.md`，文档写法看 `rust/docs/README.md`，带日期的研究/复盘/计划在 `~/code/test/文档/技术调研/`。
 >
 > 仓库：`miuiadmin/berry-bot`（独立维护；基础架构引用并衍生自 `tiann/hapi`，AGPL-3.0）。产品代码归属以本仓库约定为准。
@@ -10,7 +10,7 @@
 
 ## 1. 当前主线与边界（先看这段）
 
-- **Rust 重写是唯一主线**，分支 `rust-rewrite`；旧 TypeScript 栈（`hub/`、`cli/` 旧 TCP/Socket.IO/SSE 同步引擎、`shared/`、Android/iOS 旧壳）保留为历史/参照，不再作为新功能落点。
+- **Rust 重写是唯一主线**，分支 `main`；旧 TypeScript 栈（`hub/`、`cli/` 旧 TCP/Socket.IO/SSE 同步引擎、`shared/`、Android/iOS 旧壳）保留为历史/参照，不再作为新功能落点。
 - **产品前端仍是旧 `web/` 壳**：只保留 UI，数据/同步层改走 `berry-client-core` → wasm（`berry-client-wasm`）/ 原生后续 `berry-client-uniffi`，经 `web/src/core-bridge/` 接新协议 `/api/v1`、`/ws/v1`。`web-next/`、`android-next/`、`ios-next/` **仅原型，非产品、不部署**。
 - **当前目标：Web 做到 100%**。Android / iOS **暂停**（不规划、不估时、不要求同步），除非用户明确点名恢复；恢复时按原「设计语言分叉、功能/协议同步」规则补齐。
 - **移植功能，不移植代码**：业务规则/状态/协议进 Rust（`berry-protocol` / `berry-store` / `berry-hub` / `berry-runner` / `berry-client-core`）；旧 Web 壳只做薄传输与视图适配。**不在旧同步引擎（`message-window-store` / `useSSE` / `core-bridge` 兜底）上继续叠补丁**，不重建旧 API/SSE/Socket.IO 兼容层。

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 把旧 Web 壳（web/）换成分支 tip 的构建——与 deploy-hub.sh 同一套规矩，多个会话并行开发时用。
 #
-#   1. 只从 refs/heads/rust-rewrite 的当前 tip 开干净工作树构建；主工作树里 web/、shared/ 有未提交的改动就不部署
+#   1. 只从 refs/heads/main 的当前 tip 开干净工作树构建；主工作树里 web/、shared/ 有未提交的改动就不部署
 #      （线上只能来自提交过的 tip；shared/ 经 node_modules 里的 workspace 链接取自主工作树）；
 #   2. 记下构建前线上的入口文件名（assets/index-<hash>.js），主机侧换装时线上入口必须还是它，否则不换——
 #      这中间有人部署过，再换就是把别人的上线顶掉（2026-12-28 03:40 这样丢过一次修复）；
@@ -41,7 +41,7 @@ done
 die() { echo "✗ $*" >&2; exit "${2:-5}"; }
 entry_of() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$1" | head -1; }   # 与主机侧 web-swap.sh 同一种写法：站点根下的相对路径
 
-TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 rust-rewrite"
+TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 main"
 [ -n "$LABEL" ] || LABEL=$(git -C "$REPO_DIR" rev-parse --short "$TIP")
 STAMP=$(date +%Y%m%d-%H%M%S)
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/berry-webdeploy-$LABEL-XXXXXX")

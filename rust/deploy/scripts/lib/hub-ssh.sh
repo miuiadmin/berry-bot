@@ -67,5 +67,5 @@ hub_tar_to() {
   return 1
 }
 
-# hub_tip <仓库目录>：分支 tip 的完整哈希（rust-rewrite）
-hub_tip() { git -C "$1" rev-parse refs/heads/rust-rewrite 2>/dev/null; }
+# hub_tip <仓库目录>：分支 tip 的完整哈希（main）
+hub_tip() { git -C "$1" rev-parse refs/heads/main 2>/dev/null; }

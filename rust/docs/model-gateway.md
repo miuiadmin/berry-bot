@@ -1,6 +1,6 @@
 # 内置模型网关（Berry Agent Runtime 随行引擎）
 
-> 最后核对：2027-01-01 · 快照 `55b38903`（`rust-rewrite`）。
+> 最后核对：2027-01-01 · 快照 `55b38903`（`main`）。
 > 实现：`rust/crates/berry-runner/src/model_gateway/`（`mod.rs` / `server.rs` / `requests.rs` / `responses.rs` / `ir.rs`）。
 > 相关：`architecture.md` §3.1（目录、中继与机器代发）、`protocol-v1.md`（hub 侧 `/api/v1/relay/*` 与目录 REST）、`plans/berry-2.2-architecture.md` **P10 / `2.2-W1-08`**。
 
@@ -16,7 +16,7 @@
 - **Hub 模型设置**：按 `Runtime × 渠道 × 模型` 展示；**默认全部打开**；开关按条（Runtime×渠道×模型）独立 + 按模型名批量快捷 + 同名多源主源优先级/自动切换；每渠道可选服务 Runtime；平台配置为采集源唯一真相（重报刷新地址/模型/密钥），显示名/开关/服务 Runtime/优先级在 hub 调；手工源可自由编辑；清理旧 `origin=discovered` 模型。
 - **Web/Android**：修复 core 模式（不透明 bearer token）owner 判定让「模型设置」恢复可见；页面按新模型重做；Android 补 model-catalog 兼容路由。
 
-## 0.1 落地状态（2027-01-01 · 已合入 `rust-rewrite`）
+## 0.1 落地状态（2027-01-01 · 已合入 `main`）
 
 - **采集**：`hub.collect` 现自动读取 OpenCode（`opencode.json/jsonc` `provider` 声明，JSONC 注释可解析）、Claude Code（`settings.json` env + `modelSettings`/`model`/席位）、Codex（`config.toml` providers + `auth.json`）、DSH（全局与在用 profile 的 `cordis.patch.yml` `llm-pi-ai` provider，key 从 env→`.credentials.yaml` `refs`，备份 profile 跳过）与 Pi（`~/.pi/agent/models.json`，`$PI_CODING_AGENT_DIR` 可覆盖；`$ENV`/`${ENV}` key 引用解析）；全部上报为 `CollectedGateway`，不调用 `/v1/models`。Hub 按地址+平台 facet 合并、默认全开、密封 key、首报机为 `servingRuntimeId`；ACP 系（pi/opencode/cursor/copilot/agy）以通用 facet + `collectedPlatform` 落源。
 - **分发与热载**：`hub.gateway.configure` 把「绑定到该 Runtime」的渠道 routes+key（+ 派生 relay token）经 WSS 推给该 Runtime 的内置网关；Runner 网关路由表锁内原子替换、支持内存 `apiKey`、`x-berry-source-id` 精确选路、hub relay token 鉴权。Hub 在 runner 上线、采集、改源/改 key/改绑定/增删模型后自动重推。
@@ -26,7 +26,7 @@
 - **Web**：模型设置网关卡新增「服务 Runtime」选择器并移除「读取网关模型列表」按钮；模型弹窗首屏只显示当前渠道全部模型并按组展开；切换渠道页面按渠道分组可点击选中/展开，组头显示 (a) 服务 Runtime 机器 (b) 模型协议 (c) 渠道名；`/api/v1/models` 行新增 `sourceRuntime`/`sourceProtocol` 并透传到选项。
 - **Android**：模型设置网关卡新增「服务 Runtime」选择（清除/改绑）并移除「读取网关模型列表」按钮；wire/catalog option 透传 `sourceRuntime`/`sourceProtocol`（含 Pi 行）。模型选择器按 P10 交互：带渠道元数据时首屏只展开当前渠道全部模型并显示 `Runtime · … / 协议 · …` 头，点击头进入「切换渠道」页——渠道分组可点击选中/展开到模型，组头显示 Runtime 机器、协议、渠道名；旧数据（无元数据）保持原分组列表兼容。
 - **ACP 系**：Pi / OpenCode 已专用解析；Cursor / Copilot / Agy 走通用 JSON/JSONC `providers`/`provider` 表解析（`~/.cursor/cli-config.json`、`~/.cursor/config.json`、`$XDG_CONFIG_HOME/github-copilot/config.json(c)`、`~/.agy/config.json` / `$XDG_CONFIG_HOME/agy/config.json`，有则采、无则空）。
-- **仍待**：Web/Android 产物与 hub/runner 新构建的部署上线（注意：其他线的 `a1e850ed` 已手工部署到生产且未在 `origin/rust-rewrite`，合入前需先对账）。
+- **仍待**：Web/Android 产物与 hub/runner 新构建的部署上线（注意：其他线的 `a1e850ed` 已手工部署到生产且未在 `origin/main`，合入前需先对账）。
 
 ## 1. 它是什么（2.1 现状实现）
 

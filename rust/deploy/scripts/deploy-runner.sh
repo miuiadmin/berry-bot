@@ -4,7 +4,7 @@
 # 为什么和 deploy-hub.sh 一样只从 tip 构建：中枢按平台只保留最新一份 runner 构建，而每台机器在
 # 空闲时自动升到它。从落后于 tip 的工作树发布，会把别的会话刚发布的新 runner 顶回去；带未提交
 # 改动的树出构建则会把半成品发到所有机器。这个脚本：
-#   1. 只从 refs/heads/rust-rewrite 的当前 tip 开干净工作树构建本机 runner（BERRY_BUILD_LABEL=tip 短哈希）；
+#   1. 只从 refs/heads/main 的当前 tip 开干净工作树构建本机 runner（BERRY_BUILD_LABEL=tip 短哈希）；
 #   2. 构建期间 tip 动了就停（除非 --allow-stale）；
 #   3. 经跳板把二进制送到中枢主机，调用主机上的 publish-runner-build.sh 放上中枢
 #      （platform 由构建机 Rust host triple 推出，version = 标签）；
@@ -48,7 +48,7 @@ done
 die() { echo "✗ $*" >&2; exit "${2:-5}"; }
 case "$UPGRADE_MODE" in stalled|drain|resume|forced|idle|none) ;; *) die "--upgrade-mode 只能是 stalled、drain、resume、forced、idle 或 none" 2 ;; esac
 
-TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 rust-rewrite"
+TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 main"
 SHORT=$(git -C "$REPO_DIR" rev-parse --short "$TIP")
 [ -n "$LABEL" ] || LABEL="$SHORT"
 STAMP=$(date +%Y%m%d-%H%M%S)

@@ -3,7 +3,7 @@ name: Rust stack
 on:
     push:
         branches:
-            - rust-rewrite
+            - main
             - main
         paths:
             - 'rust/**'

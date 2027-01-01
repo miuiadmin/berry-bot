@@ -1,6 +1,6 @@
 # Berry 开发者与 AI 工程基建指南
 
-> 最后核对：2026-12-29 · 快照 `rust-rewrite` `c2666813`
+> 最后核对：2026-12-29 · 快照 `main` `c2666813`
 > 上位规范：[`architecture-constitution.md`](architecture-constitution.md) · 避坑手册：[`pitfalls.md`](pitfalls.md) · 快速上手：[`quickstart.md`](quickstart.md)
 > 本文规定**日常开发的标准动作、并行隔离规范、常见改动 SOP 与验证门禁**，避免靠口头约定协作。
 
@@ -8,13 +8,13 @@
 
 ## 1. 并行开发标准工作流（强制 Worktree 隔离）
 
-多人或多个 AI 会话同时改 `rust-rewrite` 时，**禁止挤在主工作树里互相污染 `git status` 和编译缓存**。
+多人或多个 AI 会话同时改 `main` 时，**禁止挤在主工作树里互相污染 `git status` 和编译缓存**。
 
 ```bash
 # 1. 为当前任务从最新 tip 拉一个独立 worktree（路径放 /tmp 或同级目录）
 cd /Users/murongcheng/code/berry-bot
 git fetch origin
-git worktree add ../berry-wt-<task> -b wt/<task> rust-rewrite
+git worktree add ../berry-wt-<task> -b wt/<task> main
 
 # 2. 在独立 worktree 内使用私有 target 目录跑编译/测试
 cd ../berry-wt-<task>/rust
@@ -22,7 +22,7 @@ CARGO_TARGET_DIR=$HOME/.cargo-target-<task> cargo test -p <crate>
 
 # 3. 合并前回到主分支对齐最新 tip，确认只包含本任务文件
 git status --short
-git diff --stat rust-rewrite..HEAD
+git diff --stat main..HEAD
 
 # 4. 任务合入后立即回收 worktree（禁止留孤儿目录堆积在 /tmp）
 cd /Users/murongcheng/code/berry-bot
