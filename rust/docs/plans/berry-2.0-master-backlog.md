@@ -1,10 +1,12 @@
 # Berry 2.0 统一总账（Master Backlog · 5 条战线）
 
 > **定位：全仓库唯一的未完成事项总控真相源（Single Master Backlog）。**
-> 最后核对：2026-12-30 · 基线 `rust-rewrite` / `main` `563cf7c1`（含本批 P0/P1/P2 审计整改收据，见文末）
+> 最后核对：2027-01-01（2.1/2.2 并轨订正，见下）· 历史基线 2026-12-30 `563cf7c1`（含当时 P0/P1/P2 审计整改收据，见文末）；当前基线/任务以 [`berry-2.2-architecture.md`](berry-2.2-architecture.md) 为准
 > 配套文档：[`../architecture-constitution.md`](../architecture-constitution.md)（12 条黄金准则与机械核验）、[`../pitfalls.md`](../pitfalls.md)（避坑手册，含坑 2.4）、[`../development.md`](../development.md)（Worktree 并行与 SOP）、[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（W0–W7 细项）、[`berry-2.0-rust-redesign.md`](berry-2.0-rust-redesign.md)（Wave 0–6 细项）、**[`berry-2.1-architecture.md`](berry-2.1-architecture.md)（2.0 实证复盘与 2.1 整体演进蓝图）**。
 >
 > **聚合说明**：本总账汇总仓库 `rust/docs/`、`docs/` 与相关运维记录。**后续进度只更新本文件与对应细化计划，所有关闭项必须附 commit + 测试命令/结果 +（若标上线）部署收据。**
+>
+> **★2027-01-01 并轨（2.1/2.2 账实修订）**：本总账多处「仍未做」已过期。2.1 收尾、2.2 全部任务、实测基线、进度台账与延后/不做清单以 [`berry-2.2-architecture.md`](berry-2.2-architecture.md) 为准（§0.1 执行基线、§2.1 账实修订、§4.1 进度台账、§7 范围外清单）；本文件保留为 2.0 历史账与回执清单，本节只订正明确过期的声明。
 >
 > **★2026-12-30 审计修订**（完整报告 [`berry-2.0-plan-audit-2026-12-30.md`](berry-2.0-plan-audit-2026-12-30.md)，审计快照 `0864e23a` / 复核 `40264a2f`）：本总账下方多处“已落地并上线/全部落地/已核实闭合”**缺少部署收据、验证命令或已被代码证伪**。执行前必须先读文末「2026-12-30 审计修订与证据缺口」；状态以 `Evidence`（commit + 测试命令/结果 + 部署收据）为准，不以状态文字为准。审计共 36 项（2 P0、14 P1、18 P2、2 P3），其中 P0 为 MCP 网关 fail-open 与 Agent 工具审批/外泄模型脱节；另有 D1 Telegram 与 12-28 记录矛盾、D3 与对话不稳 §9.1 默认 idle-only 冲突、W1 部署未入账、wasm 陈旧 4.80MB、DR/容量/可观测/时钟等空白。
 
@@ -56,7 +58,7 @@
 | **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁（A1–A5）+ CI `wasm32` + `web-check` + **`berry-testkit`**（`FakeClock` / `FaultControl` 故障注入 / 唯一 golden trace 夹具） | **已完成**（`5aea96e7`、`2da70774` + `ac6b8198`） |
 | **Wave 1** | *(审计修订：实现为部分，见文末)* 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects`（**覆盖全事件类**：turn / tool（含 output/diff/cancelled）/ subagent / workflow（含 removed）/ goal / plan / background（含 snapshot/lost）/ error / notice / usage / outbox）、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、**`tool_semantics.rs`（`tool_reading`/`merge_tool_record`/`close_tool_record` 唯一一份）**；`SessionCheckpoint` DB 重建集成测试；**golden trace 在 domain / store / client-core / wasm 四端同一终态** | **已落地**（`d9853410` + `ac6b8198`；四端 golden + 故障注入 + checkpoint 带库测试绿）|
 | **Wave 2** | *(审计修订：部分)* 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`**（+ `checkpoint_test.rs` 增量重建/幂等重放/与 golden 对账带库测试）+ **`ws_runner` 每次 `TurnEnded` 后台自动推进 checkpoint** + `retention.rs` 覆盖 `model_call_audit` + `usage.rs` 排除历史 `basis='last_call'` 全部落地 | **已落地并上线** (`e0978a24`, `86a2cbc9`、`2feb1188`) |
-| **Wave 2.5 · 统一事件/通知/会话状态（W5-6）** | **计划（2026-12-30 新增，未实施）**：见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)。类型化事件补齐（`session.model.changed`/`agent.status.changed`/ErrorRecord+分类器 v2/compaction/rate-limit/title）、`notice_codes` 注册表 + `NoticeRecord` + `SessionStatus`（顶部摘要条含目标/任务/后台/等待 + 弹出面板）、`NotificationPlanner` + outbox/delivery/state/ack（0038+）、公开投影/脱敏/i18n、replay 精确抑制。任务包 W5-6A–F（E0–E5） | **未开始**；退出：9+ 场景端到端（模型错误/504/限流/切换 from→to/压缩/过长/溢出/标题/智能体退出/后台状态）、四端 NoticeRecord+SessionStatus golden、outbox 故障注入/去重/回滚、混版矩阵、切流收据 |
+| **Wave 2.5 · 统一事件/通知/会话状态（W5-6）** | **部分（2027-01-01 订正，原写「未实施/未开始」已过期）**：Stage 1 类型化 payload + `notice_outbox`/`notification_state`/ack 已上线（见文末回执）；冷却改为送达成功后消费（`7626d0ea`）、outbox claim 加 `FOR UPDATE SKIP LOCKED`（`31acd367`）。细项见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md) | **部分**；余项（7 类 P0 告警同事务入 Outbox、去 256 槽 mpsc、故障注入 E2E）并入 `2.2-W0-01`，验收见 [`berry-2.2-architecture.md`](berry-2.2-architecture.md) §4.1 |
 | **Wave 3** | *(审计修订：部分；`40264a2f` 加 drain lease)* **`drain-then-upgrade`** 全链上线实测（`cancelledTurns=0`）、**`PromptDedup`** 接入 `ws.rs` 运行时、**D7 Hub 单一 Stall 权威**（`DEFAULT_TURN_STALL_MS=0`）、新建 **`berry-runner/src/kit/mod.rs`** 基座边界、**四适配器迁入 `berry-runner/src/adapters/{claude,codex,acp,pi}/`**（根路径 `pub use` 兼容 + A6 守门）、Pi `berry_change_title` 200 字符上限对齐、已抽 `mcp_http.rs` 与 `codex_plan.rs` 并把 `http.rs` 棘轮收紧 `4750→4730` | **已落地并上线** (`e0978a24`, `c9c1e68f`、`2feb1188` 适配器目录化) |
 | **Wave 4** | *(审计修订：部分 + P0 缺陷)* 零 SQL **`berry-mcp`** crate + Hub **`GET /api/v1/mcp/catalog`** + **Hub 统一 JSON-RPC 2.0 网关 `POST /api/v1/mcp`**（`initialize` / `tools/list` / `tools/call` + fail-closed `HubEnforcedPrompt` 与 `Deny` 校验）+ Runner `mcp_bridge` `skill_list` 全部落地并通过实库集成测试 `tests/mcp_gateway.rs` | **已落地并上线** (`a29d6c27`, `c9c1e68f`, `86a2cbc9` + 本批) |
 | **Wave 5** | *(审计修订：部分；pkg 陈旧/超预算)* 消除 `berry-client-core` 流式热路径整会话深克隆（`k2k3-1`）、新增 **`RestClient::fetch_snapshot_light`**（`?light=1`）、Web `tsc` + 317 条 `core-bridge` 单测全绿 | **核心已落地** (`a0ef0131` + 本批) |
@@ -114,17 +116,16 @@
 | **Audit S-16 · Usage 合并保真 + ToolUpdated 带 record** | `UsageRecord::merge_update` 改为 **presence-aware**（S-16）：wire 无 Option 的 token 计数以 `0` 表示「未说」——cost-only / model-only / modelUsage-only / cumulative-only / context-only 读数不再把已有 token 计数清零；只报 `output_tokens` 的 delta 保留 `input_tokens` 并按新口径重算 `total_tokens`（`berry-protocol/tests/usage_merge.rs` 4 条）。`StateChange::ToolUpdated` 新增 `record: ToolCallRecord`（合并后的记录，含 turn 结束关闭的 Cancelled/`status_detail`），壳无需重读整份 `SessionView`；`ToolCallRecord`/`FileChange` 补 `PartialEq` 供测试比较 | `cargo test -p berry-protocol --test usage_merge` 4 绿；`cargo test -p berry-client-core` 全绿（golden trace 断言 `record`）；store `usage_test`/`projection_test` 带库绿；wasm32 check 绿 |
 | **Wave 2 · Checkpoint 对账** | 新增 `berry-store::tests/checkpoint_test.rs`：半程 checkpoint → 批量追加 → 重复重放幂等 → 增量重建到 26；与 `summarize_via_domain` 逐字段对账（新会话 epoch 0） | `BERRY_TEST_MYSQL_URL=… cargo test -p berry-store --test checkpoint_test` 绿 |
 
-### 仍未做（诚实记账，勿标完成）
+### 仍未做（诚实记账，勿标完成 · 2027-01-01 并轨订正）
 
-- **Wave 2.5 / W5-6 统一事件/通知/会话状态（2026-12-30 新增，计划未开工）**：E0 协议地基/新 payload/注册表；E1 生产者修复（model.changed/agent.status/ErrorRecord v2/compaction/rate-limit/title/background 语义/relay）；E2 Domain/NoticeRecord/SessionStatus 四端 golden；E3 planner/outbox/delivery/ack + 迁移 0038+ + 脱敏/i18n/公开投影/replay 精确抑制；E4 Web 顶部摘要条+弹出面板、底部去后台文案、NoticeRow/inline/SW/wasm；E5 真实夹具/E2E/混版/灰度/收据。详细缺口（UE-01..UE-20、SS-01..SS-12）与 DoD 见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)。
+> 以下为 2.0 遗留未完成项；**归属与最新状态以 [`berry-2.2-architecture.md`](berry-2.2-architecture.md)（§2.1 / §4.1 / §7）为准**，本段只做账实订正，不再作为独立任务清单。
 
-- **Audit A-16 残余**：`codex/mod.rs`（5360）、`acp/mod.rs`（5060）、`pi/mod.rs`（2050）巨石未再拆；四适配器真实抓包夹具与 Pi dialog bridge（`ctx.ui.confirm` → 提问桥）未做。
-
-- **Audit A-13 残余**：`source_seq` 唯一/去重未做；`UsageRoundSummary`/`RateLimit` typed payload 已补（`5ac7405b`，见文末「后续补漏」）。
-
-- **Wave 5 Web 四层影子状态退场**：`web/src/lib/message-window-store.ts`、`web/src/chat/reducerTimeline.ts` 仍被旧壳 `SessionChat`/`ToolCard`/hooks 栈深度引用（`?core=old` 与默认壳共用），未下线。
-- **Wave 6 §12.5 旧栈清退**：`hub/`、`cli/`、`shared/`、`relay/`、`web-next/`、`android-next/`、`ios-next/` 与 `.github/workflows/architecture.yml` 仍在（CI 仍引用 `cli/package.json` 等，需与 workflow/发布管线一并清理）；`session_state.tools` 旧列 Contract 迁移、nginx 遗留路由下线未做。
-- **Track 3-B** 外置 OSS 跨协议转换网关未启动（待基础设施）。
+- **Wave 2.5 / W5-6 统一事件/通知/会话状态（部分）**：Stage 1 已上线；冷却顺序（`7626d0ea`）与 `SKIP LOCKED`（`31acd367`）已修。剩余：7 类 P0 告警同事务入 Outbox 并删除 256 槽 mpsc、`append_events` 同事务落 outbox、500→200/SIGKILL 故障注入 E2E、混版矩阵收据 → 并入 `2.2-W0-01`。
+- **Audit A-16 残余（订正）**：Pi dialog bridge（`ctx.ui.confirm/select/input/editor` → QuestionBroker → `extension_ui_response`）已落（`RC-M6`，`adapters/pi/runtime.rs`）；巨石现状 `codex/mod.rs` 1,278 行 / `acp/mod.rs` 2,552 行 / `pi/mod.rs` 1,322 行（`acp` 仍超 1,500 行上限）→ 归 `2.2-W3-05`；四适配器真实抓包夹具仍缺。
+- **Audit A-13 残余（决定不做）**：`source_seq` 唯一/去重约束**不做**——幂等已由 `event_id` 唯一键保证，加约束会挡 runner 重启后 `source_seq` 复用；删除此前「未做」声明。typed payload（`UsageRoundSummary`/`RateLimit`）已补（`5ac7405b`）。
+- **Wave 5 Web 四层影子状态退场（仍成立）**：`web/src/lib/message-window-store.ts`、`web/src/chat/reducerTimeline.ts` 与 `core-bridge` 仍在；归 `2.2-W2-03` / `2.2-W3-02` 分阶段绞杀（`berry-2.2-architecture.md` §2.1）。
+- **Wave 6 §12.5 旧栈清退（订正）**：旧 TS `hub/`、`cli/`、`relay/`、`web-next/` **已物理删除**；仍在的是 `shared/`、`android-next/`、`ios-next/`（归 `2.2-W3-04`）。`session_state.tools` 数据已由迁移 0042 清空，旧列保留供回滚（下次迁移顺手 DROP，不专项）；nginx 遗留路由下线仍未做。
+- **Track 3-B（订正）**：外置 OSS 跨协议转换网关方案已放弃；改为随 runner 内置 Rust 模型网关并已上线（`116a3571` 等，见文末回执）；剩余只是各机路由/源注册收尾与 pinned relay 语义（`42e3a733`、`relayMachineId` 见 `berry-2.2-architecture.md` §0.1）。
 
 ---
 
@@ -143,9 +144,9 @@
 | T1-4 / Wave 4 | 核心已落地 | **部分 + P0** | S-01：`POST /api/v1/mcp` 信任 `x-berry-session-kind`/`x-berry-approval-granted`/`x-berry-session-id`；`require_client` 接受 `bot-tools`；session lookup 未 scope；仅 8/14 Hub 工具；测试只用 admin token。S-02：runner 各适配器 auto-allow 列表与 registry 不一致，`spawn_peer` 无 Hub 审批/配额、`display_image` 任意路径、notify 未脱敏 |
 | Wave 1/2 | 已落地（并上线） | **部分 / 部分为脚手架** | `fold_delta` 无生产调用方；`SessionCheckpoint` 只有 turn+content_revision，`rebuild_session_state` 仍全 epoch 扫描；无 outbox 表；即时用户 prompt 不进事件日志；Handshake FSM 只写不读；`/snapshot`+`/timeline` 无统一读事务 |
 | Wave 3 | 已落地并上线 | **部分** | runner 升级默认仍 `resume`（取消重派）；D3/D4 窗口校验/`--window-override`/`--prod-smoke` 未实现；D7 hub 用 `last_event_at` 无 phase/alert，runner 侧 watcher 默认开（双发）；`40264a2f` 给 drain 加了 3min lease，但默认模式/窗口/告警仍未对齐 |
-| Wave 5 | 核心已落地 | **部分** | wasm pkg 4,802,972B raw / ~951.7KB gzip 陈旧（最后 `9686a92a`），超 D10 ≤3.5MB/600KB；`BerryCoreWasm` 仍在；`deploy-web.sh`/CI 不重建/不 size-gate；`?light=1` 仅 opt-in 无字节上限、Web 无生产调用；Web core flag `rust|on|old|off` 与计划 `next` 不一致；IndexedDB 未实现；`sessionLastSeen.ts` 同步发未列入退场 |
-| Wave 6 | SLA & CI 已落地 | **部分** | `hub-sla.py` 93 行、默认仅 `/health` 即 OK、未装 timer；cargo-audit advisory；§12.5 旧栈（sendOutbox/message-window-store/reducerTimeline 等）仍在 |
-| Track 3-A/3-B | 已落地（代码）/ 部分上线 | **T3-A 已真实 Codex 0.180 E2E 并随 hub 上线；T3-B 引擎已实现，生产 runner 尚未换装/注册源** | T3-A 2026-12-30 生产 hub 已部署（`e27de98f` 起）；T3-B 上线步骤见 [`../model-gateway.md`](../model-gateway.md)：发布 runner 构建 → 各机路由文件 → hub 注册 `http://127.0.0.1:18790` 源 |
+| Wave 5 | 核心已落地 | **部分（2027-01-01 订正）** | wasm 已重建并与源码同步：2,059,938 B raw / 566,508 B gzip-9，D10 门禁 570 KiB 绿（原 4.8 MB 陈旧/超预算已解决）；`BerryCoreWasm` 已清退（`da81944f`）；IndexedDB + Web Locks/BroadcastChannel 多标签已落（`1918b9ff`）。仍在：`core-bridge` 16.4K LOC 与 TS 影子状态 23.7K LOC → `2.2-W2-03`/`W3-02` |
+| Wave 6 | SLA & CI 已落地 | **部分（2027-01-01 订正）** | `hub-sla.py` 已升级为指标驱动（`80663165`）并装 timer；`session_state.tools` 已清数据（0042）；旧 TS `hub/`/`cli/`/`relay/`/`web-next/` 已删；仍在：`shared/`、`android-next/`、`ios-next/`（→ `2.2-W3-04`）与 `message-window-store`/`reducerTimeline`（→ `2.2-W2-03`/`W3-02`）；CI 门禁/`cargo-audit` 残留见 2.2 `W0-06` |
+| Track 3-A/3-B | 已落地（代码）/ 部分上线 | **T3-A 已真实 Codex 0.180 E2E 并随 hub 上线；T3-B 已改内置 Rust 引擎并随 runner 上线注册源（2027-01-01 订正）** | T3-A 2026-12-30 生产 hub 已部署（`e27de98f` 起）；T3-B 内嵌网关见 [`../model-gateway.md`](../model-gateway.md) 与回执 `116a3571` 等；pinned `relayMachineId` 修复 `b42b13e2`/`42e3a733` |
 
 ### 新增/补漏 Backlog 行（审计补，原表未覆盖）
 
