@@ -530,12 +530,20 @@ async fn load_tool_events(
     forward: bool,
     row_fetch: i64,
 ) -> Result<(Vec<TranscriptEventRow>, bool), StoreError> {
-    let tool_budget = TOOL_EVENT_BUDGET.max(row_fetch);
+    // Cap per-page tool deserialization budget and doubling hops so repetitive
+    // `dsh` tool.completed events cannot trigger 5x 4,000-row LONGTEXT scans
+    // (~2.2s) on a single `/timeline` request.
+    let tool_budget = TOOL_EVENT_BUDGET
+        .min(1_000)
+        .max(row_fetch.saturating_mul(4));
     let needed_calls = row_fetch.max(1) as usize;
     let mut boundary_limit = row_fetch
         .saturating_mul(2)
         .clamp(TOOL_BOUNDARY_SCAN_MIN, tool_budget);
+    const MAX_SCAN_ROUNDS: u8 = 2;
+    let mut round: u8 = 0;
     loop {
+        round = round.saturating_add(1);
         let mut boundaries = store
             .list_tool_boundary_seqs(
                 session_id,
@@ -592,6 +600,7 @@ async fn load_tool_events(
             || distinct_calls >= needed_calls
             || events_hit_budget
             || boundary_limit >= tool_budget
+            || round >= MAX_SCAN_ROUNDS
         {
             let truncated_for_page =
                 (truncated && distinct_calls < needed_calls) || events_hit_budget;

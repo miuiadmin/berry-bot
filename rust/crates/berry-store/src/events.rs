@@ -1239,7 +1239,7 @@ pub(crate) async fn active_streams_in_tx(
          WHERE session_id = ? AND epoch = ? AND seq > ? AND event_type IN ( \
            'message.delta','thinking.delta','message.snapshot','thinking.snapshot', \
            'message.settled','thinking.settled') \
-         ORDER BY seq ASC",
+         ORDER BY seq ASC LIMIT 2000",
     )
     .bind(session_id)
     .bind(epoch)
