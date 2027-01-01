@@ -160,6 +160,87 @@ export function apply(ctx) {
     const TOOL_RUNNING_MS = 5000
     const TOOL_RUNNING_REPEAT_MS = 30000
     const runningTools = new Map()
+    // A model-issued job_output(wait:true) call blocks without ACP updates;
+    // observe the selected job's output ring and forward its tail to Berry so
+    // the running tool card shows live progress instead of silence.
+    const JOB_OUTPUT_FLUSH_MS = 1000
+    const JOB_OUTPUT_TAIL_CHARS = 2000
+    const waitingJobs = new Map()
+    let jobRegistry = null
+    function jobOutputKey(sessionId, jobId) {
+        return sessionId + '\n' + jobId
+    }
+    function jobIdOfArguments(value) {
+        if (value === undefined || value === null) return ''
+        let args = value
+        if (typeof value === 'string') {
+            try { args = JSON.parse(value) } catch { return '' }
+        }
+        if (!args || typeof args !== 'object') return ''
+        const id = args.job_id !== undefined ? args.job_id : (args.jobId !== undefined ? args.jobId : args.jobID)
+        return typeof id === 'string' ? id : ''
+    }
+    function flushJobOutput(entry) {
+        if (!entry || entry.timer) return
+        entry.timer = setTimeout(() => {
+            entry.timer = null
+            if (waitingJobs.get(entry.key) !== entry || !jobRegistry) return
+            let read
+            try {
+                read = jobRegistry.readAt(entry.jobId, entry.offset, entry.sessionId)
+            } catch {
+                waitingJobs.delete(entry.key)
+                return
+            }
+            if (!read || !Array.isArray(read.chunks)) return
+            entry.offset = typeof read.next === 'number' ? read.next : entry.offset
+            let added = ''
+            for (const chunk of read.chunks) {
+                if (chunk && typeof chunk.text === 'string') added += chunk.text
+            }
+            if (!added) return
+            entry.tail = (entry.tail + added).slice(-JOB_OUTPUT_TAIL_CHARS)
+            enqueue({
+                type: 'notice',
+                sessionId: entry.sessionId,
+                notice: {
+                    kind: 'job-output',
+                    jobId: entry.jobId,
+                    callId: entry.callId,
+                    text: entry.tail,
+                    elapsedMs: Date.now() - entry.startedAt,
+                },
+            })
+        }, JOB_OUTPUT_FLUSH_MS)
+        if (entry.timer && entry.timer.unref) entry.timer.unref()
+    }
+    function stopWaitingJob(sessionId, callId, jobId) {
+        const key = jobOutputKey(sessionId, jobId || '')
+        const entry = jobId ? waitingJobs.get(key) : [...waitingJobs.values()].find((item) => item.sessionId === sessionId && item.callId === callId)
+        if (!entry) return
+        if (entry.timer) clearTimeout(entry.timer)
+        waitingJobs.delete(entry.key)
+    }
+    function maybeStartWaitingJob(tool, callId, argumentsValue) {
+        if (!tool || tool.name !== 'job_output') return
+        const jobId = jobIdOfArguments(argumentsValue)
+        if (!jobId) return
+        tool.callId = callId
+        tool.jobId = jobId
+        const key = jobOutputKey(tool.sessionId, jobId)
+        const entry = {
+            key,
+            sessionId: tool.sessionId,
+            callId,
+            jobId,
+            offset: 0,
+            tail: '',
+            startedAt: Date.now(),
+            timer: null,
+        }
+        waitingJobs.set(key, entry)
+        if (jobRegistry) flushJobOutput(entry)
+    }
     // Subagent child sessions announced in the parent's subagent/catalog:
     // their assistant stream is not the parent's answer. Their cumulative
     // snapshots ride a `subagent-snapshot` addressed to the parent (with the
@@ -621,12 +702,15 @@ export function apply(ctx) {
                     const key = sessionId + '\n' + callId
                     const tool = {
                         key,
+                        sessionId,
+                        callId,
                         name: typeof data.name === 'string' ? data.name.slice(0, 120) : '',
                         startedAt: Date.now(),
                         timer: null,
                     }
                     runningTools.set(key, tool)
                     armRunningTool(sessionId, tool, TOOL_RUNNING_MS)
+                    maybeStartWaitingJob(tool, callId, data.arguments)
                 }
             } else if (event.type === 'tool/result') {
                 const callId = callIdOf(data)
@@ -644,6 +728,7 @@ export function apply(ctx) {
                         isError,
                         output,
                     })
+                    stopWaitingJob(sessionId, callId)
                     clearRunningTool(sessionId + '\n' + callId)
                 } else if (callId) {
                     const meta = boundedJson(data.meta, 4000)
@@ -662,6 +747,7 @@ export function apply(ctx) {
                             },
                         })
                     }
+                    stopWaitingJob(sessionId, callId)
                     clearRunningTool(sessionId + '\n' + callId)
                     // The call returned while its job is still registered: the
                     // command outlives the tool call (background / promoted).
@@ -931,4 +1017,68 @@ export function apply(ctx) {
             }
         } catch {}
     })
+
+    // The model's blocking `job_output(wait:true)` gets no ACP tool updates
+    // while the job runs. Observe the job registry's output ring (the same
+    // source the DSH UI's job panel follows) and forward a bounded tail to the
+    // active tool call, so Berry shows live progress and hub visible-progress
+    // never mistakes a long tool wait for silence.
+    try {
+        if (typeof ctx.inject === 'function') {
+            ctx.inject(['jobs'], (jobCtx) => {
+                try {
+                    const registry = jobCtx.jobs || (typeof jobCtx.get === 'function' ? jobCtx.get('jobs') : null)
+                    if (!registry || !registry.events || typeof registry.events.subscribe !== 'function'
+                        || typeof registry.readAt !== 'function') return
+                    jobRegistry = registry
+                    const unsubscribe = registry.events.subscribe({ owners: 'all' }, (event) => {
+                        try {
+                            if (!event || typeof event !== 'object') return
+                            let id = ''
+                            let owner = ''
+                            if (event.type === 'output') {
+                                id = String(event.id || '')
+                                owner = String(event.owner || '')
+                            } else if (event.job && typeof event.job === 'object') {
+                                id = String(event.job.id || '')
+                                owner = String(event.job.owner || '')
+                            }
+                            if (!id) return
+                            if (owner) {
+                                const entry = waitingJobs.get(jobOutputKey(owner, id))
+                                if (entry) flushJobOutput(entry)
+                                else if (event.type === 'settled' || event.type === 'removed') {
+                                    // no active waiter on this job
+                                }
+                            } else if (event.job && event.job.owner) {
+                                const entry = waitingJobs.get(jobOutputKey(String(event.job.owner), id))
+                                if (entry) flushJobOutput(entry)
+                            }
+                            if (event.type === 'settled' || event.type === 'removed') {
+                                for (const [key, entry] of [...waitingJobs.entries()]) {
+                                    if (entry.jobId === id) {
+                                        if (event.type === 'removed' && entry.timer) {
+                                            clearTimeout(entry.timer)
+                                            waitingJobs.delete(key)
+                                        }
+                                    }
+                                }
+                            }
+                        } catch {}
+                    })
+                    if (typeof jobCtx.effect === 'function') {
+                        jobCtx.effect(() => () => {
+                            try { unsubscribe() } catch {}
+                            for (const entry of waitingJobs.values()) {
+                                if (entry.timer) clearTimeout(entry.timer)
+                            }
+                            waitingJobs.clear()
+                            jobRegistry = null
+                        })
+                    }
+                    for (const entry of waitingJobs.values()) flushJobOutput(entry)
+                } catch {}
+            })
+        }
+    } catch {}
 }

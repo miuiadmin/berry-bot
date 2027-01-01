@@ -947,6 +947,21 @@ impl AcpTurnState {
                         ));
                         None
                     }
+                    // Live output from a DSH job a running `job_output` call is
+                    // waiting on: update the waiting tool with the tail so Berry
+                    // shows progress and hub visible-progress keeps advancing.
+                    crate::dsh_bridges::Notice::JobOutput {
+                        job_id,
+                        call_id,
+                        text,
+                    } => {
+                        if let Some(event) =
+                            apply_job_output(self, job_id, call_id.as_deref(), text)
+                        {
+                            let _ = events.send(event);
+                        }
+                        None
+                    }
                     // DSH jobs (background commands / subagents / workflows)
                     // are the background axis: map them to background.started /
                     // background.finished so a job that settles does not later
@@ -2548,5 +2563,50 @@ mod tests {
             rx.try_recv().is_err(),
             "tool-running heartbeats must not emit user-facing notices"
         );
+    }
+
+    #[test]
+    fn dsh_job_output_updates_the_waiting_job_output_tool() {
+        use crate::dsh_bridges::{Notice, StreamEvent};
+        let mut state = AcpTurnState::new("s".into(), "turn_1".into(), true);
+        state.tools.insert(
+            "call-job".into(),
+            ToolCallRecord {
+                call_id: "call-job".into(),
+                name: Some("job_output".into()),
+                title: Some("job_output".into()),
+                status: ToolStatus::InProgress,
+                input: Some(json!({"job_id": "bash-1", "wait": true})),
+                ..Default::default()
+            },
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = crate::adapter::EventSink::new(tx);
+        state.apply_stream(
+            StreamEvent::Notice {
+                session_id: "s".into(),
+                notice: Notice::JobOutput {
+                    job_id: "bash-1".into(),
+                    call_id: Some("call-job".into()),
+                    text: "building...\ncompiled ok".into(),
+                },
+            },
+            &sink,
+        );
+        let event = rx.try_recv().expect("ToolOutput event");
+        match event.payload {
+            BerryEventPayload::ToolOutput { tool } => {
+                assert_eq!(tool.call_id, "call-job");
+                assert_eq!(
+                    tool.output,
+                    Some(json!([{ "type": "text", "text": "building...\ncompiled ok" }]))
+                );
+                assert_eq!(
+                    tool.output_offset,
+                    Some("building...\ncompiled ok".chars().count() as u64)
+                );
+            }
+            other => panic!("expected ToolOutput, got {other:?}"),
+        }
     }
 }
