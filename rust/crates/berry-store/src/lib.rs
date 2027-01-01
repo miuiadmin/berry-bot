@@ -42,6 +42,7 @@ mod settings;
 pub mod sql_metrics;
 mod store;
 mod telemetry;
+mod turn_jobs;
 mod usage;
 
 pub use auth::FirstUserOutcome;
@@ -92,4 +93,5 @@ pub use store::{DbPoolHealth, DbPoolSnapshot, DbSinglePoolSnapshot, Store};
 pub use telemetry::{
     NewTelemetryEvent, TelemetryBucket, TelemetryEventRow, TelemetryFilter, TelemetrySummary,
 };
+pub use turn_jobs::{outcome_token, queued_blocked_by};
 pub use usage::{UsageFilter, UsageSummary};

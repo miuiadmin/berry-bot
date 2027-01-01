@@ -49,4 +49,10 @@ pub enum StoreError {
     /// A chunked upload is no longer in `uploading` state (completed/aborted).
     #[error("upload conflict: {0}")]
     UploadConflict(String),
+
+    #[error("turn job not found: {0}")]
+    TurnJobNotFound(String),
+
+    #[error("invalid turn job: {0}")]
+    InvalidTurnJob(String),
 }
