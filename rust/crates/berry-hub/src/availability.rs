@@ -151,6 +151,7 @@ mod tests {
             local: false,
             steers: false,
             awaits_prompt_receipt: false,
+            max_concurrent_turns: None,
             relay_zstd: false,
             build_sha256: None,
             steering_agents: None,

@@ -50,6 +50,8 @@ pub(crate) struct PromptWait {
     pub turn_started_at: Option<i64>,
     pub last_progress_at: Option<i64>,
     pub attempts: Option<u32>,
+    pub machine_busy: Option<u32>,
+    pub machine_capacity: Option<u32>,
 }
 
 /// What the hub sees of a session, as far as its waiting prompt is concerned
@@ -64,14 +66,21 @@ pub(crate) struct PromptWaitFacts {
     pub active: bool,
     /// `metadata.lifecycleState` (`resuming` / `archived`), when known.
     pub lifecycle_state: Option<String>,
-    /// The agent's own turn is open (a turn `turn.started` was seen for).
-    pub agent_turn_open: bool,
+    /// The session already holds an active turn (or a brief hand-off
+    /// placeholder): its queued prompts wait behind that turn.
+    pub session_turn_held: bool,
+    /// When that turn actually started; `None` while it is still a hand-off
+    /// placeholder (dispatch time is not a start time).
     pub turn_started_at: Option<i64>,
     pub last_progress_at: Option<i64>,
     /// A permission or a question is waiting for the person.
     pub awaiting_user: bool,
     /// Times the hub handed a prompt over again because no agent took it.
     pub attempts: u32,
+    /// Slots in use and offered on the session's machine, when the online
+    /// runner advertised a capacity.
+    pub machine_busy: Option<u32>,
+    pub machine_capacity: Option<u32>,
 }
 
 /// The wait of a session's queue from its facts; `None` when nothing waits.
@@ -85,40 +94,58 @@ pub(crate) fn read_prompt_wait(facts: &PromptWaitFacts) -> Option<PromptWait> {
         return None;
     }
     let since = facts.oldest_queued_at.unwrap_or(0);
+    let no_machine = |reason, turn_started_at, last_progress_at, attempts| PromptWait {
+        reason,
+        since,
+        turn_started_at,
+        last_progress_at,
+        attempts,
+        machine_busy: None,
+        machine_capacity: None,
+    };
     if !facts.active {
         let reason = match facts.lifecycle_state.as_deref() {
             Some("resuming") => PromptWaitReason::AgentStarting,
             Some("archived") => PromptWaitReason::SessionArchived,
             _ => PromptWaitReason::AgentOffline,
         };
-        return Some(PromptWait {
-            reason,
-            since,
-            turn_started_at: None,
-            last_progress_at: None,
-            attempts: None,
-        });
+        return Some(no_machine(reason, None, None, None));
     }
-    if facts.agent_turn_open {
-        return Some(PromptWait {
-            reason: if facts.awaiting_user {
+    if facts.session_turn_held {
+        return Some(no_machine(
+            if facts.awaiting_user {
                 PromptWaitReason::AwaitingUser
             } else {
                 PromptWaitReason::AgentTurn
             },
+            facts.turn_started_at,
+            facts.last_progress_at,
+            None,
+        ));
+    }
+    // The session is idle and there is no active turn to wait behind. When
+    // the machine's turn slots are all occupied by other sessions, say that
+    // — and how many of how many — instead of calling the prompt 'being
+    // handed to the agent' for minutes.
+    if let (Some(busy), Some(capacity)) = (facts.machine_busy, facts.machine_capacity)
+        && busy >= capacity
+    {
+        return Some(PromptWait {
+            reason: PromptWaitReason::MachineCapacity,
             since,
-            turn_started_at: facts.turn_started_at,
-            last_progress_at: facts.last_progress_at,
+            turn_started_at: None,
+            last_progress_at: None,
             attempts: None,
+            machine_busy: Some(busy),
+            machine_capacity: Some(capacity),
         });
     }
-    Some(PromptWait {
-        reason: PromptWaitReason::Dispatching,
-        since,
-        turn_started_at: None,
-        last_progress_at: None,
-        attempts: (facts.attempts > 0).then_some(facts.attempts),
-    })
+    Some(no_machine(
+        PromptWaitReason::Dispatching,
+        None,
+        None,
+        (facts.attempts > 0).then_some(facts.attempts),
+    ))
 }
 
 /// Whether the persisted wait entry already says exactly this wait.
@@ -129,6 +156,8 @@ fn wait_matches_previous(prev: &berry_store::WaitEntry, computed: &PromptWait) -
         && prev.turn_started_at == computed.turn_started_at
         && prev.last_progress_at == computed.last_progress_at
         && prev.attempts == computed.attempts
+        && prev.machine_busy == computed.machine_busy
+        && prev.machine_capacity == computed.machine_capacity
 }
 
 /// Recompute the session's prompt-wait state and emit `prompt.wait_changed`
@@ -186,6 +215,8 @@ pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
             turn_started_at: wait.turn_started_at,
             last_progress_at: wait.last_progress_at,
             attempts: wait.attempts,
+            machine_busy: wait.machine_busy,
+            machine_capacity: wait.machine_capacity,
         },
         None => BerryEventPayload::PromptWaitChanged {
             session_id: Some(session_id.to_string()),
@@ -195,6 +226,8 @@ pub(crate) async fn sync_prompt_wait_state(state: &AppState, session_id: &str) {
             turn_started_at: None,
             last_progress_at: None,
             attempts: None,
+            machine_busy: None,
+            machine_capacity: None,
         },
     };
     // Canonical hub-event envelope (every hub-emitted event): `evt_*` id,
@@ -281,29 +314,53 @@ async fn compute_prompt_wait(
         }
     }
     let turn = active_turn(state, session_id).await;
-    let agent_turn_open = active && turn.as_ref().is_some_and(|turn| turn.started);
-    let turn_started_at = if agent_turn_open {
-        turn.as_ref().map(|turn| turn.started_at_ms)
+    let session_turn_held = active && turn.is_some();
+    let turn_started = active && turn.as_ref().is_some_and(|turn| turn.started);
+    let turn_started_at = if turn_started {
+        turn.as_ref()
+            .map(|turn| turn.started_at_ms)
+            .filter(|started| *started > 0)
     } else {
         None
     };
-    let last_progress_at = if agent_turn_open {
+    let last_progress_at = if turn_started {
         state.last_visible_progress_at(session_id)
     } else {
         None
     };
     let awaiting_user =
         !projection.pending_permissions.is_empty() || !projection.questions.is_empty();
+    // Only an idle session's wait depends on the machine's free slots; a
+    // prompt behind the session's own turn waits for that turn, not for a
+    // slot. An old/unlimited runner has no capacity to report.
+    let (machine_busy, machine_capacity) = if active && !session_turn_held {
+        match session
+            .machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(machine_id) => crate::machine_admission::capacity_snapshot(state, machine_id)
+                .await
+                .map(|(busy, capacity)| (Some(busy), Some(capacity)))
+                .unwrap_or((None, None)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
     let facts = PromptWaitFacts {
         queued_count: rows.len(),
         oldest_queued_at: rows.iter().map(|row| row.enqueued_at).min(),
         active,
         lifecycle_state,
-        agent_turn_open,
+        session_turn_held,
         turn_started_at,
         last_progress_at,
         awaiting_user,
         attempts: state.prompt_redelivery_attempts(session_id),
+        machine_busy,
+        machine_capacity,
     };
     Ok(read_prompt_wait(&facts))
 }
@@ -376,23 +433,51 @@ pub(crate) fn spawn_prompt_wait_sync_for_machine(state: &AppState, machine_id: S
 mod tests {
     use super::*;
 
-    fn facts(queued: usize, active: bool, turn_open: bool) -> PromptWaitFacts {
+    fn facts(queued: usize, active: bool, turn_held: bool) -> PromptWaitFacts {
         PromptWaitFacts {
             queued_count: queued,
             oldest_queued_at: Some(1_000),
             active,
             lifecycle_state: None,
-            agent_turn_open: turn_open,
-            turn_started_at: turn_open.then_some(1_100),
-            last_progress_at: turn_open.then_some(1_200),
+            session_turn_held: turn_held,
+            turn_started_at: turn_held.then_some(1_100),
+            last_progress_at: turn_held.then_some(1_200),
             awaiting_user: false,
             attempts: 0,
+            machine_busy: None,
+            machine_capacity: None,
         }
     }
 
     #[test]
     fn nothing_queued_means_no_wait() {
         assert_eq!(read_prompt_wait(&facts(0, true, false)), None);
+    }
+
+    #[test]
+    fn full_machine_names_the_slot_wait_and_frees_to_dispatching() {
+        let mut f = facts(1, true, false);
+        f.machine_busy = Some(8);
+        f.machine_capacity = Some(8);
+        let wait = read_prompt_wait(&f).unwrap();
+        assert_eq!(wait.reason, PromptWaitReason::MachineCapacity);
+        assert_eq!(wait.machine_busy, Some(8));
+        assert_eq!(wait.machine_capacity, Some(8));
+
+        f.machine_busy = Some(7);
+        let wait = read_prompt_wait(&f).unwrap();
+        assert_eq!(wait.reason, PromptWaitReason::Dispatching);
+        assert_eq!(wait.machine_busy, None);
+    }
+
+    #[test]
+    fn a_handoff_placeholder_holds_the_session_queue_without_a_start_clock() {
+        let mut f = facts(1, true, true);
+        f.turn_started_at = None;
+        f.last_progress_at = None;
+        let wait = read_prompt_wait(&f).unwrap();
+        assert_eq!(wait.reason, PromptWaitReason::AgentTurn);
+        assert_eq!(wait.turn_started_at, None);
     }
 
     #[test]

@@ -205,6 +205,8 @@ impl SessionStatusState {
                 turn_started_at,
                 last_progress_at,
                 attempts,
+                machine_busy,
+                machine_capacity,
             } => {
                 let is_waiting = waiting.unwrap_or(false);
                 self.prompt_wait = Some(PromptWaitView {
@@ -217,6 +219,8 @@ impl SessionStatusState {
                     turn_started_at: *turn_started_at,
                     last_progress_at: *last_progress_at,
                     attempts: *attempts,
+                    machine_busy: *machine_busy,
+                    machine_capacity: *machine_capacity,
                     session_id: session_id
                         .clone()
                         .or_else(|| Some(event.session_id.clone())),
@@ -1222,6 +1226,8 @@ mod tests {
                 turn_started_at: None,
                 last_progress_at: None,
                 attempts: None,
+                machine_busy: None,
+                machine_capacity: None,
             },
             13,
         ));

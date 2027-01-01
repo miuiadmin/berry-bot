@@ -25,4 +25,8 @@ data class PromptWait(
     val lastProgressAt: Long? = null,
     /** Times the hub handed a prompt over again because the agent did not take it. */
     val attempts: Int? = null,
+    /** `machine_capacity`: turn slots in use on the session's machine. */
+    val machineBusy: Int? = null,
+    /** `machine_capacity`: turn slots the session's machine offers. */
+    val machineCapacity: Int? = null,
 )

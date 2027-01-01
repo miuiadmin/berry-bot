@@ -1095,6 +1095,8 @@ class CoreHubStream(
                 turnStartedAt = payload.long("turnStartedAt"),
                 lastProgressAt = payload.long("lastProgressAt"),
                 attempts = payload.long("attempts")?.toInt(),
+                machineBusy = payload.long("machineBusy")?.toInt(),
+                machineCapacity = payload.long("machineCapacity")?.toInt(),
             )
         } else {
             null

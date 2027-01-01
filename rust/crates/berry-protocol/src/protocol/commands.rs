@@ -651,6 +651,13 @@ pub struct RunnerCapabilities {
     /// longer runs without waiting a fixed delay.
     #[serde(skip_serializing_if = "is_false")]
     pub spool_drained: bool,
+    /// How many turns this runner executes at once. When present, the hub
+    /// owns machine-wide admission: it keeps prompts in its durable queue
+    /// while these slots are full instead of handing over a prompt that would
+    /// wait invisibly in the runner. Absent on runners that predate hub
+    /// admission (and on an unlimited runner, where `None` means no limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_concurrent_turns: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build_platform: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

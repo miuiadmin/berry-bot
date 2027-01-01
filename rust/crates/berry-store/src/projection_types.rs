@@ -225,6 +225,10 @@ pub struct WaitEntry {
     #[serde(default)]
     pub attempts: Option<u32>,
     #[serde(default)]
+    pub machine_busy: Option<u32>,
+    #[serde(default)]
+    pub machine_capacity: Option<u32>,
+    #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]
     pub timestamp: Option<i64>,

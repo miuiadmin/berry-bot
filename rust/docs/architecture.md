@@ -362,7 +362,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_RUNNER_TURN_TIMEOUT_MS` | `14400000`（4h） | 单回合硬超时（非 0 时生效）；不要用短超时掩盖生命周期状态机缺失。 |
 | `BERRY_RUNNER_TURN_STALL_MS` | `0`（关闭） | runner 本地沉默提示阈值（D7 默认 `0` 关闭，由中枢单一判定；设 `>0` 时每 5min 重复至上限）。 |
 | `BERRY_RUNNER_STREAM_HOLD_MS` | `100` | 流式 delta 合并窗口（`0` 关闭，见 §3.18）。 |
-| `BERRY_RUNNER_MAX_CONCURRENT_TURNS` | `8` | 单 runner 并发回合上限。 |
+| `BERRY_RUNNER_MAX_CONCURRENT_TURNS` | `8` | 单 runner 并发回合上限；随 `runner.hello.capabilities.maxConcurrentTurns` 上报，hub 以此做机器级准入（满槽时 prompt 留在 hub 持久队列、`prompt.wait_changed` 报 `machine_capacity`），runner 内仍以信号量兜底。 |
 | `BERRY_RUNNER_UPGRADE_TICK_MS` | `120000` | hub 驱动 runner 升级检查周期。 |
 | `BERRY_RUNNER_UPGRADE_SOAK_MS` | `1800000`（30min） | canary 机器升级后的浸泡观察时长。 |
 | `BERRY_SERVERCHAN_DAILY_CAP` | `0`（不限） | 中枢 ServerChan 日上限；免费档与主机共享每日 5 条，生产应设置（安全默认 2 待 D1）。 |

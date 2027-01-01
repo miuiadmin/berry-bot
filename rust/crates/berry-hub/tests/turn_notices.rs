@@ -66,6 +66,7 @@ async fn open_turn(db: &TempDb, hub: &Hub, session: &str, since_ms: i64) -> i64 
         ActiveTurn {
             turn_id: Some("turn_1".into()),
             started_at_ms: started_at,
+            machine_id: None,
             command_id: None,
             prompt_message_id: None,
             started: true,

@@ -1010,10 +1010,17 @@ export class CoreEventHub {
             }
             case 'prompt.wait_changed': {
                 const waiting = payload.waiting === true
+                const since = typeof payload.since === 'number' && Number.isFinite(payload.since) ? payload.since : ts
+                const wait: Record<string, unknown> = {
+                    reason: nonEmptyString(payload.reason) ?? 'agent_turn',
+                    since
+                }
+                if (typeof payload.machineBusy === 'number') wait.machineBusy = payload.machineBusy
+                if (typeof payload.machineCapacity === 'number') wait.machineCapacity = payload.machineCapacity
                 this.emit({
                     type: 'prompt-wait-changed',
                     sessionId,
-                    wait: waiting ? { reason: nonEmptyString(payload.reason) ?? 'agent_turn', since: ts } : null
+                    wait: waiting ? wait : null
                 } as unknown as SyncEvent)
                 return
             }

@@ -249,6 +249,7 @@ async fn open_turn(db: &TempDb, hub: &Hub, session: &str, prompt: &str, since_ms
         ActiveTurn {
             turn_id: Some("turn_1".into()),
             started_at_ms: started_at,
+            machine_id: None,
             command_id: None,
             prompt_message_id: Some(message_id),
             started: true,

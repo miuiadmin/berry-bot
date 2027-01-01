@@ -98,6 +98,17 @@ describe('HappyChatProvider status context', () => {
         expect(view.getByTestId('rows')).toBeTruthy()
     })
 
+    it('publishes the hub turn start to the rows so the working clock never anchors to mount time', () => {
+        const rowRenders = vi.fn()
+        const view = render(
+            <HappyChatProvider value={baseValue({ activeTurnStartedAt: 1_700_000_000_000 })}>
+                <Rows onRender={rowRenders} />
+            </HappyChatProvider>
+        )
+        expect(rowRenders.mock.calls[0][0].activeTurnStartedAt).toBe(1_700_000_000_000)
+        expect(view.getByTestId('rows')).toBeTruthy()
+    })
+
     it('re-renders rows when a field they do depend on changes', () => {
         const rowRenders = vi.fn()
         const tree = () => (

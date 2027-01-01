@@ -101,16 +101,16 @@ export function sessionSeedFromSummary(summary: SessionSummary): Session {
         // the schema default and SessionHeader's `activeAt || updatedAt`
         // fallback chain handles it like a legacy null.
         activeAt: summary.activeAt ?? 0,
-        // Opening a running session must keep the running clock continuous:
-        // seed the turn start from the row instead of letting the first
-        // render fall back to "now" (which restarted the working timer at 0).
+        // Opening a running session keeps the clock continuous only from the
+        // hub's actual `turn.started` time. `activeAt` is a presence
+        // heartbeat and `lastUserMessageAt` is when the user sent the prompt
+        // (queue wait included): neither is a work start, so never fabricate
+        // one from them. With no server start the UI shows status, not a
+        // made-up timer.
         ...(summary.thinking
             ? {
-                activeTurnStartedAt: summary.activeTurnStartedAt
-                    ?? (summary.activeAt && summary.activeAt > 0 ? summary.activeAt : null)
-                    ?? (summary.lastUserMessageAt && summary.lastUserMessageAt > 0 ? summary.lastUserMessageAt : null),
-                thinkingAt: summary.activeTurnStartedAt
-                    ?? (summary.activeAt && summary.activeAt > 0 ? summary.activeAt : 0)
+                activeTurnStartedAt: summary.activeTurnStartedAt ?? null,
+                thinkingAt: summary.activeTurnStartedAt ?? 0
             }
             : { activeTurnStartedAt: null, thinkingAt: 0 }),
         metadata: seedMetadata(summary.metadata),

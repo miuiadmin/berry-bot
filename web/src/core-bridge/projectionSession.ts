@@ -400,7 +400,7 @@ export function computePromptWait(dto: NormalizedSessionDto, view: NormalizedSes
     const waiting = view?.waiting
     if (!isRecord(waiting) || waiting.waiting === false) return null
     const reason = nonEmptyString(waiting.reason) ?? (view?.activeTurn ? 'agent_turn' : 'agent_offline')
-    const since = asNumber(waiting.timestamp) ?? dto.updatedAt
+    const since = asNumber(waiting.since) ?? asNumber(waiting.timestamp) ?? dto.updatedAt
     return { reason, since }
 }
 

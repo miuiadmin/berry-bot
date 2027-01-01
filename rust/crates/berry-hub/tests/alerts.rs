@@ -163,6 +163,7 @@ async fn every_hub_side_signal_fires_once_and_the_live_turn_is_not_an_orphan() {
         ActiveTurn {
             turn_id: Some("turn_orphan".to_string()),
             started_at_ms: orphan_at,
+            machine_id: None,
             command_id: None,
             prompt_message_id: None,
             started: true,

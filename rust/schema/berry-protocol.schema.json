@@ -3364,7 +3364,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -3378,6 +3378,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -4585,6 +4603,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -7708,6 +7731,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -11600,7 +11628,7 @@
           "type": "object"
         },
         {
-          "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+          "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
           "properties": {
             "attempts": {
               "default": null,
@@ -11614,6 +11642,24 @@
             "lastProgressAt": {
               "default": null,
               "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineBusy": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineCapacity": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
               "type": [
                 "integer",
                 "null"
@@ -17894,7 +17940,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -17908,6 +17954,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -19140,6 +19204,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -25147,7 +25216,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -25161,6 +25230,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -26368,6 +26455,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -33680,6 +33772,11 @@
           "const": "dispatching",
           "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
           "type": "string"
+        },
+        {
+          "const": "machine_capacity",
+          "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+          "type": "string"
         }
       ],
       "title": "PromptWaitReason"
@@ -33718,6 +33815,11 @@
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
               "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+              "type": "string"
             }
           ]
         }
@@ -33738,6 +33840,25 @@
           "default": null,
           "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
           "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "machineBusy": {
+          "default": null,
+          "description": "`machine_capacity`: how many turn slots on the machine are in use,\nand how many the machine offers.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "machineCapacity": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -37996,7 +38117,7 @@
               "type": "object"
             },
             {
-              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).",
+              "description": "A queued prompt's wait state changed (`2.1-W1-06` / `PR-P1`, full\n`queuedWait` contract): `waiting` and `reason` say what ends the wait;\n`since` is when the oldest queued prompt arrived (epoch ms);\n`turnStartedAt` / `lastProgressAt` accompany `agent_turn` /\n`awaiting_user`; `attempts` counts hub re-hand-overs (`dispatching`).\n`machineBusy` / `machineCapacity` accompany `machine_capacity`.",
               "properties": {
                 "attempts": {
                   "default": null,
@@ -38010,6 +38131,24 @@
                 "lastProgressAt": {
                   "default": null,
                   "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineBusy": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "machineCapacity": {
+                  "default": null,
+                  "format": "uint32",
+                  "minimum": 0,
                   "type": [
                     "integer",
                     "null"
@@ -39217,6 +39356,11 @@
             {
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
               "type": "string"
             }
           ]
@@ -41012,6 +41156,15 @@
             "localReads": {
               "description": "This runner answers `hub.local`.",
               "type": "boolean"
+            },
+            "maxConcurrentTurns": {
+              "description": "How many turns this runner executes at once. When present, the hub\nowns machine-wide admission: it keeps prompts in its durable queue\nwhile these slots are full instead of handing over a prompt that would\nwait invisibly in the runner. Absent on runners that predate hub\nadmission (and on an unlimited runner, where `None` means no limit).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "modelSetup": {
               "description": "This runner can have its agent setups and keys read (`hub.collect`).",
@@ -45070,6 +45223,11 @@
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
               "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+              "type": "string"
             }
           ]
         },
@@ -45089,6 +45247,25 @@
               "default": null,
               "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
               "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineBusy": {
+              "default": null,
+              "description": "`machine_capacity`: how many turn slots on the machine are in use,\nand how many the machine offers.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineCapacity": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
               "type": [
                 "integer",
                 "null"
@@ -49841,6 +50018,11 @@
               "const": "dispatching",
               "description": "The hub is handing the prompt to an idle agent; ends when the agent takes it.",
               "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "The session is idle, but every turn slot on its machine is in use (or\nreserved by the hub's admission scheduler); ends when a slot frees.\n`machine_busy` / `machine_capacity` say how many of how many are in use.",
+              "type": "string"
             }
           ]
         },
@@ -49860,6 +50042,25 @@
               "default": null,
               "description": "`agent_turn` / `awaiting_user`: when the agent last produced anything\nin that turn; absent when nothing says so.",
               "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineBusy": {
+              "default": null,
+              "description": "`machine_capacity`: how many turn slots on the machine are in use,\nand how many the machine offers.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "machineCapacity": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
               "type": [
                 "integer",
                 "null"

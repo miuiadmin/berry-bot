@@ -123,6 +123,33 @@ impl Store {
         rows.iter().map(row_to_queued_prompt).collect()
     }
 
+    /// The head prompt of every session on `machine_id` whose durable queue
+    /// is non-empty, oldest first. The hub's machine admission scheduler
+    /// uses these to choose fairly across sessions when a runner advertises a
+    /// turn capacity; a session's tail never overtakes its head.
+    pub async fn queued_prompt_heads_for_machine(
+        &self,
+        machine_id: &str,
+    ) -> Result<Vec<QueuedPromptRow>> {
+        let sql = format!(
+            "SELECT q.queue_id, q.session_id, q.client_message_id, q.command_id, \
+                    q.prompt, q.cwd, q.attachments, q.enqueued_at \
+             FROM session_prompt_queue q \
+             JOIN sessions s ON s.id = q.session_id \
+             WHERE s.machine_id = ? \
+               AND q.queue_id = ( \
+                   SELECT MIN(q2.queue_id) FROM session_prompt_queue q2 \
+                   WHERE q2.session_id = q.session_id \
+               ) \
+             ORDER BY q.queue_id ASC"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(machine_id)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter().map(row_to_queued_prompt).collect()
+    }
+
     /// Every session that has at least one durable queued prompt — what the
     /// hub's queue reconciler walks so a prompt left behind by a dropped
     /// dispatch, a crash or an offline runner is handed out once one is

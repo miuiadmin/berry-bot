@@ -23,7 +23,8 @@ export const QUEUED_PROMPT_WAIT_REASONS = [
     'agent_starting',
     'agent_offline',
     'session_archived',
-    'dispatching'
+    'dispatching',
+    'machine_capacity'
 ] as const
 export type QueuedPromptWaitReason = (typeof QUEUED_PROMPT_WAIT_REASONS)[number]
 
@@ -39,6 +40,10 @@ export const QueuedPromptWaitSchema = z.object({
      */
     lastProgressAt: z.number().int().nonnegative().nullable().optional(),
     /** `dispatching`: how many times the hub has handed the prompt over again because the agent did not take it. */
-    attempts: z.number().int().nonnegative().optional()
+    attempts: z.number().int().nonnegative().optional(),
+    /** `machine_capacity`: turn slots in use on the session's machine. */
+    machineBusy: z.number().int().nonnegative().optional(),
+    /** `machine_capacity`: turn slots the session's machine offers. */
+    machineCapacity: z.number().int().nonnegative().optional()
 })
 export type QueuedPromptWait = z.infer<typeof QueuedPromptWaitSchema>

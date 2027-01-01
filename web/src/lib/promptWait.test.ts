@@ -32,6 +32,14 @@ describe('promptWaitNotice', () => {
         expect(promptWaitNotice(wait({ lastProgressAt: undefined }), NOW)).toEqual({ key: 'queuedMessages.waitTurn' })
     })
 
+    it('names a full machine as a slot wait, not as a turn or a hand-over', () => {
+        const slotWait = wait({ reason: 'machine_capacity', since: NOW - 6 * MINUTE, machineBusy: 8, machineCapacity: 8 })
+        expect(promptWaitNotice(slotWait, NOW)).toEqual({ key: 'queuedMessages.waitMachineCapacity' })
+        expect(promptWaitNextChangeAt(slotWait, NOW)).toBeNull()
+        // The capacity numbers are part of the wait identity: a newly freed slot changes the sentence's data.
+        expect(samePromptWait(slotWait, { ...slotWait, machineBusy: 7 })).toBe(false)
+    })
+
     it('waits for the person, for a process to start, and for a process to come back', () => {
         expect(promptWaitNotice(wait({ reason: 'awaiting_user' }), NOW)).toEqual({ key: 'queuedMessages.waitUser' })
         expect(promptWaitNotice(wait({ reason: 'agent_starting', since: NOW - 10 * MINUTE }), NOW)).toEqual({ key: 'queuedMessages.waitStarting' })
@@ -73,6 +81,7 @@ describe('promptWaitNextChangeAt', () => {
         expect(promptWaitNextChangeAt(wait({ reason: 'agent_starting' }), NOW)).toBeNull()
         expect(promptWaitNextChangeAt(wait({ reason: 'agent_offline' }), NOW)).toBeNull()
         expect(promptWaitNextChangeAt(wait({ reason: 'session_archived' }), NOW)).toBeNull()
+        expect(promptWaitNextChangeAt(wait({ reason: 'machine_capacity' }), NOW)).toBeNull()
     })
 })
 

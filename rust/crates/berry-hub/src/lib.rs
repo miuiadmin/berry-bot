@@ -24,6 +24,7 @@ pub mod gateway_dispatch;
 pub mod http;
 pub mod http_guard;
 pub mod list_changes;
+pub mod machine_admission;
 pub mod machine_local;
 pub mod machines_http;
 pub mod maintenance;

@@ -945,6 +945,8 @@ impl SessionState {
                 turn_started_at,
                 last_progress_at,
                 attempts,
+                machine_busy,
+                machine_capacity,
             } => {
                 let waiting = waiting.unwrap_or(false);
                 self.waiting = Some(PromptWaitState {
@@ -954,6 +956,8 @@ impl SessionState {
                     turn_started_at: *turn_started_at,
                     last_progress_at: *last_progress_at,
                     attempts: *attempts,
+                    machine_busy: *machine_busy,
+                    machine_capacity: *machine_capacity,
                     session_id: session_id.clone().or_else(|| Some(self.session_id.clone())),
                     timestamp: ts_opt(event.timestamp),
                     seq: event.seq,

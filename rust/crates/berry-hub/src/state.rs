@@ -79,6 +79,10 @@ pub struct RunnerHandle {
     /// Whether the runner takes pushed embedded model gateway routes
     /// (`hub.gateway.configure`, 2.2-W1-08 / P10).
     pub gateway_routes: bool,
+    /// How many turns this runner executes at once, when it advertised a
+    /// limit (`capabilities.maxConcurrentTurns`). `None` means the runner
+    /// predates hub-owned admission or runs without a limit.
+    pub max_concurrent_turns: Option<u32>,
     /// Whether the runner sends an `accepted` receipt when it takes a prompt
     /// (`capabilities.acceptedReceipt`): until it arrives the prompt's message
     /// stays `sent`, not `dispatched`.
@@ -147,8 +151,13 @@ pub struct ActiveTurn {
     /// The turn's identity: the hub-assigned id from dispatch time on, or
     /// the runner's own when a turn arrived without one.
     pub turn_id: Option<String>,
-    /// Wall-clock ms when the turn started (or when the prompt was dispatched).
+    /// Wall-clock ms when the turn actually started (`started` true). A
+    /// dispatch placeholder has no start time yet and keeps this 0 until
+    /// `turn.started` arrives, so no timer ever runs from hand-off time.
     pub started_at_ms: i64,
+    /// The machine whose runner executes this turn. Kept on the entry so
+    /// the admission scheduler counts machine slots without a second map.
+    pub machine_id: Option<String>,
     /// Command id of the prompt that started this active turn (when dispatched
     /// by the hub).
     pub command_id: Option<String>,
@@ -569,7 +578,12 @@ impl AppState {
                     let started = row.active_turn_started_at.is_some();
                     guard.entry(row.session_id).or_insert(ActiveTurn {
                         turn_id: Some(row.active_turn_id),
-                        started_at_ms: row.active_turn_started_at.unwrap_or(row.updated_at),
+                        // A placeholder has no truthful start time; never
+                        // fabricate one from `sessions.updated_at`, which any
+                        // event moves. The real start arrives with
+                        // `turn.started` (or the runner's hello).
+                        started_at_ms: row.active_turn_started_at.unwrap_or(0),
+                        machine_id: row.machine_id.filter(|m| !m.trim().is_empty()),
                         command_id: row.dispatched_command_id,
                         prompt_message_id: row.active_prompt_message_id,
                         started,

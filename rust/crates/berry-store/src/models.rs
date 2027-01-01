@@ -55,6 +55,7 @@ pub struct SessionActiveTurnRow {
     pub dispatched_command_id: Option<String>,
     pub active_prompt_message_id: Option<String>,
     pub updated_at: i64,
+    pub machine_id: Option<String>,
 }
 
 impl SessionRow {

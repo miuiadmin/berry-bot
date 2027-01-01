@@ -327,6 +327,9 @@ export interface SessionModeInfoLike {
 export interface PromptWaitLike {
     waiting?: boolean
     reason?: string | null
+    since?: number | null
+    machineBusy?: number | null
+    machineCapacity?: number | null
     sessionId?: string | null
     timestamp?: number | null
     seq?: number | null
