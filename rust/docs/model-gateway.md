@@ -24,7 +24,7 @@
 - **中继**：hub 给每台 Runtime 下发两类路由：绑定给它的直连路由（带地址+密封 key，排前）+ 由别的 Runtime 服务的模型中转路由（无 key、`relayViaHub`、agent facet）；本机网关收到中转路由时把原请求（方法/头/体/query，保留 Agent 会话 token）转发到 hub relay `/api/v1/relay/{agent}/{sourceId}/{tail}`，由 hub 鉴权/审计/预算/熔断后交目标 Runtime 小网关出上游；hub 不再直连上游。旧 Runtime（未声明 `gatewayRoutes`）保留兼容路径直至升级；旧回环引擎源按原 key 直呼该网关。
 - **只砍发现、保留探活**：`discover` / `absorb_listing` / `/sources/{id}/discover` 已删；`berry-probe` 只做一 token 请求连通性探活（无声明模型时 `skipped/no-model`）；迁移 `0046_purge_discovered_models.sql` 清 `origin=discovered`、把剩余隐藏模型设为显示、bump catalog revision。
 - **Web**：模型设置网关卡新增「服务 Runtime」选择器并移除「读取网关模型列表」按钮；模型弹窗首屏只显示当前渠道全部模型并按组展开；切换渠道页面按渠道分组可点击选中/展开，组头显示 (a) 服务 Runtime 机器 (b) 模型协议 (c) 渠道名；`/api/v1/models` 行新增 `sourceRuntime`/`sourceProtocol` 并透传到选项。
-- **Android（部分）**：模型设置网关卡新增「服务 Runtime」选择（清除/改绑）并移除「读取网关模型列表」按钮；wire/catalog option 透传 `sourceRuntime`/`sourceProtocol`，Android 网关分组标题显示 Runtime/协议。仍待 Android 端完整「切换渠道页面」分组展开交互（当前仍为单列表）。
+- **Android**：模型设置网关卡新增「服务 Runtime」选择（清除/改绑）并移除「读取网关模型列表」按钮；wire/catalog option 透传 `sourceRuntime`/`sourceProtocol`（含 Pi 行）。模型选择器按 P10 交互：带渠道元数据时首屏只展开当前渠道全部模型并显示 `Runtime · … / 协议 · …` 头，点击头进入「切换渠道」页——渠道分组可点击选中/展开到模型，组头显示 Runtime 机器、协议、渠道名；旧数据（无元数据）保持原分组列表兼容。
 - **仍待**：其余 ACP 平台采集器（Cursor/Copilot/Agy）；Web/Android 产物与 hub/runner 新构建的部署上线。
 
 ## 1. 它是什么（2.1 现状实现）

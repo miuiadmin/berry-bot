@@ -349,6 +349,8 @@ object SessionConfigSections {
                     label = model.name?.takeIf { it.isNotBlank() } ?: model.modelId,
                     group = piProviderLabel(provider),
                     sourceId = provider,
+                    sourceRuntime = model.sourceRuntime,
+                    sourceProtocol = model.sourceProtocol,
                     isCurrent = selected != null &&
                         selected.provider == model.provider &&
                         selected.modelId == model.modelId,

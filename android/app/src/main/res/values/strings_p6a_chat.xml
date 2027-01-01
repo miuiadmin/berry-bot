@@ -8,6 +8,12 @@
 -->
 <resources>
     <!-- composer.modelPicker.filterPlaceholder -->
+    <string name="chat_config_model_channel_runtime">Runtime · %1$s</string>
+    <string name="chat_config_model_channel_protocol">Protocol · %1$s</string>
+    <string name="chat_config_model_channel_switch">Channels</string>
+    <string name="chat_config_model_channel_back">← Models</string>
+    <string name="chat_config_model_channel_select">Select</string>
+    <string name="chat_config_model_channel_selected">Current</string>
     <string name="chat_config_model_filter_placeholder">Filter models or gateways…</string>
     <!-- composer.modelPicker.filterEmpty -->
     <string name="chat_config_model_filter_empty">No model or gateway matches</string>
