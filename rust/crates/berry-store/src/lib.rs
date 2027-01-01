@@ -17,6 +17,7 @@ mod error;
 mod events;
 mod files;
 mod fork;
+pub mod ingest_metrics;
 mod machines;
 mod maintenance;
 mod messages;
@@ -57,6 +58,9 @@ pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};
 pub use events::{TranscriptEventRow, TranscriptKinds};
 pub use fork::{MessageCut, PromptCut};
+pub use ingest_metrics::{
+    INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots,
+};
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
 pub use messages::extract_searchable_text;
 pub use models::*;

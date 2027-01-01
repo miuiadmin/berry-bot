@@ -96,6 +96,7 @@ async fn append_events_in_tx(
     events: Vec<BerryEvent>,
 ) -> Result<Vec<AppendOutcome>> {
     use std::collections::HashMap;
+    let append_started = std::time::Instant::now();
     if events.is_empty() {
         return Ok(Vec::new());
     }
@@ -229,6 +230,17 @@ async fn append_events_in_tx(
         event.epoch = Some(epoch);
         event.seq = Some(seq);
         event.ingested_at = Some(now);
+        if event.timestamp > 0 {
+            let origin = event
+                .origin
+                .as_ref()
+                .map(|origin| origin.as_str())
+                .unwrap_or("unknown");
+            crate::ingest_metrics::observe_event_lag(
+                origin,
+                (now - event.timestamp).max(0) as f64 / 1000.0,
+            );
+        }
         // A runner/agent title event never overrides a locked title: keep
         // the event log truthful with applied:false and the actual title.
         if let BerryEventPayload::SessionTitleChanged {
@@ -502,6 +514,7 @@ async fn append_events_in_tx(
     if projection_dirty && let Some(projection) = projection {
         crate::session_state::save_projection_in_tx(tx, session_id, &projection, now).await?;
     }
+    crate::ingest_metrics::observe_append_tx(append_started.elapsed().as_secs_f64());
     Ok(outcomes)
 }
 

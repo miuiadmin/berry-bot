@@ -13,6 +13,7 @@ use crate::alerts::{HTTP_DURATION_BUCKETS, HttpHistogramSnapshot};
 use crate::error::ApiError;
 use crate::http::require_client;
 use crate::state::{AppState, now_ms};
+use berry_store::{INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots};
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/metrics", get(metrics))
@@ -60,6 +61,69 @@ fn render_http_histograms(rows: &[HttpHistogramSnapshot]) -> String {
             row.count
         ));
     }
+    out
+}
+
+fn render_store_histogram(
+    out: &mut String,
+    name: &str,
+    help: &str,
+    rows: &[IngestLagSnapshot],
+    origin_label: bool,
+) {
+    if rows.iter().all(|row| row.count == 0) {
+        return;
+    }
+    out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} histogram\n"));
+    for row in rows {
+        let labels = if origin_label {
+            format!("origin=\"{}\"", prom_escape(&row.origin))
+        } else {
+            String::new()
+        };
+        let mut cumulative = 0u64;
+        for (index, bound) in INGEST_BUCKETS.iter().enumerate() {
+            cumulative += row.buckets[index];
+            let label_set = if labels.is_empty() {
+                format!("le=\"{bound}\"")
+            } else {
+                format!("{labels},le=\"{bound}\"")
+            };
+            out.push_str(&format!("{name}_bucket{{{label_set}}} {cumulative}\n"));
+        }
+        cumulative += row.buckets[INGEST_BUCKETS.len()];
+        let inf_set = if labels.is_empty() {
+            "le=\"+Inf\"".to_string()
+        } else {
+            format!("{labels},le=\"+Inf\"")
+        };
+        out.push_str(&format!("{name}_bucket{{{inf_set}}} {cumulative}\n"));
+        if labels.is_empty() {
+            out.push_str(&format!("{name}_sum {:.6}\n", row.sum));
+            out.push_str(&format!("{name}_count {}\n", row.count));
+        } else {
+            out.push_str(&format!("{name}_sum{{{labels}}} {:.6}\n", row.sum));
+            out.push_str(&format!("{name}_count{{{labels}}} {}\n", row.count));
+        }
+    }
+}
+
+fn render_store_histograms() -> String {
+    let mut out = String::new();
+    render_store_histogram(
+        &mut out,
+        "berry_hub_ingest_lag_seconds",
+        "Event ingest lag (ingested_at - timestamp) in seconds by origin.",
+        &ingest_lag_snapshots(),
+        true,
+    );
+    render_store_histogram(
+        &mut out,
+        "berry_hub_append_events_tx_seconds",
+        "append_events_in_tx duration in seconds.",
+        &[append_tx_snapshot()],
+        false,
+    );
     out
 }
 
@@ -149,6 +213,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
     }
 
     let http_histogram_lines = render_http_histograms(&state.http_metrics.histogram_snapshots());
+    let store_histogram_lines = render_store_histograms();
     let build_info = format!(
         "# HELP berry_hub_build_info Hub build and version info.\n\
          # TYPE berry_hub_build_info gauge\n\
@@ -210,7 +275,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          {table_bytes_lines}\
          # HELP berry_hub_mysql_table_rows Estimated row count per core MySQL table (information_schema).\n\
          # TYPE berry_hub_mysql_table_rows gauge\n\
-         {table_rows_lines}{http_histogram_lines}"
+         {table_rows_lines}{http_histogram_lines}{store_histogram_lines}"
     );
 
     Ok((
