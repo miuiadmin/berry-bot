@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use berry_hub::auth::sha256_hex;
 use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch};
+use berry_store::NewFile;
 use common::*;
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -447,6 +448,132 @@ async fn files_upload_download_headers_dedupe_and_delete() {
     )
     .await;
     assert_error(status, &body, 404, "file_not_found");
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+/// W2-07 / P11: BERRY_BLOB_MAX_TOTAL_BYTES quota reclaims expired unpinned
+/// files first, answers 507 blob_quota_exceeded when still full, keeps dedupe
+/// free, and /metrics exposes blob bytes + transfer counters.
+#[tokio::test]
+async fn blob_quota_reclaims_expired_then_507_and_metrics_report_usage() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let client = Client::new();
+    let mut config = test_config(None);
+    config.blob_dir = fresh_blob_dir("quota");
+    config.blob_max_total_bytes = 1000;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+
+    // Seed a 600-byte blob owned by an already-expired unpinned file row.
+    let expired_bytes = vec![9u8; 600];
+    let stale = hub
+        .state
+        .blobs
+        .put_bytes(&expired_bytes)
+        .await
+        .expect("seed expired blob");
+    hub.state
+        .store
+        .insert_file(NewFile {
+            id: "file_expired_quota".to_string(),
+            namespace: "default".to_string(),
+            user_id: None,
+            session_id: None,
+            filename: "expired.bin".to_string(),
+            mime: "application/octet-stream".to_string(),
+            size: expired_bytes.len() as i64,
+            sha256: stale.sha256,
+            purpose: "attachment".to_string(),
+            source_machine_id: None,
+            title: None,
+            expires_at: Some(berry_hub::state::now_ms() - 60_000),
+            metadata: None,
+        })
+        .await
+        .expect("seed expired file row");
+
+    // Uploading 600 fresh bytes would exceed 1000; the hub reclaims the expired
+    // blob first and accepts the upload.
+    let payload = vec![1u8; 600];
+    let (status, dto) = upload_raw(
+        &client,
+        &hub,
+        Some(CLIENT_TOKEN),
+        "/api/v1/files?filename=fresh.bin",
+        "application/octet-stream",
+        None,
+        &payload,
+    )
+    .await;
+    assert_eq!(status, 201, "upload after expired reclaim: {dto}");
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        "/api/v1/files/file_expired_quota",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_error(status, &body, 404, "file_not_found");
+
+    // 600 used + 500 new = 1100 > 1000 with nothing expired -> 507.
+    let too_big = vec![2u8; 500];
+    let (status, body) = upload_raw(
+        &client,
+        &hub,
+        Some(CLIENT_TOKEN),
+        "/api/v1/files?filename=full.bin",
+        "application/octet-stream",
+        None,
+        &too_big,
+    )
+    .await;
+    assert_error(status, &body, 507, "blob_quota_exceeded");
+    assert_eq!(body["error"]["limitBytes"], 1000);
+    assert_eq!(body["error"]["neededBytes"], 500);
+
+    // Dedupe of the existing 600-byte content consumes no quota and succeeds.
+    let (status, dto2) = upload_raw(
+        &client,
+        &hub,
+        Some(CLIENT_TOKEN),
+        "/api/v1/files?filename=copy.bin",
+        "application/octet-stream",
+        None,
+        &payload,
+    )
+    .await;
+    assert_eq!(status, 201, "dedupe upload: {dto2}");
+    assert_eq!(dto2["sha256"], dto["sha256"]);
+
+    let metrics = client
+        .get(hub.url("/metrics"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET /metrics")
+        .text()
+        .await
+        .expect("metrics text");
+    assert!(
+        metrics.contains("berry_hub_blob_bytes_total 600"),
+        "metrics should expose live blob bytes: {metrics}"
+    );
+    let upload_count = metrics
+        .lines()
+        .find(|line| line.starts_with("berry_hub_file_transfers_total{kind=\"upload\"} "))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(0);
+    assert!(
+        upload_count >= 2,
+        "two successful uploads should be counted: {metrics}"
+    );
 
     hub.abort();
     db.cleanup().await;

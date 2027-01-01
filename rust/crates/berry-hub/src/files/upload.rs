@@ -89,10 +89,14 @@ pub async fn upload_file(
         ));
     }
     let bytes = read_limited_body(body, max_upload, "file_too_large").await?;
+    let sha256 = blobs::sha256_hex(bytes.as_ref());
+    let quota_guard = state.blobs.lock_quota().await;
+    super::ensure_blob_quota(&state, &sha256, bytes.len() as u64).await?;
     let put = state.blobs.put_bytes(bytes.as_ref()).await.map_err(|err| {
         tracing::error!(error = %err, "blob write failed");
         ApiError::internal("failed to store file content")
     })?;
+    drop(quota_guard);
     let new = NewFile {
         id: state.gen_id("file"),
         namespace,
@@ -128,6 +132,7 @@ pub async fn upload_file(
         })),
     )
     .await;
+    super::record_file_transfer("upload");
     Ok((StatusCode::CREATED, Json(row.to_dto())))
 }
 
@@ -375,6 +380,7 @@ pub async fn upload_chunk(
         .record_upload_chunk(&upload.id, index, len, &sha)
         .await
         .map_err(ApiError::from_store)?;
+    super::record_file_transfer("chunk");
     Ok(Json(UploadChunkResponse {
         upload_id: upload.id,
         chunk_index: index,
@@ -564,6 +570,13 @@ pub async fn complete_upload(
             ),
         ));
     }
+    let quota_guard = state.blobs.lock_quota().await;
+    if let Err(err) =
+        super::ensure_blob_quota(&state, &assembled.sha256, assembled.size as u64).await
+    {
+        let _ = tokio::fs::remove_file(&assembled.temp_path).await;
+        return Err(err);
+    }
     state
         .blobs
         .commit_temp(&assembled.temp_path, &assembled.sha256)
@@ -573,6 +586,7 @@ pub async fn complete_upload(
             tracing::error!(error = %err, upload_id = %upload.id, "failed to commit assembled blob");
             ApiError::internal("failed to store file content")
         })?;
+    drop(quota_guard);
     let new = NewFile {
         id: state.gen_id("file"),
         namespace: upload.namespace.clone(),
@@ -594,6 +608,7 @@ pub async fn complete_upload(
         .await
         .map_err(ApiError::from_store)?;
     let _ = state.blobs.remove_upload(&upload.id).await;
+    super::record_file_transfer("complete");
     Ok((StatusCode::CREATED, Json(row.to_dto())))
 }
 

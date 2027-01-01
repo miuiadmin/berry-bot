@@ -85,6 +85,8 @@ pub const DEFAULT_RUNNER_UPGRADE_SOAK_MS: u64 = 30 * 60 * 1000;
 pub const DEFAULT_SOCKET_WRITE_WAIT_MS: u64 = 20_000;
 /// Default maximum uploaded file size in bytes (25 MiB, F-01).
 pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
+/// `BERRY_BLOB_MAX_TOTAL_BYTES` default: `0` = no hard cap (production sets 15 GiB).
+pub const DEFAULT_BLOB_MAX_TOTAL_BYTES: u64 = 0;
 /// Default chunked upload chunk size in bytes (4 MiB, F-01).
 pub const DEFAULT_UPLOAD_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 /// Hard upper bound for `BERRY_UPLOAD_CHUNK_BYTES` (8 MiB, F-01).
@@ -501,6 +503,11 @@ pub struct Config {
     /// `BERRY_MAX_UPLOAD_BYTES` (default 25 MiB): maximum accepted upload /
     /// chunked-upload total size (F-01).
     pub max_upload_bytes: u64,
+    /// `BERRY_BLOB_MAX_TOTAL_BYTES` (default `0` = unlimited): hard cap on
+    /// the total bytes of content-addressed blobs under `blob_dir` (P11 /
+    /// `2.2-W2-07`). When a new blob would exceed it, expired unpinned files
+    /// are reclaimed first; still over quota answers 507 `blob_quota_exceeded`.
+    pub blob_max_total_bytes: u64,
     /// `BERRY_UPLOAD_CHUNK_BYTES` (default 4 MiB; clamped to
     /// `MAX_UPLOAD_CHUNK_BYTES`): advertised chunk size for chunked uploads.
     pub upload_chunk_bytes: u64,
@@ -619,6 +626,7 @@ impl fmt::Debug for Config {
             .field("notice_planner", &self.notice_planner)
             .field("blob_dir", &self.blob_dir)
             .field("max_upload_bytes", &self.max_upload_bytes)
+            .field("blob_max_total_bytes", &self.blob_max_total_bytes)
             .field("upload_chunk_bytes", &self.upload_chunk_bytes)
             .field("upload_mime_allowlist", &self.upload_mime_allowlist)
             .field(
@@ -784,6 +792,10 @@ impl Config {
             env_non_empty("BERRY_MAX_UPLOAD_BYTES"),
             DEFAULT_MAX_UPLOAD_BYTES,
         );
+        let blob_max_total_bytes = parse_non_negative_u64(
+            env_non_empty("BERRY_BLOB_MAX_TOTAL_BYTES"),
+            DEFAULT_BLOB_MAX_TOTAL_BYTES,
+        );
         let upload_chunk_bytes = parse_positive_u64(
             env_non_empty("BERRY_UPLOAD_CHUNK_BYTES"),
             DEFAULT_UPLOAD_CHUNK_BYTES,
@@ -901,6 +913,7 @@ impl Config {
             notice_planner,
             blob_dir,
             max_upload_bytes,
+            blob_max_total_bytes,
             upload_chunk_bytes,
             upload_mime_allowlist,
             max_attachments_per_prompt,
@@ -1142,6 +1155,7 @@ mod tests {
             notice_planner: true,
             blob_dir: PathBuf::from(DEFAULT_BLOB_DIR),
             max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
+            blob_max_total_bytes: DEFAULT_BLOB_MAX_TOTAL_BYTES,
             upload_chunk_bytes: DEFAULT_UPLOAD_CHUNK_BYTES,
             upload_mime_allowlist: parse_mime_allowlist(None),
             max_attachments_per_prompt: DEFAULT_MAX_ATTACHMENTS_PER_PROMPT,
@@ -1295,6 +1309,7 @@ mod tests {
         restore.set("BERRY_AUTH_MAX_TOKENS_PER_USER", "9");
         restore.set("BERRY_BLOB_DIR", "  /tmp/berry-blob-test ");
         restore.set("BERRY_MAX_UPLOAD_BYTES", " 123456 ");
+        restore.set("BERRY_BLOB_MAX_TOTAL_BYTES", " 2000000 ");
         restore.set("BERRY_UPLOAD_CHUNK_BYTES", " 65536 ");
         restore.set(
             "BERRY_UPLOAD_MIME_ALLOWLIST",
@@ -1336,6 +1351,7 @@ mod tests {
         assert_eq!(config.auth_max_tokens_per_user, 9);
         assert_eq!(config.blob_dir, PathBuf::from("/tmp/berry-blob-test"));
         assert_eq!(config.max_upload_bytes, 123456);
+        assert_eq!(config.blob_max_total_bytes, 2_000_000);
         assert_eq!(config.upload_chunk_bytes, 65536);
         assert_eq!(
             config.upload_mime_allowlist,

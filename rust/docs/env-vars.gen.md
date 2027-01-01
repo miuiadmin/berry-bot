@@ -24,6 +24,7 @@
 | `BERRY_AUTH_TOKEN_TTL_DAYS` | `rust/crates/berry-hub/src/config.rs` | 用户 access token 过期天数（无效值回退默认）。 |
 | `BERRY_BIND_CODE_TTL_MS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_BLOB_DIR` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_BLOB_MAX_TOTAL_BYTES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_BOT_ID` | `rust/crates/berry-runner/src/adapters/codex/runtime.rs`, `rust/crates/berry-runner/src/bot_launch.rs`, `rust/crates/berry-runner/src/bot_tools.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_BOT_NAME` | `rust/crates/berry-runner/src/adapters/codex/runtime.rs`, `rust/crates/berry-runner/src/bot_launch.rs`, `rust/crates/berry-runner/src/bot_tools.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_CLAUDE_PATH` | `rust/crates/berry-runner/src/adapters/claude/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | Claude CLI 二进制路径。 |

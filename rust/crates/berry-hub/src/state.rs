@@ -463,7 +463,10 @@ impl AppState {
             config.http_rate_limit_per_min,
             config.http_rate_limit_burst,
         ));
-        let blobs = Arc::new(BlobStore::new(config.blob_dir.clone()));
+        let blobs = Arc::new(BlobStore::with_max_total_bytes(
+            config.blob_dir.clone(),
+            config.blob_max_total_bytes,
+        ));
         let model_catalog = Arc::new(
             ModelCatalog::new(
                 store.clone(),

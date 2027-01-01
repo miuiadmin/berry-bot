@@ -314,6 +314,19 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .len();
+    let (_, blob_bytes) = match tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        crate::maintenance::blob_stats(state.blobs.root()),
+    )
+    .await
+    {
+        Ok(stats) => stats,
+        Err(_) => (0, 0),
+    };
+    let file_transfer_lines: String = crate::files::file_transfer_totals()
+        .into_iter()
+        .map(|(kind, count)| format!("berry_hub_file_transfers_total{{kind=\"{kind}\"}} {count}\n"))
+        .collect();
 
     // Berry 2.1 (`2.1-W3-02` / `HB-S3`): MySQL catalog-only storage telemetry
     // (reads `information_schema.tables` metadata, zero full-table scans).
@@ -451,6 +464,12 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          # HELP berry_hub_relay_calls_active Number of in-flight cross-machine model relay calls.\n\
          # TYPE berry_hub_relay_calls_active gauge\n\
          berry_hub_relay_calls_active {relay_calls_active}\n\
+         # HELP berry_hub_blob_bytes_total Total bytes of content-addressed file blobs under blob_dir.\n\
+         # TYPE berry_hub_blob_bytes_total gauge\n\
+         berry_hub_blob_bytes_total {blob_bytes}\n\
+         # HELP berry_hub_file_transfers_total Successful file transfer operations by bounded kind label.\n\
+         # TYPE berry_hub_file_transfers_total counter\n\
+         {file_transfer_lines}\
          # HELP berry_hub_mysql_table_bytes Total data+index bytes per core MySQL table (information_schema).\n\
          # TYPE berry_hub_mysql_table_bytes gauge\n\
          {table_bytes_lines}\

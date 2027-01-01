@@ -233,6 +233,7 @@ pub async fn deliver_file(
     );
     crate::mode_goal_http::append_and_broadcast_event(&state, &session.id, event).await?;
     crate::list_changes::note(&state, &session.namespace, &session.id, "session").await;
+    super::record_file_transfer("deliver");
 
     Ok(Json(json!({ "file": updated.to_dto() })))
 }

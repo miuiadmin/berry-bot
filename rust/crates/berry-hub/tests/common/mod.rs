@@ -254,6 +254,7 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         notice_planner: true,
         blob_dir: fresh_blob_dir("hub"),
         max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
+        blob_max_total_bytes: 0,
         upload_chunk_bytes: DEFAULT_UPLOAD_CHUNK_BYTES,
         upload_mime_allowlist: DEFAULT_UPLOAD_MIME_ALLOWLIST
             .iter()

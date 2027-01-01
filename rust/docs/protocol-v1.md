@@ -360,6 +360,7 @@
 - 路径安全：只有校验通过的 SHA-256（`^[0-9a-f]{64}$`）与 uploadId（`^[A-Za-z0-9_-]{1,64}$`，hub 生成 `upl_...`）才成为路径分量。**filename 只存 `files.name` 元数据，永不作为路径**；上传时拒绝控制字符、`/`、`\`、`.`、`..`。
 - 元数据：`files` 表 = 单条记录（`id=file_...`、`namespace`、`user_id`、`session_id?`、`name`、`mime`、`size`、`sha256`、`storage_key`=sha256、`status=complete`、`metadata?`、`created_at`、`updated_at`）；`storage_key`/`sha256` 指向 blob。`files` 不存 uploading 状态（未完成上传在 `file_uploads` / `file_upload_chunks`）。
 - 删除清理（F-04 最小实现）：`DELETE /api/v1/files/{id}` 删元数据后按 `COUNT(*) WHERE sha256=?` 引用计数：为 0 才删 blob 文件（best-effort）。孤儿 blob / 过期未完成上传（`file_uploads` 长期 `uploading`/`aborted` 与 `uploads/` 残留）/ 临时文件清理由 §14.5 `POST /api/v1/maintenance/prune` 完成（保守阈值：仅删除 mtime / `updated_at` 早于 cutoff 的条目，任何 `files` 行引用的 sha 永不删）。
+- 磁盘硬帽（`2.2-W2-07`）：写入新 blob 前在共享配额锁内检查 `BERRY_BLOB_MAX_TOTAL_BYTES`（已存在同 sha 去重不计增量）；超限先轻量回收 `files.pinned=0 AND expires_at <= now` 的过期文件及其无引用 blob，仍超限返回 **507 `blob_quota_exceeded`**（`error.limitBytes`/`usedBytes`/`neededBytes`）。`/metrics` 暴露 `berry_hub_blob_bytes_total` 与 `berry_hub_file_transfers_total{kind="upload|chunk|complete|download|deliver"}`。
 
 ### 13.2 配置（env）
 
@@ -367,6 +368,7 @@
 |---|---|---|
 | `BERRY_BLOB_DIR` | `./data/blobs` | blob 根目录（相对 hub cwd） |
 | `BERRY_MAX_UPLOAD_BYTES` | `26214400`（25 MiB） | 单文件大小上限；简单上传与分块上传总量共用。超限 413 `file_too_large` |
+| `BERRY_BLOB_MAX_TOTAL_BYTES` | `0`（不限） | blob 目录内容块总字节硬帽；生产建议 `16106127360`（15 GiB）；超限先清过期，仍超 → 507 `blob_quota_exceeded` |
 | `BERRY_UPLOAD_CHUNK_BYTES` | `4194304`（4 MiB） | 分块上传 chunkSize；上限夹到 8 MiB（`8388608`），值 ≥1；测试可设小值 |
 | `BERRY_UPLOAD_MIME_ALLOWLIST` | 常见安全集（见下） | 逗号分隔 `type/subtype` 或 `type/*` 通配；`*` = 允许任何语法合法 MIME；未设/空 = 默认集 |
 | `BERRY_MAX_ATTACHMENTS_PER_PROMPT` | `10` | 单条 prompt 的附件引用数上限；`0` = 不限；超限 400 `too_many_attachments` |
@@ -389,7 +391,7 @@
 | `POST /api/v1/files?sessionId=&namespace=&filename=` | **简单直传**：raw body 字节；`Content-Type` = MIME（白名单校验）；文件名取 `?filename=` 优先，否则 `X-Berry-Filename` 头（支持百分号编码 UTF-8；先解码再校验：1–255 字符、无控制字符/`/`/`\`、非 `.`/`..`，否则 400 `invalid_filename`）。body 上限 `BERRY_MAX_UPLOAD_BYTES`（预检 `Content-Length` + `axum::body::to_bytes` 流式封顶，超限 413 `file_too_large`；注意全局 JSON body 2 MiB 限制不适用于本路由，因直接读 `Body`）。同 sha256 复用 blob（去重）但生成独立 file 记录。成功 **201 `FileDto`**（顶层对象）；可选 `?sessionId=` 绑定 |
 | `GET /api/v1/files/{id}` | `{"file": FileDto}`；未知/非法 id/跨 ns → 404 `file_not_found` |
 | `GET /api/v1/files?sessionId=&namespace=&limit=` | `FileListResponse{files:[FileDto]}`（`limit` 默认 50，夹 1..500；新→旧 `createdAt DESC, id DESC`；`sessionId` 若给先做会话授权，跨 ns 404 `session_not_found`） |
-| `GET /api/v1/files/{id}/content?inline=1` | 下载字节：`Content-Type` = 存储 MIME（默认 `application/octet-stream`）、`Content-Length`、`Content-Disposition: attachment; filename="<ASCII 回退>"; filename*=UTF-8''<RFC5987>`（`?inline=1` 改为 `inline`）、`X-Content-Type-Options: nosniff`、`ETag: "<sha256>"`、`Cache-Control: private, max-age=0`。blob 缺失 → 404 `file_not_found`。未做 HTTP Range |
+| `GET /api/v1/files/{id}/content?inline=1` | 下载字节（流式；支持单段 `Range: bytes=start-end` → 206 + `Content-Range`，越界 416 + `bytes */len`，`Accept-Ranges: bytes`；也支持 120s 短效 `download-ticket`）：`Content-Type` = 存储 MIME（默认 `application/octet-stream`）、`Content-Length`、`Content-Disposition: attachment; filename="<ASCII 回退>"; filename*=UTF-8''<RFC5987>`（`?inline=1` 改为 `inline`）、`X-Content-Type-Options: nosniff`、`ETag: "<sha256>"`、`Cache-Control: private, max-age=0`。blob 缺失 → 404 `file_not_found` |
 | `DELETE /api/v1/files/{id}` | 成功 204；删元数据 + sha 引用计数为 0 时删 blob（best-effort）；未知/跨 ns → 404 `file_not_found` |
 | `POST /api/v1/files/uploads[?sessionId=&namespace=]` | **分块上传 init**：body `InitFileUploadRequest{filename, mime?, size?, sha256?, sessionId?}`（`mime` 亦接受别名 `mimeType`；`mime` 缺省 `application/octet-stream`；`sha256` 可选，须 64 位 hex，作为整文件期望校验和）。校验 filename / MIME 白名单 / `size`（负数 400 `invalid_request`；`size > BERRY_MAX_UPLOAD_BYTES` → 413 `file_too_large`；chunk 数 > 10000 → 400 `invalid_request`）。`size` 可省略 = 未知总大小模式。成功 **201 `InitFileUploadResponse{uploadId, chunkSize, totalChunks?, maxUploadBytes, status:"uploading"}`**（`totalChunks`：`ceil(size/chunkSize)`；size=0 时为 0；未知大小时省略） |
 | `PUT /api/v1/files/uploads/{id}/chunks/{index}` | 上传第 `index` 块（raw body；`index` 为非负十进制整数 < `totalChunks`（已知大小）或 < 10000（未知大小），否则 400 `upload_invalid_chunk`）。块大小：已知大小 = `min(chunkSize, size - index*chunkSize)` 必须精确相等（过大 → 413 `upload_chunk_too_large`；偏小 → 400 `upload_invalid_chunk`）；未知大小 = `1..=chunkSize`（非末块必须 = chunkSize，在 complete 校验）。body 上限 chunkSize（超限 413 `upload_chunk_too_large`）。同 index 可重传覆盖（幂等）。成功 200 `UploadChunkResponse{uploadId, chunkIndex, size, receivedChunks, receivedBytes, totalChunks?}`（计数按不同 index 累计）。上传非 `uploading`：已 abort → 409 `upload_aborted`，已完成 → 409 `upload_conflict` |
@@ -398,7 +400,7 @@
 | `GET /api/v1/sessions/{id}/scratchlist` | 会话草稿（F-03 单例）：200 `ScratchlistResponse{scratchlist: ScratchlistDto \| null}`；会话不存在/跨 ns → 404 `session_not_found` |
 | `PUT /api/v1/sessions/{id}/scratchlist` | body `PutScratchlistRequest{content, attachments?}`（`content` ≤ 256 KiB UTF-8 字节，否则 400 `invalid_request`）→ upsert 单例，返回 200 `ScratchlistResponse{scratchlist}`；`attachments` 按 §13.5 规则校验（上限 `BERRY_MAX_SCRATCHLIST_ATTACHMENTS`、总大小 `BERRY_MAX_ATTACHMENT_BYTES_PER_PROMPT`、同 ns、同/未绑定会话）并绑定未绑定文件 |
 
-错误响应形状沿用 `{"error":{"code","message"}}`。文件/上传相关新增 code：`invalid_filename`(400)、`invalid_mime`(400)、`unsupported_media_type`(415)、`file_too_large`(413)、`upload_chunk_too_large`(413)、`upload_invalid_chunk`(400)、`upload_not_found`(404)、`upload_conflict`(409)、`upload_aborted`(409)、`upload_incomplete`(409)、`upload_size_mismatch`(409)、`upload_checksum_mismatch`(409)、`file_not_found`(404)、`invalid_attachment`(400)、`too_many_attachments`(400)、`attachments_too_large`(400)、`invalid_namespace`(400)、`namespace_forbidden`(403)。
+错误响应形状沿用 `{"error":{"code","message"}}`。文件/上传相关新增 code：`invalid_filename`(400)、`invalid_mime`(400)、`unsupported_media_type`(415)、`file_too_large`(413)、`blob_quota_exceeded`(507)、`upload_chunk_too_large`(413)、`upload_invalid_chunk`(400)、`upload_not_found`(404)、`upload_conflict`(409)、`upload_aborted`(409)、`upload_incomplete`(409)、`upload_size_mismatch`(409)、`upload_checksum_mismatch`(409)、`file_not_found`(404)、`invalid_attachment`(400)、`too_many_attachments`(400)、`attachments_too_large`(400)、`invalid_namespace`(400)、`namespace_forbidden`(403)。
 
 ### 13.5 附件在 prompt 与事件中的引用（F-05）
 

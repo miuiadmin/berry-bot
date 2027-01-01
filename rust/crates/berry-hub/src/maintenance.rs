@@ -288,7 +288,7 @@ pub async fn prune(
 }
 
 /// Count blob files and bytes under the blob root (`<2hex>/<sha>` layout).
-async fn blob_stats(root: &std::path::Path) -> (u64, u64) {
+pub(crate) async fn blob_stats(root: &std::path::Path) -> (u64, u64) {
     let mut files: u64 = 0;
     let mut bytes: u64 = 0;
     let Ok(mut prefix_dirs) = tokio::fs::read_dir(root).await else {

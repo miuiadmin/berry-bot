@@ -228,6 +228,7 @@ pub async fn download_file(
         }
         None => (StatusCode::OK, 0, total_len, None),
     };
+    super::record_file_transfer("download");
     let _ = start;
 
     let force_download = query

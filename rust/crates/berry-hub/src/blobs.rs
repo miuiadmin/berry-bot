@@ -18,6 +18,7 @@
 //!   (`BlobStore::new`) never touches the filesystem.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -126,13 +127,44 @@ async fn open_new_private(path: &Path) -> std::io::Result<tokio::fs::File> {
 #[derive(Debug, Clone)]
 pub struct BlobStore {
     root: PathBuf,
+    max_total_bytes: u64,
+    quota_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BlobStore {
     /// Create a handle without touching the filesystem (directories are
     /// created lazily on first write).
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self::with_max_total_bytes(root, 0)
+    }
+
+    /// Create a handle with a hard total-bytes cap for content-addressed
+    /// blobs (`0` = unlimited). Clones share one quota gate so concurrent
+    /// uploads cannot overshoot the cap.
+    pub fn with_max_total_bytes(root: impl Into<PathBuf>, max_total_bytes: u64) -> Self {
+        Self {
+            root: root.into(),
+            max_total_bytes,
+            quota_gate: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    pub fn max_total_bytes(&self) -> u64 {
+        self.max_total_bytes
+    }
+
+    /// Serialize quota check + blob write across concurrent uploads.
+    pub async fn lock_quota(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.quota_gate.clone().lock_owned().await
+    }
+
+    /// `true` when the content-addressed blob already exists (dedupe: writing
+    /// it again consumes no additional quota).
+    pub async fn has_blob(&self, sha256: &str) -> bool {
+        match self.hash_path(sha256) {
+            Ok(path) => tokio::fs::try_exists(path).await.unwrap_or(false),
+            Err(_) => false,
+        }
     }
 
     pub fn root(&self) -> &Path {
