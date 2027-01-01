@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from '@/lib/use-translation'
 import { useSidebarResize } from '@/hooks/useSidebarResize'
@@ -208,14 +209,18 @@ export function SidePaneHost(props: {
     // Below the docked breakpoint the workspace is its own full-screen page.
     // A drawer floating over the chat made a phone-width session unusable:
     // the chat leaked out beside it and both columns clipped their content.
-    return (
+    // Portal it to <body> so an offset or transformed app-shell ancestor can
+    // never become its containing block.
+    const overlay = (
         <div
             data-testid="workspace-narrow-overlay"
             data-workspace-pane="overlay"
+            data-workspace-portal="true"
             data-collapsed={store.collapsed || undefined}
             aria-hidden={store.collapsed || undefined}
             inert={store.collapsed}
-            className={`fixed inset-0 z-50 overflow-hidden bg-[var(--app-bg)] ${store.collapsed ? 'pointer-events-none' : ''}`}
+            className={`fixed inset-0 z-[100] overflow-hidden bg-[var(--app-bg)] ${store.collapsed ? 'pointer-events-none' : ''}`}
+            style={{ position: 'fixed', inset: 0, width: '100vw', height: '100dvh', zIndex: 100 }}
         >
             <div
                 data-testid="workspace-narrow-panel"
@@ -227,6 +232,7 @@ export function SidePaneHost(props: {
             </div>
         </div>
     )
+    return typeof document !== 'undefined' ? createPortal(overlay, document.body) : overlay
 }
 
 /**
