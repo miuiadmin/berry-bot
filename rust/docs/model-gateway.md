@@ -16,6 +16,15 @@
 - **Hub 模型设置**：按 `Runtime × 渠道 × 模型` 展示；**默认全部打开**；开关按条（Runtime×渠道×模型）独立 + 按模型名批量快捷 + 同名多源主源优先级/自动切换；每渠道可选服务 Runtime；平台配置为采集源唯一真相（重报刷新地址/模型/密钥），显示名/开关/服务 Runtime/优先级在 hub 调；手工源可自由编辑；清理旧 `origin=discovered` 模型。
 - **Web/Android**：修复 core 模式（不透明 bearer token）owner 判定让「模型设置」恢复可见；页面按新模型重做；Android 补 model-catalog 兼容路由。
 
+## 0.1 落地状态（2027-01-01 · 已合入 `rust-rewrite`）
+
+- **采集**：`hub.collect` 现自动读取 Claude Code（`settings.json` env + `modelSettings`/`model`/席位）、Codex（`config.toml` providers + `auth.json`）、DSH（全局与在用 profile 的 `cordis.patch.yml` `llm-pi-ai` provider，key 从 env→`.credentials.yaml` `refs`，备份 profile 跳过）与 Pi（`~/.pi/agent/models.json`，`$PI_CODING_AGENT_DIR` 可覆盖；`$ENV`/`${ENV}` key 引用解析）；全部上报为 `CollectedGateway`，不调用 `/v1/models`。Hub 按地址+平台 facet 合并、默认全开、密封 key、首报机为 `servingRuntimeId`；ACP 系（pi/opencode/cursor/copilot/agy）以通用 facet + `collectedPlatform` 落源。
+- **分发与热载**：`hub.gateway.configure` 把「绑定到该 Runtime」的渠道 routes+key（+ 派生 relay token）经 WSS 推给该 Runtime 的内置网关；Runner 网关路由表锁内原子替换、支持内存 `apiKey`、`x-berry-source-id` 精确选路、hub relay token 鉴权。Hub 在 runner 上线、采集、改源/改 key/改绑定/增删模型后自动重推。
+- **中继**：对声明 `gatewayRoutes` 的 Runtime，hub relay 一律经该 Runtime 内置网关（`http://127.0.0.1:18790/{tail}`，带 relay token + `x-berry-source-id`）出上游，hub 不再直连上游；旧 Runtime（未声明能力）保留兼容路径直至升级。旧回环引擎源（地址即内置网关）按原 key 直呼该网关。
+- **只砍发现、保留探活**：`discover` / `absorb_listing` / `/sources/{id}/discover` 已删；`berry-probe` 只做一 token 请求连通性探活（无声明模型时 `skipped/no-model`）；迁移 `0046_purge_discovered_models.sql` 清 `origin=discovered`、把剩余隐藏模型设为显示、bump catalog revision。
+- **Web**：模型设置网关卡新增「服务 Runtime」选择器并移除「读取网关模型列表」按钮；模型弹窗首屏只显示当前渠道全部模型并按组展开；切换渠道页面按渠道分组可点击选中/展开，组头显示 (a) 服务 Runtime 机器 (b) 模型协议 (c) 渠道名；`/api/v1/models` 行新增 `sourceRuntime`/`sourceProtocol` 并透传到选项。
+- **仍待**：launch plan 把 Agent 进程本身直连本机 `127.0.0.1:18790`（当前 Agent 仍走 hub relay，由 hub 中继到目标 Runtime 小网关）；Android 端模型设置与选择器同款交互；Web 产物部署上线。
+
 ## 1. 它是什么（2.1 现状实现）
 
 一个**随 Agent Runtime 走的小型 Rust 协议转换引擎**：任何跑 `berry-runner` 的主机都有它（除非显式关掉），不另起容器、不另加 crate、不依赖外部网关软件。默认只监听回环 `127.0.0.1:18790`，随 runner 进程启动与退出。
