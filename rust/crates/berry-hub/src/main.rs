@@ -8,9 +8,27 @@ use berry_store::Store;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
+fn log_format_is_json(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(str::trim),
+        Some(value) if value.eq_ignore_ascii_case("json")
+    )
+}
+
 fn init_tracing() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+    // BERRY_LOG_FORMAT=json emits one JSON object per line (NDJSON) with the
+    // current span attached, for log collectors; the default stays plain text.
+    if log_format_is_json(std::env::var("BERRY_LOG_FORMAT").ok().as_deref()) {
+        let _ = tracing_subscriber::fmt()
+            .json()
+            .with_current_span(true)
+            .with_span_list(false)
+            .with_env_filter(filter)
+            .try_init();
+    } else {
+        let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+    }
 }
 
 #[tokio::main]
@@ -153,4 +171,17 @@ async fn wait_for_stop_signal() {
     }
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("shutdown signal received");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_format_is_json;
+
+    #[test]
+    fn log_format_json_is_opt_in_case_insensitive() {
+        assert!(log_format_is_json(Some("json")));
+        assert!(log_format_is_json(Some(" JSON ")));
+        assert!(!log_format_is_json(None));
+        assert!(!log_format_is_json(Some("text")));
+    }
 }

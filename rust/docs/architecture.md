@@ -320,6 +320,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_RUNNER_SILENCE_LIMIT_SECS` | `45` | 中枢判定 runner WS 静默断开的超时秒数（范围 `15..=300`；默认 45s = 3 次心跳）。 |
 | `BERRY_HUB_AUTO_TITLE_PER_TURN` | 开 | Claude 通过 `change_title` 改标题的规则：开 = 每轮结束前改写成当前任务（旧中枢当时的设置）；`0/false/off/no` = 只在目标明显变化时改一次。随 prompt 带给 runner（见 §3.9）。 |
 | `RUST_LOG` | `info` | tracing `EnvFilter`。 |
+| `BERRY_LOG_FORMAT` | `text` | `json` 时 Hub 日志以 NDJSON 输出（带 current span 字段），供日志采集；默认纯文本。 |
 
 ### Berry Agent（`berry-runner`）
 
