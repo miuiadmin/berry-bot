@@ -217,7 +217,7 @@ impl Store {
         let sql = format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?");
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await?;
         match row {
             Some(row) => Ok(Some(row_to_user(&row)?)),
@@ -278,7 +278,7 @@ impl Store {
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(token_hash)
             .bind(now)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await?;
         match row {
             Some(row) => Ok(Some(row_to_token(&row)?)),
@@ -291,7 +291,7 @@ impl Store {
         let sql = format!("SELECT {TOKEN_COLUMNS} FROM auth_tokens WHERE token_hash = ?");
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(token_hash)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await?;
         match row {
             Some(row) => Ok(Some(row_to_token(&row)?)),

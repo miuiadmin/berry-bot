@@ -1090,7 +1090,7 @@ impl Store {
                     .bind(session_id)
                     .bind(after)
                     .bind(limit)
-                    .fetch_all(&self.pool)
+                    .fetch_all(&self.read_pool)
                     .await?;
                 (rows, false)
             }
@@ -1103,7 +1103,7 @@ impl Store {
                     .bind(session_id)
                     .bind(before)
                     .bind(limit)
-                    .fetch_all(&self.pool)
+                    .fetch_all(&self.read_pool)
                     .await?;
                 (rows, true)
             }
@@ -1118,7 +1118,7 @@ impl Store {
                     .bind(after)
                     .bind(before)
                     .bind(limit)
-                    .fetch_all(&self.pool)
+                    .fetch_all(&self.read_pool)
                     .await?;
                 (rows, true)
             }
@@ -1130,7 +1130,7 @@ impl Store {
                 let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(session_id)
                     .bind(limit)
-                    .fetch_all(&self.pool)
+                    .fetch_all(&self.read_pool)
                     .await?;
                 (rows, true)
             }
@@ -1179,7 +1179,7 @@ impl Store {
                     .bind(at)
                     .bind(seq)
                     .bind(limit)
-                    .fetch_all(&self.pool)
+                    .fetch_all(&self.read_pool)
                     .await?;
                 (rows, true)
             }
@@ -1209,7 +1209,7 @@ impl Store {
                     }
                     None => query,
                 };
-                let rows = query.bind(limit).fetch_all(&self.pool).await?;
+                let rows = query.bind(limit).fetch_all(&self.read_pool).await?;
                 (rows, false)
             }
             (None, None) => {
@@ -1220,7 +1220,7 @@ impl Store {
                 let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(session_id)
                     .bind(limit)
-                    .fetch_all(&self.pool)
+                    .fetch_all(&self.read_pool)
                     .await?;
                 (rows, true)
             }

@@ -789,7 +789,7 @@ impl Store {
         if let Some(until) = until {
             query = query.bind(until);
         }
-        let rows = query.fetch_all(&self.pool).await?;
+        let rows = query.fetch_all(&self.read_pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
             let payload: String = row.try_get("payload")?;
@@ -825,7 +825,7 @@ impl Store {
             .bind(session_id)
             .bind(epoch)
             .bind(after_seq)
-            .fetch_one(&self.pool)
+            .fetch_one(&self.read_pool)
             .await?;
         Ok(count)
     }
@@ -1008,7 +1008,7 @@ impl Store {
             .bind(before_seq)
             .bind(call_id)
             .bind(limit.clamp(1, 512))
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -1416,7 +1416,7 @@ impl Store {
         for id in stream_ids {
             query = query.bind(id);
         }
-        for row in query.fetch_all(&self.pool).await? {
+        for row in query.fetch_all(&self.read_pool).await? {
             let stream_id: String = row.try_get("stream_id")?;
             out.insert(stream_id, row.try_get("n")?);
         }

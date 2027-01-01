@@ -41,24 +41,6 @@ use crate::http::{fetch_session_for_caller, parse_limit, require_client};
 use crate::state::AppState;
 use crate::transcript::{self, ToolFold};
 
-use std::sync::{Arc, OnceLock};
-use tokio::sync::Semaphore;
-
-/// Berry 2.1 (`2.1-W0-02`): bounded concurrency limiter for heavy timeline
-/// reads (`BERRY_TIMELINE_MAX_CONCURRENCY`, default `8`, clamped `1..=64`) so
-/// concurrent reload bursts queue smoothly without saturating MySQL.
-fn timeline_read_semaphore() -> &'static Arc<Semaphore> {
-    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    SEM.get_or_init(|| {
-        let limit = std::env::var("BERRY_TIMELINE_MAX_CONCURRENCY")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(8)
-            .clamp(1, 64);
-        Arc::new(Semaphore::new(limit))
-    })
-}
-
 /// `GET /api/v1/sessions/{id}/timeline?limit=&before=epoch:seq&after=epoch:seq`.
 pub async fn handler(
     State(state): State<AppState>,
@@ -91,32 +73,38 @@ pub async fn handler(
         query.get("minConversation").map(|s| s.trim()),
         Some("1" | "true")
     );
-    let _permit = timeline_read_semaphore()
-        .acquire()
-        .await
-        .map_err(|_| ApiError::internal("timeline concurrency limiter closed"))?;
-    let mut page = read(&state, &session, before, after, limit)
-        .await
-        .map_err(ApiError::from_store)?;
-    // Berry 2.1 (`WB-P12`): when `minConversation=1` on a tail read and the
-    // page contains only tool/reasoning rows, widen one bounded hop so the
-    // first screen includes at least one conversation message when available.
-    if min_conversation
-        && before.is_none()
-        && after.is_none()
-        && page.next_before.is_some()
-        && !page
-            .rows
-            .iter()
-            .any(|row| matches!(row, TimelineRow::Message { .. }))
-    {
-        let expanded = (limit.saturating_mul(3)).min(200);
-        if expanded > limit {
-            page = read(&state, &session, None, None, expanded)
+    let state_for_task = state.clone();
+    let session_for_task = session.clone();
+    let mut page = crate::db_exec::run_cancel_safe_guarded(
+        crate::db_exec::heavy_read_semaphore(),
+        std::time::Duration::from_secs(6),
+        async move {
+            let mut page = read(&state_for_task, &session_for_task, before, after, limit)
                 .await
                 .map_err(ApiError::from_store)?;
-        }
-    }
+            // Berry 2.1 (`WB-P12`): when `minConversation=1` on a tail read and
+            // the page contains only tool/reasoning rows, widen one bounded hop
+            // so the first screen includes at least one conversation message.
+            if min_conversation
+                && before.is_none()
+                && after.is_none()
+                && page.next_before.is_some()
+                && !page
+                    .rows
+                    .iter()
+                    .any(|row| matches!(row, TimelineRow::Message { .. }))
+            {
+                let expanded = (limit.saturating_mul(3)).min(200);
+                if expanded > limit {
+                    page = read(&state_for_task, &session_for_task, None, None, expanded)
+                        .await
+                        .map_err(ApiError::from_store)?;
+                }
+            }
+            Ok(page)
+        },
+    )
+    .await?;
     if preview_mode {
         apply_preview_truncation(&mut page.rows);
     }
@@ -380,11 +368,14 @@ pub async fn read(
         }
     }
 
-    // The five reads are independent: run them together (each was a
-    // round-trip on its own, ~6 sequential DB waits on every timeline page).
-    let (head, message_rows, reasoning_events, notice_events, (tool_events, tools_truncated)) = tokio::try_join!(
+    // Run the independent reads in two bounded `tokio::join!` waves (<=3
+    // concurrent connections per timeline request) and NEVER `try_join!`, so
+    // one slow/failed branch never cancels sibling `sqlx-mysql` futures mid-packet.
+    let (head_res, message_rows_res) = tokio::join!(
         store.newest_message_position(&session.id),
         store.list_messages_by_event_seq(&session.id, after_seq, before_seq, !forward, row_fetch),
+    );
+    let (reasoning_res, notice_res, tool_res) = tokio::join!(
         store.list_transcript_events_by_seq(
             &session.id,
             epoch,
@@ -412,7 +403,12 @@ pub async fn read(
             forward,
             row_fetch,
         )
-    )?;
+    );
+    let head = head_res?;
+    let message_rows = message_rows_res?;
+    let reasoning_events = reasoning_res?;
+    let notice_events = notice_res?;
+    let (tool_events, tools_truncated) = tool_res?;
     let mut head = head.map(|(at, seq)| TimelineHead { seq, at });
     let message_truncated = message_rows.len() as i64 >= row_fetch;
     let reasoning_truncated = reasoning_events.len() as i64 >= row_fetch;

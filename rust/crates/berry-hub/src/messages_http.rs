@@ -284,26 +284,56 @@ async fn list_messages(
         .get("order")
         .map(|value| value.trim() == "position")
         .unwrap_or(false);
-    let rows = if by_position {
-        let before_at = parse_opt_i64_query(&query, "beforeAt", "invalid_before")?;
-        let after_at = parse_opt_i64_query(&query, "afterAt", "invalid_after")?;
-        let until_at = parse_opt_i64_query(&query, "untilAt", "invalid_until")?;
-        let until_seq = parse_opt_i64_query(&query, "until", "invalid_until")?;
-        let before_pos = before_at.map(|at| (at, before.unwrap_or(i64::MAX)));
-        let after_pos = after_at.map(|at| (at, after.unwrap_or(0)));
-        let until_pos = until_at.map(|at| (at, until_seq.unwrap_or(i64::MAX)));
-        state
-            .store
-            .list_messages_by_position(&id, limit, before_pos, after_pos, until_pos)
-            .await
-            .map_err(ApiError::from_store)?
+    let before_pos = if by_position {
+        parse_opt_i64_query(&query, "beforeAt", "invalid_before")?
+            .map(|at| (at, before.unwrap_or(i64::MAX)))
     } else {
-        state
-            .store
-            .list_messages_window(&id, limit, before, after)
-            .await
-            .map_err(ApiError::from_store)?
+        None
     };
+    let after_pos = if by_position {
+        parse_opt_i64_query(&query, "afterAt", "invalid_after")?.map(|at| (at, after.unwrap_or(0)))
+    } else {
+        None
+    };
+    let until_pos = if by_position {
+        parse_opt_i64_query(&query, "untilAt", "invalid_until")?.map(|at| {
+            (
+                at,
+                parse_opt_i64_query(&query, "until", "invalid_until")
+                    .ok()
+                    .flatten()
+                    .unwrap_or(i64::MAX),
+            )
+        })
+    } else {
+        None
+    };
+    let store = state.store.clone();
+    let id_for_task = id.clone();
+    let rows = crate::db_exec::run_cancel_safe_guarded(
+        crate::db_exec::heavy_read_semaphore(),
+        std::time::Duration::from_secs(6),
+        async move {
+            if by_position {
+                store
+                    .list_messages_by_position(
+                        &id_for_task,
+                        limit,
+                        before_pos,
+                        after_pos,
+                        until_pos,
+                    )
+                    .await
+                    .map_err(ApiError::from_store)
+            } else {
+                store
+                    .list_messages_window(&id_for_task, limit, before, after)
+                    .await
+                    .map_err(ApiError::from_store)
+            }
+        },
+    )
+    .await?;
     Ok(Json(MessageListResponse {
         messages: rows.into_iter().map(MessageDto::from).collect(),
     }))

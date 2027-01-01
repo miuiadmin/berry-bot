@@ -278,12 +278,46 @@ impl Store {
              manual_unread, version FROM session_read_state WHERE reader = ?",
         )
         .bind(reader)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         let mut out = HashMap::with_capacity(rows.len());
         for row in rows {
             let parsed = Self::read_state_row(&row)?;
             out.insert(parsed.session_id.clone(), parsed);
+        }
+        Ok(out)
+    }
+
+    /// Batched unread content counts for `GET /api/v1/sessions` on `read_pool`,
+    /// eliminating the `O(N)` per-session unread query loop that previously
+    /// hammered the write pool. Each input tuple is `(session_id, epoch, after_seq)`.
+    pub async fn count_content_events_after_batch(
+        &self,
+        queries: &[(String, i64, i64)],
+    ) -> Result<HashMap<String, i64>> {
+        let mut out = HashMap::with_capacity(queries.len());
+        if queries.is_empty() {
+            return Ok(out);
+        }
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("events.unread_batch");
+        for chunk in queries.chunks(64) {
+            let predicates =
+                vec!["(session_id = ? AND epoch = ? AND seq > ?)"; chunk.len()].join(" OR ");
+            let sql = format!(
+                "SELECT session_id, CAST(COUNT(*) AS SIGNED) AS cnt FROM session_events \
+                 WHERE event_type IN ({}) AND ({predicates}) \
+                 GROUP BY session_id",
+                crate::events::content_event_types_sql()
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+            for (sid, epoch, after_seq) in chunk {
+                query = query.bind(sid).bind(*epoch).bind(*after_seq);
+            }
+            for row in query.fetch_all(&self.read_pool).await? {
+                let sid: String = row.try_get("session_id")?;
+                let cnt: i64 = row.try_get("cnt")?;
+                out.insert(sid, cnt);
+            }
         }
         Ok(out)
     }

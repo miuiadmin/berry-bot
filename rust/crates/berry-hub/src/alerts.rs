@@ -358,7 +358,7 @@ async fn prompts_never_taken(
          ORDER BY c.created_at ASC LIMIT 20",
     )
     .bind(now - PROMPT_UNTAKEN_MS)
-    .fetch_all(state.store.pool())
+    .fetch_all(state.store.read_pool())
     .await
     {
         Ok(rows) => rows,
@@ -410,7 +410,7 @@ async fn unpaired_turns(
          ) x ORDER BY x.started_at ASC LIMIT 50",
     )
     .bind(now - TURN_ORPHAN_WINDOW_MS)
-    .fetch_all(state.store.pool())
+    .fetch_all(state.store.read_pool())
     .await
     {
         Ok(rows) => rows,
@@ -479,7 +479,7 @@ async fn ingestion_lag(
     .bind(since)
     .bind(since)
     .bind(INGEST_LAG_MS)
-    .fetch_one(state.store.pool())
+    .fetch_one(state.store.read_pool())
     .await
     {
         Ok(row) => row,

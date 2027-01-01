@@ -261,14 +261,40 @@ async fn list_sessions(
         .session_status_summaries(&status_ids)
         .await
         .unwrap_or_default();
+    // Batched unread computation on `read_pool` (eliminates O(N) write-pool storm).
+    let unread_queries: Vec<(String, i64, i64)> = rows
+        .iter()
+        .filter_map(|row| {
+            let last_read = read_states
+                .get(&row.id)
+                .map(|r| r.last_read_seq)
+                .unwrap_or(0);
+            (row.transcript_seq > last_read).then(|| (row.id.clone(), row.epoch, last_read))
+        })
+        .collect();
+    let unread_map = if unread_queries.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        let store = state.store.clone();
+        crate::db_exec::run_cancel_safe_guarded(
+            crate::db_exec::heavy_read_semaphore(),
+            std::time::Duration::from_secs(6),
+            async move {
+                store
+                    .count_content_events_after_batch(&unread_queries)
+                    .await
+                    .map_err(ApiError::from_store)
+            },
+        )
+        .await
+        .unwrap_or_default()
+    };
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
         // A row of the list leaves out what only the session's page reads.
         let mut dto = crate::session_view::session_dto(row, true);
         let read = read_states.get(&row.id);
-        let last_read = read.map(|r| r.last_read_seq).unwrap_or(0);
-        let unread =
-            unread_content_count(&state, &row.id, row.epoch, row.transcript_seq, last_read).await;
+        let unread = unread_map.get(&row.id).copied().unwrap_or(0);
         apply_read_fields(&mut dto, row.epoch, read, unread);
         apply_active_turn(&mut dto, active_turns.get(&row.id));
         dto.status_summary = status_summaries.get(&row.id).cloned();

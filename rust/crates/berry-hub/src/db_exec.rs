@@ -11,12 +11,55 @@
 //! back to `read_pool`.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
 
 use crate::error::ApiError;
+
+/// Shared bounded admission limiter for heavy HTTP read endpoints (`/timeline`,
+/// `/snapshot`, `/sessions`, `/messages`), configured via
+/// `BERRY_TIMELINE_MAX_CONCURRENCY` (default `6`, clamped `1..=64`) so
+/// concurrent mobile/web reloads queue smoothly without ever exhausting
+/// `read_pool`.
+pub fn heavy_read_semaphore() -> Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let limit = std::env::var("BERRY_TIMELINE_MAX_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(6)
+            .clamp(1, 64);
+        Arc::new(Semaphore::new(limit))
+    })
+    .clone()
+}
+
+/// Bounded concurrency limiter (`2`) for asynchronous `turn.ended` checkpoint
+/// rebuilds so simultaneous turn completions never stampede the MySQL write pool.
+pub fn checkpoint_rebuild_semaphore() -> Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(2))).clone()
+}
+
+/// Spawn a bounded `turn.ended` checkpoint rebuild off the hot runner WS loop.
+pub fn spawn_bounded_checkpoint_rebuild(store: &berry_store::Store, session_id: String) {
+    let cp_store = store.clone();
+    let cp_sem = checkpoint_rebuild_semaphore();
+    tokio::spawn(async move {
+        let Ok(_permit) = cp_sem.acquire_owned().await else {
+            return;
+        };
+        if let Err(err) = cp_store.rebuild_session_checkpoint(&session_id).await {
+            tracing::debug!(
+                session_id = %session_id,
+                error = %err,
+                "session checkpoint update skipped"
+            );
+        }
+    });
+}
 
 /// Execute a DB-backed future on an independent Tokio task so HTTP client
 /// cancellation (499) never drops an in-flight `sqlx-mysql` future mid-stream.
