@@ -14,6 +14,7 @@
 //! stage, switch and confirm the local slots.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -230,9 +231,29 @@ pub fn current_generation() -> Option<u64> {
 }
 
 pub fn current_role() -> Role {
+    match ROLE_OVERRIDE.load(Ordering::SeqCst) {
+        1 => return Role::Active,
+        2 => return Role::Candidate,
+        3 => return Role::Draining,
+        _ => {}
+    }
     env_nonempty(ROLE_ENV)
         .map(|raw| Role::parse(&raw))
         .unwrap_or(Role::Active)
+}
+
+/// Process-local role change after a cutover/drain/resume, overriding the
+/// env the process was booted with so later reconnects announce the right
+/// role in `runner.hello`.
+static ROLE_OVERRIDE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_role(role: Role) {
+    let value = match role {
+        Role::Active => 1,
+        Role::Candidate => 2,
+        Role::Draining => 3,
+    };
+    ROLE_OVERRIDE.store(value, Ordering::SeqCst);
 }
 
 /// The slot/generation exposed to agent subprocesses; `None` outside A/B.

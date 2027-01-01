@@ -17,7 +17,6 @@
 //! on-disk `slot-state.json` + `current` link back to `lastGoodSlot` and
 //! restarts it if the old active child has already drained away.
 
-use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -143,7 +142,20 @@ impl Layout {
         self.root.join(RUN_DIR).join(format!("gen-{generation}"))
     }
     fn socket_path(&self) -> PathBuf {
-        self.root.join(SHIM_SOCK_FILE)
+        let primary = self.root.join(SHIM_SOCK_FILE);
+        #[cfg(unix)]
+        {
+            // macOS (104) and Linux (108) sockaddr_un path limits: a long
+            // runtime root would otherwise make bind fail and orphan the
+            // active child. Use a short stable hash under /tmp instead.
+            if primary.as_os_str().len() > 90 {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                self.root.as_os_str().hash(&mut hasher);
+                return PathBuf::from(format!("/tmp/berry-shim-{:016x}.sock", hasher.finish()));
+            }
+        }
+        primary
     }
     fn load_state(&self) -> Result<SlotState, String> {
         let raw = std::fs::read_to_string(self.state_path())
@@ -467,20 +479,25 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
     } else {
         pass_args.clone()
     };
+    // Bind the control socket before starting the active child: a bind
+    // failure must not leave an orphaned runner behind.
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    spawn_socket_listener(layout.socket_path(), tx, &STOP)?;
     let mut children: Vec<RunningChild> = Vec::new();
-    let initial = spawn_slot(
+    let initial = match spawn_slot(
         &layout,
         state.active_slot,
         state.active_generation,
         "active",
         &initial_pass,
-    )?;
-    let mut child_pipe: VecDeque<RunningChild> = VecDeque::new();
-    child_pipe.push_back(initial);
-    children.extend(child_pipe);
-
-    let (tx, rx) = std::sync::mpsc::channel::<Value>();
-    spawn_socket_listener(layout.socket_path(), tx, &STOP)?;
+    ) {
+        Ok(initial) => initial,
+        Err(err) => {
+            let _ = std::fs::remove_file(layout.socket_path());
+            return Err(err);
+        }
+    };
+    children.push(initial);
     let mut last_confirm: Option<(Slot, u64)> = None;
 
     while !STOP.load(Ordering::SeqCst) {

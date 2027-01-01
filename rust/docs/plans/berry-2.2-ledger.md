@@ -62,6 +62,10 @@
 - **代际隔离补强**：`permission-rules.json` 改为跨代 merge-on-write（`permission-rules.lock` 侧车 advisory lock + 重读合并 + `forgotten` 删除记录，增加双代合并单测）；`BERRY_TOOL_SOCK` 在 A/B 下落入 `run/gen-N/tool-sock/`；Agent 子进程注入本槽 `PATH` 前缀、`BERRY_CLI_BIN`、`BERRY_RUNTIME_SLOT` / `BERRY_RUNTIME_GEN` 与 `BERRY_RUNNER_MODEL_GATEWAY_URL`，并剥离 `BERRY_RUNNER_SHIM_SOCK`；活跃 `runner.hello` 也持久化 `activeGeneration`；
 - **Turn 落盘栅栏**：A/B 开启时 `turn.ended` 前先同步 `persist_state`（`atomic_write_json` 加 `fsync`）并把 `native_session_id` 同步上送 Hub（2s 超时保护），再发 `turn.ended`；
 - **带库集成测试**：新增 `berry-hub/tests/runner_ab.rs` 3 条（真实 Hub WebSocket + MySQL）：网关首轮 ACK 前不切流 → `hub.cutover` → 旧代 `hub.drain` + `activeGeneration` 落库 + 亲和查找 → 候选 crash 失败回切 `hub.resume`；候选网关 ACK 失败中止切流并 drain 候选；过期 active 重连自动降级 `draining`。
+- **真实进程 E2E（`berry-e2e/tests/runner_ab.rs`，2 条）**：
+  - `real_runner_ab_candidate_cutover_keeps_inflight_turn_and_retires_old_slot`：真实 `berry-shim` + 双槽真实 `berry-runner` + mock agent 长回合进行中切流；候选 B 经 Hub 首轮网关 ACK/cutover 接管新会话，A 跑完在途回合后 drain 退出且 `gen-1` 动态网关端口关闭，`slot-state.json` 确认 `b/2`、`machines.metadata.activeGeneration=2`、`gen-2` 网关继续服务；
+  - `bad_candidate_is_retried_twice_then_rolled_back_without_disrupting_active`：注入启动即 `exit(1)` 的坏 slot-b，shim 启动 2 次后回滚 `slot-a` 并写入 `lastRollbackReason`，A 零中断继续服务新回合；
+  - 顺带修复：候选切流后进程内角色覆盖为 `active`（后续重连 hello 不会误报 `candidate`）；shim 先绑定控制 socket 再拉起 active 子进程（绑定失败不遗留孤儿），超长 runtime root 的控制 socket 回退到 `/tmp/berry-shim-<hash>.sock`。
 
 ---
 

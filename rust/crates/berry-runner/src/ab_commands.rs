@@ -17,11 +17,13 @@ pub(crate) async fn handle_drain(params: Option<Value>, shared: &Arc<Shared>) {
         generation = ?crate::ab::current_generation(),
         "hub.drain received: finishing in-flight turns then exiting this generation"
     );
+    crate::ab::set_role(crate::ab::Role::Draining);
     shared.begin_drain();
 }
 
 /// `hub.resume` (hub -> generation returned to active after a failed cutover).
 pub(crate) async fn handle_resume(shared: &Arc<Shared>) {
+    crate::ab::set_role(crate::ab::Role::Active);
     shared.resume_active();
 }
 
@@ -55,6 +57,7 @@ pub(crate) async fn handle_cutover(
         let state = store
             .record_cutover(slot, params.generation)
             .map_err(|err| RpcError::new("upgrade_cutover_failed", err))?;
+        crate::ab::set_role(crate::ab::Role::Active);
         let _ = crate::ab::shim_notify(json!({
             "cmd": "promoted",
             "slot": slot.as_str(),
