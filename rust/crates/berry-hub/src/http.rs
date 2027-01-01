@@ -1206,6 +1206,7 @@ pub(crate) async fn dispatch_prompt_in(
                     // writes the real start; until then this is 0 and the
                     // session is a brief starting placeholder, not running.
                     started_at_ms: 0,
+                    waiting_since_ms: now,
                     machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                     command_id: Some(command_id.clone()),
                     prompt_message_id: Some(msg_id.clone()),

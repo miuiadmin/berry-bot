@@ -203,7 +203,16 @@ async fn say_if_quiet(
             .turn_notice_count(session_id, turn_id, QUEUED_CODE)
             .await
             .unwrap_or((0, None));
-        let waited_ms = now_ms.saturating_sub(turn.started_at_ms).max(0) as u64;
+        // `started_at_ms` stays 0 until the real `turn.started` (it is what
+        // `activeTurnStartedAt` reports); the queued wait starts at hand-off.
+        // A placeholder with no recorded hand-off time never counts from the
+        // epoch — its clock starts now.
+        let waiting_since_ms = if turn.waiting_since_ms > 0 && turn.waiting_since_ms <= now_ms {
+            turn.waiting_since_ms
+        } else {
+            now_ms
+        };
+        let waited_ms = now_ms.saturating_sub(waiting_since_ms).max(0) as u64;
         let since_line_ms = last_said_at_ms.map(|at| now_ms.saturating_sub(at).max(0) as u64);
         let Some(waited_ms) = queued_due(waited_ms, since_line_ms, said) else {
             return false;

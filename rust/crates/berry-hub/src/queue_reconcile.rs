@@ -320,6 +320,7 @@ pub async fn dispatch_queue_for_machine(
                 turn_id: Some(turn.turn_id.clone()),
                 // The runner's clock, taken at its word unless it is ahead.
                 started_at_ms,
+                waiting_since_ms: started_at_ms,
                 machine_id: Some(machine_id.to_string()),
                 command_id: None,
                 // The message it runs, so a `turn.started` the hub hears
@@ -429,6 +430,7 @@ pub(crate) async fn observe_turn_event(
                 .or_insert_with(|| ActiveTurn {
                     turn_id: None,
                     started_at_ms: started,
+                    waiting_since_ms: started,
                     machine_id: machine_id.clone(),
                     command_id: None,
                     prompt_message_id: None,
