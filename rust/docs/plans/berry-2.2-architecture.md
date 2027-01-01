@@ -250,9 +250,20 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 - **硬指标**：任意一次代码提交并部署后，前端、Hub API、Runtime 至少对应侧的 `buildNumber` / `gitSha` / `builtAt` 在 UI 与 `/health`/`/version.json`/`/api/v1/machines` **100% 实时可见变化**；0 硬编码版本漂移；部署脚本拦截 `-dirty` 构建 100% 生效。
 - **明确非目标**：不引入外部构建号数据库或中心发号服务，以 Git 提交拓扑单调计数 `git rev-list --count HEAD` + 短 SHA + 编译时间戳实现离线确定性、零外部依赖。
 
+### P10 · 统一文件中转与下载交付平面（File Relay & Delivery · Owner 2027-01-01 新增）
+
+- **详设文档**：`rust/docs/plans/berry-2.2-file-relay-and-delivery.md`（迁移 `0044_file_relay_and_delivery.sql`、API/事件/CLI 契约与三阶段验收清单）。
+- **目标设计**：
+  1. **全链流式传输 + 短效下载票据**：拆分现 1,449 行 `berry-hub/src/files.rs` 为子模块目录 `files/`（满足 A3 ≤ 1,500 LOC）；`GET /api/v1/files/{id}/content` 彻底改真流式（`ReaderStream` + HTTP 206 `Range` 断点续传，消灭 `tokio::fs::read` 整文件 OOM 风险）；新增 `POST /api/v1/files/{id}/download-ticket`（120s 短效单文件票据，供浏览器/手机原生下载零 `?token=` 泄露）；Runner 侧同步将 `attachments.rs` 升级为流式写盘 + SHA-256 校验 + 空闲超时。
+  2. **Agent → 人原生文件交付（`send_file` + `artifact.file`）**：新增 `BerryEventPayload::ArtifactFile` 与 `RenderItem::FileCard`；Runner 提供 `local/send_file`（`berry send-file`，强过 `sensitive_paths` 防外泄围栏 + 流式分块上传），在 Web/iOS/Android 对话流渲染原生文件卡片（一键下载/预览/系统分享/永久保留钉住）。
+  3. **跨 Runtime / 跨机器文件中转**：在 `berry-tools` + `berry` CLI 注册 `file_put` / `file_get` / `file_ls`（4 家 Runtime 通用），并扩展 `ping_peer` / `spawn_peer` 携带 `attachments` 自动投递至目标机器工作区，天然穿透内网/隧道。
+  4. **生命周期与容量治理**：`files` 增 `purpose`（`user_upload`/`agent_deliver`/`peer_relay`）、`expires_at`（默认交付 30 天 / 中转 7 天）与 `pinned`，接入 `maintenance/prune` 自动回收与 `BERRY_BLOB_MAX_TOTAL_BYTES` 磁盘硬帽；Phase 3 补齐可撤销限时分享外链 `file_share_links` 与 `trait BlobBackend`（预留 R2/S3）。
+- **硬指标**：并发 5 路下载 200 MiB 文件 Hub RSS 增量 `< 30 MiB`；手机端点击文件卡片一键原生下载中文名完整、支持 Range 206；跨机器 `ping_peer` 附件投递与 `berry file put/get` SHA-256 100% 一致；`sensitive_paths` 越权路径 100% 阻断；`0044` 迁移可兼容老 Hub 二进制无损回滚。
+- **明确非目标**：不搭建网盘目录树 UI，也不复用无鉴权静态目录（如 `/var/www/hapi-diag/dl-*`）。
+
 ---
 
-## 4. 四波段 29 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
+## 4. 四波段 30 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
 
 ### Wave 0 · P0 止血、安全边界与零静默失效（1–2 周）
 
@@ -291,6 +302,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W2-04` | P0 | Hub 原生推送平面（APNs HTTP/2 + FCM v1 + `berry-push-v1` E2E + GFW Runner 中继） | `W0-01`, `W1-04` | APNs/FCM Mock 与真机 E2E 解密全通；无直连 FCM 时经中继投递成功 |
 | `2.2-W2-05` | P0 | UniFFI 全量对齐（`berry-client-native` + `SqliteStorage` + 清零 `block_on`/`thread::park` + 强类型 `TimelinePatch` + PTY + Outbox 附件）+ 真 `macos-14` iOS XCFramework CI | `W0-06`, `W0-10`, `W1-07` | `berry-client-uniffi` 回归 `default-members`；CI `kotlinc` + `macos-14` `BerryClientUniffi.xcframework` + `ios.yml` PR 路径触发编过 iOS Sim/Mac Catalyst；杀进程重启 100% 恢复 |
 | `2.2-W2-06` | P1 | Windows Runner 运行时补齐（Named Pipe/Job Object/Windows OTA/`permission_denied` UAC）与 `berry-plugin` Hub/Runner 接入（`Workspace` 层仅锚定会话 `cwd` 禁向上遍历） | `W0-09`, `W2-01`, `W2-02` | `windows-x64` CI 编译与 Named Pipe/进程树/UAC 引导测试绿；Tier 1 自愈 & Tier 2 HMAC + 路径防遍历绿 |
+| `2.2-W2-07` | P0 | **（Owner 2027-01-01 新增 · P10）统一文件中转与下载交付平面**：拆 `files.rs` 达标 A3；流式下载 + Range 206 + 120s `download-ticket`；迁移 `0044`；`artifact.file` + `send_file` + Web/移动端文件卡片；`berry file put/get/ls` 与 `ping_peer`/`spawn_peer` 附件跨机中转；TTL 清理与磁盘硬帽（详设 `berry-2.2-file-relay-and-delivery.md`） | `W0-02`, `W2-01`（Phase 1 可独立先行） | 5×200 MiB 并发下载 Hub RSS 增 `< 30 MiB`；HTTP 206/短效票据/越权 404 集测绿；手机一键下 PDF/XLSX 成功；跨机 `ping_peer` 附件 + `file put/get` SHA-256 100% 一致；`sensitive_paths` 100% 阻断；`0044` 兼容旧 Hub 无损回滚 |
 
 ### Wave 3 · 彻底拆旧、移动端切流与棘轮封箱（3–4 周）
 

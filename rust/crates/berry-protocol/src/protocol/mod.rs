@@ -2201,6 +2201,11 @@ mod tests {
             sha256: "a".repeat(64),
             status: "complete".into(),
             url: "/api/v1/files/file_abc/content".into(),
+            purpose: None,
+            source_machine_id: None,
+            title: None,
+            expires_at: None,
+            pinned: false,
             metadata: None,
             created_at: 1000,
         };
@@ -2217,6 +2222,9 @@ mod tests {
             size: Some(10),
             sha256: None,
             session_id: None,
+            purpose: None,
+            title: None,
+            ttl_seconds: None,
         };
         let v = serde_json::to_value(&init).unwrap();
         assert_eq!(v["filename"], "a.bin");

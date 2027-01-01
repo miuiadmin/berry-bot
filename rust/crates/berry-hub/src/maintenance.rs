@@ -129,6 +129,19 @@ pub async fn prune(
         }
     }
 
+    // P10 / 2.2-W2-07: remove unpinned files past their explicit `expires_at`
+    // and reclaim their blobs when no remaining `files` row references them.
+    let expired_files = state
+        .store
+        .prune_expired_files(now, 1000)
+        .await
+        .map_err(ApiError::from_store)?;
+    for (_id, sha256) in &expired_files {
+        if let Ok(0) = state.store.count_file_refs(sha256).await {
+            let _ = state.blobs.remove(sha256).await;
+        }
+    }
+
     // Orphan blobs: content-addressed files not referenced by any `files` row
     // and older than the cutoff.
     let referenced: HashSet<String> = state

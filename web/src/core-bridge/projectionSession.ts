@@ -986,6 +986,48 @@ export function projectArtifactImage(
 }
 
 /**
+ * A downloadable file artifact delivered by an agent (`artifact.file`, P10) as
+ * a `delivered-file` message rendered as a native FileCard in Web.
+ */
+export function projectArtifactFile(
+    rawFile: unknown,
+    payloadType: string
+): { id: string; content: Record<string, unknown> } | null {
+    if (!isRecord(rawFile)) return null
+    const fileId = nonEmptyString(rawFile.fileId) ?? nonEmptyString(rawFile.file_id)
+    if (!fileId) return null
+    const fileName = nonEmptyString(rawFile.filename) ?? nonEmptyString(rawFile.fileName) ?? nonEmptyString(rawFile.file_name) ?? fileId
+    const mimeType = nonEmptyString(rawFile.mimeType) ?? nonEmptyString(rawFile.mime_type) ?? 'application/octet-stream'
+    const size = typeof rawFile.size === 'number' && Number.isFinite(rawFile.size) ? Math.max(0, Math.trunc(rawFile.size)) : 0
+    const title = nonEmptyString(rawFile.title)
+    const caption = nonEmptyString(rawFile.caption)
+    const sha256 = nonEmptyString(rawFile.sha256)
+    const expiresAt = typeof rawFile.expiresAt === 'number'
+        ? rawFile.expiresAt
+        : (typeof rawFile.expires_at === 'number' ? rawFile.expires_at : null)
+    const data: Record<string, unknown> = {
+        type: 'delivered-file',
+        fileId,
+        id: fileId,
+        fileName,
+        mimeType,
+        size,
+    }
+    if (title) data.title = title
+    if (caption) data.caption = caption
+    if (sha256) data.sha256 = sha256
+    if (expiresAt !== null) data.expiresAt = expiresAt
+    return {
+        id: `file:${fileId}`,
+        content: {
+            role: 'agent',
+            content: { type: payloadType, data },
+            meta: { sentFrom: 'cli' }
+        }
+    }
+}
+
+/**
  * Both synthetic legacy messages for one ToolCallRecord (the call row always,
  * the result row only once it is terminal). Order is call → result.
  */

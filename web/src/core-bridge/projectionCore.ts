@@ -409,6 +409,7 @@ export interface NormalizedSessionView {
     waiting: PromptWaitLike | null
     images: unknown[]
     diffs: unknown[]
+    files?: unknown[]
     status?: SessionStatusLike | null
 }
 
@@ -962,6 +963,7 @@ export function normalizeSessionView(raw: unknown): NormalizedSessionView | null
         waiting: asRecord(src.waiting) as unknown as PromptWaitLike | null,
         images: Array.isArray(src.images) ? src.images : [],
         diffs: Array.isArray(src.diffs) ? src.diffs : [],
+        files: Array.isArray(src.files) ? src.files : [],
         status: asRecord(src.status) ? src.status as unknown as SessionStatusLike : null
     }
 }

@@ -252,6 +252,24 @@ impl BlobStore {
         }
     }
 
+    /// Open a blob for streaming reads, returning `(file, byte_len)`. Missing
+    /// blobs yield `Ok(None)`. Used by `GET /api/v1/files/{id}/content` so
+    /// large downloads never buffer the entire file in hub RAM.
+    pub async fn open_reader(
+        &self,
+        sha256: &str,
+    ) -> Result<Option<(tokio::fs::File, u64)>, BlobError> {
+        let path = self.hash_path(sha256)?;
+        match tokio::fs::File::open(&path).await {
+            Ok(file) => {
+                let len = file.metadata().await?.len();
+                Ok(Some((file, len)))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(BlobError::Io(err)),
+        }
+    }
+
     /// `true` when a blob file exists for `sha256`.
     pub async fn exists(&self, sha256: &str) -> Result<bool, BlobError> {
         let path = self.hash_path(sha256)?;

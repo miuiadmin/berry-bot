@@ -269,6 +269,30 @@ pub struct DiffEntry {
     pub turn_id: Option<String>,
 }
 
+/// One delivered file artifact (`artifact.file`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FileEntry {
+    pub file_id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size: i64,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    #[serde(default)]
+    pub call_id: Option<String>,
+    #[serde(default)]
+    pub timestamp: Option<i64>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+}
+
 /// The full persisted projection of one session's current-epoch event log.
 ///
 /// Field names mirror the client-core `SessionView` so a client can overlay a
@@ -328,4 +352,6 @@ pub struct SessionStateProjection {
     pub images: Vec<ImageEntry>,
     #[serde(default)]
     pub diffs: Vec<DiffEntry>,
+    #[serde(default)]
+    pub files: Vec<FileEntry>,
 }

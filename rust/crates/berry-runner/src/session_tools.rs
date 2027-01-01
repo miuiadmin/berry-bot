@@ -31,6 +31,10 @@ pub const PING_PEER: &str = "ping_peer";
 pub const SESSION_JOB: &str = "session_job";
 pub const NOTIFY: &str = "notify";
 pub const SPAWN_PEER: &str = "spawn_peer";
+pub const SEND_FILE: &str = "send_file";
+pub const FILE_PUT: &str = "file_put";
+pub const FILE_GET: &str = "file_get";
+pub const FILE_LS: &str = "file_ls";
 
 const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of this session's owner \
      (newest first, the current session excluded): id, name, agent, status, updatedAt. \
@@ -100,7 +104,15 @@ pub fn change_title_tool() -> String {
 /// `inspect_peer`, `ping_peer`, and `spawn_peer` are Prompt / HubEnforcedPrompt
 /// and never auto-allowed for ordinary sessions.
 pub fn auto_allowed_tools(title_tool: bool) -> Vec<String> {
-    let mut names = vec![LIST_PEERS, SESSION_JOB, NOTIFY];
+    let mut names = vec![
+        LIST_PEERS,
+        SESSION_JOB,
+        NOTIFY,
+        SEND_FILE,
+        FILE_PUT,
+        FILE_GET,
+        FILE_LS,
+    ];
     if title_tool {
         names.insert(0, CHANGE_TITLE);
     }
@@ -214,6 +226,16 @@ pub fn tool_list(per_turn: bool) -> Vec<Value> {
                     "message": {
                         "type": "string",
                         "description": "The message to deliver to the peer session"
+                    },
+                    "fileIds": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional relayed fileIds to attach to the peer message"
+                    },
+                    "filePaths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional local file paths to upload and attach to the peer message"
                     }
                 },
                 "required": ["sessionIdPrefix", "message"],
@@ -265,9 +287,80 @@ pub fn tool_list(per_turn: bool) -> Vec<Value> {
                     "agent": { "type": "string", "description": "Agent flavor override (optional)" },
                     "model": { "type": "string", "description": "Model override (optional)" },
                     "cwd": { "type": "string", "description": "Working directory (defaults to this session's)" },
-                    "machine": { "type": "string", "description": "Target machine id (defaults to this session's)" }
+                    "machine": { "type": "string", "description": "Target machine id (defaults to this session's)" },
+                    "fileIds": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional relayed fileIds to attach to the peer's first task"
+                    },
+                    "filePaths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional local file paths to upload and attach to the peer's first task"
+                    }
                 },
                 "required": ["message"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": SEND_FILE,
+            "title": "Send File to User",
+            "description": "Upload a local file (PDF, Excel, CSV, ZIP, APK/IPA, logs, etc.) and deliver it to the human user as a downloadable file card in this Berry Bot chat. Prefer this over temporary links.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute or cwd-relative path of the local file to deliver" },
+                    "title": { "type": "string", "description": "Optional display title shown on the file card" },
+                    "caption": { "type": "string", "description": "Optional short note shown under the file card" },
+                    "filename": { "type": "string", "description": "Optional override filename for download" },
+                    "ttlSeconds": { "type": "integer", "description": "Optional retention TTL in seconds (default 30 days)" }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": FILE_PUT,
+            "title": "Upload Relay File",
+            "description": "Upload a local file to Berry Hub as a cross-runtime / cross-machine relay blob (no chat card) and return its fileId + sha256 so another agent runtime or machine can fetch it with file_get or attach it via ping_peer.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute or cwd-relative path of the local file to upload" },
+                    "filename": { "type": "string", "description": "Optional override filename" },
+                    "title": { "type": "string", "description": "Optional description/title" },
+                    "ttlSeconds": { "type": "integer", "description": "Optional retention TTL in seconds (default 7 days)" }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": FILE_GET,
+            "title": "Download Relay File",
+            "description": "Download a relayed or shared file from Berry Hub by fileId to local disk with SHA-256 verification. Useful for receiving files from another agent runtime or machine.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "fileId": { "type": "string", "description": "The Berry Hub fileId to download (e.g. file_...)" },
+                    "out": { "type": "string", "description": "Optional local destination file path or directory (defaults to <cwd>/.berry-received/<filename>)" }
+                },
+                "required": ["fileId"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": FILE_LS,
+            "title": "List Relay Files",
+            "description": "List available relayed and delivered files in this owner's namespace on Berry Hub.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionId": { "type": "string", "description": "Optional sessionId filter" },
+                    "purpose": { "type": "string", "description": "Optional purpose filter (user_upload | agent_deliver | peer_relay)" },
+                    "limit": { "type": "integer", "description": "Max files to return (default 50, max 200)" }
+                },
                 "additionalProperties": false
             }
         }),
@@ -282,6 +375,10 @@ pub fn is_session_tool(name: &str) -> bool {
         || name == SESSION_JOB
         || name == NOTIFY
         || name == SPAWN_PEER
+        || name == SEND_FILE
+        || name == FILE_PUT
+        || name == FILE_GET
+        || name == FILE_LS
 }
 
 /// The title rule the runner put in the bridge's environment.
@@ -386,15 +483,24 @@ impl SessionHub {
         .await
     }
 
-    /// Deliver a message to a peer session through the hub's peer route (the
-    /// same prompt dispatch a client uses).
-    async fn ping_peer(&self, id: &str, message: &str) -> Result<Value, Refused> {
+    /// Deliver a message (with optional attachments) to a peer session through
+    /// the hub's peer route (the same prompt dispatch a client uses).
+    async fn ping_peer(
+        &self,
+        id: &str,
+        message: &str,
+        attachments: &[Value],
+    ) -> Result<Value, Refused> {
+        let mut body = json!({ "message": message });
+        if !attachments.is_empty() {
+            body["attachments"] = json!(attachments);
+        }
         hub_request(
             &self.hub,
             &self.token,
             reqwest::Method::POST,
             &format!("/api/v1/peer/sessions/{id}/message"),
-            Some(&json!({ "message": message })),
+            Some(&body),
         )
         .await
     }
@@ -450,9 +556,58 @@ fn fail(text: String) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": true})
 }
 
-/// Call one of the session's tools.
+/// Upload any `filePaths` and merge with `fileIds` into `[{"fileId": ...}]`
+/// attachment refs for `ping_peer` / `spawn_peer`.
+async fn collect_peer_attachments(
+    hub: &SessionHub,
+    cwd: &Path,
+    arguments: &Value,
+) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    if let Some(ids) = arguments.get("fileIds").and_then(Value::as_array) {
+        for item in ids {
+            if let Some(id) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                out.push(json!({ "fileId": id }));
+            }
+        }
+    }
+    if let Some(paths) = arguments.get("filePaths").and_then(Value::as_array) {
+        for item in paths {
+            if let Some(raw) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let (canonical, size) = crate::file_transfer::validate_outbound_path(raw, cwd)?;
+                let uploaded = crate::file_transfer::upload_local_file(
+                    &hub.hub,
+                    &hub.token,
+                    &canonical,
+                    size,
+                    None,
+                    "peer_relay",
+                    None,
+                    None,
+                )
+                .await?;
+                out.push(json!({ "fileId": uploaded.file_id }));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Call one of the session's tools (using current working directory when none is supplied).
 pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
+    let fallback = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    call_with_cwd(hub, name, arguments, &fallback).await
+}
+
+/// Call one of the session's tools with an explicit session `cwd`.
+pub async fn call_with_cwd(hub: &SessionHub, name: &str, arguments: &Value, cwd: &Path) -> Value {
     match name {
+        SEND_FILE => {
+            crate::file_transfer::tool_send_file(&hub.hub, &hub.token, cwd, arguments).await
+        }
+        FILE_PUT => crate::file_transfer::tool_file_put(&hub.hub, &hub.token, cwd, arguments).await,
+        FILE_GET => crate::file_transfer::tool_file_get(&hub.hub, &hub.token, cwd, arguments).await,
+        FILE_LS => crate::file_transfer::tool_file_ls(&hub.hub, &hub.token, arguments).await,
         CHANGE_TITLE => {
             let Some(title) = arguments
                 .get("title")
@@ -492,7 +647,11 @@ pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
             else {
                 return fail("message must not be empty".to_string());
             };
-            peer_answer(hub.ping_peer(id, message).await)
+            let attachments = match collect_peer_attachments(hub, cwd, arguments).await {
+                Ok(v) => v,
+                Err(msg) => return fail(format!("Failed to attach peer files: {msg}")),
+            };
+            peer_answer(hub.ping_peer(id, message, &attachments).await)
         }
         SESSION_JOB => peer_answer(hub.session_jobs().await),
         NOTIFY => {
@@ -530,6 +689,13 @@ pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
                 {
                     body[key] = json!(value);
                 }
+            }
+            let attachments = match collect_peer_attachments(hub, cwd, arguments).await {
+                Ok(v) => v,
+                Err(msg) => return fail(format!("Failed to attach peer files: {msg}")),
+            };
+            if !attachments.is_empty() {
+                body["attachments"] = json!(attachments);
             }
             peer_answer(hub.spawn_peer(&body).await)
         }
@@ -702,12 +868,12 @@ mod tests {
     #[test]
     fn the_tool_is_listed_with_the_rule_the_hub_stated() {
         let tools = tool_list(true);
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 11);
         assert_eq!(tools[0]["name"], "change_title");
         assert_eq!(tools[0]["inputSchema"]["required"], json!(["title"]));
         assert_eq!(tools[0]["description"], CHANGE_TITLE_DESCRIPTION_PER_TURN);
         assert_eq!(tool_list(false)[0]["description"], CHANGE_TITLE_DESCRIPTION);
-        // The peer tools (P2) ride the same session token.
+        // The peer & file relay tools (P2 / P10) ride the same session token.
         assert_eq!(tools[1]["name"], "list_peers");
         assert_eq!(tools[2]["name"], "inspect_peer");
         assert_eq!(
@@ -723,6 +889,10 @@ mod tests {
         assert_eq!(tools[5]["name"], "notify");
         assert_eq!(tools[5]["inputSchema"]["required"], json!(["message"]));
         assert_eq!(tools[6]["name"], "spawn_peer");
+        assert_eq!(tools[7]["name"], "send_file");
+        assert_eq!(tools[8]["name"], "file_put");
+        assert_eq!(tools[9]["name"], "file_get");
+        assert_eq!(tools[10]["name"], "file_ls");
         assert!(is_session_tool("change_title"));
         assert!(is_session_tool("list_peers"));
         assert!(is_session_tool("inspect_peer"));
@@ -730,6 +900,10 @@ mod tests {
         assert!(is_session_tool("session_job"));
         assert!(is_session_tool("notify"));
         assert!(is_session_tool("spawn_peer"));
+        assert!(is_session_tool("send_file"));
+        assert!(is_session_tool("file_put"));
+        assert!(is_session_tool("file_get"));
+        assert!(is_session_tool("file_ls"));
         assert!(!is_session_tool("bot_item"));
     }
 

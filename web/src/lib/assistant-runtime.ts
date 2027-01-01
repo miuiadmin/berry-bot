@@ -616,7 +616,7 @@ function getSourceMessageIdsForBlock(block: VisibleChatBlock): string[] {
         return [separator > 0 ? block.id.slice(0, separator) : block.id]
     }
 
-    if (block.kind === 'codex-review' || block.kind === 'generated-image') {
+    if (block.kind === 'codex-review' || block.kind === 'generated-image' || block.kind === 'delivered-file') {
         const separator = block.id.lastIndexOf(':')
         return [separator > 0 ? block.id.slice(0, separator) : block.id]
     }
@@ -892,6 +892,28 @@ function toThreadMessageLike(
                 type: 'tool-call',
                 toolCallId: block.id,
                 toolName: 'GeneratedImage',
+                argsText: '',
+                artifact: block
+            }],
+            metadata: {
+                custom: {
+                    kind: 'tool',
+                    toolCallId: block.id,
+                    invokedAt: block.invokedAt ?? null
+                } satisfies HappyChatMessageMetadata
+            }
+        }
+    }
+
+    if (block.kind === 'delivered-file') {
+        return {
+            role: 'assistant',
+            id: threadMessageId,
+            createdAt: new Date(timestamp),
+            content: [{
+                type: 'tool-call',
+                toolCallId: block.id,
+                toolName: 'DeliveredFile',
                 argsText: '',
                 artifact: block
             }],

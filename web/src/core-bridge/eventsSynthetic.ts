@@ -3,6 +3,7 @@ import type { SyncEvent } from '@/types/api'
 import {
     isRecord,
     noticeLineId,
+    projectArtifactFile,
     projectArtifactImage,
     projectNoticeLine,
     projectThreadGoal,
@@ -155,6 +156,18 @@ export function syncHistoricalSynthetic(hub: any, sessionId: string, vm: CoreSes
             })
         })
 
+        ;(vm.raw.files ?? []).forEach((rawFile, index) => {
+            if (!isRecord(rawFile)) return
+            const row = projectArtifactFile(rawFile, AGENT_MESSAGE_PAYLOAD_TYPE)
+            if (!row) return
+            entries.push({
+                at: finiteNumber(rawFile.timestamp) ?? base + index,
+                id: row.id,
+                content: row.content,
+                text: null
+            })
+        })
+
         vm.raw.subagents.forEach((rawSubagent, index) => {
             if (!isRecord(rawSubagent)) return
             const agentId = nonEmptyString(rawSubagent.agentId) ?? nonEmptyString(rawSubagent.agent_id)
@@ -277,6 +290,15 @@ export function handleArtifactEvent(hub: any, sessionId: string, payload: Record
         const ts = hub.eventTimestamp(event)
         if (type === 'artifact.image') {
             const row = projectArtifactImage(payload, AGENT_MESSAGE_PAYLOAD_TYPE)
+            if (!row) {
+                hub.countNoop(type)
+                return
+            }
+            hub.emitSyntheticMessage(sessionId, row.id, ts, row.content, { text: null })
+            return
+        }
+        if (type === 'artifact.file') {
+            const row = projectArtifactFile(payload, AGENT_MESSAGE_PAYLOAD_TYPE)
             if (!row) {
                 hub.countNoop(type)
                 return
