@@ -616,6 +616,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         active,
         thinking,
         activeAt: activeTurnStartedAt ?? updatedAt,
+        activeTurnStartedAt,
         updatedAt,
         createdAt: dto.createdAt,
         lastUserMessageAt: dto.lastUserMessageAt ?? undefined,

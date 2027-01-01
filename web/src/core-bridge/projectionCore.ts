@@ -499,6 +499,7 @@ export interface LegacySessionSummary {
     active: boolean
     thinking: boolean
     activeAt: number
+    activeTurnStartedAt?: number | null
     updatedAt: number
     createdAt: number
     lastUserMessageAt?: number
@@ -1117,14 +1118,38 @@ export function projectSummaryMetadata(dto: NormalizedSessionDto, view: Normaliz
 // ---------------------------------------------------------------------------
 // Pending permissions / questions
 
+function positiveStart(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+/**
+ * A view turn's `startedAt` can be later than the hub's: a `turn.updated`
+ * observed before any `turn.started` seeds the row with its own timestamp, and
+ * a re-hydrated view can carry a turn whose start was never stamped. For the
+ * same turn the earlier positive start is the real one; without this the
+ * working clock jumps forward (or restarts at zero when neither is present)
+ * after a reload.
+ */
+function withAuthoritativeStart(viewTurn: TurnStateLike, dto: NormalizedSessionDto): TurnStateLike {
+    const hubStart = positiveStart(dto.activeTurnStartedAt)
+    const viewStart = positiveStart(viewTurn.startedAt)
+    const sameTurn = !dto.activeTurnId || !viewTurn.turnId || dto.activeTurnId === viewTurn.turnId
+    const startedAt = sameTurn
+        ? (viewStart !== null && hubStart !== null ? Math.min(viewStart, hubStart) : (viewStart ?? hubStart))
+        : viewStart
+    if (startedAt === viewTurn.startedAt) return viewTurn
+    return { ...viewTurn, startedAt }
+}
+
 export function resolveActiveTurn(dto: NormalizedSessionDto, view: NormalizedSessionView | null): TurnStateLike | null {
     const dispatchedNotStarted = dto.thinking === true && !dto.activeTurnId
     if (view && !dispatchedNotStarted && view.epoch === dto.epoch && view.lastSeq > dto.lastSeq) {
-        return view.activeTurn ?? null
+        return view.activeTurn ? withAuthoritativeStart(view.activeTurn, dto) : null
     }
     if (dto.thinking === false) return null
     if (dto.thinking === true) {
-        return view?.activeTurn ?? {
+        if (view?.activeTurn) return withAuthoritativeStart(view.activeTurn, dto)
+        return {
             turnId: dto.activeTurnId ?? undefined,
             startedAt: dto.activeTurnStartedAt ?? null,
             status: dto.activeTurnStatus ?? 'running'

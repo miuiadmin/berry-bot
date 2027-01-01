@@ -20,6 +20,7 @@ import {
     projectViewMessages,
     type ProjectionContext
 } from './projections'
+import { resolveActiveTurn } from './projectionCore'
 
 const dto = {
     id: 's1',
@@ -205,6 +206,21 @@ describe('session list item projection', () => {
 })
 
 describe('projectSessionSummary', () => {
+    it('carries activeTurnStartedAt so the list seed can keep a running clock continuous', () => {
+        const summary = projectSessionSummary({ ...dto, thinking: true, activeTurnId: 'turn-1', activeTurnStartedAt: 4_321 }, null)
+        expect(summary.activeTurnStartedAt).toBe(4_321)
+    })
+
+    it('keeps the earlier turn start when a view turn synthesised a later one', () => {
+        const normalized = normalizeSessionDto({ ...dto, thinking: true, activeTurnId: 'turn-1', activeTurnStartedAt: 1_000 })
+        const turn = resolveActiveTurn(normalized, {
+            epoch: 2,
+            lastSeq: 10,
+            activeTurn: { turnId: 'turn-1', startedAt: 5_000, status: 'running' },
+        } as never)
+        expect(turn?.startedAt).toBe(1_000)
+    })
+
     it('projects DTO + SessionView + context into the legacy SessionSummary', () => {
         const summary = projectSessionSummary(dto, view, ctx)
         expect(summary.id).toBe('s1')

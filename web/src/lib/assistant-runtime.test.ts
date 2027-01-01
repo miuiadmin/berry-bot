@@ -944,6 +944,40 @@ describe('computeTurnWorkHeaders', () => {
         expect(headers.get('r2')?.running).toBe(true)
     })
 
+    it('keeps one work clock per user turn even when a system event splits the assistant messages', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
+            reasoning('r1', { createdAt: 1_100, invokedAt: 1_000, text: 'thinking' }),
+            toolCall('t1', { createdAt: 1_200 }),
+            agentEvent('e1', { type: 'message', message: 'notice between work runs' }),
+            toolCall('t2', { createdAt: 1_400 }),
+            agentText('a1', { createdAt: 1_500, invokedAt: 1_000, text: 'done' }),
+        ]
+        const headers = computeTurnWorkHeaders(blocks, true, 1_000)
+        expect([...headers.keys()]).toEqual(['r1'])
+        expect(headers.get('r1')).toMatchObject({
+            startedAt: 1_000,
+            endedAt: 1_500,
+            running: true,
+        })
+        expect(headers.has('t2')).toBe(false)
+    })
+
+    it('starts a fresh work clock for the next user prompt after a system event', () => {
+        const blocks: VisibleChatBlock[] = [
+            userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
+            reasoning('r1', { createdAt: 1_100, invokedAt: 1_000, text: 'old' }),
+            agentEvent('e1', { type: 'message', message: 'notice' }),
+            agentText('a1', { createdAt: 1_400, invokedAt: 1_000, text: 'old answer' }),
+            userText('u2', { createdAt: 2_000, invokedAt: 2_000 }),
+            reasoning('r2', { createdAt: 2_100, invokedAt: 2_000, text: 'new' }),
+        ]
+        const headers = computeTurnWorkHeaders(blocks, true, 2_000)
+        expect(headers.get('r1')).toMatchObject({ startedAt: 1_000, running: false })
+        expect(headers.get('r2')).toMatchObject({ startedAt: 2_000, running: true })
+        expect(headers.size).toBe(2)
+    })
+
     it('does not mark the previous completed reply as running when the turn has produced no new assistant output yet', () => {
         const blocks: VisibleChatBlock[] = [
             userText('u1', { createdAt: 1_000, invokedAt: 1_000 }),
