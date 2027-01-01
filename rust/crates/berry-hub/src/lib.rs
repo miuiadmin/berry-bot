@@ -69,6 +69,7 @@ pub mod turn_notices;
 pub mod workflow;
 pub mod ws_client;
 pub mod ws_runner;
+pub mod ws_runner_heartbeat;
 pub mod ws_runner_state;
 pub mod ws_util;
 
