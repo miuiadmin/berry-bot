@@ -3053,6 +3053,66 @@
             },
             {
               "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "clientMessageId": {
                   "default": null,
                   "type": [
@@ -11229,6 +11289,66 @@
         },
         {
           "properties": {
+            "callId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "caption": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expiresAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "fileId": {
+              "type": "string"
+            },
+            "filename": {
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "artifact.file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "fileId",
+            "filename",
+            "mimeType",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "clientMessageId": {
               "default": null,
               "type": [
@@ -17463,6 +17583,66 @@
             },
             {
               "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "clientMessageId": {
                   "default": null,
                   "type": [
@@ -20971,6 +21151,13 @@
           "format": "int64",
           "type": "integer"
         },
+        "expiresAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fileId": {
           "type": "string"
         },
@@ -20983,6 +21170,15 @@
         },
         "namespace": {
           "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "purpose": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sessionId": {
           "type": [
@@ -20997,9 +21193,21 @@
           "format": "int64",
           "type": "integer"
         },
+        "sourceMachineId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "description": "`complete` (the only status persisted in `files`).",
           "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "url": {
           "type": "string"
@@ -21034,6 +21242,13 @@
               "format": "int64",
               "type": "integer"
             },
+            "expiresAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -21046,6 +21261,15 @@
             },
             "namespace": {
               "type": "string"
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "purpose": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "sessionId": {
               "type": [
@@ -21060,9 +21284,21 @@
               "format": "int64",
               "type": "integer"
             },
+            "sourceMachineId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "status": {
               "description": "`complete` (the only status persisted in `files`).",
               "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "url": {
               "type": "string"
@@ -24600,6 +24836,66 @@
             },
             {
               "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "clientMessageId": {
                   "default": null,
                   "type": [
@@ -28109,6 +28405,13 @@
             "null"
           ]
         },
+        "purpose": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sessionId": {
           "default": null,
           "type": [
@@ -28124,6 +28427,21 @@
           ]
         },
         "size": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ttlSeconds": {
           "default": null,
           "format": "int64",
           "type": [
@@ -29776,6 +30094,20 @@
                 "null"
               ]
             },
+            "sourceProtocol": {
+              "description": "The upstream protocol of the source (`anthropic-messages`,\n`openai-responses`, `openai-completions`, `google-generative-ai`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceRuntime": {
+              "description": "The Agent Runtime machine serving the source (`2.2-W1-08` / P10): the\nmachine whose embedded model gateway calls this channel's upstream.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "supportsVision": {
               "default": null,
               "type": [
@@ -29943,6 +30275,20 @@
           ]
         },
         "sourceName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceProtocol": {
+          "description": "The upstream protocol of the source (`anthropic-messages`,\n`openai-responses`, `openai-completions`, `google-generative-ai`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceRuntime": {
+          "description": "The Agent Runtime machine serving the source (`2.2-W1-08` / P10): the\nmachine whose embedded model gateway calls this channel's upstream.",
           "type": [
             "string",
             "null"
@@ -37334,6 +37680,66 @@
               },
               "required": [
                 "type"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "callId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "caption": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expiresAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fileId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "artifact.file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "fileId",
+                "filename",
+                "mimeType",
+                "size"
               ],
               "type": "object"
             },

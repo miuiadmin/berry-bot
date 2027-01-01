@@ -237,6 +237,8 @@ export function buildClaudeCatalogPickerOptions(args: {
                     label: row.displayName ?? row.value,
                     ...(row.sourceName ? { group: row.sourceName } : {}),
                     ...(row.sourceId ? { sourceId: row.sourceId } : {}),
+                    ...(row.sourceRuntime ? { sourceRuntime: row.sourceRuntime } : {}),
+                    ...(row.sourceProtocol ? { sourceProtocol: row.sourceProtocol } : {}),
                     ...(disabled ? { disabled: true, disabledReason: args.formatUnavailableReason(row.unavailableReason) } : {}),
                     ...(row.isCurrent ? { isCurrent: true } : {}),
                 }
@@ -316,6 +318,8 @@ export function buildDshCatalogPickerOptions(args: {
                 label: row.name ?? row.modelId,
                 ...(row.sourceName ? { group: row.sourceName } : {}),
                 ...(row.sourceId ? { sourceId: row.sourceId } : {}),
+                ...(row.sourceRuntime ? { sourceRuntime: row.sourceRuntime } : {}),
+                ...(row.sourceProtocol ? { sourceProtocol: row.sourceProtocol } : {}),
                 ...(disabled ? { disabled: true, disabledReason: args.formatUnavailableReason(row.unavailableReason) } : {}),
                 ...(row.isCurrent ? { isCurrent: true } : {}),
             }
@@ -386,6 +390,8 @@ export function getClaudeLaunchModelOptions(
                     label: row.displayName ?? row.value,
                     ...(row.sourceName ? { group: row.sourceName } : {}),
                     ...(row.sourceId ? { sourceId: row.sourceId } : {}),
+                    ...(row.sourceRuntime ? { sourceRuntime: row.sourceRuntime } : {}),
+                    ...(row.sourceProtocol ? { sourceProtocol: row.sourceProtocol } : {}),
                     ...(disabled ? {
                         disabled: true,
                         disabledReason: options.formatUnavailableReason?.(row.unavailableReason),

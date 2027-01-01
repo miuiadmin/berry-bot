@@ -1570,6 +1570,10 @@ export type DshModelSummary = {
      * greyed out, with `unavailableReason` saying why). */
     sourceId?: string
     sourceName?: string
+    /** The Agent Runtime machine serving that source (`2.2-W1-08` / P10). */
+    sourceRuntime?: string
+    /** The source's upstream protocol (`anthropic-messages`, `openai-responses`, …). */
+    sourceProtocol?: string
     available?: boolean
     unavailableReason?: string
     /** The model the session is on right now. */
@@ -1787,6 +1791,8 @@ export type PiModelSummary = {
     modelId: string
     name?: string
     contextWindow?: number
+    sourceRuntime?: string
+    sourceProtocol?: string
     /** Whether the model supports reasoning/thinking */
     reasoning?: boolean
     /** Maps Pi thinking levels to provider values; null = unsupported level */
@@ -1812,6 +1818,10 @@ export type ClaudeModelSummary = {
      * greyed out, with `unavailableReason` saying why). */
     sourceId?: string
     sourceName?: string
+    /** The Agent Runtime machine serving that source (`2.2-W1-08` / P10). */
+    sourceRuntime?: string
+    /** The source's upstream protocol (`anthropic-messages`, `openai-responses`, …). */
+    sourceProtocol?: string
     available?: boolean
     unavailableReason?: string
     /** The model the session is on right now. */

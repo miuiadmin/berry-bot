@@ -213,6 +213,14 @@ export const ModelCatalogSourceSchema = z.object({
      */
     relayMachineId: z.string().min(1).max(128).optional(),
     /**
+     * The Agent Runtime whose embedded model gateway serves this channel
+     * (`2.2-W1-08` / P10): its routes + key are dispatched there. Absent for
+     * sources from older hubs; the hub computes a fallback.
+     */
+    servingRuntimeId: z.string().min(1).max(128).optional(),
+    /** ACP-family platform that collected this channel (`pi`, `opencode`, …), when not claude/codex/dsh. */
+    collectedPlatform: optionalTrimmedString(32),
+    /**
      * Ids of gateways that were merged into this one when the catalog was
      * read (the same address, spelled another way): their models, sessions
      * and tokens are this gateway's. A session or a token that names one of
@@ -1092,6 +1100,14 @@ export const UpdateModelCatalogSourceRequestSchema = z.object({
         z.string().trim().min(1).max(128).nullable().optional()
     ),
     /**
+     * Rebind the channel's serving runtime (`2.2-W1-08` / P10); `null` or
+     * `""` clears the binding.
+     */
+    servingRuntimeId: z.preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
+        z.string().trim().min(1).max(128).nullable().optional()
+    ),
+    /**
      * Move the gateway to another address: it keeps its id (sessions name it
      * by that), its models and its ticks. Another gateway must not already
      * have the address (409 `gateway-exists`).
@@ -1202,6 +1218,32 @@ export function normalizeClaude1mSuffix(model: string): string {
 }
 
 /** The string Claude Code is started with for a catalog model. */
+export type ModelCatalogProtocol =
+    | 'anthropic-messages'
+    | 'openai-responses'
+    | 'openai-completions'
+    | 'google-generative-ai'
+
+/** The upstream protocol a catalog source speaks (its first configured facet). */
+export function modelCatalogSourceProtocol(
+    source: Pick<ModelCatalogSource, 'claude' | 'dsh' | 'codex'>
+): ModelCatalogProtocol {
+    if (source.dsh) return source.dsh.protocol ?? 'anthropic-messages'
+    if (source.codex) return 'openai-responses'
+    return 'anthropic-messages'
+}
+
+/**
+ * The Agent Runtime machine a source is served by: its explicit binding,
+ * else the legacy pin / loopback machine; `null` when the hub must fall back
+ * to the machine holding it.
+ */
+export function modelCatalogServingRuntimeId(
+    source: Pick<ModelCatalogSource, 'servingRuntimeId' | 'relayMachineId' | 'machineId'>
+): string | null {
+    return source.servingRuntimeId ?? source.relayMachineId ?? source.machineId ?? null
+}
+
 export function claudeModelString(source: ModelCatalogSource, model: ModelCatalogModel): string {
     if (model.claudeModel) return normalizeClaude1mSuffix(model.claudeModel)
     const bare = stripClaude1mSuffix(model.model)

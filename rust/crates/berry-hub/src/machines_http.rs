@@ -322,25 +322,47 @@ async fn list_models(
     }
     let models = rows
         .into_iter()
-        .map(|row| ModelInfo {
-            id: row.value,
-            name: Some(row.name),
-            provider: row.source_id.clone(),
-            group: Some(agent.to_string()),
-            description: None,
-            context_window: None,
-            max_output_tokens: None,
-            reasoning_effort_options: row.efforts,
-            default_reasoning_effort: None,
-            supports_vision: None,
-            agents: Some(vec![agent.to_string()]),
-            tags: Vec::new(),
-            deprecated: None,
-            source_id: row.source_id,
-            source_name: row.source_name,
-            available: machine.is_some().then_some(row.available),
-            unavailable_reason: row.unavailable_reason.map(str::to_string),
-            is_current: current.is_some().then_some(row.is_current),
+        .map(|row| {
+            let source = row
+                .source_id
+                .as_deref()
+                .and_then(|source_id| snap.source_of(source_id, agent));
+            let source_runtime = source.and_then(|entry| {
+                let runtime_id =
+                    crate::gateway_dispatch::effective_serving_runtime(&snap, &entry.source)?;
+                Some(
+                    snap.machines
+                        .iter()
+                        .find(|machine| machine.machine_id == runtime_id)
+                        .map(|machine| machine.record.name.clone())
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or(runtime_id),
+                )
+            });
+            let source_protocol =
+                source.map(|entry| crate::gateway_dispatch::upstream_protocol(&entry.source));
+            ModelInfo {
+                id: row.value,
+                name: Some(row.name),
+                provider: row.source_id.clone(),
+                group: Some(agent.to_string()),
+                description: None,
+                context_window: None,
+                max_output_tokens: None,
+                reasoning_effort_options: row.efforts,
+                default_reasoning_effort: None,
+                supports_vision: None,
+                agents: Some(vec![agent.to_string()]),
+                tags: Vec::new(),
+                deprecated: None,
+                source_id: row.source_id,
+                source_name: row.source_name,
+                source_runtime,
+                source_protocol,
+                available: machine.is_some().then_some(row.available),
+                unavailable_reason: row.unavailable_reason.map(str::to_string),
+                is_current: current.is_some().then_some(row.is_current),
+            }
         })
         .collect();
     Ok(Json(ModelCatalogResponse {

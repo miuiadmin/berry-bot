@@ -243,6 +243,8 @@ function catalogAccess(model: Record<string, unknown>): Record<string, unknown> 
         available,
         ...(typeof model.sourceId === 'string' && model.sourceId ? { sourceId: model.sourceId } : {}),
         ...(typeof model.sourceName === 'string' && model.sourceName ? { sourceName: model.sourceName } : {}),
+        ...(typeof model.sourceRuntime === 'string' && model.sourceRuntime ? { sourceRuntime: model.sourceRuntime } : {}),
+        ...(typeof model.sourceProtocol === 'string' && model.sourceProtocol ? { sourceProtocol: model.sourceProtocol } : {}),
         ...(available ? {} : { unavailableReason: typeof model.unavailableReason === 'string' ? model.unavailableReason : 'unavailable' }),
         ...(model.isCurrent === true ? { isCurrent: true } : {})
     }
@@ -368,6 +370,8 @@ function projectModelList(
                     modelId: id,
                     name: modelName(model, id),
                     ...(typeof model.contextWindow === 'number' ? { contextWindow: model.contextWindow } : {}),
+                    ...(typeof model.sourceRuntime === 'string' && model.sourceRuntime ? { sourceRuntime: model.sourceRuntime } : {}),
+                    ...(typeof model.sourceProtocol === 'string' && model.sourceProtocol ? { sourceProtocol: model.sourceProtocol } : {}),
                     reasoning: efforts.length > 0
                 }
             })

@@ -7,6 +7,9 @@ export type ClaudeComposerModelOption = {
     group?: string
     /** Gateway id when this option came from the hub's model catalog. */
     sourceId?: string
+    /** Agent Runtime machine / upstream protocol of that gateway (P10). */
+    sourceRuntime?: string
+    sourceProtocol?: string
     /** True when the session's machine cannot reach this model's gateway. */
     disabled?: boolean
     /** Plain-language reason shown beside a disabled row. */
