@@ -194,12 +194,12 @@ pub fn should_notify(record: &NoticeRecord) -> bool {
         "background.task.attention" | "background.task.failed" | "background.task.lost" => terminal,
         "subagent.failed" | "workflow.failed" => terminal,
         // The legacy pipeline still handles these during the transition.
+        "agent.notify" | "turn.stalled" => terminal,
+        // The legacy pipeline still handles these during the transition.
         "permission.requested"
         | "question.requested"
         | "turn.failed"
         | "turn.cancelled"
-        | "turn.stalled"
-        | "agent.notify"
         | "session.title.changed" => false,
         _ => false,
     }
@@ -1012,5 +1012,53 @@ mod tests {
         };
         let out = state.apply_event(&ev(BerryEventPayload::UsageRateLimit { info: allowed }, 1));
         assert!(out.is_empty());
+    }
+    #[test]
+    fn direct_agent_notify_and_turn_stall_use_the_durable_outbox() {
+        let notify = ev(
+            BerryEventPayload::Notice {
+                severity: Some("info".into()),
+                title: Some("Agent says hi".into()),
+                description: None,
+                message: Some("hello".into()),
+                code: Some("agent.notify".into()),
+                source: Some("agent".into()),
+                data: None,
+                in_transcript: Some(false),
+            },
+            10,
+        );
+        let records = notices_for_event(&notify);
+        assert!(
+            records
+                .iter()
+                .any(|record| record.code == "agent.notify" && should_notify(record))
+        );
+
+        let stalled = ev(
+            BerryEventPayload::Notice {
+                severity: Some("warning".into()),
+                title: Some("Turn quiet".into()),
+                description: None,
+                message: Some("no output for a while".into()),
+                code: Some("turn.stalled".into()),
+                source: Some("hub".into()),
+                data: None,
+                in_transcript: Some(true),
+            },
+            11,
+        );
+        let records = notices_for_event(&stalled);
+        assert!(
+            records
+                .iter()
+                .any(|record| record.code == "turn.stalled" && should_notify(record))
+        );
+        let terminal = records
+            .iter()
+            .find(|record| record.code == "turn.stalled")
+            .unwrap();
+        let channels = channels_for(terminal);
+        assert!(channels.iter().any(|(channel, _)| *channel == "sinks"));
     }
 }

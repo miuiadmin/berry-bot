@@ -258,8 +258,8 @@ async fn say_if_quiet(
     );
     event.turn_id = Some(turn_id.to_string());
     event.channel = Channel::Transcript;
-    match crate::queue::append_hub_event(state, session_id, event).await {
-        Ok(()) => {
+    match crate::queue::append_hub_turn_event(state, session_id, event).await {
+        Ok(Some(_)) => {
             tracing::info!(
                 session_id,
                 turn_id,
@@ -267,18 +267,11 @@ async fn say_if_quiet(
                 line = said + 1,
                 "a turn is still open and quiet; the hub says so"
             );
-            // Owner-6 / D7: alert via NoServerChan (Telegram/Webhook) without
-            // spending ServerChan's emergency outage quota.
-            if let Some(notifier) = &state.notifier {
-                notifier.notify_text_detached(
-                    crate::notify::Sinks::NoServerChan,
-                    "turn.stalled",
-                    &format!("Turn stalled ({agent})"),
-                    &format!("[{session_id}] {notice_text}"),
-                );
-            }
+            // The notice planner owns outbound delivery for `turn.stalled`
+            // and enqueues it in the durable notice outbox (W0-01).
             true
         }
+        Ok(None) => false,
         Err(err) => {
             tracing::warn!(session_id, turn_id, error = %err, "could not say a quiet turn");
             false

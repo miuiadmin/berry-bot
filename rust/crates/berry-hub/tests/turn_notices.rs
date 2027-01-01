@@ -317,5 +317,62 @@ async fn the_hub_line_is_a_row_of_the_page() {
     );
     assert_eq!(rows[0]["severity"], "warning");
 
+    // W0-01: the hub's own stall line is planned through the durable outbox
+    // (no direct legacy notify), with one row per outbound channel. The
+    // background worker claims these rows as soon as they are enqueued, so
+    // read the durable rows and delivery ledger instead of racing a claim.
+    let mut outbox: Vec<(String, String, String)> = Vec::new();
+    for _ in 0..50 {
+        outbox = sqlx::query_as(
+            "SELECT channel, target, state FROM notice_outbox \
+             WHERE code = 'turn.stalled' AND session_id = ? ORDER BY channel",
+        )
+        .bind(&sid)
+        .fetch_all(db.store.pool())
+        .await
+        .expect("query turn.stalled outbox");
+        if outbox.len() == 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        outbox.len(),
+        3,
+        "turn.stalled must reach the outbox: {outbox:?}"
+    );
+    let channels: Vec<&str> = outbox.iter().map(|(ch, _, _)| ch.as_str()).collect();
+    assert!(channels.contains(&"native_push"), "{channels:?}");
+    assert!(channels.contains(&"webpush"), "{channels:?}");
+    assert!(channels.contains(&"sinks"), "{channels:?}");
+    assert!(
+        outbox
+            .iter()
+            .filter(|(ch, _, _)| ch == "sinks")
+            .all(|(_, target, _)| target == "noserverchan"),
+        "warning stall must not spend ServerChan: {outbox:?}"
+    );
+    // The worker must settle every row through the delivery ledger.
+    let mut settled = 0i64;
+    for _ in 0..50 {
+        settled = sqlx::query_scalar(
+            "SELECT CAST(COUNT(DISTINCT CONCAT(d.sink, ':', d.target)) AS SIGNED) FROM notification_deliveries d \
+             JOIN notice_outbox o ON o.notice_id = d.notice_id \
+             WHERE o.code = 'turn.stalled' AND o.session_id = ?",
+        )
+        .bind(&sid)
+        .fetch_one(db.store.pool())
+        .await
+        .expect("query stall deliveries");
+        if settled == 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        settled, 3,
+        "turn.stalled rows must be settled in the ledger"
+    );
+
     db.cleanup().await;
 }
