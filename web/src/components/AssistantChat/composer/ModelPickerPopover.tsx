@@ -187,8 +187,22 @@ export function ModelPickerPopover(props: {
                 byKey.set(key, bucket)
                 order.push(key)
             } else {
+                // A synthetic current row can arrive before the source's own
+                // rows (no group); the real rows' group names the channel.
+                if (bucket.label === key && option.group) bucket.label = option.group
                 if (!bucket.runtimeName && option.runtimeName) bucket.runtimeName = option.runtimeName
                 if (!bucket.protocol && option.protocol) bucket.protocol = option.protocol
+            }
+            const duplicateIndex = bucket.models.findIndex((row) => row.label === option.label)
+            if (duplicateIndex >= 0) {
+                // The same model twice in one channel (e.g. a kept current
+                // row and the catalog row): keep the current/enabled one.
+                const existing = bucket.models[duplicateIndex]!
+                if ((option.isCurrent === true && existing.isCurrent !== true)
+                    || (existing.disabled === true && option.disabled !== true)) {
+                    bucket.models[duplicateIndex] = option
+                }
+                continue
             }
             bucket.models.push(option)
         }
@@ -276,13 +290,23 @@ export function ModelPickerPopover(props: {
     // Layer 1 model list:
     // - When searching: show matches across ALL channels so users never have to switch channels to search.
     // - When not searching & multi-channel: show Default + ONLY the active channel's models flat (no redundant accordions).
-    const layer1Options = props.filteringModels
-        ? props.shownModelOptions
-        : (multiChannel && resolvedChannelId
-            ? props.shownModelOptions.filter(
-                (option) => option.isMoreRow || option.value === null || channelKeyOf(option) === resolvedChannelId
-            )
-            : props.shownModelOptions)
+    const layer1Options = (() => {
+        const scoped = props.filteringModels
+            ? props.shownModelOptions
+            : (multiChannel && resolvedChannelId
+                ? props.shownModelOptions.filter(
+                    (option) => option.isMoreRow || option.value === null || channelKeyOf(option) === resolvedChannelId
+                )
+                : props.shownModelOptions)
+        const seen = new Set<string>()
+        return scoped.filter((option) => {
+            if (option.isMoreRow) return true
+            const key = `${channelKeyOf(option) ?? ''}\u0000${option.label}`
+            if (seen.has(key)) return false
+            seen.add(key)
+            return true
+        })
+    })()
 
     const filterNeedle = props.modelFilter.trim().toLowerCase()
     const piTotalModels = (props.piModelGroups ?? []).reduce((sum, g) => sum + g.models.length, 0)
