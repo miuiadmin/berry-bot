@@ -3,7 +3,13 @@ import type { ApiClient } from '@/api/client'
 import type { Machine } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
 
-export function useMachines(api: ApiClient | null, enabled: boolean): {
+const MACHINES_REFRESH_MS = 20_000
+
+export function useMachines(
+    api: ApiClient | null,
+    enabled: boolean,
+    options?: { refetchInterval?: number | false }
+): {
     machines: Machine[]
     isLoading: boolean
     error: string | null
@@ -18,6 +24,10 @@ export function useMachines(api: ApiClient | null, enabled: boolean): {
             return await api.getMachines({ signal })
         },
         enabled: Boolean(api && enabled),
+        // Health snapshots are refreshed by each runner's heartbeat; poll at
+        // the same cadence as a floor for hubs/clients without the push path.
+        refetchInterval: options?.refetchInterval ?? MACHINES_REFRESH_MS,
+        refetchIntervalInBackground: false,
     })
 
     return {

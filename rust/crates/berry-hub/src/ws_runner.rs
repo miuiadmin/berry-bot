@@ -573,7 +573,10 @@ async fn handle_frame(
             )
             .await
         }
-        methods::RUNNER_HEARTBEAT => handle_heartbeat(state, machine_id, out_tx, id, params).await,
+        methods::RUNNER_HEARTBEAT => {
+            crate::ws_runner_heartbeat::handle_heartbeat(state, machine_id, out_tx, id, params)
+                .await
+        }
         methods::RUNNER_EVENT => {
             handle_events(
                 state,
@@ -999,73 +1002,6 @@ async fn handle_hello(
     // (2.2-W1-08 / P10); a fresh runner starts with whatever its file had.
     crate::gateway_dispatch::push_runtime_in_background(state, &machine_id);
     true
-}
-
-async fn handle_heartbeat(
-    state: &AppState,
-    machine_id: &mut Option<String>,
-    out_tx: &mpsc::Sender<String>,
-    id: Option<String>,
-    params: Value,
-) -> bool {
-    let hb: Option<RunnerHello> = serde_json::from_value(params).ok();
-    let mid = machine_id
-        .clone()
-        .or_else(|| hb.as_ref().map(|h| h.machine_id.clone()));
-    let Some(mid) = mid else {
-        return match id {
-            Some(id) => {
-                send_value(
-                    out_tx,
-                    &rpc_error(
-                        &id,
-                        "not_registered",
-                        "runner.hello required before heartbeat",
-                    ),
-                )
-                .await
-            }
-            None => true,
-        };
-    };
-
-    let existing = state.store.get_machine(&mid).await.ok().flatten();
-    let new_machine = NewMachine {
-        id: mid.clone(),
-        namespace: hb
-            .as_ref()
-            .and_then(|h| h.namespace.clone())
-            .or_else(|| existing.as_ref().map(|m| m.namespace.clone())),
-        name: existing.as_ref().and_then(|m| m.name.clone()),
-        runner_version: hb
-            .as_ref()
-            .and_then(|h| h.runner_version.clone())
-            .or_else(|| existing.as_ref().and_then(|m| m.runner_version.clone())),
-        capabilities: hb
-            .as_ref()
-            .and_then(|h| h.capabilities.as_ref())
-            .and_then(|capabilities| serde_json::to_value(capabilities).ok())
-            .or_else(|| existing.as_ref().and_then(|m| m.capabilities.clone())),
-        online: true,
-    };
-    if let Err(err) = state.store.upsert_machine(new_machine).await {
-        tracing::warn!(error = %err, machine_id = %mid, "failed to upsert machine on heartbeat");
-    }
-    // A heartbeat may repeat the capabilities: keep what the routing handle
-    // believes the runner can run in step with them.
-    if let Some(agents) =
-        crate::availability::advertised_agents(hb.as_ref().and_then(|h| h.capabilities.as_ref()))
-    {
-        let mut guard = state.runners.write().await;
-        if let Some(handle) = guard.get_mut(&mid) {
-            handle.agents = Some(agents);
-        }
-    }
-
-    match id {
-        Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
-        None => true,
-    }
 }
 
 async fn handle_events(

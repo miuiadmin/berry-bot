@@ -19,6 +19,7 @@ import type {
     AuthResponse,
     HubHealthResponse,
     Machine,
+    MachineHealth,
     MessagesResponse,
     Session,
     SessionSummary,
@@ -231,6 +232,66 @@ export function projectFeatures(raw: unknown): LegacyFeaturesPayload {
     }
 }
 
+function finiteNumber(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function nonNegativeNumber(value: unknown): number | undefined {
+    const n = finiteNumber(value)
+    return n !== undefined && n >= 0 ? n : undefined
+}
+
+function percentNumber(value: unknown): number | undefined {
+    const n = finiteNumber(value)
+    return n !== undefined ? Math.max(0, Math.min(100, Math.round(n))) : undefined
+}
+
+/**
+ * Normalize the runner's `capabilities.hostHealth` snapshot (legacy raw
+ * counters, plus the newer canonical keys) into the `Machine.health` shape
+ * the web presents. Returns null when nothing usable was reported.
+ */
+export function projectHostHealth(raw: unknown): MachineHealth | null {
+    if (!isRecord(raw)) return null
+    const collectedAt = finiteNumber(raw.collectedAt) ?? finiteNumber(raw.capturedAt) ?? 0
+    const cpuCountRaw = nonNegativeNumber(raw.cpuCount ?? raw.cpuCores)
+    const cpuCount = cpuCountRaw !== undefined && cpuCountRaw >= 1 ? Math.max(1, Math.round(cpuCountRaw)) : undefined
+    const load1m = nonNegativeNumber(raw.load1m ?? raw.load1)
+    const cpuPercent = percentNumber(raw.cpuPercent)
+    let memoryPercent = percentNumber(raw.memoryPercent)
+    if (memoryPercent === undefined) {
+        const total = nonNegativeNumber(raw.memoryTotalBytes)
+        const available = nonNegativeNumber(raw.memoryAvailableBytes)
+        if (total !== undefined && total > 0 && available !== undefined) {
+            memoryPercent = Math.max(0, Math.min(100, Math.round(((total - Math.min(total, available)) / total) * 100)))
+        }
+    }
+    const uptimeSeconds = nonNegativeNumber(raw.uptimeSeconds)
+    const diskTotalBytes = nonNegativeNumber(raw.diskTotalBytes)
+    const diskAvailableBytes = nonNegativeNumber(raw.diskAvailableBytes)
+    let diskUsedBytes = nonNegativeNumber(raw.diskUsedBytes)
+    if (diskUsedBytes === undefined && diskTotalBytes !== undefined && diskAvailableBytes !== undefined) {
+        diskUsedBytes = Math.max(0, diskTotalBytes - Math.min(diskTotalBytes, diskAvailableBytes))
+    }
+    const hasAnyMetric = cpuPercent !== undefined
+        || memoryPercent !== undefined
+        || uptimeSeconds !== undefined
+        || load1m !== undefined
+        || diskTotalBytes !== undefined
+    if (!hasAnyMetric) return null
+    return {
+        collectedAt,
+        ...(cpuCount !== undefined ? { cpuCount } : {}),
+        ...(load1m !== undefined ? { load1m } : {}),
+        ...(cpuPercent !== undefined ? { cpuPercent } : {}),
+        ...(memoryPercent !== undefined ? { memoryPercent } : {}),
+        ...(uptimeSeconds !== undefined ? { uptimeSeconds } : {}),
+        ...(diskTotalBytes !== undefined ? { diskTotalBytes } : {}),
+        ...(diskUsedBytes !== undefined ? { diskUsedBytes } : {}),
+        ...(diskAvailableBytes !== undefined ? { diskAvailableBytes } : {}),
+    }
+}
+
 export function projectMachine(raw: unknown): Machine {
     const record = isRecord(raw) ? raw : {}
     const id = typeof record.id === 'string' ? record.id : ''
@@ -282,6 +343,7 @@ export function projectMachine(raw: unknown): Machine {
             (metadata as Record<string, unknown>).workspaceRoots = roots
         }
     }
+    const health = projectHostHealth(isRecord(record.health) ? record.health : capabilities.hostHealth)
     if (isRecord(capabilities.hostHealth)) {
         (metadata as Record<string, unknown>).hostHealth = capabilities.hostHealth
     }
@@ -320,7 +382,8 @@ export function projectMachine(raw: unknown): Machine {
         metadata,
         metadataVersion: updatedAt,
         runnerState,
-        runnerStateVersion: updatedAt
+        runnerStateVersion: updatedAt,
+        ...(health ? { health } : {})
     } as Machine
 }
 

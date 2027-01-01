@@ -1,8 +1,15 @@
-//! Lightweight host health snapshot reported in `runner.hello`
-//! (`capabilities.hostHealth`, Berry 2.1 `2.1-W1-06` / `RC-M8`).
+//! Lightweight host health snapshot reported in `runner.hello` and refreshed
+//! on every `runner.heartbeat` (`capabilities.hostHealth`, Berry 2.1
+//! `2.1-W1-06` / `RC-M8`).
 //!
 //! Uses only stdlib + `libc` (Unix) / best-effort OS probes with zero extra
 //! crate dependencies so it stays fast, non-blocking, and cross-platform.
+//! The JSON carries both the legacy raw fields (`cpuCores`, `load1`,
+//! `memoryTotalBytes`, `capturedAt`, ...) and the canonical `MachineHealth`
+//! fields (`cpuPercent`, `memoryPercent`, `uptimeSeconds`, `collectedAt`, ...)
+//! so old and new hubs/web builds can read the same snapshot.
+
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
 
@@ -12,6 +19,8 @@ pub struct HostHealth {
     pub load1: Option<f64>,
     pub load5: Option<f64>,
     pub load15: Option<f64>,
+    pub cpu_percent: Option<f64>,
+    pub uptime_seconds: Option<u64>,
     pub memory_total_bytes: Option<u64>,
     pub memory_available_bytes: Option<u64>,
     pub disk_total_bytes: Option<u64>,
@@ -19,7 +28,27 @@ pub struct HostHealth {
     pub captured_at: i64,
 }
 
+fn round1(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
 impl HostHealth {
+    fn memory_percent(&self) -> Option<f64> {
+        let total = self.memory_total_bytes?;
+        let available = self.memory_available_bytes?;
+        if total == 0 {
+            return None;
+        }
+        let used = total.saturating_sub(available.min(total));
+        Some(round1((used as f64 / total as f64) * 100.0))
+    }
+
+    fn disk_used_bytes(&self) -> Option<u64> {
+        let total = self.disk_total_bytes?;
+        let available = self.disk_available_bytes?;
+        Some(total.saturating_sub(available.min(total)))
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "cpuCores": self.cpu_cores,
@@ -31,6 +60,14 @@ impl HostHealth {
             "diskTotalBytes": self.disk_total_bytes,
             "diskAvailableBytes": self.disk_available_bytes,
             "capturedAt": self.captured_at,
+            // Canonical MachineHealth fields (shared with the web presenter).
+            "collectedAt": self.captured_at,
+            "cpuCount": self.cpu_cores,
+            "load1m": self.load1,
+            "cpuPercent": self.cpu_percent,
+            "memoryPercent": self.memory_percent(),
+            "uptimeSeconds": self.uptime_seconds,
+            "diskUsedBytes": self.disk_used_bytes(),
         })
     }
 }
@@ -55,6 +92,143 @@ fn sample_loadavg() -> (Option<f64>, Option<f64>, Option<f64>) {
 #[cfg(not(unix))]
 fn sample_loadavg() -> (Option<f64>, Option<f64>, Option<f64>) {
     (None, None, None)
+}
+
+#[cfg(target_os = "linux")]
+fn read_cpu_times() -> Option<(u64, u64)> {
+    let raw = std::fs::read_to_string("/proc/stat").ok()?;
+    let line = raw.lines().next()?;
+    let mut parts = line.split_whitespace();
+    if parts.next()? != "cpu" {
+        return None;
+    }
+    let values: Vec<u64> = parts.take(8).filter_map(|s| s.parse().ok()).collect();
+    if values.len() < 4 {
+        return None;
+    }
+    let idle = values[3] + values.get(4).copied().unwrap_or(0);
+    let total: u64 = values.iter().sum();
+    Some((total, idle))
+}
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+fn read_cpu_times() -> Option<(u64, u64)> {
+    let mut info: libc::host_cpu_load_info = unsafe { std::mem::zeroed() };
+    let mut count = (std::mem::size_of::<libc::host_cpu_load_info>()
+        / std::mem::size_of::<libc::integer_t>())
+        as libc::mach_msg_type_number_t;
+    let host = unsafe { libc::mach_host_self() };
+    // SAFETY: `info` is a valid out buffer for HOST_CPU_LOAD_INFO and `count`
+    // is its size in integer words.
+    let rc = unsafe {
+        libc::host_statistics(
+            host,
+            libc::HOST_CPU_LOAD_INFO,
+            &mut info as *mut _ as libc::host_info_t,
+            &mut count,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let user = info.cpu_ticks[libc::CPU_STATE_USER as usize] as u64;
+    let system = info.cpu_ticks[libc::CPU_STATE_SYSTEM as usize] as u64;
+    let idle = info.cpu_ticks[libc::CPU_STATE_IDLE as usize] as u64;
+    let nice = info.cpu_ticks[libc::CPU_STATE_NICE as usize] as u64;
+    Some((user + system + idle + nice, idle))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn read_cpu_times() -> Option<(u64, u64)> {
+    None
+}
+
+fn cpu_times_state() -> &'static Mutex<Option<(u64, u64)>> {
+    static STATE: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(None))
+}
+
+fn percent_from_delta(previous: (u64, u64), current: (u64, u64)) -> Option<f64> {
+    let total_delta = current.0.saturating_sub(previous.0);
+    if total_delta == 0 {
+        return None;
+    }
+    let idle_delta = current.1.saturating_sub(previous.1).min(total_delta);
+    let busy = total_delta.saturating_sub(idle_delta);
+    let percent = (busy as f64 / total_delta as f64) * 100.0;
+    Some(round1(percent.clamp(0.0, 100.0)))
+}
+
+/// CPU utilization since the previous sample. The first call takes a short
+/// (100 ms) baseline so the hello snapshot is not empty.
+fn sample_cpu_percent() -> Option<f64> {
+    let current = read_cpu_times()?;
+    let state = cpu_times_state();
+    let previous = {
+        let mut guard = state.lock().ok()?;
+        match *guard {
+            Some(previous) => {
+                *guard = Some(current);
+                Some(previous)
+            }
+            None => {
+                *guard = Some(current);
+                None
+            }
+        }
+    };
+    if let Some(previous) = previous {
+        return percent_from_delta(previous, current);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let next = read_cpu_times()?;
+    if let Ok(mut guard) = state.lock() {
+        *guard = Some(next);
+    }
+    percent_from_delta(current, next)
+}
+
+#[cfg(target_os = "linux")]
+fn sample_uptime_seconds() -> Option<u64> {
+    let raw = std::fs::read_to_string("/proc/uptime").ok()?;
+    let value = raw.split_whitespace().next()?.parse::<f64>().ok()?;
+    if value.is_finite() && value >= 0.0 {
+        Some(value as u64)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn sample_uptime_seconds() -> Option<u64> {
+    let mut boot: libc::timeval = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of::<libc::timeval>();
+    let name = std::ffi::CString::new("kern.boottime").ok()?;
+    // SAFETY: `name` is a valid C string and `boot`/`size` are valid out values.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            &mut boot as *mut _ as *mut libc::c_void,
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    let boot_secs = boot.tv_sec as i64;
+    (now > boot_secs).then(|| (now - boot_secs) as u64)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn sample_uptime_seconds() -> Option<u64> {
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -84,6 +258,7 @@ fn sample_memory_bytes() -> (Option<u64>, Option<u64>) {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn sample_memory_bytes() -> (Option<u64>, Option<u64>) {
     let total = std::process::Command::new("sysctl")
         .args(["-n", "hw.memsize"])
@@ -96,7 +271,36 @@ fn sample_memory_bytes() -> (Option<u64>, Option<u64>) {
                 .parse::<u64>()
                 .ok()
         });
-    (total, None)
+    let available = (|| -> Option<u64> {
+        let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        let host = unsafe { libc::mach_host_self() };
+        // SAFETY: `stats` is a valid out buffer for HOST_VM_INFO64 and `count`
+        // is its size in integer words.
+        let rc = unsafe {
+            libc::host_statistics64(
+                host,
+                libc::HOST_VM_INFO64,
+                &mut stats as *mut _ as libc::host_info64_t,
+                &mut count,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page_size <= 0 {
+            return None;
+        }
+        // What Activity Monitor calls available: free + inactive + speculative
+        // (plus purgeable), the pages the kernel can hand out without paging.
+        let pages = stats.free_count as u64
+            + stats.inactive_count as u64
+            + stats.speculative_count as u64
+            + stats.purgeable_count as u64;
+        Some(pages.saturating_mul(page_size as u64))
+    })();
+    (total, available)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -139,6 +343,8 @@ pub fn sample(anchor: Option<&std::path::Path>) -> HostHealth {
         .map(|n| n.get())
         .unwrap_or(1);
     let (load1, load5, load15) = sample_loadavg();
+    let cpu_percent = sample_cpu_percent();
+    let uptime_seconds = sample_uptime_seconds();
     let (memory_total_bytes, memory_available_bytes) = sample_memory_bytes();
     let disk_anchor = anchor.unwrap_or_else(|| std::path::Path::new("/"));
     let (disk_total_bytes, disk_available_bytes) = sample_disk_bytes(disk_anchor);
@@ -151,6 +357,8 @@ pub fn sample(anchor: Option<&std::path::Path>) -> HostHealth {
         load1,
         load5,
         load15,
+        cpu_percent,
+        uptime_seconds,
         memory_total_bytes,
         memory_available_bytes,
         disk_total_bytes,
@@ -172,8 +380,38 @@ mod tests {
         {
             assert!(h.disk_total_bytes.unwrap_or(0) > 0);
             assert!(h.load1.is_some());
+            assert!(h.uptime_seconds.unwrap_or(0) > 0);
+        }
+        if let Some(percent) = h.cpu_percent {
+            assert!((0.0..=100.0).contains(&percent));
         }
         let v = h.to_json();
         assert_eq!(v["cpuCores"], json!(h.cpu_cores));
+        assert_eq!(v["cpuCount"], json!(h.cpu_cores));
+        assert_eq!(v["collectedAt"], json!(h.captured_at));
+        assert!(v.get("cpuPercent").is_some());
+        assert!(v.get("memoryPercent").is_some());
+        assert!(v.get("diskUsedBytes").is_some());
+    }
+
+    #[test]
+    fn memory_and_disk_percentages_are_derived() {
+        let h = HostHealth {
+            cpu_cores: 4,
+            load1: Some(1.0),
+            load5: Some(1.0),
+            load15: Some(1.0),
+            cpu_percent: Some(12.5),
+            uptime_seconds: Some(3600),
+            memory_total_bytes: Some(8 * 1024 * 1024 * 1024),
+            memory_available_bytes: Some(2 * 1024 * 1024 * 1024),
+            disk_total_bytes: Some(1000),
+            disk_available_bytes: Some(250),
+            captured_at: 123,
+        };
+        let v = h.to_json();
+        assert_eq!(v["memoryPercent"], json!(75.0));
+        assert_eq!(v["diskUsedBytes"], json!(750));
+        assert_eq!(v["load1m"], json!(1.0));
     }
 }

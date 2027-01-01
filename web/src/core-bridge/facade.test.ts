@@ -17,6 +17,7 @@ import { resolveCoreConfig, type CoreConfig } from './config'
 import { noticeLineId, projectNoticeLine, projectSessionView } from './projections'
 import type { CoreSessionViewModel, NormalizedSessionDto, NormalizedSessionView } from './projections'
 import { CoreBridgeError } from './transport'
+import { projectHostHealth } from './facadeHelpers'
 import { isSessionRecord } from '@/lib/protocolLite'
 import { subscribeCoreEvents } from './events'
 import {
@@ -335,6 +336,60 @@ describe('legacy route table — read routes', () => {
         // projectMachine/projectFeatures pure helpers also exported
         expect(projectFeatures({ features: [{ name: 'githubProxy', enabled: true }] }).githubPrAwareness).toEqual({ enabled: true, source: 'default' })
         expect(projectMachine({ id: 'm', onlineState: 'online' }).active).toBe(true)
+    })
+
+    it('projects runner hostHealth into Machine.health with derived percentages', () => {
+        const GiB = 1024 ** 3
+        const machine = projectMachine({
+            id: 'm1',
+            onlineState: 'online',
+            capabilities: {
+                hostHealth: {
+                    cpuCores: 8,
+                    load1: 1.25,
+                    memoryTotalBytes: 16 * GiB,
+                    memoryAvailableBytes: 4 * GiB,
+                    diskTotalBytes: 200 * GiB,
+                    diskAvailableBytes: 50 * GiB,
+                    capturedAt: 123456,
+                },
+            },
+        })
+        expect(machine.health).toEqual({
+            collectedAt: 123456,
+            cpuCount: 8,
+            load1m: 1.25,
+            memoryPercent: 75,
+            diskTotalBytes: 200 * GiB,
+            diskUsedBytes: 150 * GiB,
+            diskAvailableBytes: 50 * GiB,
+        })
+        expect((machine.metadata as Record<string, unknown> | null)?.hostHealth).toBeTruthy()
+
+        // Canonical fields from a newer runner pass through unchanged.
+        expect(projectHostHealth({
+            collectedAt: 9,
+            cpuCount: 4,
+            cpuPercent: 42.4,
+            memoryPercent: 61,
+            uptimeSeconds: 3600,
+            load1m: 0.5,
+            diskTotalBytes: 100,
+            diskUsedBytes: 40,
+            diskAvailableBytes: 60,
+        })).toEqual({
+            collectedAt: 9,
+            cpuCount: 4,
+            load1m: 0.5,
+            cpuPercent: 42,
+            memoryPercent: 61,
+            uptimeSeconds: 3600,
+            diskTotalBytes: 100,
+            diskUsedBytes: 40,
+            diskAvailableBytes: 60,
+        })
+        expect(projectHostHealth({})).toBeNull()
+        expect(projectHostHealth(null)).toBeNull()
     })
 
     it('GET /api/sessions/:id loads the snapshot when no view exists and returns a legacy Session record', async () => {

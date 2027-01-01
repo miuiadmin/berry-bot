@@ -2,7 +2,7 @@
 //!
 //! Wire protocol (Berry protocol v1):
 //! - → `runner.hello` (RpcRequest, id `hello-1`) then wait for its RpcResponse
-//! - → `runner.heartbeat` (RpcNotification, params `{machineId}`) every
+//! - → `runner.heartbeat` (RpcNotification, params `{machineId, capabilities:{hostHealth}}`) every
 //!   `heartbeat_ms`
 //! - → `runner.event` (RpcRequest with a live-batch id, params
 //!   `RunnerEventBatch`) small batches of live events, acknowledged out of the
@@ -1247,9 +1247,15 @@ where
                 shared.outbox.flush_live_events_paced().await;
             }
             _ = ticker.tick() => {
+                let health = crate::host_health::sample(
+                    shared.config.cwd.as_deref().map(std::path::Path::new),
+                );
                 let notif = RpcNotification {
                     method: methods::RUNNER_HEARTBEAT.to_string(),
-                    params: Some(json!({"machineId": shared.config.machine_id})),
+                    params: Some(json!({
+                        "machineId": shared.config.machine_id,
+                        "capabilities": { "hostHealth": health.to_json() },
+                    })),
                 };
                 let text = serde_json::to_string(&notif)
                     .map_err(|e| format!("serialize heartbeat: {e}"))?;
