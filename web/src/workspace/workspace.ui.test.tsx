@@ -379,24 +379,25 @@ describe('SessionWorkspaceLayout narrow overlay', () => {
         expect(screen.getByTestId('chat-stub')).toBeTruthy()
         const overlay = screen.getByTestId('workspace-narrow-overlay')
         expect(overlay).toHaveAttribute('data-workspace-pane', 'overlay')
-        expect(overlay.className).toContain('fixed')
-        expect(overlay.className).toContain('overflow-hidden')
-        expect(overlay.parentElement).toBe(document.body)
-        expect(container.querySelector('[data-testid="workspace-narrow-overlay"]')).toBeNull()
-        expect(overlay.style.position).toBe('fixed')
+        expect(overlay.className).toContain('flex-1')
+        expect(overlay.className).toContain('w-full')
+        expect(overlay.className).not.toContain('fixed')
+        expect(container.contains(overlay)).toBe(true)
         const panel = screen.getByTestId('workspace-narrow-panel')
         expect(panel.className).toContain('w-full')
         expect(panel.className).toContain('min-w-0')
         expect(screen.queryByTestId('workspace-backdrop')).toBeNull()
         const chatColumn = container.querySelector('#session-workspace-chat') as HTMLElement
         expect(chatColumn.hasAttribute('inert')).toBe(true)
+        expect(chatColumn.classList.contains('hidden')).toBe(true)
 
         fireEvent.click(screen.getByTestId('workspace-collapse-button'))
         expect(store.getState().collapsed).toBe(true)
         await waitFor(() => expect(chatColumn.hasAttribute('inert')).toBe(false))
-        // Chat remains mounted; overlay stays mounted for its transition.
+        expect(chatColumn.classList.contains('hidden')).toBe(false)
+        // Chat remains mounted; the hidden workspace stays mounted for terminal keep-alive.
         expect(screen.getByTestId('chat-stub')).toBeTruthy()
-        expect(screen.getByTestId('workspace-narrow-overlay')).toBeTruthy()
+        expect(screen.getByTestId('workspace-narrow-overlay').classList.contains('hidden')).toBe(true)
 
         // The terminal tab body is lazy-mounted inside the overlay.
         await act(async () => { await Promise.resolve() })

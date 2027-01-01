@@ -26,6 +26,7 @@ import { isSseDownFor, useSseConnected } from '@/lib/sseHealth'
 import { useEagerSessionPrefetch } from '@/hooks/queries/useEagerSessionPrefetch'
 import { useNetworkProfile } from '@/lib/networkProfile'
 import { SessionList } from '@/components/SessionList'
+import { isMobileWorkspaceUserAgent } from '@/components/SessionFilesPanel'
 import { SidebarShowButton } from '@/components/SidebarToggle'
 import { LoadingState } from '@/components/LoadingState'
 import { RouteErrorFallback } from '@/components/RouteErrorFallback'
@@ -309,6 +310,10 @@ export function SessionsPage() {
     }, [isSessionsIndex, pathname, sidebarSearch])
     const sidebarHidden = !isSidebarVisible
     const shouldShowSidebar = isSessionsIndex || isSidebarVisible
+    // Mobile WebViews can advertise a desktop-sized CSS viewport; keep the
+    // single-pane session shell regardless of the `split` breakpoint.
+    const mobileShell = isMobileWorkspaceUserAgent()
+    const showSidebarColumn = shouldShowSidebar && (!mobileShell || isSessionsIndex)
     useEffect(() => {
         // Child routes and in-session actions can navigate without carrying
         // the parent session search state. Keep the chat-focused URL explicit
@@ -411,7 +416,7 @@ export function SessionsPage() {
                 // item's min-content past --sidebar-w and the shed never sees a
                 // tight budget (#2039 desktop overflow past the split).
                 aria-label={t('a11y.nav.sessions')}
-                className={`${shouldShowSidebar ? (isSessionsIndex ? 'flex' : 'hidden split:flex') : 'hidden'} min-w-0 w-full shrink-0 flex-col bg-[var(--app-bg)]`}
+                className={`${showSidebarColumn ? (isSessionsIndex ? 'flex' : 'hidden split:flex') : 'hidden'} min-w-0 w-full shrink-0 flex-col bg-[var(--app-bg)]`}
                 style={{ '--sidebar-w': `${sidebar.width}px` } as React.CSSProperties}
             >
                 <div className="flex min-h-0 flex-1 flex-col pt-[var(--route-safe-area-top,env(safe-area-inset-top))]">
@@ -475,7 +480,7 @@ export function SessionsPage() {
                 </div>
             </nav>
 
-            {shouldShowSidebar ? (
+            {shouldShowSidebar && !mobileShell ? (
                 <div
                     className="sidebar-resize-handle hidden split:block shrink-0"
                     data-dragging={sidebar.isDragging || undefined}

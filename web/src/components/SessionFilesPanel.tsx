@@ -37,9 +37,13 @@ function touchSupportsDockedPanel(): boolean {
     return (navigator.maxTouchPoints ?? 0) === 0
 }
 
+export function isMobileWorkspaceUserAgent(): boolean {
+    if (typeof navigator === 'undefined') return false
+    return SESSION_FILES_PANEL_MOBILE_UA.test(navigator.userAgent || '')
+}
+
 function userAgentSupportsDockedPanel(): boolean {
-    if (typeof navigator === 'undefined') return true
-    return !SESSION_FILES_PANEL_MOBILE_UA.test(navigator.userAgent || '')
+    return !isMobileWorkspaceUserAgent()
 }
 
 function primaryPointerSupportsDockedPanel(): boolean {

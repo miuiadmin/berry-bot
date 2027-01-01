@@ -1,10 +1,9 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from '@/lib/use-translation'
 import { useSidebarResize } from '@/hooks/useSidebarResize'
-import { SESSION_FILES_PANEL_MIN_CONTAINER_WIDTH, SESSION_FILES_PANEL_RESIZE, useSessionFilesPanelAvailable } from '@/components/SessionFilesPanel'
+import { SESSION_FILES_PANEL_MIN_CONTAINER_WIDTH, SESSION_FILES_PANEL_RESIZE, isMobileWorkspaceUserAgent, useSessionFilesPanelAvailable } from '@/components/SessionFilesPanel'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { LoadingState } from '@/components/LoadingState'
 import {
@@ -170,7 +169,8 @@ export function SidePaneHost(props: {
         </div>
     ) : null
 
-    if (wide) {
+    const effectiveWide = wide && !isMobileWorkspaceUserAgent()
+    if (effectiveWide) {
         return (
             <>
                 {!store.collapsed ? (
@@ -206,33 +206,26 @@ export function SidePaneHost(props: {
     }
 
     if (store.tabs.length === 0) return null
-    // Below the docked breakpoint the workspace is its own full-screen page.
-    // A drawer floating over the chat made a phone-width session unusable:
-    // the chat leaked out beside it and both columns clipped their content.
-    // Portal it to <body> so an offset or transformed app-shell ancestor can
-    // never become its containing block.
-    const overlay = (
+    // Below the docked breakpoint the workspace is a normal-flow full-width
+    // page: the chat column is display:none while it is open, so no overlay,
+    // fixed positioning, portal or offset ancestor can shift or clip it.
+    return (
         <div
             data-testid="workspace-narrow-overlay"
             data-workspace-pane="overlay"
-            data-workspace-portal="true"
             data-collapsed={store.collapsed || undefined}
             aria-hidden={store.collapsed || undefined}
             inert={store.collapsed}
-            className={`fixed inset-0 z-[100] overflow-hidden bg-[var(--app-bg)] ${store.collapsed ? 'pointer-events-none' : ''}`}
-            style={{ position: 'fixed', inset: 0, width: '100vw', height: '100dvh', zIndex: 100 }}
+            className={`${store.collapsed ? 'hidden' : 'flex'} h-full min-h-0 w-full min-w-0 max-w-full flex-1 flex-col overflow-hidden bg-[var(--app-bg)]`}
         >
             <div
                 data-testid="workspace-narrow-panel"
-                className={`flex h-full w-full min-h-0 min-w-0 flex-col bg-[var(--app-bg)] transition-transform duration-200 ease-out ${
-                    store.collapsed ? 'translate-x-full' : 'translate-x-0'
-                }`}
+                className="flex h-full w-full min-h-0 min-w-0 flex-col bg-[var(--app-bg)]"
             >
                 {content}
             </div>
         </div>
     )
-    return typeof document !== 'undefined' ? createPortal(overlay, document.body) : overlay
 }
 
 /**
@@ -265,6 +258,7 @@ export function SessionWorkspaceLayout(props: {
     }, [])
 
     const wide = dockableViewport
+        && !isMobileWorkspaceUserAgent()
         && (containerWidth === null || containerWidth >= SESSION_FILES_PANEL_MIN_CONTAINER_WIDTH)
 
     useEffect(() => {
@@ -281,7 +275,7 @@ export function SessionWorkspaceLayout(props: {
         >
             <div
                 id="session-workspace-chat"
-                className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden"
+                className={`${overlayOpen ? 'hidden' : 'flex'} min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden`}
                 inert={overlayOpen}
             >
                 {children}
