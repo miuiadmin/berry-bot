@@ -961,11 +961,16 @@ pub(super) fn merge_collected_gateway(
             .dsh
             .as_ref()
             .and_then(|dsh| dsh.route_name.clone());
-        let route_eq = |value: Option<&str>| {
-            value
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .is_some_and(|value| value == channel)
+        let same_nonempty = |a: Option<&str>, b: Option<&str>| {
+            let norm = |value: Option<&str>| {
+                value
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            };
+            let a = norm(a);
+            let b = norm(b);
+            a.is_some() && a == b
         };
         let mut duplicates: Vec<usize> = snap
             .sources
@@ -978,16 +983,18 @@ pub(super) fn merge_collected_gateway(
                     && normalize_gateway_url(&entry.source.base_url) == target_url
                     && entry.source.dsh_protocol() == target_protocol
                     && (entry.source.name == target_name
-                        || route_eq(entry.source.dsh_route.as_deref())
-                        || route_eq(
+                        || same_nonempty(
+                            entry.source.dsh_route.as_deref(),
+                            target_dsh_route.as_deref(),
+                        )
+                        || same_nonempty(
                             entry
                                 .source
                                 .dsh
                                 .as_ref()
                                 .and_then(|dsh| dsh.route_name.as_deref()),
-                        )
-                        || route_eq(target_dsh_route.as_deref())
-                        || route_eq(target_route_name.as_deref()))
+                            target_route_name.as_deref(),
+                        ))
             })
             .map(|(other_index, _)| other_index)
             .collect();
@@ -1389,5 +1396,35 @@ mod collected_gateway_tests {
                 .iter()
                 .all(|row| row.source_id == "src_old00000")
         );
+    }
+
+    #[test]
+    fn same_url_and_protocol_but_different_dsh_channels_are_not_folded() {
+        let mut snap = Snapshot::default();
+        let cipher = KeyCipher::from_secret(Some("test-secret-key"));
+        let mut gained = Vec::new();
+        for (channel, name, model) in [
+            ("gateway", "模型网关-gpt", "gpt-5.6"),
+            ("gateway-ms", "模型网关-微软gpt", "gpt-5.5"),
+        ] {
+            let gateway = CollectedGateway {
+                platform: "dsh".to_string(),
+                channel: channel.to_string(),
+                display_name: Some(name.to_string()),
+                base_url: Some("https://gw.oppoer.example/v1".to_string()),
+                protocol: Some("openai-responses".to_string()),
+                api_key: Some("sk-shared".to_string()),
+                api_key_env: None,
+                models: vec![model.to_string()],
+                default_model: None,
+                extra: BTreeMap::new(),
+            };
+            merge_collected_gateway(&mut snap, "mach-1", &gateway, &cipher, &mut gained);
+            assert!(snap.sources.iter().any(|entry| {
+                entry.source.dsh_route.as_deref() == Some(channel) && entry.source.name == name
+            }));
+        }
+        assert_eq!(snap.sources.len(), 2, "both channels stay");
+        assert_eq!(snap.models.len(), 2);
     }
 }
