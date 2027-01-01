@@ -420,7 +420,9 @@ export function useMessages(
             // context is applied it remains true as a marker for the next
             // tail activation, but the current history view must still be
             // renderable and searchable.
-            || (state.requiresLatestReset && state.viewMode === 'tail')
+            // Gate with `!state.loadFailed` so a failed tail reset surfaces the
+            // retryable error state instead of freezing on an infinite spinner.
+            || (state.requiresLatestReset && state.viewMode === 'tail' && !state.loadFailed)
             || (initialSyncKey !== null && initialSyncReadyKey !== initialSyncKey),
         // The store deliberately keeps `preferLatestOnActivation` across a failed
         // re-entry sync so the next retry still opens on the newest page instead

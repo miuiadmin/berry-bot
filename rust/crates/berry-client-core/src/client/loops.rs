@@ -456,16 +456,26 @@ impl BerryClientInner {
             guard.iter().cloned().collect()
         };
         if !sessions.is_empty() {
-            let requests: Vec<(String, Option<EventCursor>)> = {
+            // Any session that failed an earlier snapshot resync (`needs_resync`)
+            // MUST recover via snapshot+resubscribe immediately on WS reconnect
+            // instead of blindly subscribing from a stale cursor.
+            let (needs_resync_ids, requests): (Vec<String>, Vec<(String, Option<EventCursor>)>) = {
                 let state = self.state.read().await;
-                sessions
-                    .into_iter()
-                    .map(|session_id| {
-                        let after = state.sessions.get(&session_id).and_then(|s| s.cursor);
-                        (session_id, after)
-                    })
-                    .collect()
+                let mut resync_ids = Vec::new();
+                let mut normal_reqs = Vec::new();
+                for session_id in sessions {
+                    let entry = state.sessions.get(&session_id);
+                    if entry.is_some_and(|s| s.needs_resync) {
+                        resync_ids.push(session_id);
+                    } else {
+                        normal_reqs.push((session_id, entry.and_then(|s| s.cursor)));
+                    }
+                }
+                (resync_ids, normal_reqs)
             };
+            for session_id in needs_resync_ids {
+                self.resync_subscribed(&session_id, "reconnect").await;
+            }
             let mut guard = self.ws_sender.lock().await;
             if let Some(sender) = guard.as_mut() {
                 for (session_id, after) in requests {
@@ -771,20 +781,55 @@ impl BerryClientInner {
     }
 
     /// Automatic resync of a subscribed session: apply a fresh snapshot, then
-    /// re-subscribe from the new cursor. Failures are logged and leave the
-    /// session flagged `needs_resync` for the next trigger.
+    /// re-subscribe from the new cursor. Retries with bounded exponential
+    /// backoff (1s -> 15s) while the session stays subscribed so transient Hub
+    /// 503/overload windows self-heal automatically without requiring reload.
     pub(super) async fn resync_subscribed(&self, session_id: &str, reason: &str) {
         let limit = self.config.snapshot_event_limit();
-        if let Err(err) = self.fetch_and_apply_snapshot(session_id, Some(limit)).await {
-            tracing::warn!(
-                error = %err,
-                session_id,
-                reason,
-                "automatic snapshot resync failed"
-            );
-            return;
+        let mut delay_ms: u64 = 1_000;
+        const MAX_ATTEMPTS: u32 = 6;
+        for attempt in 1..=MAX_ATTEMPTS {
+            // Abort backoff if caller unsubscribed this session in the meantime.
+            let still_subscribed = {
+                let guard = self
+                    .ws_subscriptions
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                guard.contains(session_id)
+            };
+            if !still_subscribed {
+                return;
+            }
+            match self.fetch_and_apply_snapshot(session_id, Some(limit)).await {
+                Ok(_) => {
+                    self.resubscribe_session(session_id).await;
+                    return;
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        session_id,
+                        reason,
+                        attempt,
+                        max_attempts = MAX_ATTEMPTS,
+                        next_retry_ms = delay_ms,
+                        "automatic snapshot resync failed"
+                    );
+                    {
+                        let mut state = self.state.write().await;
+                        state.connection.last_error = Some(err.to_string());
+                        if let Some(sess) = state.sessions.get_mut(session_id) {
+                            sess.needs_resync = true;
+                        }
+                    }
+                    if attempt == MAX_ATTEMPTS {
+                        return;
+                    }
+                    runtime::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                    delay_ms = (delay_ms.saturating_mul(2)).min(15_000);
+                }
+            }
         }
-        self.resubscribe_session(session_id).await;
     }
 
     /// Re-send `client.subscribe` for one session from its current local cursor.

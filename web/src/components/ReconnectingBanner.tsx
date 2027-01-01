@@ -21,6 +21,12 @@ function getReasonLabel(reason: string, t: (key: string) => string): string {
     if (reason === 'error') {
         return t('reconnecting.reason.error')
     }
+    if (reason === 'db-overloaded') {
+        return '中枢数据库繁忙 (503)'
+    }
+    if (reason === 'snapshot-resync-failed') {
+        return '快照同步失败，正在自动重试'
+    }
     // A reason this build does not know is still said in the reader's
     // language; the raw code belongs in telemetry, not in parentheses on a
     // Chinese strip.
@@ -38,12 +44,14 @@ export function ReconnectingBanner({
     reason,
     detail,
     message,
+    onRetry,
 }: {
     isReconnecting: boolean
     reason?: string | null
     /** A reason already worded by the caller (e.g. a localized auth failure). */
     detail?: string | null
     message?: string
+    onRetry?: () => void
 }) {
     const { t } = useTranslation()
     const reasonLabel = detail ?? (reason ? getReasonLabel(reason, t) : null)
@@ -65,6 +73,15 @@ export function ReconnectingBanner({
             <Spinner size="sm" label={null} className="text-[var(--app-banner-text)]" />
             {message ?? t('reconnecting.message')}
             {reasonLabel ? <span className="text-[var(--app-hint)]">({reasonLabel})</span> : null}
+            {onRetry ? (
+                <button
+                    type="button"
+                    onClick={onRetry}
+                    className="ml-2 cursor-pointer rounded border border-current/30 px-2 py-0.5 text-xs font-medium hover:bg-current/10"
+                >
+                    立即重试
+                </button>
+            ) : null}
         </StatusStrip>
     )
 }

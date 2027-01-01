@@ -146,11 +146,70 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         })
         cleanups.push(onGap)
 
-        const notifyDisconnect = (): void => {
+        const classifyErrorReason = (err: unknown): string => {
+            const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+            if (/db_pool_exhausted|db_query_timeout|db_read_overloaded|\b503\b/i.test(msg)) {
+                return 'db-overloaded'
+            }
+            return 'snapshot-resync-failed'
+        }
+
+        const notifyDisconnect = (reason = 'transport-error'): void => {
             if (disposed || disconnectNotified) return
             disconnectNotified = true
-            options.onDisconnect?.('transport-error')
+            options.onDisconnect?.(reason)
         }
+
+        let resyncRetry: ReturnType<typeof setTimeout> | null = null
+        let resyncDelayMs = 1_000
+        const clearResyncRetry = (): void => {
+            if (resyncRetry !== null) {
+                clearTimeout(resyncRetry)
+                resyncRetry = null
+            }
+        }
+        const runReconnectResync = (): void => {
+            if (disposed || resyncing) return
+            clearResyncRetry()
+            resyncing = true
+            void bridge.resyncSession(fullSessionId, 'reconnect')
+                .then(() => {
+                    if (disposed) return
+                    resyncing = false
+                    disconnectedSinceConnect = false
+                    disconnectNotified = false
+                    resyncDelayMs = 1_000
+                    emitConnection('gap')
+                })
+                .catch((err: unknown) => {
+                    if (disposed) return
+                    resyncing = false
+                    // NEVER swallow snapshot resync failures or fake connected/gap:
+                    // keep tail-fallback polling active and retry with exponential
+                    // backoff until the Hub recovers.
+                    disconnectedSinceConnect = true
+                    disconnectNotified = false
+                    notifyDisconnect(classifyErrorReason(err))
+                    const waitMs = Math.min(resyncDelayMs, 15_000)
+                    resyncDelayMs = Math.min(resyncDelayMs * 2, 15_000)
+                    resyncRetry = setTimeout(() => {
+                        resyncRetry = null
+                        runReconnectResync()
+                    }, waitMs)
+                })
+        }
+        const onVisibilityResync = (): void => {
+            if (disposed || document.visibilityState !== 'visible') return
+            if (disconnectedSinceConnect && !resyncing) {
+                resyncDelayMs = 1_000
+                runReconnectResync()
+            }
+        }
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', onVisibilityResync)
+            cleanups.push(() => document.removeEventListener('visibilitychange', onVisibilityResync))
+        }
+        cleanups.push(clearResyncRetry)
 
         const onConn: ConnectionChangeListener = (info) => {
             if (disposed) return
@@ -164,19 +223,8 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
                     return
                 }
                 if (disconnectedSinceConnect && !resyncing) {
-                    disconnectedSinceConnect = false
-                    resyncing = true
-                    // The old Web recovers a connection that came back with a
-                    // gap the way it always did — the open window is caught up
-                    // from its tail and the queued state is read again — and it
-                    // does so on a handshake that says the gap was not replayed.
-                    void bridge.resyncSession(fullSessionId, 'reconnect')
-                        .catch(() => { /* bridge records lastError; connection-changed still resumes */ })
-                        .then(() => {
-                            if (disposed) return
-                            resyncing = false
-                            emitConnection('gap')
-                        })
+                    resyncDelayMs = 1_000
+                    runReconnectResync()
                 }
                 return
             }
