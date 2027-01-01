@@ -265,6 +265,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
+本表是变量说明真源；代码字面量派生清单见自动生成的 [`env-vars.gen.md`](env-vars.gen.md)（`bash rust/scripts/check-env-docs.sh --generate`，忽略 `env_remove` 字面量；默认模式核验生成物新鲜度与文档覆盖）。
 
 ### Berry Core（`berry-hub`）
 

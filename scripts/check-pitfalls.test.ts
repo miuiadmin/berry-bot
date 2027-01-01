@@ -200,7 +200,8 @@ describe('no-else-on-prompt-wait-reason', () => {
             + '    QueuedPromptWaitReasons.AGENT_TURN -> 1\n    QueuedPromptWaitReasons.AWAITING_USER -> 2\n'
             + '    QueuedPromptWaitReasons.AGENT_STARTING -> 3\n    QueuedPromptWaitReasons.AGENT_OFFLINE -> 4\n'
             + '    QueuedPromptWaitReasons.SESSION_ARCHIVED -> 5\n'
-            + '    QueuedPromptWaitReasons.DISPATCHING -> 6\n    else -> 7\n}\n'
+            + '    QueuedPromptWaitReasons.DISPATCHING -> 6\n    QueuedPromptWaitReasons.MACHINE_CAPACITY -> 7\n'
+            + '    else -> 8\n}\n'
         expect(hits('no-else-on-prompt-wait-reason', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(0)
     })
 

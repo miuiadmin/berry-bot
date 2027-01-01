@@ -133,7 +133,7 @@ echo "ok: schema 与生成器一致"
 # 4b. env 文档核对
 # ---------------------------------------------------------------------------
 step "4b/7 env 文档核对（rust/scripts/check-env-docs.sh）"
-if ! bash "$SCRIPT_DIR/check-env-docs.sh"; then
+if ! bash "$SCRIPT_DIR/check-env-docs.sh" --self-test || ! bash "$SCRIPT_DIR/check-env-docs.sh"; then
     echo "" >&2
     echo "FAIL: 生产代码里的 BERRY_* 环境变量没有在文档登记（rust/docs/architecture.md §4 环境变量总表）。" >&2
     exit 1
@@ -162,6 +162,21 @@ step "4d/7 hub-sla 自测（deploy/scripts/hub-sla.py --self-test）"
 if ! python3 "$SCRIPT_DIR/../deploy/scripts/hub-sla.py" --self-test; then
     echo "" >&2
     echo "FAIL: hub-sla.py 指标 SLA 自测失败（缺样本/慢样本/注释缩进）。" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 4e. 2.2-W0-08 工程底座自测（工具链/迁移号/合流防吞没/退役目录/计划 SHA）
+# ---------------------------------------------------------------------------
+step "4e/7 2.2-W0-08 工程底座自测（toolchain/migration/swallow/retired-dirs/plan-shas）"
+if ! bash "$SCRIPT_DIR/next-migration.sh" --self-test \
+    || ! bash "$SCRIPT_DIR/check-merge-swallow.sh" --self-test \
+    || ! python3 "$SCRIPT_DIR/check-retired-dirs.py" --self-test \
+    || ! python3 "$SCRIPT_DIR/check-plan-doc-shas.py" --self-test \
+    || ! python3 "$SCRIPT_DIR/check-retired-dirs.py" \
+    || ! bash "$SCRIPT_DIR/check-merge-swallow.sh"; then
+    echo "" >&2
+    echo "FAIL: 2.2-W0-08 工程底座规则自测或退役目录扫描失败。" >&2
     exit 1
 fi
 

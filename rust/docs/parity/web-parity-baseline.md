@@ -1,7 +1,7 @@
 # 旧 Web 功能面基线（Legacy Web Parity Baseline，2.1-W0-06 冻结）
 
 > - **生成**：`python3 rust/scripts/gen-web-parity-baseline.py`（由 `web/src/core-bridge/routes-*.ts`、`shared/src/schemas.ts`、`shared/src/sse.ts`、`web/src/hooks/useSSE.ts` 解析）
-> - **源快照**：`dcc1bfe3`（最后触及上述源码的提交）· 生成时间见 JSON（`generatedAt`）
+> - **源快照**：`6ee6b4a1`（最后触及上述源码的提交）· 生成时间见 JSON（`generatedAt`）
 > - **用途**：Wave 2 `2.1-W2-04` 原生 v1 Web 的 **Web Parity 100% 门禁**（[`../plans/berry-2.1-parity-addendum.md`](../plans/berry-2.1-parity-addendum.md) §6）的旧面清单；`core-bridge` 被删除后本文件与两份 JSON 即冻结基线，**不要手改 JSON**（历史保留在 git）。
 > - **口径**：RouteDef 是旧 Web 经 `core-bridge` 打到 hub 的旧 `/api/*` 路由；`degrade` 模块 = 现在用安全空形状/占位答复的降级路由，其余 `bridge` = 转发/适配 Rust `/api/v1`（部分为桥接合成）。分类是**按模块**的静态口径，逐路由的「真生效 / 降级 / 待迁」以 parity addendum 的 `WB-*` 条目为准。
 

@@ -102,7 +102,7 @@ jobs:
                   classify() {
                       if grep -Eq "$2" <<< "$files"; then emit "$1" true; else emit "$1" false; fi
                   }
-                  classify imports  '^(scripts/architecture/|shared/src/|web/src/|\.github/workflows/architecture\.yml$)|(^|/)package\.json$|^bun\.lock$'
+                  classify imports  '^(scripts/architecture/|scripts/check-pitfalls|shared/src/|web/src/|rust/scripts/|rust/docs/plans/|\.github/workflows/architecture\.yml$)|(^|/)package\.json$|^bun\.lock$'
                   classify headless '^(web/e2e/|shared/|web/|\.github/workflows/architecture\.yml$)|(^|/)package\.json$|^bun\.lock$'
                   grep -E '^(imports|headless)=' "$GITHUB_OUTPUT" || true
 
@@ -125,6 +125,21 @@ jobs:
                   bun-version: 1.3.14
             - run: bun install --frozen-lockfile --ignore-scripts
             - run: bun test scripts/architecture/graph.test.ts
+            - name: Berry 2.2-W0-08 pitfalls rules self-test + scan
+              run: |
+                  bun test scripts/check-pitfalls.test.ts
+                  bun run check:pitfalls
+            - name: Berry 2.2-W0-08 web parity baseline freshness
+              run: python3 rust/scripts/gen-web-parity-baseline.py --check
+            - name: Berry 2.2-W0-08 retired dirs / plan SHAs / env docs / merge swallow
+              run: |
+                  python3 rust/scripts/check-retired-dirs.py --self-test
+                  python3 rust/scripts/check-retired-dirs.py
+                  python3 rust/scripts/check-plan-doc-shas.py --self-test
+                  python3 rust/scripts/check-plan-doc-shas.py
+                  bash rust/scripts/check-env-docs.sh --self-test
+                  bash rust/scripts/check-env-docs.sh
+                  bash rust/scripts/check-merge-swallow.sh --self-test
             - run: bun scripts/architecture/check.ts
               env:
                   ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '809fa30fec2ed110815d29659163445817b18b54' }}

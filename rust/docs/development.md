@@ -73,7 +73,7 @@ git worktree prune
 6. 上线顺序：**Hub → Web/Wasm → Runner**。
 
 ### 3.2 新增数据库迁移（`berry-store/migrations/`）
-1. 先查最大编号 `ls rust/crates/berry-store/migrations/ | tail -5`，新文件取 `MAX + 1`，**严禁修改、重命名或删除任何已提交迁移**。
+1. 用 `bash rust/scripts/next-migration.sh <snake_name>` 取当前 `MAX + 1`（`--create` 生成安全模板）；rebase/merge 后再跑一次确认不被并行线抢先，**严禁修改、重命名或删除任何已提交迁移**。
 2. 遵循 **Expand → Contract**：先加表/加可空列/加索引；删旧列或改约束必须等到所有旧二进制完全下线后的后续发布。
 3. 外源/复合 ID（如 `call_id`、`correlation_id`、`event_id`）必须确认最大合法长度，禁止拍脑袋用过窄 `VARCHAR`。
 4. 跑 `bash rust/scripts/check-migrations.sh` + 带库 `cargo test -p berry-store`。

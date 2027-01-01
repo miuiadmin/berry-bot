@@ -1,8 +1,8 @@
 {
   "kind": "berry-2.1-legacy-web-parity-baseline",
   "generatedBy": "rust/scripts/gen-web-parity-baseline.py",
-  "generatedAt": "2026-12-31T17:29:26+00:00",
-  "sourceCommit": "dcc1bfe3",
+  "generatedAt": "2027-01-01T21:41:27+00:00",
+  "sourceCommit": "6ee6b4a1",
   "sourceRoot": "web/src/core-bridge",
   "note": "Frozen baseline of the legacy Web route surface (W0-06). After W2-04 deletes core-bridge this file is read-only history; never hand-edit.",
   "routeCount": 143,

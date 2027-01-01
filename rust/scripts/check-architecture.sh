@@ -173,7 +173,7 @@ def check_ci_sha_pins():
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
         return
-    pin_re = re.compile(r"uses:\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s#]+)")
+    pin_re = re.compile(r"uses:\s+((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+)@([^\s#]+)")
     sha40_re = re.compile(r"^[0-9a-f]{40}$")
     for wf in sorted(wf_dir.glob("*.yml")):
         rel = str(wf.relative_to(root))
@@ -189,6 +189,35 @@ def check_ci_sha_pins():
                 )
 
 check_ci_sha_pins()
+
+# ---------------------------------------------------------------------------
+# A7b. Rust toolchain is pinned once at the repo root and referenced by CI
+# (Berry 2.2 `2.2-W0-08` / L-07).
+# ---------------------------------------------------------------------------
+def check_rust_toolchain_pin():
+    toolchain_path = root / "rust-toolchain.toml"
+    if not toolchain_path.exists():
+        errors.append("[A7 工具链] 缺少根目录 rust-toolchain.toml（必须钉死精确 Rust 版本）")
+        return
+    text = read_text("rust-toolchain.toml")
+    match = re.search(r'(?m)^channel\s*=\s*"([^"]+)"', text)
+    if not match:
+        errors.append("[A7 工具链] rust-toolchain.toml 缺少 channel = \"<version>\" 精确版本")
+        return
+    channel = match.group(1)
+    for rel in ("rust-check.yml", "rust-release.yml"):
+        path = f".github/workflows/{rel}"
+        if not (root / path).exists():
+            continue
+        if staged_set is not None and path not in staged_set:
+            continue
+        wf_text = read_text(path)
+        if f"toolchain: {channel}" not in wf_text:
+            errors.append(
+                f"[A7 工具链] {path} 未钉死与 rust-toolchain.toml 一致的 `toolchain: {channel}`"
+            )
+
+check_rust_toolchain_pin()
 
 # ---------------------------------------------------------------------------
 # A5. Berry 2.0 单一真源补强（dev-only testkit / 工具终态谓词）
@@ -266,6 +295,12 @@ limits_path = root / "rust/scripts/architecture-limits.json"
 limits_cfg = json.loads(limits_path.read_text(encoding="utf-8"))
 default_cap = int(limits_cfg["default_max_prod_lines"])
 overrides = limits_cfg.get("overrides", {})
+if overrides:
+    errors.append(
+        "[A3 巨石棘轮] architecture-limits.json 禁止新增 overrides（当前 "
+        + ", ".join(sorted(overrides))
+        + "）；超限文件必须先拆分子模块"
+    )
 
 def rust_prod_lines(text: str) -> int:
     lines = text.splitlines()

@@ -8,6 +8,8 @@ import {
 import type { WorkspaceTab } from './types'
 import { TabOverviewPopover } from './TabOverviewPopover'
 
+const TOOLTIP_SHOW_DELAY_MS = 1_500
+
 function TabKindIcon(props: { kind: WorkspaceTab['kind']; className?: string }) {
     const cls = props.className ?? 'h-4 w-4'
     switch (props.kind) {
@@ -247,7 +249,7 @@ export function SidePaneTabBar(props: {
             tooltipTimerRef.current = null
             const rect = element.getBoundingClientRect()
             setTooltip({ text, x: rect.left + rect.width / 2, y: rect.bottom + 4 })
-        }, 1500)
+        }, TOOLTIP_SHOW_DELAY_MS)
     }
 
     const handleContextMenu = useCallback((event: React.MouseEvent, tabId: string) => {
