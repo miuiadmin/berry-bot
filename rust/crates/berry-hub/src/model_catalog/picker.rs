@@ -217,6 +217,15 @@ pub fn dsh_picker_rows(
             );
             plan.source_id
         });
+    // A session saved on a source that was folded into another id (or whose
+    // route was renamed) points at the canonical source: otherwise its own
+    // model row is not marked current and the picker falls back to a
+    // synthetic, unusable `src_…` channel.
+    let current_source_id = current_source_id.map(|id| {
+        snap.source_of(&id, "dsh")
+            .map(|entry| entry.source.id.clone())
+            .unwrap_or(id)
+    });
     let current_model_id = parsed.as_ref().map(|(_, model)| model.as_str());
     let own_route_ids: HashSet<&str> = machine
         .and_then(|machine| machine.dsh.as_ref())
@@ -367,10 +376,19 @@ pub fn dsh_picker_rows(
             let Some(entry) = snap.source_of(&route.source_id, "dsh") else {
                 continue;
             };
-            let is_catalog_name = route.route == catalog_route_name(&entry.source.id);
-            for model in &entry_models(snap, &route.source_id) {
-                let is_current =
-                    is_current(Some(&entry.source.id), &model.model, Some(&route.route));
+            let catalog_name = catalog_route_name(&entry.source.id);
+            // A former id of this source (folded duplicate / old name) is
+            // shown under the current catalog route name, with all its models.
+            let is_former_alias =
+                route.route != catalog_name && source_id_of_catalog_route(&route.route).is_some();
+            let row_route = if is_former_alias {
+                catalog_name.as_str()
+            } else {
+                route.route.as_str()
+            };
+            let is_catalog_name = row_route == catalog_name;
+            for model in &entry_models(snap, &entry.source.id) {
+                let is_current = is_current(Some(&entry.source.id), &model.model, Some(row_route));
                 if !model.shown_in_picker && !is_current && is_catalog_name {
                     continue;
                 }
@@ -380,13 +398,13 @@ pub fn dsh_picker_rows(
                 }
                 if rows
                     .iter()
-                    .any(|existing| existing.value == dsh_model_value(&route.route, &model.model))
+                    .any(|existing| existing.value == dsh_model_value(row_route, &model.model))
                 {
                     continue;
                 }
                 let access = reach(snap, machine_id, entry, "dsh");
                 rows.push(row(
-                    dsh_model_value(&route.route, &model.model),
+                    dsh_model_value(row_route, &model.model),
                     model.dsh_label(),
                     Some(entry),
                     access.is_ok(),
