@@ -266,7 +266,9 @@ export function buildClaudeCatalogPickerOptions(args: {
                         const parsedRow = parseClaudeCatalogValue(row.value)
                         return (parsedRow?.model ?? row.value) === rawModel
                     })
-                const fallbackSourceId = metaRow?.sourceId ?? args.currentSourceId ?? undefined
+                // Only a row the catalog actually lists names a channel: an orphaned
+                // current value must not become a phantom `src_…` channel.
+                const fallbackSourceId = metaRow?.sourceId ?? undefined
                 options.splice(1, 0, {
                     value,
                     label: getClaudeModelLabel(rawModel) ?? rawModel,
@@ -371,7 +373,9 @@ export function buildDshCatalogPickerOptions(args: {
                         const parsed = parseDshModelValue(row.modelId)
                         return (parsed?.modelId ?? row.modelId) === targetModelId
                     })
-                const fallbackSourceId = metaRow?.sourceId ?? args.currentSourceId ?? undefined
+                // Only a row the catalog actually lists names a channel: an orphaned
+                // current value must not become a phantom `src_…` channel.
+                const fallbackSourceId = metaRow?.sourceId ?? undefined
                 options.splice(1, 0, {
                     value: normalizedCurrent,
                     label: targetModelId,
