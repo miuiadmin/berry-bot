@@ -282,7 +282,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 | 任务 | 状态 | 已交付提交 | 剩余出门口禁 |
 |---|---|---|---|
-| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367` outbox claim 加 `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 改走 durable Outbox | 其余 P0 告警入 Outbox 并删除 256 槽 mpsc；outbox 与 `append_events` 同事务；500→200/SIGKILL 故障注入 E2E；`/metrics` 列名实查 |
+| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367`/`08b0b0be` outbox claim 逐行主键 `FOR UPDATE SKIP LOCKED`（修正 LIMIT 锁定全表饿死并发）；`88677575` `agent.notify` 与 `turn.stalled` 走 durable Outbox；`08b0b0be` 直接 Notice outbox 与 `append_events` 同事务、sink 5xx 归 `Failed`/全 refused 记失败、500→200 与 held 租约恢复故障注入 E2E | 其余 P0 告警（permission/question/turn.failed/turn.ended）入 Outbox 并删除 256 槽 mpsc；`/metrics` 列名实查 |
 | `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` 精准 unit 失败告警 + `restore-drill --hub-bin` | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；周度演练 `/health 200` 留账 |
 | `2.2-W1-06` | 部分 | `80663165` 指标驱动 SLA（p95/必需族/构建匹配）；`cde5056f` HTTP route latency 直方图；`7d571ded` ingest lag + append tx 直方图；`f683e98d` relay call/first-byte 直方图 | SQL/RPC/JSON+OTLP 日志补齐；基数有界断言；`hub-sla.py` 注入高延迟必报警退出非零 |
 | `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + 迁移 `0043_native_push.sql` | FCM 经海外 Runner 中继真机 E2E（§6 #2 已拍板）；设备 `push_key` 迁移与生产推送收据 |
