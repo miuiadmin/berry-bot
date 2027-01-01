@@ -201,7 +201,7 @@ the existing unknown-delivery recovery controls and is never automatically repla
 
 For blocking `request_user_input`, Codex arbitrates terminal/Web answers. A submitted Web answer is only a
 candidate. Native `serverRequest/resolved` closes the prompt with neutral
-**Resolved in Codex** status; Berry Bot does not invent the winner or their answer.
+**Resolved** status; Berry Bot does not invent the winner or their answer.
 Disconnect withdraws the old controls; reconnect replays native pending requests.
 Canceling a blocking question interrupts its native turn instead of sending an empty
 fabricated answer. Unknown side-client request types remain terminal-only.

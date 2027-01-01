@@ -1068,7 +1068,7 @@ export default {
   'tool.waitingForReply': 'Waiting for your reply',
   'tool.selectOption': 'Please select at least one option or type an answer.',
   'tool.waitingForApproval': 'Waiting for approval…',
-  'tool.resolved': 'Resolved in Codex',
+  'tool.resolved': 'Resolved',
   'tool.canceled': 'Canceled',
   'tool.approvedForSession': 'Approved For Session',
   'tool.aborted': 'Aborted',

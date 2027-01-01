@@ -1342,7 +1342,7 @@
     <string name="tool_yes">Да</string>
     <string name="tool_yes_for_session">Да для сессии</string>
     <string name="tool_abort_label">Прервать</string>
-    <string name="tool_resolved">Разрешено в Codex</string>
+    <string name="tool_resolved">Обработано</string>
     <string name="tool_canceled">Отменено</string>
     <string name="chat_notice_request_failed">Запрос не удался</string>
     <string name="tool_request_gone">Агент больше не ждёт этого ответа.</string>

@@ -1338,7 +1338,7 @@
     <string name="tool_yes">はい</string>
     <string name="tool_yes_for_session">このセッションではいつも許可</string>
     <string name="tool_abort_label">中止</string>
-    <string name="tool_resolved">Codex で解決済み</string>
+    <string name="tool_resolved">解決済み</string>
     <string name="tool_canceled">キャンセル済み</string>
     <string name="chat_notice_request_failed">リクエストに失敗しました</string>
     <string name="tool_request_gone">エージェントはこの回答を待っていません。</string>

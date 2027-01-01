@@ -15,6 +15,15 @@ describe('question card locale strings', () => {
     })
 })
 
+describe('resolved permission copy', () => {
+    it('does not name Codex or any other specific agent runtime', () => {
+        for (const [locale, dict] of [['en', en], ['zh-CN', zhCN], ['ru', ru], ['ja', ja]] as const) {
+            expect(dict['tool.resolved'], `${locale} should define the key`).toBeTruthy()
+            expect(dict['tool.resolved'], `${locale} should stay runtime-neutral`).not.toMatch(/codex/i)
+        }
+    })
+})
+
 describe('stop notice and parked row copy', () => {
     const english: Record<string, string> = en
     const dictionaries: Array<[string, Record<string, string>]> = [['zh-CN', zhCN], ['ru', ru], ['ja', ja]]

@@ -1356,7 +1356,7 @@
     <string name="tool_yes">Yes</string>
     <string name="tool_yes_for_session">Yes For Session</string>
     <string name="tool_abort_label">Abort</string>
-    <string name="tool_resolved">Resolved in Codex</string>
+    <string name="tool_resolved">Resolved</string>
     <string name="tool_canceled">Canceled</string>
     <string name="chat_notice_request_failed">Request failed</string>
     <string name="tool_request_gone">The agent is no longer waiting for this answer.</string>

@@ -208,7 +208,7 @@ struct PermissionStateRow: View {
                     isError: true
                 )
             case .resolved:
-                PermissionLine(text: String(localized: "Resolved in Codex"))
+                PermissionLine(text: String(localized: "Resolved"))
             case .canceled:
                 PermissionLine(text: String(localized: "— Canceled"))
             }
