@@ -945,6 +945,7 @@ pub(super) fn merge_collected_gateway(
     {
         snap.sources[index].source.dsh_route = Some(channel.to_string());
     }
+    let source_id = snap.sources[index].source.id.clone();
     // A catalog written by an earlier read may hold two sources for the same
     // dsh channel (the platform channel and its own old route entry): fold
     // the duplicates into the earliest one and keep their ids as former ids
@@ -1047,7 +1048,6 @@ pub(super) fn merge_collected_gateway(
             }
         }
     }
-    let source_id = snap.sources[index].source.id.clone();
     for raw in &gateway.models {
         let model = raw.trim();
         if model.is_empty()
