@@ -961,11 +961,16 @@ pub(super) fn merge_collected_gateway(
             .dsh
             .as_ref()
             .and_then(|dsh| dsh.route_name.clone());
-        let route_eq = |value: Option<&str>| {
-            value
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .is_some_and(|value| value == channel)
+        let same_nonempty = |a: Option<&str>, b: Option<&str>| {
+            let norm = |value: Option<&str>| {
+                value
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            };
+            let a = norm(a);
+            let b = norm(b);
+            a.is_some() && a == b
         };
         let mut duplicates: Vec<usize> = snap
             .sources
@@ -978,16 +983,18 @@ pub(super) fn merge_collected_gateway(
                     && normalize_gateway_url(&entry.source.base_url) == target_url
                     && entry.source.dsh_protocol() == target_protocol
                     && (entry.source.name == target_name
-                        || route_eq(entry.source.dsh_route.as_deref())
-                        || route_eq(
+                        || same_nonempty(
+                            entry.source.dsh_route.as_deref(),
+                            target_dsh_route.as_deref(),
+                        )
+                        || same_nonempty(
                             entry
                                 .source
                                 .dsh
                                 .as_ref()
                                 .and_then(|dsh| dsh.route_name.as_deref()),
-                        )
-                        || route_eq(target_dsh_route.as_deref())
-                        || route_eq(target_route_name.as_deref()))
+                            target_route_name.as_deref(),
+                        ))
             })
             .map(|(other_index, _)| other_index)
             .collect();
