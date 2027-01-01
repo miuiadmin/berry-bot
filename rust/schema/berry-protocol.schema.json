@@ -11769,6 +11769,67 @@
       "title": "BindCodeStatusResponse",
       "type": "object"
     },
+    "BlockedBy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a queued job is waiting for. Stated by the scheduler, never inferred\nfrom how long it has waited.",
+      "oneOf": [
+        {
+          "enum": [],
+          "type": "string"
+        },
+        {
+          "const": "session_turn",
+          "description": "The session's own active turn holds its single-flight.",
+          "type": "string"
+        },
+        {
+          "const": "machine_capacity",
+          "description": "Every turn slot on the machine is in use (or reserved).",
+          "type": "string"
+        },
+        {
+          "const": "runner_offline",
+          "description": "The session's runner is offline.",
+          "type": "string"
+        },
+        {
+          "const": "runner_starting",
+          "description": "The runner is starting up / replaying its spool.",
+          "type": "string"
+        },
+        {
+          "const": "runner_draining",
+          "description": "The machine is draining for an upgrade.",
+          "type": "string"
+        },
+        {
+          "const": "awaiting_user",
+          "description": "The running turn is waiting for a person (permission/question).",
+          "type": "string"
+        },
+        {
+          "const": "session_archived",
+          "description": "Nothing moves until a person reopens the archived session.",
+          "type": "string"
+        },
+        {
+          "const": "priority_wait",
+          "description": "Waiting for its priority class or the machine's capacity budget.",
+          "type": "string"
+        },
+        {
+          "const": "machine_pressure",
+          "description": "The host is under pressure; the effective capacity is reduced.",
+          "type": "string"
+        },
+        {
+          "const": "queue_paused",
+          "description": "Admission is paused by the hub (ready probe / maintenance).",
+          "type": "string"
+        }
+      ],
+      "title": "BlockedBy"
+    },
     "BootstrapResponse": {
       "$defs": {
         "ClientCapabilities": {
@@ -49010,6 +49071,1597 @@
       ],
       "title": "TruncateMessagesRequest",
       "type": "object"
+    },
+    "TurnJob": {
+      "$defs": {
+        "BlockedBy": {
+          "description": "What a queued job is waiting for. Stated by the scheduler, never inferred\nfrom how long it has waited.",
+          "oneOf": [
+            {
+              "enum": [],
+              "type": "string"
+            },
+            {
+              "const": "session_turn",
+              "description": "The session's own active turn holds its single-flight.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "Every turn slot on the machine is in use (or reserved).",
+              "type": "string"
+            },
+            {
+              "const": "runner_offline",
+              "description": "The session's runner is offline.",
+              "type": "string"
+            },
+            {
+              "const": "runner_starting",
+              "description": "The runner is starting up / replaying its spool.",
+              "type": "string"
+            },
+            {
+              "const": "runner_draining",
+              "description": "The machine is draining for an upgrade.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "Nothing moves until a person reopens the archived session.",
+              "type": "string"
+            },
+            {
+              "const": "priority_wait",
+              "description": "Waiting for its priority class or the machine's capacity budget.",
+              "type": "string"
+            },
+            {
+              "const": "machine_pressure",
+              "description": "The host is under pressure; the effective capacity is reduced.",
+              "type": "string"
+            },
+            {
+              "const": "queue_paused",
+              "description": "Admission is paused by the hub (ready probe / maintenance).",
+              "type": "string"
+            }
+          ]
+        },
+        "TurnJobClass": {
+          "description": "Why a quota/priority class a prompt belongs to. Human prompts are\ninteractive; scheduled tasks and background work are background.",
+          "enum": [
+            "interactive",
+            "background"
+          ],
+          "type": "string"
+        },
+        "TurnJobOutcome": {
+          "description": "Terminal outcome of a job.",
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "rejected"
+          ],
+          "type": "string"
+        },
+        "TurnJobState": {
+          "description": "The job's phase and the fields that are only meaningful in that phase.\n\nTagged by `phase`, so `started_at_ms` exists only in `running` or in an\n`ended` job that actually ran; a `leased`/`accepted` job has a lease id\nand lease timestamps, never a start time.",
+          "oneOf": [
+            {
+              "description": "Durable in the hub's queue; no runner frame exists for it.",
+              "properties": {
+                "blocked_by": {
+                  "$ref": "#/$defs/BlockedBy"
+                },
+                "phase": {
+                  "const": "queued",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "blocked_by"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A machine slot + session single-flight lease was reserved and the\nprompt was offered to the runner under `lease_id`.",
+              "properties": {
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "leased_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "phase": {
+                  "const": "leased",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "lease_id",
+                "leased_at_ms",
+                "lease_expires_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The runner acknowledged the offer (`accepted` receipt); it is preparing\nthe turn (attachments/process) and has not started it yet.",
+              "properties": {
+                "accepted_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "phase": {
+                  "const": "accepted",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "lease_id",
+                "accepted_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The runner emitted `turn.started` for this attempt.",
+              "properties": {
+                "last_progress_at_ms": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "phase": {
+                  "const": "running",
+                  "type": "string"
+                },
+                "started_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "phase",
+                "lease_id",
+                "started_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A person (or a hub deadline) asked for cancellation; the runner has\nnot confirmed the turn ended yet.",
+              "properties": {
+                "lease_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "phase": {
+                  "const": "cancelling",
+                  "type": "string"
+                },
+                "requested_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "started_at_ms": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "phase",
+                "requested_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Absorbing terminal state. First legal terminal wins.",
+              "properties": {
+                "ended_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "error_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "$ref": "#/$defs/TurnJobOutcome"
+                },
+                "phase": {
+                  "const": "ended",
+                  "type": "string"
+                },
+                "started_at_ms": {
+                  "description": "Present iff the job actually started (Running before ending).",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "phase",
+                "outcome",
+                "ended_at_ms"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One durable prompt attempt. The row of record for admission.",
+      "properties": {
+        "attempt": {
+          "default": 0,
+          "description": "Advanced only when a new lease is issued after the previous lease was\nproven not held; re-offers of the same attempt keep it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/TurnJobClass",
+          "default": "interactive"
+        },
+        "firstLeasedAtMs": {
+          "description": "Hub-clock ms of the first lease, immutable once set.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "jobId": {
+          "description": "Minted at enqueue; stable for the job's whole life including re-leases.",
+          "type": "string"
+        },
+        "promptMessageId": {
+          "description": "The user message this job projects, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "queuedAtMs": {
+          "description": "Hub-clock ms when the prompt first entered the durable queue.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "revision": {
+          "default": 0,
+          "description": "Monotonic; every accepted transition +1. Fenced commands compare it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TurnJobState"
+        },
+        "turnId": {
+          "description": "Minted on the first offer; never changes across re-leases.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "jobId",
+        "sessionId",
+        "queuedAtMs",
+        "state"
+      ],
+      "title": "TurnJob",
+      "type": "object"
+    },
+    "TurnJobAction": {
+      "$defs": {
+        "BlockedBy": {
+          "description": "What a queued job is waiting for. Stated by the scheduler, never inferred\nfrom how long it has waited.",
+          "oneOf": [
+            {
+              "enum": [],
+              "type": "string"
+            },
+            {
+              "const": "session_turn",
+              "description": "The session's own active turn holds its single-flight.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "Every turn slot on the machine is in use (or reserved).",
+              "type": "string"
+            },
+            {
+              "const": "runner_offline",
+              "description": "The session's runner is offline.",
+              "type": "string"
+            },
+            {
+              "const": "runner_starting",
+              "description": "The runner is starting up / replaying its spool.",
+              "type": "string"
+            },
+            {
+              "const": "runner_draining",
+              "description": "The machine is draining for an upgrade.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "Nothing moves until a person reopens the archived session.",
+              "type": "string"
+            },
+            {
+              "const": "priority_wait",
+              "description": "Waiting for its priority class or the machine's capacity budget.",
+              "type": "string"
+            },
+            {
+              "const": "machine_pressure",
+              "description": "The host is under pressure; the effective capacity is reduced.",
+              "type": "string"
+            },
+            {
+              "const": "queue_paused",
+              "description": "Admission is paused by the hub (ready probe / maintenance).",
+              "type": "string"
+            }
+          ]
+        },
+        "TurnJobOutcome": {
+          "description": "Terminal outcome of a job.",
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "rejected"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The action a caller asks the reducer to apply.",
+      "oneOf": [
+        {
+          "description": "Reserve a slot and send `hub.command.prompt` under a fresh lease.\nIgnored if the job already has a different `turn_id`.",
+          "properties": {
+            "action": {
+              "const": "offer",
+              "type": "string"
+            },
+            "lease_id": {
+              "type": "string"
+            },
+            "lease_ttl_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "lease_id",
+            "turn_id",
+            "lease_ttl_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The runner's `accepted` receipt (or a receipt lost but start observed).",
+          "properties": {
+            "action": {
+              "const": "accept",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A matching `turn.started` (from `leased` or `accepted`).",
+          "properties": {
+            "action": {
+              "const": "start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Visible progress while running (does not change revision; persisted\nseparately/coalesced, encoded here for reducer completeness).",
+          "properties": {
+            "action": {
+              "const": "progress",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The job is proven not held by the runner (reject/disconnect/cancel of\nan unaccepted offer): back to the queue as the same attempt.",
+          "properties": {
+            "action": {
+              "const": "requeue",
+              "type": "string"
+            },
+            "blocked_by": {
+              "$ref": "#/$defs/BlockedBy"
+            }
+          },
+          "required": [
+            "action",
+            "blocked_by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A person (or hub deadline) asks to stop. A queued job ends at once;\na leased/accepted/running job enters `cancelling`.",
+          "properties": {
+            "action": {
+              "const": "cancel",
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The runner reported the turn ended, or the hub forced a terminal state.",
+          "properties": {
+            "action": {
+              "const": "end",
+              "type": "string"
+            },
+            "error_code": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outcome": {
+              "$ref": "#/$defs/TurnJobOutcome"
+            }
+          },
+          "required": [
+            "action",
+            "outcome"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "TurnJobAction"
+    },
+    "TurnJobClass": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a quota/priority class a prompt belongs to. Human prompts are\ninteractive; scheduled tasks and background work are background.",
+      "enum": [
+        "interactive",
+        "background"
+      ],
+      "title": "TurnJobClass",
+      "type": "string"
+    },
+    "TurnJobCommand": {
+      "$defs": {
+        "BlockedBy": {
+          "description": "What a queued job is waiting for. Stated by the scheduler, never inferred\nfrom how long it has waited.",
+          "oneOf": [
+            {
+              "enum": [],
+              "type": "string"
+            },
+            {
+              "const": "session_turn",
+              "description": "The session's own active turn holds its single-flight.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "Every turn slot on the machine is in use (or reserved).",
+              "type": "string"
+            },
+            {
+              "const": "runner_offline",
+              "description": "The session's runner is offline.",
+              "type": "string"
+            },
+            {
+              "const": "runner_starting",
+              "description": "The runner is starting up / replaying its spool.",
+              "type": "string"
+            },
+            {
+              "const": "runner_draining",
+              "description": "The machine is draining for an upgrade.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "Nothing moves until a person reopens the archived session.",
+              "type": "string"
+            },
+            {
+              "const": "priority_wait",
+              "description": "Waiting for its priority class or the machine's capacity budget.",
+              "type": "string"
+            },
+            {
+              "const": "machine_pressure",
+              "description": "The host is under pressure; the effective capacity is reduced.",
+              "type": "string"
+            },
+            {
+              "const": "queue_paused",
+              "description": "Admission is paused by the hub (ready probe / maintenance).",
+              "type": "string"
+            }
+          ]
+        },
+        "TurnJobAction": {
+          "description": "The action a caller asks the reducer to apply.",
+          "oneOf": [
+            {
+              "description": "Reserve a slot and send `hub.command.prompt` under a fresh lease.\nIgnored if the job already has a different `turn_id`.",
+              "properties": {
+                "action": {
+                  "const": "offer",
+                  "type": "string"
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "lease_ttl_ms": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "turn_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "lease_id",
+                "turn_id",
+                "lease_ttl_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The runner's `accepted` receipt (or a receipt lost but start observed).",
+              "properties": {
+                "action": {
+                  "const": "accept",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A matching `turn.started` (from `leased` or `accepted`).",
+              "properties": {
+                "action": {
+                  "const": "start",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Visible progress while running (does not change revision; persisted\nseparately/coalesced, encoded here for reducer completeness).",
+              "properties": {
+                "action": {
+                  "const": "progress",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The job is proven not held by the runner (reject/disconnect/cancel of\nan unaccepted offer): back to the queue as the same attempt.",
+              "properties": {
+                "action": {
+                  "const": "requeue",
+                  "type": "string"
+                },
+                "blocked_by": {
+                  "$ref": "#/$defs/BlockedBy"
+                }
+              },
+              "required": [
+                "action",
+                "blocked_by"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A person (or hub deadline) asks to stop. A queued job ends at once;\na leased/accepted/running job enters `cancelling`.",
+              "properties": {
+                "action": {
+                  "const": "cancel",
+                  "type": "string"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The runner reported the turn ended, or the hub forced a terminal state.",
+              "properties": {
+                "action": {
+                  "const": "end",
+                  "type": "string"
+                },
+                "error_code": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "$ref": "#/$defs/TurnJobOutcome"
+                }
+              },
+              "required": [
+                "action",
+                "outcome"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "TurnJobOutcome": {
+          "description": "Terminal outcome of a job.",
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "rejected"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command fenced by all four identities. `lease_id` is required for\nactions on an in-flight job (`accept`/`start`/`progress`/`requeue`/`end`)\nand ignored for `offer`/`cancel` from queued.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/TurnJobAction"
+        },
+        "expectedAttempt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expectedRevision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "leaseId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "jobId",
+        "expectedRevision",
+        "expectedAttempt",
+        "action"
+      ],
+      "title": "TurnJobCommand",
+      "type": "object"
+    },
+    "TurnJobDecision": {
+      "$defs": {
+        "BlockedBy": {
+          "description": "What a queued job is waiting for. Stated by the scheduler, never inferred\nfrom how long it has waited.",
+          "oneOf": [
+            {
+              "enum": [],
+              "type": "string"
+            },
+            {
+              "const": "session_turn",
+              "description": "The session's own active turn holds its single-flight.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "Every turn slot on the machine is in use (or reserved).",
+              "type": "string"
+            },
+            {
+              "const": "runner_offline",
+              "description": "The session's runner is offline.",
+              "type": "string"
+            },
+            {
+              "const": "runner_starting",
+              "description": "The runner is starting up / replaying its spool.",
+              "type": "string"
+            },
+            {
+              "const": "runner_draining",
+              "description": "The machine is draining for an upgrade.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "Nothing moves until a person reopens the archived session.",
+              "type": "string"
+            },
+            {
+              "const": "priority_wait",
+              "description": "Waiting for its priority class or the machine's capacity budget.",
+              "type": "string"
+            },
+            {
+              "const": "machine_pressure",
+              "description": "The host is under pressure; the effective capacity is reduced.",
+              "type": "string"
+            },
+            {
+              "const": "queue_paused",
+              "description": "Admission is paused by the hub (ready probe / maintenance).",
+              "type": "string"
+            }
+          ]
+        },
+        "TurnJob": {
+          "description": "One durable prompt attempt. The row of record for admission.",
+          "properties": {
+            "attempt": {
+              "default": 0,
+              "description": "Advanced only when a new lease is issued after the previous lease was\nproven not held; re-offers of the same attempt keep it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "class": {
+              "$ref": "#/$defs/TurnJobClass",
+              "default": "interactive"
+            },
+            "firstLeasedAtMs": {
+              "description": "Hub-clock ms of the first lease, immutable once set.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "jobId": {
+              "description": "Minted at enqueue; stable for the job's whole life including re-leases.",
+              "type": "string"
+            },
+            "promptMessageId": {
+              "description": "The user message this job projects, when it has one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "queuedAtMs": {
+              "description": "Hub-clock ms when the prompt first entered the durable queue.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "revision": {
+              "default": 0,
+              "description": "Monotonic; every accepted transition +1. Fenced commands compare it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/TurnJobState"
+            },
+            "turnId": {
+              "description": "Minted on the first offer; never changes across re-leases.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "jobId",
+            "sessionId",
+            "queuedAtMs",
+            "state"
+          ],
+          "type": "object"
+        },
+        "TurnJobClass": {
+          "description": "Why a quota/priority class a prompt belongs to. Human prompts are\ninteractive; scheduled tasks and background work are background.",
+          "enum": [
+            "interactive",
+            "background"
+          ],
+          "type": "string"
+        },
+        "TurnJobEffect": {
+          "description": "Side effects a reducer emits after committing the new job state.",
+          "oneOf": [
+            {
+              "properties": {
+                "attempt": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "effect": {
+                  "const": "send_prompt",
+                  "type": "string"
+                },
+                "job_id": {
+                  "type": "string"
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "turn_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "effect",
+                "job_id",
+                "turn_id",
+                "attempt",
+                "lease_id"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "effect": {
+                  "const": "send_cancel",
+                  "type": "string"
+                },
+                "job_id": {
+                  "type": "string"
+                },
+                "lease_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "turn_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "effect",
+                "job_id"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "effect": {
+                  "const": "wake_scheduler",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "effect"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "TurnJobOutcome": {
+          "description": "Terminal outcome of a job.",
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "rejected"
+          ],
+          "type": "string"
+        },
+        "TurnJobRejection": {
+          "description": "Why a command was rejected (job left unchanged, effects empty).",
+          "enum": [
+            "wrong_job",
+            "stale_revision",
+            "stale_attempt",
+            "stale_lease",
+            "missing_lease",
+            "invalid_transition",
+            "terminal",
+            "invalid_identity"
+          ],
+          "type": "string"
+        },
+        "TurnJobState": {
+          "description": "The job's phase and the fields that are only meaningful in that phase.\n\nTagged by `phase`, so `started_at_ms` exists only in `running` or in an\n`ended` job that actually ran; a `leased`/`accepted` job has a lease id\nand lease timestamps, never a start time.",
+          "oneOf": [
+            {
+              "description": "Durable in the hub's queue; no runner frame exists for it.",
+              "properties": {
+                "blocked_by": {
+                  "$ref": "#/$defs/BlockedBy"
+                },
+                "phase": {
+                  "const": "queued",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "blocked_by"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A machine slot + session single-flight lease was reserved and the\nprompt was offered to the runner under `lease_id`.",
+              "properties": {
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "leased_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "phase": {
+                  "const": "leased",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "lease_id",
+                "leased_at_ms",
+                "lease_expires_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The runner acknowledged the offer (`accepted` receipt); it is preparing\nthe turn (attachments/process) and has not started it yet.",
+              "properties": {
+                "accepted_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "phase": {
+                  "const": "accepted",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "lease_id",
+                "accepted_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The runner emitted `turn.started` for this attempt.",
+              "properties": {
+                "last_progress_at_ms": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "phase": {
+                  "const": "running",
+                  "type": "string"
+                },
+                "started_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "phase",
+                "lease_id",
+                "started_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A person (or a hub deadline) asked for cancellation; the runner has\nnot confirmed the turn ended yet.",
+              "properties": {
+                "lease_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "phase": {
+                  "const": "cancelling",
+                  "type": "string"
+                },
+                "requested_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "started_at_ms": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "phase",
+                "requested_at_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Absorbing terminal state. First legal terminal wins.",
+              "properties": {
+                "ended_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "error_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "$ref": "#/$defs/TurnJobOutcome"
+                },
+                "phase": {
+                  "const": "ended",
+                  "type": "string"
+                },
+                "started_at_ms": {
+                  "description": "Present iff the job actually started (Running before ending).",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "phase",
+                "outcome",
+                "ended_at_ms"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Result of a pure reducer call: the (possibly unchanged) job, the effects\nto execute after commit, and a rejection when the command was fenced out.",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "effects": {
+          "items": {
+            "$ref": "#/$defs/TurnJobEffect"
+          },
+          "type": "array"
+        },
+        "job": {
+          "$ref": "#/$defs/TurnJob"
+        },
+        "rejection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnJobRejection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "job",
+        "effects",
+        "accepted"
+      ],
+      "title": "TurnJobDecision",
+      "type": "object"
+    },
+    "TurnJobEffect": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Side effects a reducer emits after committing the new job state.",
+      "oneOf": [
+        {
+          "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "effect": {
+              "const": "send_prompt",
+              "type": "string"
+            },
+            "job_id": {
+              "type": "string"
+            },
+            "lease_id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "effect",
+            "job_id",
+            "turn_id",
+            "attempt",
+            "lease_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "effect": {
+              "const": "send_cancel",
+              "type": "string"
+            },
+            "job_id": {
+              "type": "string"
+            },
+            "lease_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "turn_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "effect",
+            "job_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "effect": {
+              "const": "wake_scheduler",
+              "type": "string"
+            }
+          },
+          "required": [
+            "effect"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "TurnJobEffect"
+    },
+    "TurnJobOutcome": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Terminal outcome of a job.",
+      "enum": [
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+        "rejected"
+      ],
+      "title": "TurnJobOutcome",
+      "type": "string"
+    },
+    "TurnJobRejection": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a command was rejected (job left unchanged, effects empty).",
+      "enum": [
+        "wrong_job",
+        "stale_revision",
+        "stale_attempt",
+        "stale_lease",
+        "missing_lease",
+        "invalid_transition",
+        "terminal",
+        "invalid_identity"
+      ],
+      "title": "TurnJobRejection",
+      "type": "string"
+    },
+    "TurnJobState": {
+      "$defs": {
+        "BlockedBy": {
+          "description": "What a queued job is waiting for. Stated by the scheduler, never inferred\nfrom how long it has waited.",
+          "oneOf": [
+            {
+              "enum": [],
+              "type": "string"
+            },
+            {
+              "const": "session_turn",
+              "description": "The session's own active turn holds its single-flight.",
+              "type": "string"
+            },
+            {
+              "const": "machine_capacity",
+              "description": "Every turn slot on the machine is in use (or reserved).",
+              "type": "string"
+            },
+            {
+              "const": "runner_offline",
+              "description": "The session's runner is offline.",
+              "type": "string"
+            },
+            {
+              "const": "runner_starting",
+              "description": "The runner is starting up / replaying its spool.",
+              "type": "string"
+            },
+            {
+              "const": "runner_draining",
+              "description": "The machine is draining for an upgrade.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_user",
+              "description": "The running turn is waiting for a person (permission/question).",
+              "type": "string"
+            },
+            {
+              "const": "session_archived",
+              "description": "Nothing moves until a person reopens the archived session.",
+              "type": "string"
+            },
+            {
+              "const": "priority_wait",
+              "description": "Waiting for its priority class or the machine's capacity budget.",
+              "type": "string"
+            },
+            {
+              "const": "machine_pressure",
+              "description": "The host is under pressure; the effective capacity is reduced.",
+              "type": "string"
+            },
+            {
+              "const": "queue_paused",
+              "description": "Admission is paused by the hub (ready probe / maintenance).",
+              "type": "string"
+            }
+          ]
+        },
+        "TurnJobOutcome": {
+          "description": "Terminal outcome of a job.",
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "rejected"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The job's phase and the fields that are only meaningful in that phase.\n\nTagged by `phase`, so `started_at_ms` exists only in `running` or in an\n`ended` job that actually ran; a `leased`/`accepted` job has a lease id\nand lease timestamps, never a start time.",
+      "oneOf": [
+        {
+          "description": "Durable in the hub's queue; no runner frame exists for it.",
+          "properties": {
+            "blocked_by": {
+              "$ref": "#/$defs/BlockedBy"
+            },
+            "phase": {
+              "const": "queued",
+              "type": "string"
+            }
+          },
+          "required": [
+            "phase",
+            "blocked_by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A machine slot + session single-flight lease was reserved and the\nprompt was offered to the runner under `lease_id`.",
+          "properties": {
+            "conn_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lease_expires_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "lease_id": {
+              "type": "string"
+            },
+            "leased_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "phase": {
+              "const": "leased",
+              "type": "string"
+            }
+          },
+          "required": [
+            "phase",
+            "lease_id",
+            "leased_at_ms",
+            "lease_expires_at_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The runner acknowledged the offer (`accepted` receipt); it is preparing\nthe turn (attachments/process) and has not started it yet.",
+          "properties": {
+            "accepted_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "lease_id": {
+              "type": "string"
+            },
+            "phase": {
+              "const": "accepted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "phase",
+            "lease_id",
+            "accepted_at_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The runner emitted `turn.started` for this attempt.",
+          "properties": {
+            "last_progress_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lease_id": {
+              "type": "string"
+            },
+            "phase": {
+              "const": "running",
+              "type": "string"
+            },
+            "started_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "phase",
+            "lease_id",
+            "started_at_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A person (or a hub deadline) asked for cancellation; the runner has\nnot confirmed the turn ended yet.",
+          "properties": {
+            "lease_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "phase": {
+              "const": "cancelling",
+              "type": "string"
+            },
+            "requested_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "started_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "phase",
+            "requested_at_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Absorbing terminal state. First legal terminal wins.",
+          "properties": {
+            "ended_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "error_code": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outcome": {
+              "$ref": "#/$defs/TurnJobOutcome"
+            },
+            "phase": {
+              "const": "ended",
+              "type": "string"
+            },
+            "started_at_ms": {
+              "description": "Present iff the job actually started (Running before ending).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "phase",
+            "outcome",
+            "ended_at_ms"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "TurnJobState"
     },
     "TurnStatusView": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
