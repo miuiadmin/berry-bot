@@ -217,6 +217,12 @@ pub struct ModelInfo {
     pub source_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
+    /// Which Agent Runtime / machine serves this channel (e.g. "Mac Home", "办公机").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_name: Option<String>,
+    /// Wire protocol spoken to this channel (e.g. "anthropic-messages", "openai-responses", "openai-completions", "google-generative-ai").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     /// Whether the machine the list was asked for can use the model just now
     /// (`false` carries `unavailable_reason`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,12 +237,18 @@ pub struct ModelInfo {
 
 /// Authoritative per-channel summary returned by `GET /api/v1/models` so every
 /// client (Web, iOS, Android) renders a consistent two-layer channel → model
-/// picker without reverse-engineering channel counts or reachability.
+/// picker showing (1) Agent Runtime, (2) Protocol, and (3) Channel name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelChannelSummary {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     pub model_count: usize,
     pub available_count: usize,
     pub available: bool,

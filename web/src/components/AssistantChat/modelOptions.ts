@@ -64,6 +64,8 @@ export function filterModelOptions(options: readonly ModelOption[], query: strin
         if (option.value === null) return false
         return (option.label ?? '').toLowerCase().includes(needle)
             || (option.group ?? '').toLowerCase().includes(needle)
+            || (option.runtimeName ?? '').toLowerCase().includes(needle)
+            || (option.protocol ?? '').toLowerCase().includes(needle)
     })
 }
 
@@ -237,6 +239,8 @@ export function buildClaudeCatalogPickerOptions(args: {
                     label: row.displayName ?? row.value,
                     ...(row.sourceName ? { group: row.sourceName } : {}),
                     ...(row.sourceId ? { sourceId: row.sourceId } : {}),
+                    ...(row.runtimeName ? { runtimeName: row.runtimeName } : {}),
+                    ...(row.protocol ? { protocol: row.protocol } : {}),
                     ...(disabled ? { disabled: true, disabledReason: args.formatUnavailableReason(row.unavailableReason) } : {}),
                     ...(row.isCurrent ? { isCurrent: true } : {}),
                 }
@@ -316,6 +320,8 @@ export function buildDshCatalogPickerOptions(args: {
                 label: row.name ?? row.modelId,
                 ...(row.sourceName ? { group: row.sourceName } : {}),
                 ...(row.sourceId ? { sourceId: row.sourceId } : {}),
+                ...(row.runtimeName ? { runtimeName: row.runtimeName } : {}),
+                ...(row.protocol ? { protocol: row.protocol } : {}),
                 ...(disabled ? { disabled: true, disabledReason: args.formatUnavailableReason(row.unavailableReason) } : {}),
                 ...(row.isCurrent ? { isCurrent: true } : {}),
             }
@@ -386,6 +392,8 @@ export function getClaudeLaunchModelOptions(
                     label: row.displayName ?? row.value,
                     ...(row.sourceName ? { group: row.sourceName } : {}),
                     ...(row.sourceId ? { sourceId: row.sourceId } : {}),
+                    ...(row.runtimeName ? { runtimeName: row.runtimeName } : {}),
+                    ...(row.protocol ? { protocol: row.protocol } : {}),
                     ...(disabled ? {
                         disabled: true,
                         disabledReason: options.formatUnavailableReason?.(row.unavailableReason),

@@ -7,6 +7,10 @@ export type ClaudeComposerModelOption = {
     group?: string
     /** Gateway id when this option came from the hub's model catalog. */
     sourceId?: string
+    /** Agent Runtime / machine name serving this channel (e.g. "Mac Home", "办公机"). */
+    runtimeName?: string
+    /** Wire protocol spoken to this channel (e.g. "anthropic-messages", "openai-responses", "google-generative-ai"). */
+    protocol?: string
     /** True when the session's machine cannot reach this model's gateway. */
     disabled?: boolean
     /** Plain-language reason shown beside a disabled row. */

@@ -366,4 +366,39 @@ describe('HappyComposer combined model and thought-strength picker', () => {
         expect(onModelChange).toHaveBeenCalledWith('model-3')
         expect(screen.queryByTestId('composer-model-provider-list')).toBeNull()
     })
+
+    it('separates same-named channels by sourceId and displays (1) Agent Runtime, (2) Protocol, and (3) Channel name', () => {
+        renderComposer('claude', {
+            model: 'src_home:gemini-4',
+            availableModelOptions: [
+                {
+                    value: 'src_home:gemini-4',
+                    label: 'Gemini 4',
+                    group: '模型网关-agy',
+                    sourceId: 'src_home',
+                    runtimeName: 'Mac Home',
+                    protocol: 'google-generative-ai',
+                },
+                {
+                    value: 'src_office:claude-5',
+                    label: 'Claude 5',
+                    group: '模型网关-agy',
+                    sourceId: 'src_office',
+                    runtimeName: '办公机',
+                    protocol: 'anthropic-messages',
+                },
+            ],
+        })
+        fireEvent.click(screen.getByTestId('composer-model-trigger'))
+        const header = screen.getByTestId('composer-model-provider-header')
+        expect(header).toHaveTextContent('Mac Home')
+        expect(header).toHaveTextContent('Gemini')
+        expect(header).toHaveTextContent('模型网关-agy')
+
+        fireEvent.click(header)
+        const runtimeBadges = screen.getAllByTestId('channel-runtime-badge')
+        const protoBadges = screen.getAllByTestId('channel-protocol-badge')
+        expect(runtimeBadges.map((el) => el.textContent)).toEqual(['Mac Home', '办公机'])
+        expect(protoBadges.map((el) => el.textContent)).toEqual(['Gemini', 'Anthropic'])
+    })
 })

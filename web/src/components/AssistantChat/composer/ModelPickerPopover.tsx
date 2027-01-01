@@ -14,6 +14,8 @@ export type ModelPickerOption = {
     label: string
     group?: string
     sourceId?: string
+    runtimeName?: string
+    protocol?: string
     disabled?: boolean
     disabledReason?: string
     isCurrent?: boolean
@@ -37,11 +39,36 @@ export type ModelPickerFastConfig = {
 type ChannelEntry = {
     id: string
     label: string
+    runtimeName: string | null
+    protocol: string | null
     modelCount: number
     availableCount: number
     unreachableReason: string | null
     models: ModelPickerOption[]
     piModels?: readonly PiModelSummary[]
+}
+
+function channelKeyOf(option: ModelPickerOption): string | null {
+    return option.sourceId ?? option.group ?? null
+}
+
+function formatProtocolBadge(protocol: string | null): { label: string; tone: string } | null {
+    if (!protocol) return null
+    const lower = protocol.trim().toLowerCase()
+    if (!lower) return null
+    if (lower === 'anthropic-messages' || lower === 'anthropic') {
+        return { label: 'Anthropic', tone: 'bg-amber-500/12 text-amber-700 dark:text-amber-300' }
+    }
+    if (lower === 'openai-responses') {
+        return { label: 'OpenAI Responses', tone: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' }
+    }
+    if (lower === 'openai-completions' || lower === 'openai') {
+        return { label: 'OpenAI Chat', tone: 'bg-teal-500/12 text-teal-700 dark:text-teal-300' }
+    }
+    if (lower === 'google-generative-ai' || lower === 'gemini') {
+        return { label: 'Gemini', tone: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' }
+    }
+    return { label: protocol, tone: 'bg-[var(--z-secondary)] text-[var(--z-fg-subtle)]' }
 }
 
 function pickGroupLabel(group: { provider?: string; label?: string }): string {
@@ -135,6 +162,8 @@ export function ModelPickerPopover(props: {
             return (props.piModelGroups ?? []).map((group) => ({
                 id: group.provider,
                 label: pickGroupLabel(group) || group.provider,
+                runtimeName: null,
+                protocol: null,
                 modelCount: group.models.length,
                 availableCount: group.models.length,
                 unreachableReason: null,
@@ -142,31 +171,43 @@ export function ModelPickerPopover(props: {
                 piModels: group.models,
             }))
         }
-        const byGroup = new Map<string, ModelPickerOption[]>()
+        const byKey = new Map<string, { label: string; runtimeName: string | null; protocol: string | null; models: ModelPickerOption[] }>()
         const order: string[] = []
         for (const option of props.modelOptions) {
-            if (option.isMoreRow || !option.group) continue
-            let bucket = byGroup.get(option.group)
+            const key = option.isMoreRow ? null : channelKeyOf(option)
+            if (!key) continue
+            let bucket = byKey.get(key)
             if (!bucket) {
-                bucket = []
-                byGroup.set(option.group, bucket)
-                order.push(option.group)
+                bucket = {
+                    label: option.group ?? key,
+                    runtimeName: option.runtimeName ?? null,
+                    protocol: option.protocol ?? null,
+                    models: [],
+                }
+                byKey.set(key, bucket)
+                order.push(key)
+            } else {
+                if (!bucket.runtimeName && option.runtimeName) bucket.runtimeName = option.runtimeName
+                if (!bucket.protocol && option.protocol) bucket.protocol = option.protocol
             }
-            bucket.push(option)
+            bucket.models.push(option)
         }
         const reachable: ChannelEntry[] = []
         const unreachable: ChannelEntry[] = []
         for (const id of order) {
-            const models = byGroup.get(id) ?? []
-            const availableCount = models.filter((m) => m.disabled !== true).length
-            const folded = props.unreachableGroups.get(id)
+            const bucket = byKey.get(id)!
+            const availableCount = bucket.models.filter((m) => m.disabled !== true).length
+            const folded = props.unreachableGroups.get(bucket.label)
+            const firstDisabledReason = bucket.models.find((m) => m.disabled && m.disabledReason)?.disabledReason ?? null
             const entry: ChannelEntry = {
                 id,
-                label: id,
-                modelCount: models.length,
+                label: bucket.label,
+                runtimeName: bucket.runtimeName,
+                protocol: bucket.protocol,
+                modelCount: bucket.models.length,
                 availableCount,
-                unreachableReason: availableCount === 0 ? (folded?.reason ?? null) : null,
-                models,
+                unreachableReason: availableCount === 0 ? (folded?.reason ?? firstDisabledReason) : null,
+                models: bucket.models,
             }
             if (availableCount > 0) reachable.push(entry)
             else unreachable.push(entry)
@@ -190,12 +231,13 @@ export function ModelPickerPopover(props: {
             }
             return channels[0]?.id ?? null
         }
-        const candidateIds = [selectedOption?.group, props.currentModelGateway]
+        const selectedKey = selectedOption ? channelKeyOf(selectedOption) : null
+        const candidateIds = [selectedKey, selectedOption?.group, props.currentModelGateway]
         for (const cid of candidateIds) {
             if (cid && channels.some((c) => c.id === cid)) return cid
         }
         return channels[0]?.id ?? null
-    }, [channels, props.agentFlavor, props.piSelectedModel, selectedOption?.group, props.currentModelGateway])
+    }, [channels, props.agentFlavor, props.piSelectedModel, selectedOption, props.currentModelGateway])
 
     const resolvedChannelId = activeProvider && channels.some((c) => c.id === activeProvider)
         ? activeProvider
@@ -238,7 +280,7 @@ export function ModelPickerPopover(props: {
         ? props.shownModelOptions
         : (multiChannel && resolvedChannelId
             ? props.shownModelOptions.filter(
-                (option) => option.isMoreRow || option.value === null || option.group === resolvedChannelId
+                (option) => option.isMoreRow || option.value === null || channelKeyOf(option) === resolvedChannelId
             )
             : props.shownModelOptions)
 
@@ -341,35 +383,56 @@ export function ModelPickerPopover(props: {
                 <div ref={panelContentRef} onKeyDown={handlePanelKeyDown} className="contents">
                 {!canShowPopup ? null : (
                     <>
-                        {/* Top Channel Bar — always reflects the active channel; tap to enter Layer 2 */}
-                        {hasModelList && activeChannel && !providerView ? (
-                            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--z-border)] px-1 pb-1.5">
-                                <button
-                                    type="button"
-                                    data-testid="composer-model-provider-header"
-                                    onClick={() => {
-                                        if (multiChannel) setProviderView(true)
-                                    }}
-                                    className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-ui-base transition-colors ${multiChannel ? 'hover:bg-[var(--z-hover)]' : 'cursor-default'}`}
-                                >
-                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--z-secondary)] text-ui-xs font-semibold text-[var(--z-fg)]">
-                                        {activeChannel.label.slice(0, 1).toUpperCase()}
-                                    </span>
-                                    <span className="min-w-0 flex-1 truncate font-medium">{activeChannel.label}</span>
-                                    {multiChannel ? (
-                                        <>
-                                            <span className={countPillClass}>
-                                                {t('composer.modelPicker.gatewayModels', { count: activeChannel.modelCount })}
+                        {/* Top Channel Bar — shows (1) Agent Runtime, (2) Protocol, (3) Channel name */}
+                        {hasModelList && activeChannel && !providerView ? (() => {
+                            const activeProto = formatProtocolBadge(activeChannel.protocol)
+                            return (
+                                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--z-border)] px-1 pb-1.5">
+                                    <button
+                                        type="button"
+                                        data-testid="composer-model-provider-header"
+                                        onClick={() => {
+                                            if (multiChannel) setProviderView(true)
+                                        }}
+                                        className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-ui-base transition-colors ${multiChannel ? 'hover:bg-[var(--z-hover)]' : 'cursor-default'}`}
+                                    >
+                                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--z-secondary)] text-ui-xs font-semibold text-[var(--z-fg)]">
+                                            {activeChannel.label.slice(0, 1).toUpperCase()}
+                                        </span>
+                                        <span className="min-w-0 flex-1">
+                                            {(activeChannel.runtimeName || activeProto) ? (
+                                                <span className="mb-0.5 flex flex-wrap items-center gap-1">
+                                                    {activeChannel.runtimeName ? (
+                                                        <span className="inline-flex max-w-[120px] truncate rounded bg-[var(--z-secondary)] px-1.5 py-0.5 text-[10px] leading-tight font-medium text-[var(--z-fg)]">
+                                                            {activeChannel.runtimeName}
+                                                        </span>
+                                                    ) : null}
+                                                    {activeProto ? (
+                                                        <span className={`inline-flex truncate rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium ${activeProto.tone}`}>
+                                                            {activeProto.label}
+                                                        </span>
+                                                    ) : null}
+                                                </span>
+                                            ) : null}
+                                            <span className="block truncate font-medium text-[var(--z-fg)]">
+                                                {activeChannel.label}
                                             </span>
-                                            <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" open={false} />
-                                        </>
-                                    ) : null}
-                                </button>
-                            </div>
-                        ) : null}
+                                        </span>
+                                        {multiChannel ? (
+                                            <>
+                                                <span className={countPillClass}>
+                                                    {t('composer.modelPicker.gatewayModels', { count: activeChannel.modelCount })}
+                                                </span>
+                                                <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" open={false} />
+                                            </>
+                                        ) : null}
+                                    </button>
+                                </div>
+                            )
+                        })() : null}
 
                         {providerView ? (
-                            /* Layer 2: Dedicated Channel Switcher with model counts, reachability & inline expand preview */
+                            /* Layer 2: Dedicated Channel Switcher — (1) Agent Runtime, (2) Protocol, (3) Channel name + model count & inline expand preview */
                             <div className="berry-hide-scrollbar flex max-h-72 flex-col overflow-y-auto" data-testid="composer-model-provider-list">
                                 <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--z-border)] bg-[var(--z-menu)] px-1 py-1.5">
                                     <button
@@ -383,15 +446,16 @@ export function ModelPickerPopover(props: {
                                         {channels.length}
                                     </span>
                                 </div>
-                                <div className="flex flex-col gap-0.5 py-1">
+                                <div className="flex flex-col gap-1 py-1">
                                     {channels.map((channel) => {
                                         const isCurrentChannel = channel.id === resolvedChannelId
                                         const isExpanded = expandedChannels.has(channel.id)
                                         const isUnreachable = channel.availableCount === 0 && channel.modelCount > 0
+                                        const protoBadge = formatProtocolBadge(channel.protocol)
                                         return (
                                             <div
                                                 key={channel.id}
-                                                className="rounded-lg border border-transparent transition-colors"
+                                                className={`rounded-lg border transition-colors ${isCurrentChannel ? 'border-[var(--z-border)] bg-[var(--z-secondary)]/40' : 'border-transparent'}`}
                                             >
                                                 <div className="flex items-center gap-1">
                                                     <button
@@ -403,24 +467,45 @@ export function ModelPickerPopover(props: {
                                                             setActiveProvider(channel.id)
                                                             setProviderView(false)
                                                         }}
-                                                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)]"
+                                                        className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-[var(--z-hover)]"
                                                     >
-                                                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--z-secondary)] text-ui-xs font-semibold text-[var(--z-fg)]">
-                                                            {channel.label.slice(0, 1).toUpperCase()}
-                                                        </span>
-                                                        <span className={`min-w-0 flex-1 truncate ${isCurrentChannel ? 'font-medium text-[var(--z-fg)]' : ''}`}>
-                                                            {channel.label}
-                                                        </span>
-                                                        {isUnreachable ? (
-                                                            <span className="shrink-0 rounded-md bg-[var(--app-badge-warning-bg)] px-1.5 py-0.5 text-ui-xs font-normal text-[var(--z-fg-subtle)]">
-                                                                {channel.unreachableReason
-                                                                    ? t('composer.modelPicker.groupUnreachableReason', { reason: channel.unreachableReason, count: channel.modelCount })
-                                                                    : t('composer.modelPicker.groupUnreachable', { count: channel.modelCount })}
+                                                        <span className="min-w-0 flex-1">
+                                                            {(channel.runtimeName || protoBadge || isUnreachable) ? (
+                                                                <span className="mb-0.5 flex flex-wrap items-center gap-1">
+                                                                    {channel.runtimeName ? (
+                                                                        <span
+                                                                            data-testid="channel-runtime-badge"
+                                                                            className="inline-flex max-w-[120px] truncate rounded bg-[var(--z-secondary)] px-1.5 py-0.5 text-[10px] leading-tight font-medium text-[var(--z-fg)]"
+                                                                        >
+                                                                            {channel.runtimeName}
+                                                                        </span>
+                                                                    ) : null}
+                                                                    {protoBadge ? (
+                                                                        <span
+                                                                            data-testid="channel-protocol-badge"
+                                                                            className={`inline-flex truncate rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium ${protoBadge.tone}`}
+                                                                        >
+                                                                            {protoBadge.label}
+                                                                        </span>
+                                                                    ) : null}
+                                                                    {isUnreachable ? (
+                                                                        <span className="inline-flex rounded bg-[var(--app-badge-warning-bg)] px-1.5 py-0.5 text-[10px] leading-tight font-normal text-[var(--z-fg-subtle)]">
+                                                                            {channel.unreachableReason
+                                                                                ? t('composer.modelPicker.groupUnreachableReason', { reason: channel.unreachableReason, count: channel.modelCount })
+                                                                                : t('composer.modelPicker.groupUnreachable', { count: channel.modelCount })}
+                                                                        </span>
+                                                                    ) : null}
+                                                                </span>
+                                                            ) : null}
+                                                            <span className="flex items-center gap-1.5 min-w-0">
+                                                                <span className={`min-w-0 truncate ${isCurrentChannel ? 'font-semibold text-[var(--z-fg)]' : 'text-[var(--z-fg)]'}`}>
+                                                                    {channel.label}
+                                                                </span>
+                                                                {isCurrentChannel ? (
+                                                                    <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--z-fg-subtle)]" />
+                                                                ) : null}
                                                             </span>
-                                                        ) : null}
-                                                        {isCurrentChannel ? (
-                                                            <CheckIcon className="h-4 w-4 shrink-0 text-[var(--z-fg-subtle)]" />
-                                                        ) : null}
+                                                        </span>
                                                     </button>
                                                     <button
                                                         type="button"
@@ -644,7 +729,8 @@ export function ModelPickerPopover(props: {
                                                             return
                                                         }
                                                         if (props.disabled || props.pending === true) return
-                                                        if (option.group) setActiveProvider(option.group)
+                                                        const pickedKey = channelKeyOf(option)
+                                                        if (pickedKey) setActiveProvider(pickedKey)
                                                         props.onSelectModel(option.value)
                                                     }}
                                                     onMouseDown={(event) => event.preventDefault()}

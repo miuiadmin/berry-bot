@@ -1570,6 +1570,8 @@ export type DshModelSummary = {
      * greyed out, with `unavailableReason` saying why). */
     sourceId?: string
     sourceName?: string
+    runtimeName?: string
+    protocol?: string
     available?: boolean
     unavailableReason?: string
     /** The model the session is on right now. */
@@ -1812,6 +1814,8 @@ export type ClaudeModelSummary = {
      * greyed out, with `unavailableReason` saying why). */
     sourceId?: string
     sourceName?: string
+    runtimeName?: string
+    protocol?: string
     available?: boolean
     unavailableReason?: string
     /** The model the session is on right now. */

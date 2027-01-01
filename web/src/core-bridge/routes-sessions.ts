@@ -266,6 +266,8 @@ function catalogAccess(model: Record<string, unknown>): Record<string, unknown> 
         available,
         ...(typeof model.sourceId === 'string' && model.sourceId ? { sourceId: model.sourceId } : {}),
         ...(typeof model.sourceName === 'string' && model.sourceName ? { sourceName: model.sourceName } : {}),
+        ...(typeof model.runtimeName === 'string' && model.runtimeName ? { runtimeName: model.runtimeName } : {}),
+        ...(typeof model.protocol === 'string' && model.protocol ? { protocol: model.protocol } : {}),
         ...(available ? {} : { unavailableReason: typeof model.unavailableReason === 'string' ? model.unavailableReason : 'unavailable' }),
         ...(model.isCurrent === true ? { isCurrent: true } : {})
     }

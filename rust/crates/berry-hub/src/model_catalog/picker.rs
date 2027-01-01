@@ -492,14 +492,105 @@ pub fn picker_rows_without_machine(snap: &Snapshot, agent: &str) -> Vec<PickerRo
 /// Aggregate authoritative per-channel summaries directly from the final
 /// picker rows so every client (Web, iOS, Android) gets consistent channel
 /// identity, exact model counts, reachability, and current-channel resolution.
+/// Resolve (1) Agent Runtime `(runtime_id, runtime_name)` and (2) wire
+/// `protocol` for a catalog source.
+pub fn resolve_source_meta(
+    snap: &Snapshot,
+    source_id: &str,
+    agent: &str,
+    machine_names: &std::collections::HashMap<String, String>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let name_of = |mid: &str| -> Option<String> {
+        machine_names
+            .get(mid)
+            .and_then(|n| non_blank(Some(n.as_str())))
+            .or_else(|| {
+                snap.machines
+                    .iter()
+                    .find(|m| m.machine_id == mid)
+                    .and_then(|m| non_blank(Some(m.record.name.as_str())))
+            })
+            .map(str::to_string)
+    };
+    let Some(entry) = snap.source_of(source_id, agent) else {
+        return (None, None, None);
+    };
+    let src = &entry.source;
+    // 1. Agent Runtime: serving_runtime_id -> relay_machine_id -> machine_id -> machines holding/reporting this source.
+    let explicit_id = src
+        .serving_runtime_id
+        .as_deref()
+        .or(src.relay_machine_id.as_deref())
+        .or(src.machine_id.as_deref())
+        .and_then(|s| non_blank(Some(s)));
+    let (runtime_id, runtime_name) = if let Some(mid) = explicit_id {
+        (Some(mid.to_string()), name_of(mid))
+    } else {
+        let mut holders: Vec<(String, String)> = Vec::new();
+        for m in &snap.machines {
+            let holds = m.record.held_here("claude").iter().any(|s| s == &src.id)
+                || m.record.held_here("dsh").iter().any(|s| s == &src.id)
+                || m.record.dsh.as_ref().is_some_and(|dsh| {
+                    dsh.own_source_id.as_deref() == Some(src.id.as_str())
+                        || dsh
+                            .own_routes
+                            .iter()
+                            .any(|r| r.source_id.as_deref() == Some(src.id.as_str()))
+                })
+                || m.record
+                    .claude
+                    .as_ref()
+                    .is_some_and(|c| c.own_source_id.as_deref() == Some(src.id.as_str()));
+            if holds {
+                let display = name_of(&m.machine_id).unwrap_or_else(|| m.record.name.clone());
+                if !holders.iter().any(|(_, n)| n == &display) {
+                    holders.push((m.machine_id.clone(), display));
+                }
+            }
+        }
+        match holders.len() {
+            0 => (None, None),
+            1 => (Some(holders[0].0.clone()), Some(holders[0].1.clone())),
+            _ => {
+                let joined = holders
+                    .iter()
+                    .map(|(_, n)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                (None, Some(joined))
+            }
+        }
+    };
+
+    // 2. Protocol spoken to this channel for `agent`.
+    let protocol = match agent {
+        "claude" => Some("anthropic-messages".to_string()),
+        "codex" => Some(
+            src.codex
+                .as_ref()
+                .and_then(|c| c.protocol.as_deref())
+                .and_then(|p| non_blank(Some(p)))
+                .unwrap_or("openai-responses")
+                .to_string(),
+        ),
+        _ => Some(src.dsh_protocol().to_string()),
+    };
+
+    (runtime_id, runtime_name, protocol)
+}
+
 pub fn summarize_channels(
     rows: &[PickerRow],
     snap: &Snapshot,
     agent: &str,
+    machine_names: &std::collections::HashMap<String, String>,
 ) -> (Vec<ModelChannelSummary>, Option<String>) {
     struct Acc {
         id: String,
         name: String,
+        runtime_id: Option<String>,
+        runtime_name: Option<String>,
+        protocol: Option<String>,
         model_count: usize,
         available_count: usize,
         reasons: Vec<Option<String>>,
@@ -528,19 +619,26 @@ pub fn summarize_channels(
             .unwrap_or(id);
         let acc = map.entry(id.to_string()).or_insert_with(|| {
             order.push(id.to_string());
+            let (runtime_id, runtime_name, protocol) =
+                resolve_source_meta(snap, id, agent, machine_names);
             let relay_machine_name = snap
                 .source_of(id, agent)
                 .and_then(|entry| entry.source.relay_machine_id.as_deref())
                 .and_then(|mid| {
-                    snap.machines
-                        .iter()
-                        .find(|m| m.machine_id == mid)
-                        .and_then(|m| non_blank(Some(m.record.name.as_str())))
-                        .map(str::to_string)
+                    machine_names.get(mid).cloned().or_else(|| {
+                        snap.machines
+                            .iter()
+                            .find(|m| m.machine_id == mid)
+                            .and_then(|m| non_blank(Some(m.record.name.as_str())))
+                            .map(str::to_string)
+                    })
                 });
             Acc {
                 id: id.to_string(),
                 name: name.to_string(),
+                runtime_id,
+                runtime_name,
+                protocol,
                 model_count: 0,
                 available_count: 0,
                 reasons: Vec::new(),
@@ -579,6 +677,9 @@ pub fn summarize_channels(
         let summary = ModelChannelSummary {
             id: acc.id,
             name: acc.name,
+            runtime_id: acc.runtime_id,
+            runtime_name: acc.runtime_name,
+            protocol: acc.protocol,
             model_count: acc.model_count,
             available_count: acc.available_count,
             available,
@@ -661,7 +762,8 @@ mod tests {
             },
         ];
         let snap = Snapshot::default();
-        let (channels, current_id) = summarize_channels(&rows, &snap, "dsh");
+        let machine_names = std::collections::HashMap::new();
+        let (channels, current_id) = summarize_channels(&rows, &snap, "dsh", &machine_names);
         assert_eq!(current_id.as_deref(), Some("src_home"));
         assert_eq!(channels.len(), 2);
         // Reachable channels come first, unreachable channels last.

@@ -206,6 +206,8 @@ fn entry(
         deprecated: None,
         source_id: None,
         source_name: None,
+        runtime_name: None,
+        protocol: None,
         available: None,
         unavailable_reason: None,
         is_current: None,

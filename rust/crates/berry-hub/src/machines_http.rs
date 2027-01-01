@@ -322,29 +322,59 @@ async fn list_models(
             row.unavailable_reason = Some("pinned-machine-offline");
         }
     }
+    let machine_names: std::collections::HashMap<String, String> = state
+        .store
+        .list_machines(caller.namespace())
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|m| {
+            let name = m.name?.trim().to_string();
+            (!name.is_empty()).then_some((m.id, name))
+        })
+        .collect();
     let (channels, current_channel_id) =
-        crate::model_catalog::picker::summarize_channels(&rows, &snap, agent);
+        crate::model_catalog::picker::summarize_channels(&rows, &snap, agent, &machine_names);
+    let channel_meta: std::collections::HashMap<&str, (Option<&str>, Option<&str>)> = channels
+        .iter()
+        .map(|ch| {
+            (
+                ch.id.as_str(),
+                (ch.runtime_name.as_deref(), ch.protocol.as_deref()),
+            )
+        })
+        .collect();
     let models = rows
         .into_iter()
-        .map(|row| ModelInfo {
-            id: row.value,
-            name: Some(row.name),
-            provider: row.source_id.clone(),
-            group: Some(agent.to_string()),
-            description: None,
-            context_window: None,
-            max_output_tokens: None,
-            reasoning_effort_options: row.efforts,
-            default_reasoning_effort: None,
-            supports_vision: None,
-            agents: Some(vec![agent.to_string()]),
-            tags: Vec::new(),
-            deprecated: None,
-            source_id: row.source_id,
-            source_name: row.source_name,
-            available: machine.is_some().then_some(row.available),
-            unavailable_reason: row.unavailable_reason.map(str::to_string),
-            is_current: current.is_some().then_some(row.is_current),
+        .map(|row| {
+            let (runtime_name, protocol) = row
+                .source_id
+                .as_deref()
+                .or(row.source_name.as_deref())
+                .and_then(|id| channel_meta.get(id).copied())
+                .unwrap_or((None, None));
+            ModelInfo {
+                id: row.value,
+                name: Some(row.name),
+                provider: row.source_id.clone(),
+                group: Some(agent.to_string()),
+                description: None,
+                context_window: None,
+                max_output_tokens: None,
+                reasoning_effort_options: row.efforts,
+                default_reasoning_effort: None,
+                supports_vision: None,
+                agents: Some(vec![agent.to_string()]),
+                tags: Vec::new(),
+                deprecated: None,
+                source_id: row.source_id,
+                source_name: row.source_name,
+                runtime_name: runtime_name.map(str::to_string),
+                protocol: protocol.map(str::to_string),
+                available: machine.is_some().then_some(row.available),
+                unavailable_reason: row.unavailable_reason.map(str::to_string),
+                is_current: current.is_some().then_some(row.is_current),
+            }
         })
         .collect();
     Ok(Json(ModelCatalogResponse {
