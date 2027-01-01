@@ -39,6 +39,14 @@ export type TurnWorkHeader = {
     endedAt: number | null
     durationMs?: number
     running: boolean
+    /**
+     * True only for the first work-bearing run of a user turn, which owns the
+     * single unified "Working for / Worked for" turn clock. Subsequent runs in
+     * the same turn (split by system/workflow/steered rows) set `showClock: false`
+     * so they never render a duplicate clock while still retaining full work
+     * folding and tool-summary metadata.
+     */
+    showClock?: boolean
     /** Tool calls in this response group's work portion (flat, in order). */
     tools?: ToolCallBlock[]
     /** True when the group's work arrives as grouped tool blocks rather than standalone rows. */
@@ -496,12 +504,6 @@ export function computeTurnWorkHeaders(
     for (let index = 0; index < turns.length; index += 1) {
         const turn = turns[index]!
         if (!turn.hasWork) continue
-        // The header belongs to the first message run that actually carries
-        // work: a plain text preamble followed by tool work still gets one
-        // "Worked for" panel, and later runs in the same turn never get a
-        // second clock of their own.
-        const headerRun = turn.runs.find((run) => run.hasWork)
-        if (!headerRun) continue
         let running = false
         if (isRunning) {
             if (activeTurnStartedAt !== null) {
@@ -520,14 +522,27 @@ export function computeTurnWorkHeaders(
         // stamp), so the two clocks never show different elapsed values.
         const activeStart = positiveStartValue(activeTurnStartedAt)
         const startedAt = running && activeStart !== null ? activeStart : turn.startedAt
-        headers.set(headerRun.firstId, {
-            startedAt,
-            endedAt: turn.endedAt,
-            durationMs,
-            running,
-            tools: headerRun.toolsAtLastText ?? headerRun.tools,
-            hasGroupedTools: headerRun.toolsAtLastText !== null ? headerRun.hasGroupedToolsAtLastText : headerRun.hasGroupedTools,
-        })
+        // Only the first work-bearing run owns the unified turn clock
+        // (`showClock: true`). Continuation runs in the same turn (after a
+        // system notice, workflow card, or steered follow-up) still receive
+        // their own work-folding header with `showClock: false` so interleaved
+        // thinking/tool rows always fold cleanly inside WorkSummaryGroup
+        // instead of spilling raw to the top-level thread.
+        let clockAssigned = false
+        for (const run of turn.runs) {
+            if (!run.hasWork) continue
+            const showClock = !clockAssigned
+            clockAssigned = true
+            headers.set(run.firstId, {
+                startedAt,
+                endedAt: turn.endedAt,
+                durationMs,
+                running,
+                showClock,
+                tools: run.toolsAtLastText ?? run.tools,
+                hasGroupedTools: run.toolsAtLastText !== null ? run.hasGroupedToolsAtLastText : run.hasGroupedTools,
+            })
+        }
     }
     return headers
 }

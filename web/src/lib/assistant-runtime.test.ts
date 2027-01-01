@@ -954,13 +954,20 @@ describe('computeTurnWorkHeaders', () => {
             agentText('a1', { createdAt: 1_500, invokedAt: 1_000, text: 'done' }),
         ]
         const headers = computeTurnWorkHeaders(blocks, true, 1_000)
-        expect([...headers.keys()]).toEqual(['r1'])
+        expect([...headers.keys()]).toEqual(['r1', 't2'])
         expect(headers.get('r1')).toMatchObject({
             startedAt: 1_000,
             endedAt: 1_500,
             running: true,
+            showClock: true,
         })
-        expect(headers.has('t2')).toBe(false)
+        expect(headers.get('t2')).toMatchObject({
+            startedAt: 1_000,
+            endedAt: 1_500,
+            running: true,
+            showClock: false,
+        })
+        expect([...headers.values()].filter((h) => h.showClock === true)).toHaveLength(1)
     })
 
     it('uses the active turn start for the running header so both working clocks agree', () => {
@@ -983,8 +990,10 @@ describe('computeTurnWorkHeaders', () => {
             agentText('a1', { createdAt: 1_400, invokedAt: 1_000, text: 'done' }),
         ]
         const headers = computeTurnWorkHeaders(blocks, true, 1_000)
-        expect([...headers.keys()]).toEqual(['r1'])
-        expect(headers.size).toBe(1)
+        expect([...headers.keys()]).toEqual(['r1', 't1'])
+        expect(headers.get('r1')?.showClock).toBe(true)
+        expect(headers.get('t1')?.showClock).toBe(false)
+        expect([...headers.values()].filter((h) => h.showClock === true)).toHaveLength(1)
     })
 
     it('puts the single header on the first work-bearing run when a text preamble precedes an event', () => {
