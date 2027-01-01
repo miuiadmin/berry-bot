@@ -921,6 +921,8 @@ where
 
 mod collect;
 pub use collect::*;
+mod gateway_dispatch;
+pub use gateway_dispatch::*;
 
 // ---------------------------------------------------------------------------
 // Settings page (management REST)
@@ -1233,6 +1235,12 @@ pub struct CreateModelCatalogSourceRequest {
     /// machine's loopback); every caller's calls go through that runner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_machine_id: Option<String>,
+    /// The Agent Runtime whose embedded gateway serves this channel
+    /// (2.2-W1-08 / P10): its routes + key are dispatched there. A manual
+    /// source names one explicitly; a collected one starts at the reporting
+    /// machine and the owner may rebind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serving_runtime_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<CatalogSourceClaude>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1262,6 +1270,14 @@ pub struct UpdateModelCatalogSourceRequest {
         deserialize_with = "double_option"
     )]
     pub relay_machine_id: Option<Option<String>>,
+    /// Rebind the channel's serving runtime (2.2-W1-08 / P10); absent =
+    /// unchanged, `null` or `""` = no runtime bound.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub serving_runtime_id: Option<Option<String>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

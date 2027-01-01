@@ -20,6 +20,7 @@ pub mod drafts;
 pub mod error;
 pub mod files;
 pub mod fork_http;
+pub mod gateway_dispatch;
 pub mod http;
 pub mod http_guard;
 pub mod list_changes;

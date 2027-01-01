@@ -882,6 +882,10 @@ async fn handle_hello(
         agents: crate::availability::advertised_agents(hello.capabilities.as_ref()),
         keeps_turns: hello.active_turns.is_some(),
         relays: hello.relays_model_calls.unwrap_or(false),
+        gateway_routes: hello
+            .capabilities
+            .as_ref()
+            .is_some_and(|capabilities| capabilities.gateway_routes),
         local: crate::availability::advertised_local(hello.capabilities.as_ref()),
         steers: crate::availability::advertised_steer(hello.capabilities.as_ref()),
         awaits_prompt_receipt: crate::availability::advertised_prompt_receipt(
@@ -991,6 +995,9 @@ async fn handle_hello(
     // A runner that can have its setup read hands its gateways' keys up
     // when its record is missing or stale (E-07).
     crate::model_catalog_http::collect_if_stale(state, &machine_id, hello.capabilities.as_ref());
+    // Hand this runtime the routes + keys of the channels bound to it
+    // (2.2-W1-08 / P10); a fresh runner starts with whatever its file had.
+    crate::gateway_dispatch::push_runtime_in_background(state, &machine_id);
     true
 }
 

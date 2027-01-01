@@ -782,6 +782,9 @@ pub(super) fn merge_claude(
         entry_index = Some(snap.sources.len() - 1);
     }
     let index = entry_index.unwrap_or_default();
+    if snap.sources[index].source.serving_runtime_id.is_none() {
+        snap.sources[index].source.serving_runtime_id = Some(machine_id.to_string());
+    }
     let source_id = snap.sources[index].source.id.clone();
     if let Some(key) = setup.key.as_deref().filter(|key| !key.trim().is_empty())
         && !snap.sources[index].holds_key()

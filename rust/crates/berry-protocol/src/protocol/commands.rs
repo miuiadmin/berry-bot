@@ -554,6 +554,10 @@ pub struct RunnerCapabilities {
     /// This runner can have its agent setups and keys read (`hub.collect`).
     #[serde(skip_serializing_if = "is_false")]
     pub model_setup: bool,
+    /// This runner answers `hub.gateway.configure`: its embedded model
+    /// gateway's routes can be pushed from the hub without a restart.
+    #[serde(skip_serializing_if = "is_false")]
+    pub gateway_routes: bool,
     /// This runner answers `hub.local`.
     #[serde(skip_serializing_if = "is_false")]
     pub local_reads: bool,

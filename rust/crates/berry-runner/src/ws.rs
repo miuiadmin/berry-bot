@@ -107,6 +107,9 @@ pub(crate) struct Shared {
     pub(crate) next_ask_id: AtomicU64,
     /// Model calls made for the hub (`hub.relay_open`), by call id.
     pub(crate) relay_calls: Arc<RelayCallManager>,
+    /// This runtime's embedded model gateway (`hub.gateway.configure` pushes
+    /// its routes and keys); `None` when the gateway is turned off.
+    pub(crate) gateway: Option<Arc<crate::model_gateway::GatewayState>>,
     /// Bounded local deduplication table of non-cancelled completed prompts
     /// (`(session_id, client_message_id)`) persisted atomically beside the
     /// spool (Wave 3 / Constitution G3).
@@ -139,6 +142,7 @@ impl Shared {
         config: &RunnerConfig,
         outbox: Arc<Outbox>,
         shutdown: CancellationToken,
+        gateway: Option<Arc<crate::model_gateway::GatewayState>>,
     ) -> Result<Arc<Self>, String> {
         let registry = Arc::new(AgentRegistry::build(
             &config.agent_spec,
@@ -167,6 +171,7 @@ impl Shared {
             config: config.clone(),
             registry,
             relay_calls: Arc::new(RelayCallManager::new(outbox.clone())),
+            gateway,
             outbox,
             sessions: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
@@ -561,7 +566,7 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
     startup_cleanup(&config);
     // Track 3-B: the shared model gateway rides with the Agent Runtime — any
     // host that runs a runner has this loopback engine (unless turned off).
-    crate::model_gateway::spawn_in_background(config.state_dir.as_deref());
+    let gateway = crate::model_gateway::spawn_in_background(config.state_dir.as_deref());
     // A build put beside the executable while something was running is put in
     // place now that nothing is; this process ends, and whatever runs the
     // runner starts the new one.
@@ -578,7 +583,7 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
         }
     }
     let outbox = Outbox::new(open_spool(&config));
-    let shared = Shared::build(&config, outbox.clone(), shutdown.clone())?;
+    let shared = Shared::build(&config, outbox.clone(), shutdown.clone(), gateway)?;
     let hub_urls = crate::config::resolve_hub_urls(
         &config.hub_url,
         std::env::var("BERRY_HUB_URLS").ok().as_deref(),
@@ -656,7 +661,7 @@ pub async fn run_once(config: &RunnerConfig) -> Result<(), String> {
     startup_cleanup(config);
     let outbox = Outbox::new(open_spool(config));
     let shutdown = CancellationToken::new();
-    let shared = Shared::build(config, outbox.clone(), shutdown.clone())?;
+    let shared = Shared::build(config, outbox.clone(), shutdown.clone(), None)?;
     let result = run_once_inner(config, Some(&shutdown), &shared).await;
     shared.settle().await;
     if let Some(spool) = outbox.spool() {
@@ -735,6 +740,9 @@ async fn run_once_inner(
                     // This runner can have its agent setups and keys read
                     // (`hub.collect`), so the hub may file its gateways (E-07).
                     model_setup: true,
+                    // This runner's embedded model gateway takes route+key
+                    // pushes from the hub without a restart (`2.2-W1-08`).
+                    gateway_routes: true,
                     // This runner answers `hub.local`: what its working
                     // directories hold (skills, files, Git) for the page.
                     local_reads: true,

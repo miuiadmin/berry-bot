@@ -76,6 +76,9 @@ pub struct RunnerHandle {
     /// The agents whose adapter can steer (`capabilities.steeringAgents`),
     /// when the runner said; `None` for an older runner (DSH only).
     pub steering_agents: Option<Vec<String>>,
+    /// Whether the runner takes pushed embedded model gateway routes
+    /// (`hub.gateway.configure`, 2.2-W1-08 / P10).
+    pub gateway_routes: bool,
     /// Whether the runner sends an `accepted` receipt when it takes a prompt
     /// (`capabilities.acceptedReceipt`): until it arrives the prompt's message
     /// stays `sent`, not `dispatched`.

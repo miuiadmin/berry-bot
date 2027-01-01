@@ -32,11 +32,13 @@ use super::{RouteConfig, RoutesConfig};
 /// turn is not cut at axum's 2 MiB default before the engine sees it.
 pub const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 
-/// Shared state of one gateway listener.
-#[derive(Debug, Clone)]
+/// Shared state of one gateway listener. The route table is replaced in
+/// place when the hub dispatches new routes (`hub.gateway.configure`), so
+/// route/key changes take effect without restarting the runner.
+#[derive(Debug)]
 pub struct GatewayState {
-    pub config: RoutesConfig,
-    pub token: Option<String>,
+    config: std::sync::RwLock<RoutesConfig>,
+    token: std::sync::RwLock<Option<String>>,
     pub client: reqwest::Client,
 }
 
@@ -55,14 +57,48 @@ impl GatewayState {
             .build()
             .map_err(|err| format!("model gateway http client: {err}"))?;
         Ok(Self {
-            config,
-            token,
+            config: std::sync::RwLock::new(config),
+            token: std::sync::RwLock::new(token),
             client,
         })
     }
 
-    fn route_for(&self, model: &str) -> Option<&RouteConfig> {
-        self.config.route_for(model)
+    pub fn routes_len(&self) -> usize {
+        self.config
+            .read()
+            .map(|guard| guard.routes.len())
+            .unwrap_or(0)
+    }
+
+    pub fn config(&self) -> RoutesConfig {
+        self.config
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    fn route_for(&self, model: &str) -> Option<RouteConfig> {
+        self.config
+            .read()
+            .ok()
+            .and_then(|guard| guard.route_for(model).cloned())
+    }
+
+    fn token(&self) -> Option<String> {
+        self.token.read().ok().and_then(|guard| guard.clone())
+    }
+
+    /// Replace the route table atomically after validating it; the caller
+    /// token is kept (it belongs to the local agents, not the hub dispatch).
+    pub fn replace_routes(&self, config: RoutesConfig) -> Result<usize, String> {
+        config.validate()?;
+        let mut guard = self
+            .config
+            .write()
+            .map_err(|_| "gateway routes lock poisoned".to_string())?;
+        let applied = config.routes.len();
+        guard.routes = config.routes;
+        Ok(applied)
     }
 }
 
@@ -107,7 +143,7 @@ pub async fn serve(bind: &str, state: Arc<GatewayState>) -> Result<(), String> {
         .unwrap_or_else(|_| bind.to_string());
     tracing::info!(
         bind = %addr,
-        routes = state.config.routes.len(),
+        routes = state.routes_len(),
         "embedded model gateway listening"
     );
     axum::serve(listener, router(state))
@@ -120,7 +156,7 @@ async fn health(State(state): State<Arc<GatewayState>>) -> Response {
         "status": "ok",
         "service": "berry-model-gateway",
         "runtime": "berry-agent-runtime",
-        "routes": state.config.routes.len()
+        "routes": state.routes_len()
     }))
     .into_response()
 }
@@ -138,8 +174,8 @@ async fn list_models(
             "gateway-unauthorized",
         );
     }
-    let data: Vec<Value> = state
-        .config
+    let config = state.config();
+    let data: Vec<Value> = config
         .routes
         .iter()
         .map(|route| {
@@ -246,7 +282,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 fn authorized(state: &GatewayState, headers: &HeaderMap, uri: &Uri) -> bool {
-    let Some(expected) = state.token.as_deref() else {
+    let Some(expected) = state.token() else {
         return true;
     };
     candidate_tokens(headers, uri)
@@ -368,7 +404,7 @@ async fn handle(
         .clone()
         .filter(|model| !model.trim().is_empty())
         .unwrap_or_else(|| model_name.clone());
-    let Ok(upstream_key) = resolve_key(route) else {
+    let Ok(upstream_key) = resolve_key(&route) else {
         return error_response(
             protocol,
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -400,7 +436,7 @@ async fn handle(
             protocol,
             &upstream_model,
             &upstream_key,
-            route,
+            &route,
             wants_stream,
         )
         .await;
@@ -519,6 +555,14 @@ async fn handle(
 }
 
 fn resolve_key(route: &RouteConfig) -> Result<String, String> {
+    if let Some(key) = route
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        return Ok(key.to_string());
+    }
     if let Some(name) = route
         .api_key_env
         .as_deref()
@@ -816,6 +860,54 @@ mod tests {
             "https://a"
         );
         assert_eq!(config.route_for("anything").unwrap().base_url, "https://c");
+    }
+
+    #[test]
+    fn routes_are_replaced_in_place_and_inline_keys_resolve() {
+        let state = GatewayState::new(RoutesConfig::default(), None).unwrap();
+        assert!(state.route_for("glm-5.4").is_none());
+        let route = RouteConfig {
+            model: "glm-5.4".to_string(),
+            upstream_protocol: "anthropic-messages".to_string(),
+            base_url: "https://gw.example.com".to_string(),
+            upstream_model: None,
+            api_key_env: None,
+            api_key_file: None,
+            api_key: Some("sk-inline".to_string()),
+            source_id: Some("src_1".to_string()),
+            channel: Some("super".to_string()),
+        };
+        assert_eq!(
+            state
+                .replace_routes(RoutesConfig {
+                    token: None,
+                    routes: vec![route.clone()],
+                })
+                .unwrap(),
+            1
+        );
+        let current = state.route_for("glm-5.4").unwrap();
+        assert_eq!(current.source_id.as_deref(), Some("src_1"));
+        assert_eq!(resolve_key(&current).unwrap(), "sk-inline");
+        assert_eq!(state.routes_len(), 1);
+        let bad = RouteConfig {
+            upstream_protocol: "nope".to_string(),
+            ..route
+        };
+        assert!(
+            state
+                .replace_routes(RoutesConfig {
+                    token: None,
+                    routes: vec![bad],
+                })
+                .is_err()
+        );
+        assert!(
+            state.route_for("glm-5.4").is_some(),
+            "an invalid push leaves the old routes in place"
+        );
+        state.replace_routes(RoutesConfig::default()).unwrap();
+        assert!(state.route_for("glm-5.4").is_none());
     }
 
     #[tokio::test]

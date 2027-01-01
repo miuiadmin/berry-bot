@@ -40599,6 +40599,10 @@
                 "null"
               ]
             },
+            "gatewayRoutes": {
+              "description": "This runner answers `hub.gateway.configure`: its embedded model\ngateway's routes can be pushed from the hub without a restart.",
+              "type": "boolean"
+            },
             "localReads": {
               "description": "This runner answers `hub.local`.",
               "type": "boolean"

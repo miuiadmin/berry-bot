@@ -215,6 +215,7 @@ async fn create_source(
                 has_key = source.has_key,
                 "a model gateway was created"
             );
+            crate::gateway_dispatch::refresh_in_background(&state);
             status_response(&state).await
         }
         Err(err) => catalog_error(err).into_response(),
@@ -322,6 +323,7 @@ async fn update_source(
         return catalog_error(err).into_response();
     }
     state.relay_routes.forget(&id);
+    crate::gateway_dispatch::refresh_in_background(&state);
     status_response(&state).await
 }
 
@@ -337,6 +339,7 @@ async fn delete_source(
         return catalog_error(err).into_response();
     }
     state.relay_routes.forget(&id);
+    crate::gateway_dispatch::refresh_in_background(&state);
     Json(
         state
             .model_catalog
@@ -371,6 +374,7 @@ async fn set_source_key(
         Err(err) => return catalog_error(err).into_response(),
     };
     state.relay_routes.forget(&id);
+    crate::gateway_dispatch::refresh_in_background(&state);
     tracing::info!(source_id = %id, replaced = had_key, "a gateway's key was handed to the hub");
     if !had_key {
         let catalog = state.model_catalog.clone();
@@ -397,6 +401,7 @@ async fn clear_source_key(
         Err(err) => return catalog_error(err).into_response(),
     };
     state.relay_routes.forget(&id);
+    crate::gateway_dispatch::refresh_in_background(&state);
     tracing::info!(source_id = %id, had_key, "the key the hub held for a gateway was forgotten");
     key_response(id, had_key, false).await
 }
@@ -463,6 +468,7 @@ async fn add_model(
     {
         return catalog_error(err).into_response();
     }
+    crate::gateway_dispatch::refresh_in_background(&state);
     status_response(&state).await
 }
 
@@ -482,6 +488,7 @@ async fn update_model(
     if let Err(err) = state.model_catalog.update_model(&id, request).await {
         return catalog_error(err).into_response();
     }
+    crate::gateway_dispatch::refresh_in_background(&state);
     status_response(&state).await
 }
 
@@ -522,6 +529,7 @@ async fn delete_model(
     if let Err(err) = state.model_catalog.delete_model(&id).await {
         return catalog_error(err).into_response();
     }
+    crate::gateway_dispatch::refresh_in_background(&state);
     status_response(&state).await
 }
 
@@ -550,6 +558,7 @@ async fn delete_machine(
     if let Err(err) = state.model_catalog.delete_machine(&id).await {
         return catalog_error(err).into_response();
     }
+    crate::gateway_dispatch::refresh_in_background(&state);
     status_response(&state).await
 }
 
@@ -569,6 +578,7 @@ async fn disable(State(state): State<AppState>, headers: HeaderMap) -> Response 
     if let Err(err) = state.model_catalog.disable().await {
         return catalog_error(err).into_response();
     }
+    crate::gateway_dispatch::refresh_in_background(&state);
     status_response(&state).await
 }
 
@@ -802,6 +812,10 @@ async fn read_setup(
         .merge_collected(machine_id, name.as_deref(), &answer)
         .await
         .map_err(|err| format!("store-error: {err}"))?;
+    // The collected channels may be newly bound to this runtime: hand it
+    // the fresh routes + keys right away (2.2-W1-08 / P10).
+    crate::gateway_dispatch::push_runtime_in_background(state, machine_id);
+    crate::gateway_dispatch::refresh_in_background(state);
     if !gained.is_empty() {
         let catalog = state.model_catalog.clone();
         let gained = gained.clone();
