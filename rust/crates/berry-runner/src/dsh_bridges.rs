@@ -60,6 +60,21 @@ const SNAPSHOT_MAX: usize = 256 * 1024;
 /// own stream.
 pub const SUBAGENT_SNAPSHOT_MAX: usize = 64 * 1024;
 
+/// How long a model-issued `job_output(wait: true)` may block in one call.
+/// The upstream default is 10 minutes; during such a wait DSH emits no
+/// assistant text and no ACP tool update, so a Berry turn could sit silent
+/// long enough for the hub's 5-minute stall notice. A 30-second cap returns
+/// the current job output to the model, which can then respond or decide its
+/// next step.
+pub const DSH_JOB_WAIT_CAP_MS: u64 = 30_000;
+
+fn stream_patch(plugin_path_json: &str) -> String {
+    format!(
+        "- insert:\n    - id: berry-assistant-stream\n      name: {plugin_path_json}\n- id: tool-jobs\n  config:\n    waitTimeoutMs: {cap}\n    maxWaitTimeoutMs: {cap}\n",
+        cap = DSH_JOB_WAIT_CAP_MS
+    )
+}
+
 /// Where the hub and the session are to a turn: the question bridge asks
 /// through it, as the adapter's own question handlers do.
 #[derive(Clone)]
@@ -246,10 +261,9 @@ impl DshBridges {
                     &bridge_dir,
                     "streamer.mjs",
                     STREAMER,
-                    &format!(
-                        "- insert:\n    - id: berry-assistant-stream\n      name: {}\n",
-                        serde_json::to_string(&bridge_dir.join("streamer.mjs"))
-                            .map_err(|err| err.to_string())?
+                    &stream_patch(
+                        &serde_json::to_string(&bridge_dir.join("streamer.mjs"))
+                            .map_err(|err| err.to_string())?,
                     ),
                 )?;
                 let acp_session = acp_session.clone();
@@ -1022,6 +1036,13 @@ pub enum Notice {
         root_call_id: Option<String>,
         owner: Option<String>,
     },
+    /// Live tail of a DSH job's output while a model-issued `job_output`
+    /// call waits on it (from the jobs registry's output ring).
+    JobOutput {
+        job_id: String,
+        call_id: Option<String>,
+        text: String,
+    },
     /// A DSH job settled (completed / killed / failed).
     JobSettled {
         job_id: String,
@@ -1502,6 +1523,11 @@ mod tests {
             parse(json!({"kind": "job-settled", "jobId": "j-1", "status": "completed", "exitCode": 0, "cause": "exit", "result": "done"})),
             Some(StreamEvent::Notice { notice: Notice::JobSettled { ref job_id, ref cause, ref result, .. }, .. })
                 if job_id == "j-1" && cause.as_deref() == Some("exit") && result.as_deref() == Some("done")
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "job-output", "jobId": "j-1", "callId": "call-1", "text": "line one\nline two"})),
+            Some(StreamEvent::Notice { notice: Notice::JobOutput { ref job_id, ref call_id, ref text }, .. })
+                if job_id == "j-1" && call_id.as_deref() == Some("call-1") && text == "line one\nline two"
         ));
         assert!(matches!(
             parse(json!({"kind": "goal-change", "operation": "update", "goalId": "g-1", "objective": "ship", "phase": "active", "revision": 3, "maxGoalRounds": 5, "roundsStarted": 2, "blockedCode": "X"})),
@@ -2014,5 +2040,14 @@ mod tests {
         assert!(parse_stream_event(&json!({
             "type": "subagent-snapshot", "sessionId": "parent-1", "childId": "child-1", "attemptId": "a1", "text": over
         })).is_none());
+    }
+
+    #[test]
+    fn stream_patch_caps_dsh_job_output_waits() {
+        let patch = stream_patch("\"/tmp/streamer.mjs\"");
+        assert!(patch.contains("id: berry-assistant-stream"));
+        assert!(patch.contains("id: tool-jobs"));
+        assert!(patch.contains("waitTimeoutMs: 30000"));
+        assert!(patch.contains("maxWaitTimeoutMs: 30000"));
     }
 }
