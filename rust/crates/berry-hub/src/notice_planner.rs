@@ -196,7 +196,8 @@ fn lock_notice_states(
 
 /// Seed the per-session notice derivation state from the last bounded event
 /// window when the hub has not seen this session yet (fresh process/restart).
-async fn ensure_notice_state(state: &AppState, session_id: &str, exclude_event_id: &str) {
+async fn ensure_notice_state(state: &AppState, current: &BerryEvent) {
+    let session_id = &current.session_id;
     if lock_notice_states(state).contains_key(session_id) {
         return;
     }
@@ -207,7 +208,19 @@ async fn ensure_notice_state(state: &AppState, session_id: &str, exclude_event_i
         .unwrap_or_default();
     let mut derived = NoticeState::new();
     for event in events {
-        if event.event_id == exclude_event_id {
+        if event.event_id == current.event_id {
+            continue;
+        }
+        // A runner batch commits every event before the hub enqueues its
+        // notifications one by one. Hydration must only fold history older
+        // than the event being processed: folding later committed events now
+        // would make their own pass re-apply them and stateful planners
+        // (UsageUpdated overflow thresholds) drop the notices.
+        if let (Some(current_seq), Some(stored_seq), Some(current_epoch), Some(stored_epoch)) =
+            (current.seq, event.seq, current.epoch, event.epoch)
+            && current_epoch == stored_epoch
+            && stored_seq >= current_seq
+        {
             continue;
         }
         derived.apply_event(&event);
@@ -229,7 +242,7 @@ pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
     if !state.config.notice_planner || matches!(event.origin, Some(Origin::Replay)) {
         return;
     }
-    ensure_notice_state(state, &event.session_id, &event.event_id).await;
+    ensure_notice_state(state, event).await;
     let records = {
         let mut states = lock_notice_states(state);
         let derived = states.entry(event.session_id.clone()).or_default();

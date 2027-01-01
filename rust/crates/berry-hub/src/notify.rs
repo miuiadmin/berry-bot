@@ -731,6 +731,15 @@ fn sanitize_notification(message: &NotificationMessage) -> NotificationMessage {
     sanitized
 }
 
+/// What the sinks of one message did, for callers (the outbox worker) that
+/// need this message's own result rather than a shared tally delta.
+#[derive(Debug, Default, Clone, Copy)]
+struct DeliverySummary {
+    taken: bool,
+    failed: u32,
+    refused: u32,
+}
+
 async fn send_notification_message(
     client: &reqwest::Client,
     config: &NotifyConfig,
@@ -739,7 +748,7 @@ async fn send_notification_message(
     hub: Option<&AppState>,
     message: &NotificationMessage,
     sinks: Sinks,
-) {
+) -> DeliverySummary {
     let serverchan = sinks == Sinks::All;
     let (webhook, telegram, serverchan) = tokio::join!(
         send_webhook(client, config, message),
@@ -775,6 +784,7 @@ async fn send_notification_message(
         },
     );
     let now = crate::state::now_ms();
+    let mut summary = DeliverySummary::default();
     let mut tallies = tallies
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -784,9 +794,16 @@ async fn send_notification_message(
         (SERVERCHAN, serverchan),
     ] {
         if let Some(outcome) = outcome {
+            match outcome {
+                SinkOutcome::Taken => summary.taken = true,
+                SinkOutcome::Failed => summary.failed += 1,
+                SinkOutcome::Refused => summary.refused += 1,
+                SinkOutcome::Held => {}
+            }
             tallies[index].note(outcome, now);
         }
     }
+    summary
 }
 
 impl Notifier {
@@ -1152,21 +1169,9 @@ impl Notifier {
             text: truncate_chars(text, MAX_TEXT_CHARS),
             timestamp: now,
         };
-        let tallies = |this: &Self| {
-            let guard = this
-                .tallies
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (
-                guard.iter().map(|t| u64::from(t.taken)).sum::<u64>(),
-                guard.iter().map(|t| u64::from(t.failed)).sum::<u64>(),
-                guard.iter().map(|t| u64::from(t.refused)).sum::<u64>(),
-            )
-        };
-        let (before_taken, before_failed, before_refused) = tallies(self);
         let sanitized = sanitize_notification(&message);
         let hub = self.hub();
-        send_notification_message(
+        let summary = send_notification_message(
             &self.client,
             &self.config,
             &self.serverchan_budget,
@@ -1176,13 +1181,10 @@ impl Notifier {
             sinks,
         )
         .await;
-        let (after_taken, after_failed, after_refused) = tallies(self);
-        let delta_taken = after_taken.saturating_sub(before_taken);
-        let delta_failed = after_failed.saturating_sub(before_failed);
-        let delta_refused = after_refused.saturating_sub(before_refused);
-        if delta_taken == 0 && (delta_failed > 0 || delta_refused > 0) {
+        if !summary.taken && (summary.failed > 0 || summary.refused > 0) {
             return Err(format!(
-                "notification sink delivery failed ({delta_failed} failed, {delta_refused} refused, 0 delivered)"
+                "notification sink delivery failed ({} failed, {} refused, 0 delivered)",
+                summary.failed, summary.refused
             ));
         }
         Ok(())

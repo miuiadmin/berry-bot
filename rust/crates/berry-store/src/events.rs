@@ -722,7 +722,7 @@ impl Store {
         let limit = limit.clamp(1, 2000);
         let session = sqlx::query("SELECT epoch FROM sessions WHERE id = ?")
             .bind(session_id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await?;
         let Some(session) = session else {
             return Ok(Vec::new());
@@ -735,7 +735,7 @@ impl Store {
             .bind(session_id)
             .bind(epoch)
             .bind(limit)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await?;
         let mut events = Vec::with_capacity(rows.len());
         for row in &rows {
