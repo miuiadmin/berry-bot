@@ -169,8 +169,13 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
      - 清除 `notice.rs:1221` `serde_json::from_value`（-17.6 KB）及 `BrowserLocalStorage` 死 `ClientState` vtable serde（-19+ KB）；
      - feature-gate `event-ser`（Wasm 关闭 `BerryEvent: Serialize`，传 `Arc<BerryEvent>`，-55.3 KB）、`schema`（`schemars`）、`event-id`（`sha2`/`hex`）；表驱动瘦身 `NoticeState::apply_event`（71.9 KB → ≤ 15 KB）；`wasm32` 去 `tokio/futures` 改轻量单线程原语（-68.3 KB）。
   3. **Wire 载荷降噪与强类型握手**：全量补齐 478 处 `skip_serializing_if = "Option::is_none"`（最小 `MessageDelta` `636 B → ≤ 300 B`）；`HubHello/HubWelcome` 能力与限额全部强类型化；`berry-protocol.schema.json` 共享 `$defs` 体积 `< 400 KiB`。
-- **硬指标**：Store / Client-Core / Wasm 78 事件交叉回放 **0 差异**；Wasm **`≤ 420 KiB` gzip-9**（CI `twiggy` 门禁确认 `ContentDeserializer = 0 B`）；最小 `MessageDelta` **`≤ 300 B`**。
-- **明确非目标**：不引入二进制协议（Protobuf/FlatBuffers）破坏 HTTP/WS 调试可读性；保留 JSON 并通过 `skip_serializing_if` 实现 ≥ 50% 压缩。
+  4. **厚 Rust Core 双层切片 + 6 大跨端 Presenter + 增量 Patch（Web/Android/iOS 极致变薄）**：
+     - **双层切片防 Wasm 膨胀**：`berry-client-kernel`（Web Wasm + Mobile UniFFI 共用，零 `tokio`/`reqwest`/`ContentDeserializer`）承接全部纯呈现模型；`berry-client-native`（仅 Android/iOS UniFFI + CLI，不进 Wasm）承接 `SqliteStorage`、`reqwest`、`berry-push-v1` E2E 解密、PTY `/ws/v1/terminal` 与多线程 `tokio`。
+     - **6 大业务 Presenter 统一收口至 Rust**：① `TimelineRenderModel`（`toolGroup` 折叠、连续 thinking/tool 合并、子代理/工作流嵌套卡片、稳定 `rowKey`/`rowHash` 与窗口去重）；② `SidebarViewModel`（置顶/归档/分组/未读/注意力优先级/搜索高亮）；③ `ComposerCapabilityModel`（9 种 Agent model/effort/mode/reasoning 联动与 Context Window 预算格式化）；④ `InteractionPresenter`（权限/提问/计划卡摘要、ACP `optionId` 匹配与 allow-always 推导）；⑤ `Drafts & Outbox`（草稿、排队对账、附件与退避重试）；⑥ `PushDecoder`（`berry-push-v1` E2E 解密 + DeepLink 路由）。
+     - **增量 Patch 过边界**：实时帧只跨 Wasm/UniFFI 传 `TimelinePatch { upsertItems, removeKeys, headSeq }`（单次流式增量只传 1 条变动卡片），严禁每次事件整树序列化。
+     - **5 条端侧物理红线（严禁塞进 Rust）**：60–120fps 滚动/手势/IME 光标输入态；重型渲染引擎（`shiki`/`katex`/`mermaid`/`xterm.js`）；OS 原生服务（FCM/APNs/Keychain/Service Worker/文件选择器）；i18n 多语言字典（Rust 只吐 `code + params`）；React/Compose/SwiftUI 视觉组件。
+- **硬指标**：Store / Client-Core / Wasm 78 事件交叉回放 **0 差异**；裸核 Wasm **`≤ 420 KiB`**、含全部 6 大 Presenter 后 Wasm 稳守 **`≤ 450 KiB` gzip-9**（CI `twiggy` 确认 `ContentDeserializer = 0 B`）；最小 `MessageDelta` **`≤ 300 B`**；流式单帧跨边界 Patch 仅含变动项。
+- **明确非目标**：不引入二进制协议（Protobuf/FlatBuffers）破坏 HTTP/WS 调试可读性；不把高频滚动/IME/代码高亮/i18n 字典塞进 Rust Core。
 
 ### P3 · 真零复制 `epoch_cuts`、4x 写放大止血与分段锁高并发中枢
 - **目标设计**：
@@ -197,20 +202,22 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 - **硬指标**：`berry-runner/src` 残留 `BERRY_SESSION_TOKEN` **= 0**、旧 MCP 胶水 **= 0 LOC**；OTA 签名 + 206 + 双二进制原子换装 CI 全绿；4 架构发布全绿。
 - **明确非目标**：不开发第三方插件商店 UI，插件管理以声明式 TOML/JSON + `berry plugin` CLI 为主。
 
-### P6 · Web `core-bridge` 分阶段绞杀与极速首屏（`index-*.js ≤ 350 KB`）
+### P6 · Web `core-bridge` 清零与极薄 React 呈现壳（非 UI `105K → 5–8K LOC` · `index-*.js ≤ 350 KB`）
 - **目标设计**：
   1. **Wave 0 零风险快赢**：物理删除 38 个死 Voice/Dictation/Passkey 文件（6,146 LOC）及 `@elevenlabs/*`、`@simplewebauthn/browser`（**立减 `488 KB` `vendor-voice` 块**）；斩断 `agentUpdate.ts:3` 对 `facade` 的静态导入与入口层 Zod v4 拖曳（`index-*.js` 先砍半）。
   2. **4 阶段按域绞杀 170 条 Legacy RouteDef**：补全 `web-parity-baseline`（纳入 `facadeRoutes.ts` 27 条 P0），由 `berry-protocol` 生成零 Zod 运行时负担的轻量 TS 契约；按「Stage 1 78 条 CRUD → Stage 2 37 条核心读 → Stage 3 38 条会话操作 → Stage 4 切 `BerryClientWasm` 轻 selector 直读 `SessionView`」依次物理删除 `web/src/core-bridge` 全部文件、`routes-*.ts`、`events*.ts`、`projections*.ts`、`useSSE.ts` 与 `message-window-store`/`reducerTimeline` 等 23.7K LOC TS 影子状态，只留 **`≤ 2,000 LOC` 无业务逻辑的原生 v1 呈现薄壳**（所有状态/协议/请求/持久化在 Rust/Wasm）。
-  3. **Bundle 与可观测门禁**：拆分 `SessionChat` 与 13 个贴 1,500 行边界的组件，清理语言包死 key（-30%）；CI 增加 `bun audit` + Vite 分块体积硬阻断。
-- **硬指标**：`web/src/core-bridge` **0 文件 / 0 LOC / 0 Legacy RouteDef**；旧 TS 影子状态（`message-window-store`、`reducerTimeline`、`useSSE`、chat 投影、outbox/send 等业务逻辑）**0 LOC**，只余无业务逻辑的原生 v1 呈现薄壳（≤ 2,000 LOC，状态/协议/持久化全在 Rust/Wasm）；`index-*.js ≤ 350 KB` raw（`≤ 110 KiB` gz）；`SessionChat ≤ 350 KB` raw；`vendor-voice = 0 KB`。
+  3. **直消费 Rust Presenter 彻底压薄 `chat/`、`hooks/` 与 `lib/`**：Web 时间线直接订阅 `TimelinePatch` 渲染 `RenderItem[]`，侧栏/模型选择器/权限与提问卡直接绑定 Rust Presenter 输出，整体非 UI 代码从现 `~105K LOC` 压降至 **`~5–8K LOC`**（仅留 React 绑定、滚动/IME 交互与 IndexedDB 极薄适配器）。
+  4. **Bundle 与可观测门禁**：拆分 `SessionChat` 与 13 个贴 1,500 行边界的组件，清理语言包死 key（-30%）；CI 增加 `bun audit` + Vite 分块体积硬阻断。
+- **硬指标**：`web/src/core-bridge` **0 文件 / 0 LOC / 0 Legacy RouteDef**；旧 TS 影子状态 **0 LOC**；Web 全部非 UI 逻辑层压降至 **`~5–8K LOC`**（原 `~105K LOC`，消减 `~90%`）；`index-*.js ≤ 350 KB` raw（`≤ 110 KiB` gz）；`SessionChat ≤ 350 KB` raw；`vendor-voice = 0 KB`。
 - **明确非目标**：不重写 React UI 视觉层，只换数据与传输底盘。
 
-### P7 · 移动端换核（UniFFI）、原生推送（APNs/FCM + GFW 中继）与 `shared/` 退役
+### P7 · 移动端极薄壳换核（UniFFI + Rust Presenter）、原生推送与 `shared/` 退役
 - **目标设计**：
   1. **UniFFI 回归主干与能力 100% 对齐**：恢复 `berry-client-uniffi` 进 `rust/Cargo.toml` 默认 CI 校验（修 `MachinesChanged` E0004、解决 Kotlin 2.x 异常签名）；暴露 `SqliteStorage`、`load/save_persisted_state`、33 个缺失核心方法、22 个 `berry-domain` 辅助、Outbox 附件与删除、stream-ticket、`/ws/v1/terminal` PTY；用无锁快照读替代 `thread::park` 阻塞调用；CI 自动运行 `kotlinc`/`swiftc` 绑定编译检查。
-  2. **Hub 原生推送平面**：迁移 `devices` 表增 `push_key`、`namespace`、`platform`、`device_id` 列；在 `notice_planner.rs` 增 `native_push` 通道实现 APNs HTTP/2 + FCM v1（含经海外 Runner 中继穿透 GFW 的可选出口）+ `berry-push-v1` E2E 载荷加密，复用现有 `POST /api/v1/devices` 契约。
-  3. **抽离 `contracts/` → 换核 → 物理退役 `shared/`**：将 `toolSemantics.v1.json`、`fixtures/`、`tokens/`、`icons/` 抽至纯静态、无 TS 源码的 `contracts/`，完成 Android/iOS 数据层换核与真机验证后，**物理删除 `shared/`、`android-next/`、`ios-next/`**，达成 **0 遗留旧栈 TS**（仅 `web`/`website`/`docs` 的呈现 UI 可为 TS/React，不含业务逻辑）。
-- **硬指标**：Android/iOS 业务核心/数据层/协议/存储 100% 经 Rust（UniFFI）——杀进程重启后游标与含附件 Outbox 100% 恢复；真机 APNs/FCM E2E 推送端到端送达；全仓 `shared/` + `android-next/` + `ios-next/` = **0 文件 / 0 引用**；旧 TS 实现（含 `shared/` 全部 250 文件）物理删除；原生 Compose/SwiftUI 仅保留呈现 UI。
+  2. **直消费 Rust 6 大 Presenter + `PushDecoder`**：Android 废弃 `core/protocol`（26.8K）+ `core/data`（23.2K）+ App 层重复 ViewModel 投影（~35K），非 UI 压降至 **`~5–10K LOC`**；iOS 同步压降至 **`~4–6K LOC`**；Compose/SwiftUI 直接渲染 Rust `RenderItem[]` 与 `TimelinePatch`，推送密文直接调 UniFFI `PushDecoder` 解密。
+  3. **Hub 原生推送平面**：迁移 `devices` 表增 `push_key`、`namespace`、`platform`、`device_id` 列；在 `notice_planner.rs` 增 `native_push` 通道实现 APNs HTTP/2 + FCM v1（含经海外 Runner 中继穿透 GFW 的可选出口）+ `berry-push-v1` E2E 载荷加密，复用现有 `POST /api/v1/devices` 契约。
+  4. **抽离 `contracts/` → 换核 → 物理退役 `shared/`**：将 `toolSemantics.v1.json`、`fixtures/`、`tokens/`、`icons/` 抽至纯静态、无 TS 源码的 `contracts/`，完成 Android/iOS 数据层换核与真机验证后，**物理删除 `shared/`、`android-next/`、`ios-next/`**，达成 **0 遗留旧栈 TS**（仅 `web`/`website`/`docs` 的呈现 UI 可为 TS/React，不含业务逻辑）。
+- **硬指标**：Android 非 UI 逻辑压降至 **`~5–10K LOC`**（消减 `~70–85K LOC`）、iOS 压降至 **`~4–6K LOC`**；杀进程重启后 SQLite 游标与含附件 Outbox 100% 恢复；真机 APNs/FCM + UniFFI `PushDecoder` E2E 送达；全仓 `shared/` + `android-next/` + `ios-next/` = **0 文件 / 0 引用**。
 - **明确非目标**：不重做 Android Compose / iOS SwiftUI 界面，严格坚持「换核不换 UI」。
 
 ### P8 · 机器级常驻 Agent Runtime 与任意目录访问（Owner 2027-01-01 拍板）
@@ -245,7 +252,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 ---
 
-## 4. 四波段 28 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
+## 4. 四波段 29 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
 
 ### Wave 0 · P0 止血、安全边界与零静默失效（1–2 周）
 
@@ -272,6 +279,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W1-04` | P0 | 独立 `/ws/v1/runner-relay`、在途预算预占、熔断备源切换与 `v1||kid` 密钥环轮换 | `W0-03` | 并发突刺 0 超支；主源 429/503 自动切备源；在线轮换 0 中断且 Debug 无明文 |
 | `2.2-W1-05` | P0 | 4×4 真流式无损模型网关 + 失败语义四象限契约（先状态码再 200 SSE / 共享超时与 32 MiB 构造器 / `AddrInUse` 热切） | `W1-04` | 16 组 Golden Codec + 4×4×`{200,401,429,500}`×`{>6MiB,首字节取消,AddrInUse}` 100% PASS；跨协议 TTFT ≤ 500ms |
 | `2.2-W1-06` | P1 | 可观测性补齐：SQL/Ingest/RPC 直方图、JSON+OTLP 日志与指标驱动 SLA | `W0-04` | `/metrics` 暴露全部新指标且基数有界；`hub-sla.py` 注入高延迟必报警退出非零 |
+| `2.2-W1-07` | P0 | **（Owner 2027-01-01 新增）双层厚 Rust Core + 6 大 Presenter + 增量 `TimelinePatch`**：拆 `berry-client-kernel`（Wasm+UniFFI）与 `berry-client-native`（SQLite/E2E/PTY 仅原生），统一实现 `TimelineRenderModel`/`SidebarViewModel`/`ComposerCapabilityModel`/`InteractionPresenter`/`Drafts&Outbox`/`PushDecoder` | `W1-01`, `W1-02` | 6 大 Presenter Golden 测试 100% PASS；含 Presenter 后 Wasm `≤ 450 KiB` gz-9；流式增量跨界仅传单条 `TimelinePatch`；Web/Android/iOS 共用同一 `RenderItem[]` 契约 |
 
 ### Wave 2 · 端到端业务切流（4–5 周）
 
@@ -293,7 +301,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 数据层 UniFFI 换核 | `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；双端真机登录/发消息/断点续传/原生推送 E2E 绿 |
 | `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成 0 遗留旧栈 TS（仅呈现 UI 可为 TS/React） | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；旧栈 TS/业务逻辑 0 引用、0 文件；全 CI 与规则自测 100% 绿 |
 | `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store 6 个 + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
-| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 19/19 达标 |
+| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 20/20 达标 |
 
 ---
 
@@ -312,7 +320,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-03` | 部分 | `1877168b`, `aed743b9`（见 W2-05）；`e5174eaf` slice 2（Rust-hub auth compat + core message projection + `CoreMessagesApi`）；`33e80ef2` Android JVM gate 纳入 `:core:uniffi` | Android/iOS 数据层全量换核与真机 E2E；`contracts/` 抽离；`shared/`/`*-next/` 物理删除 |
 | `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx | OOB 真机救援演练留账；A3 巨石清零（基线 6 个 Rust 生产文件 >1,500 行） |
 
-## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（19 项硬指标）
+## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（20 项硬指标）
 
 > 实测列冻结于 `db87af0a`（见页首）；当前执行基线 `eb396355` 与生产对账见 §0.1，不改写本表。
 
@@ -337,12 +345,13 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **机器级 Runtime 目录访问与提权（P8 / #6）** | 强绑 `--workspace-root`/`BERRY_ALLOWED_ROOTS`；无权报错卡死 | **0 运行目录限制，一次启动全盘任意目录建会话 + 无权走 OS 提权** | 零 root 启动 E2E + `permission_denied` 提权引导测试 |
 | **全栈纯 Rust 化与旧栈物理清零（#7）** | 残留 `core-bridge`/旧 MCP/`shared/`/`*-next/`/旧鉴权兼容 | **全栈业务核心 100% 纯 Rust；0 旧兼容壳 / 0 遗留旧栈** | 退役目录 0 文件 + 旧路由/旧 Token 0 命中门禁 |
 | **全栈版本与构建可观测性（P9 / #8）** | 全端写死 `0.2.87`；无构建号/无构建日期/无前端更新感知 | **全端自动 `version+#buildNumber (gitSha·builtAt)` + API 版本 + `/version.json`** | `check-version-sync.sh` + 部署拒 `-dirty` + E2E 验 4 端展示 |
+| **厚 Rust Core / 极薄端壳占比（P2/P6/P7 / #9）** | Web 非 UI `~105K` / Android `~85K+` / iOS `~35K` | **Web `~5–8K` / Android `~5–10K` / iOS `~4–6K`；含 Presenter Wasm `≤ 450 KiB`** | `berry-client-kernel`+`native` 分层 + 端侧非 UI LOC 与 Wasm 体积门禁 |
 
 ---
 
-## 6. Owner 拍板定稿（8 / 8 全部已确认生效）
+## 6. Owner 拍板定稿（9 / 9 全部已确认生效）
 
-> 全部 **8 项** Owner 拍板均已正式确认并即刻生效（#1–#5 于 2026-12-31 逐项确认；#6–#8 于 2027-01-01 确认生效），作为全部 2.2 Wave 0–3 实施与验收的唯一约束口径。
+> 全部 **9 项** Owner 拍板均已正式确认并即刻生效（#1–#5 于 2026-12-31 逐项确认；#6–#9 于 2027-01-01 确认生效），作为全部 2.2 Wave 0–3 实施与验收的唯一约束口径。
 
 | 决策项 | 关联任务 | Owner 拍板结论（全部已确认） | 落地约束 |
 |---|---|---|---|
@@ -354,6 +363,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **6. Agent Runtime 目录与权限模型** | `2.2-W0-09` | **✅ 已确认（2027-01-01）：机器级常驻 Runtime，一次启动即可；不再需要“运行目录”，取消目录白名单，任意目录可读/可打开工作区新建会话；无权限走 OS 提权/授权** | 去掉 `--cwd`/`BERRY_WORKSPACE_ROOTS`/`BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` 作为默认限制（`workspaceRoots` 仅作 UI 快捷入口，可为空）；Hub/Runner 接受任意合法绝对路径 `cwd`；只校验路径合法性与存在性；权限不足返回 `permission_denied` + OS 授权入口（macOS TCC/FDA、Linux polkit/sudo、Windows UAC）；多租户隔离靠 per-machine 凭据绑定，不靠目录白名单 |
 | **7. 彻底全面转 Rust，彻底淘汰旧栈** | 全部任务（`W2-03`/`W3-01`/`W3-02`/`W3-04`/`W3-06` 为终态门） | **✅ 已确认（2027-01-01）：全面迁移到 Rust，旧 TS 栈/旧实现全部物理淘汰；不留双轨、不留旧回退** | 终态门禁：`core-bridge` = 0 文件、旧 TS 影子状态 = 0 LOC、`shared/` = 0 文件、`android-next/ios-next` = 0 文件、旧 MCP 胶水/明文 `SESSION_TOKEN` = 0、旧 TS 栈与旧工作流 0 引用；业务逻辑/状态/协议/存储/数据层/CLI/Runtime 100% Rust（Wasm/UniFFI），仅 Web 与移动端保无业务逻辑原生呈现 UI；任何缺失功能在 Rust 层实现，禁止写回 TS/Bun/旧桥接 |
 | **8. 全栈统一版本与构建身份系统** | `2.2-W0-10`（P9） | **✅ 已确认（2027-01-01）：建立 Runtime / 前端 / Hub / API 全端统一版本管理，自动追踪版本号、构建号、构建日期与短 SHA** | 根 `VERSION` 单一真源；Rust `build.rs` 与 Vite 编译期自动注入 `BuildStamp { version, buildNumber, gitSha, builtAt, channel, target }`，叠加 API/协议版本与无缓存 `/version.json`；设置「关于」与机器列表完整展示全部维度，部署脚本拒发 `-dirty`，彻底结束“反复部署但版本号一直不变”的盲区 |
+| **9. 厚 Rust Core + 极薄 Web/Android/iOS 外壳** | `2.2-W1-07`（P2/P6/P7） | **✅ 已确认（2027-01-01）：双层 Rust Core（`kernel` + `native`）收编全部 6 大跨端 Presenter，Web/Android/iOS 压成极薄呈现壳** | `berry-client-kernel`（Wasm+UniFFI）输出 `TimelineRenderModel`/`SidebarViewModel`/`ComposerCapabilityModel`/`InteractionPresenter`/`Drafts&Outbox` 与增量 `TimelinePatch`，`berry-client-native`（仅原生）承接 SQLite/PTY/`PushDecoder`；严守 5 条端侧物理红线（滚动与 IME/重型渲染引擎/OS 服务/i18n 字典/视觉组件），将 Web/Android/iOS 非 UI 代码整体砍 80–90% 同时保 Wasm `≤ 450 KiB` |
 
 ---
 
