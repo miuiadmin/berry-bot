@@ -306,6 +306,62 @@ pub(super) fn reasoning_of_family(
         })
 }
 
+/// A model's own definition as one of the catalog's machines holds it in a
+/// dsh route config (`ownRoutes[].config.models[]`), when the stored catalog
+/// row lost it (a model filed by a machine's collected gateway names only,
+/// or folded from a duplicate). The definition carries what dsh needs to
+/// open a session on the model: context window, output cap, reasoning
+/// efforts and input modalities.
+pub(super) fn definition_from_machines(
+    snap: &Snapshot,
+    source_id: &str,
+    model_id: &str,
+) -> Option<serde_json::Value> {
+    let accepted = |route_source: &str| -> bool {
+        if route_source == source_id {
+            return true;
+        }
+        snap.sources.iter().any(|entry| {
+            entry.source.id == source_id
+                && (entry.source.former_ids.iter().any(|id| id == route_source)
+                    || entry
+                        .source
+                        .dsh_former_ids
+                        .iter()
+                        .any(|id| id == route_source))
+        })
+    };
+    for machine in &snap.machines {
+        let Some(dsh) = machine.record.dsh.as_ref() else {
+            continue;
+        };
+        for route in &dsh.own_routes {
+            let Some(route_source) = route.source_id.as_deref() else {
+                continue;
+            };
+            if !accepted(route_source) {
+                continue;
+            }
+            let Some(models) = route
+                .config
+                .as_ref()
+                .and_then(|config| config.get("models"))
+                .and_then(serde_json::Value::as_array)
+            else {
+                continue;
+            };
+            if let Some(definition) = models.iter().find(|row| {
+                row.get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| id == model_id)
+            }) {
+                return Some(definition.clone());
+            }
+        }
+    }
+    None
+}
+
 /// A model entry that always exists: the id, and the name when one is given.
 pub(super) fn entry_of(id: &str, name: Option<&str>) -> DshModelEntry {
     DshModelEntry {
@@ -397,10 +453,14 @@ pub(super) fn catalog_route<'a>(
                 raw_models.insert(row.model.clone(), definition.clone());
             }
             None => {
-                // A model nobody defined, on a route that asks a reasoning
-                // level of every model: written as its family on this gateway
-                // is.
-                if let Some(efforts) = reasoning_of_family(snap, entry, &row.model) {
+                if let Some(definition) =
+                    definition_from_machines(snap, &entry.source.id, &row.model)
+                {
+                    raw_models.insert(row.model.clone(), definition);
+                } else if let Some(efforts) = reasoning_of_family(snap, entry, &row.model) {
+                    // A model nobody defined, on a route that asks a reasoning
+                    // level of every model: written as its family on this gateway
+                    // is.
                     let mut definition = serde_json::Map::new();
                     definition.insert("id".into(), row.model.clone().into());
                     if let Some(name) = &row.name {
@@ -635,26 +695,39 @@ pub(super) fn own_route_rows(
                 if !row.shown_in_picker && !on_this_route(&route.route_id, &row.model) {
                     continue;
                 }
-                let definition = row.dsh_model.as_ref().filter(|dsh| {
-                    dsh.get("id").and_then(serde_json::Value::as_str) == Some(row.model.as_str())
+                let stored_definition = row
+                    .dsh_model
+                    .as_ref()
+                    .filter(|dsh| {
+                        dsh.get("id").and_then(serde_json::Value::as_str)
+                            == Some(row.model.as_str())
+                    })
+                    .cloned();
+                let definition = stored_definition.or_else(|| {
+                    definition_from_machines(snap, &entry.source.id, &row.model).filter(|dsh| {
+                        dsh.get("id").and_then(serde_json::Value::as_str)
+                            == Some(row.model.as_str())
+                    })
                 });
                 let efforts = if definition.is_none() {
                     reasoning_of_family(snap, entry, &row.model)
                 } else {
                     None
                 };
-                let raw = definition.cloned().or_else(|| {
+                let raw = definition.clone().or_else(|| {
                     efforts.map(|efforts| {
                         serde_json::json!({"id": row.model, "name": row.name, "reasoningEfforts": efforts})
                     })
                 });
-                let entry = definition
-                    .and_then(plan_model_value)
-                    .unwrap_or(DshModelEntry {
-                        id: row.model.clone(),
-                        name: row.name.clone().filter(|name| !name.trim().is_empty()),
-                        ..Default::default()
-                    });
+                let entry =
+                    definition
+                        .as_ref()
+                        .and_then(plan_model_value)
+                        .unwrap_or(DshModelEntry {
+                            id: row.model.clone(),
+                            name: row.name.clone().filter(|name| !name.trim().is_empty()),
+                            ..Default::default()
+                        });
                 listed.push(DshOwnRouteModel { model: entry, raw });
             }
         }
@@ -1941,5 +2014,71 @@ mod tests {
         assert_eq!(partial.tool_update, None);
         assert_eq!(partial.input_modalities, None);
         assert_eq!(partial.id, "glm-5.4");
+    }
+    #[test]
+    fn a_catalog_model_without_its_definition_recovers_it_from_a_machine_route() {
+        // The gateway's model filed by collect without the dsh definition;
+        // the machine that configured the route still holds it.
+        let mut thin = model("src_dddddddd", "gpt-6.3-astra", &["dsh"], true);
+        thin.dsh_model = None;
+        let definition = json!({
+            "id": "gpt-6.3-astra",
+            "name": "GPT 6.3 Astra",
+            "contextWindow": 920000,
+            "maxTokens": 128000,
+            "reasoningEfforts": {"medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
+        });
+        let office = machine(
+            "office",
+            claude_status("src_aaaaaaaa"),
+            MachineDsh {
+                status: "routes".into(),
+                own_source_id: Some("src_aaaaaaaa".into()),
+                own_routes: vec![MachineDshRoute {
+                    route_id: "gateway".into(),
+                    display_name: "gateway".into(),
+                    source_id: Some("src_dddddddd".into()),
+                    models: vec![],
+                    config: Some(json!({
+                        "baseURL": "https://gpt.example.com/v1",
+                        "apiKeyEnv": "GATEWAY_KEY",
+                        "models": [definition.clone()]
+                    })),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        let mut mac = routes_machine();
+        mac.machine_id = "mac".into();
+        let snap = snapshot(
+            vec![source(
+                "src_dddddddd",
+                "https://gpt.example.com/v1",
+                &["dsh"],
+                false,
+                true,
+            )],
+            vec![thin],
+            vec![office, mac],
+        );
+        let plan = build_model_launch_plan(
+            &snap,
+            &input(
+                snap.machine("mac"),
+                "dsh",
+                Some(r#"["berry-dddddddd","gpt-6.3-astra"]"#),
+            ),
+        );
+        let dsh = plan.launch.unwrap().dsh.unwrap();
+        let route = dsh
+            .routes
+            .iter()
+            .find(|route| route.route == "berry-dddddddd")
+            .expect("the model's route");
+        assert_eq!(
+            route.raw_models.as_ref().unwrap()["gpt-6.3-astra"],
+            definition
+        );
     }
 }
