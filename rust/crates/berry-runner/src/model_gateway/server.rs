@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, State};
@@ -41,6 +42,12 @@ pub struct GatewayState {
     token: std::sync::RwLock<Option<String>>,
     /// Token the hub's relay calls this gateway with (`hub.gateway.configure`).
     relay_token: std::sync::RwLock<Option<String>>,
+    /// `<hub>/api/v1/relay`: where a route served by another runtime forwards
+    /// its calls (`relay_via_hub`).
+    relay_base_url: std::sync::RwLock<Option<String>>,
+    /// Whether this listener is bound on loopback (a managed gateway there
+    /// accepts the agent's own session token; the hub relay validates it).
+    loopback: AtomicBool,
     pub client: reqwest::Client,
 }
 
@@ -62,8 +69,18 @@ impl GatewayState {
             config: std::sync::RwLock::new(config),
             token: std::sync::RwLock::new(token),
             relay_token: std::sync::RwLock::new(None),
+            relay_base_url: std::sync::RwLock::new(None),
+            loopback: AtomicBool::new(true),
             client,
         })
+    }
+
+    pub fn set_loopback(&self, value: bool) {
+        self.loopback.store(value, Ordering::Relaxed);
+    }
+
+    fn is_loopback(&self) -> bool {
+        self.loopback.load(Ordering::Relaxed)
     }
 
     pub fn routes_len(&self) -> usize {
@@ -106,12 +123,13 @@ impl GatewayState {
     }
 
     /// Replace the route table atomically after validating it; the local
-    /// caller token is kept, and a pushed hub relay token replaces the one
-    /// before it.
+    /// caller token is kept, and a pushed hub relay token / relay base URL
+    /// replaces the one before it.
     pub fn apply_dispatch(
         &self,
         config: RoutesConfig,
         relay_token: Option<String>,
+        relay_base_url: Option<String>,
     ) -> Result<usize, String> {
         config.validate()?;
         let mut guard = self
@@ -127,12 +145,26 @@ impl GatewayState {
         {
             *stored = Some(relay_token);
         }
+        if let Some(base_url) = relay_base_url
+            .map(|url| url.trim().trim_end_matches('/').to_string())
+            .filter(|url| !url.is_empty())
+            && let Ok(mut stored) = self.relay_base_url.write()
+        {
+            *stored = Some(base_url);
+        }
         Ok(applied)
+    }
+
+    fn relay_base_url(&self) -> Option<String> {
+        self.relay_base_url
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
     }
 
     /// [`apply_dispatch`] without a hub relay token (static/tests).
     pub fn replace_routes(&self, config: RoutesConfig) -> Result<usize, String> {
-        self.apply_dispatch(config, None)
+        self.apply_dispatch(config, None, None)
     }
 }
 
@@ -327,6 +359,12 @@ fn authorized(state: &GatewayState, headers: &HeaderMap, uri: &Uri) -> bool {
             .iter()
             .any(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()))
     };
+    // A hub-managed gateway on loopback takes the agent's own session token:
+    // direct routes ignore it and relay routes pass it on to the hub relay,
+    // which is where sessions are authenticated.
+    if state.is_loopback() && relay.is_some() && !candidates.is_empty() {
+        return true;
+    }
     relay.as_deref().is_some_and(matches) || local.as_deref().is_some_and(matches)
 }
 
@@ -353,6 +391,25 @@ fn error_response(protocol: Protocol, status: StatusCode, message: &str, code: &
     (status, Json(body)).into_response()
 }
 
+/// An agent's channel-scoped endpoint: `/s/{sourceId}/v1/messages` says the
+/// channel directly (the hub relay uses `x-berry-source-id` instead). Returns
+/// the source id and the path without the prefix.
+fn split_source_path(raw: &str) -> (Option<String>, String) {
+    if let Some(rest) = raw.strip_prefix("/s/")
+        && let Some((source, tail)) = rest.split_once('/')
+    {
+        let source = source.trim();
+        if !source.is_empty()
+            && source
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+        {
+            return (Some(source.to_string()), format!("/{tail}"));
+        }
+    }
+    (None, raw.to_string())
+}
+
 async fn handle(
     State(state): State<Arc<GatewayState>>,
     method: Method,
@@ -360,7 +417,8 @@ async fn handle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let path = uri.path().to_string();
+    let raw_path = uri.path().to_string();
+    let (path_source, path) = split_source_path(&raw_path);
     if method != Method::POST {
         return error_response(
             Protocol::Responses,
@@ -423,11 +481,14 @@ async fn handle(
             "model-required",
         );
     };
-    let source_hint = headers
+    let source_hint_owned = headers
         .get("x-berry-source-id")
         .and_then(|value| value.to_str().ok())
         .map(str::trim)
-        .filter(|source| !source.is_empty());
+        .filter(|source| !source.is_empty())
+        .map(str::to_string)
+        .or(path_source);
+    let source_hint = source_hint_owned.as_deref();
     let Some(route) = state.route_for(&model_name, source_hint) else {
         return error_response(
             protocol,
@@ -436,6 +497,9 @@ async fn handle(
             "model-route-not-found",
         );
     };
+    if route.relay_via_hub {
+        return forward_via_hub(&state, &uri, &path, &headers, &body, protocol, &route).await;
+    }
     let Some(upstream_protocol) = Protocol::parse(&route.upstream_protocol) else {
         return error_response(
             protocol,
@@ -597,6 +661,107 @@ async fn handle(
         &model_name,
     ))
     .into_response()
+}
+
+/// Forward a call for a channel served by another runtime to the hub relay
+/// (`{relayBase}/{agent}/{sourceId}/{tail}`), keeping the agent's own headers
+/// (its session relay token) and body as they came. The hub relay validates
+/// the session, audits it, and hands the call to the serving runtime.
+async fn forward_via_hub(
+    state: &GatewayState,
+    uri: &Uri,
+    path: &str,
+    headers: &HeaderMap,
+    body: &Bytes,
+    protocol: Protocol,
+    route: &RouteConfig,
+) -> Response {
+    let Some(base) = state.relay_base_url() else {
+        return error_response(
+            protocol,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the gateway has no hub relay address",
+            "route-misconfigured",
+        );
+    };
+    let Some(agent) = route
+        .relay_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|agent| !agent.is_empty())
+    else {
+        return error_response(
+            protocol,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the relay route names no agent",
+            "route-misconfigured",
+        );
+    };
+    let Some(source_id) = route
+        .source_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|source| !source.is_empty())
+    else {
+        return error_response(
+            protocol,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the relay route names no channel",
+            "route-misconfigured",
+        );
+    };
+    let tail = path.trim_start_matches('/');
+    let query = uri
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
+    let url = format!("{base}/{agent}/{source_id}/{tail}{query}");
+    let mut builder = state.client.post(&url).body(body.clone());
+    for (name, value) in headers.iter() {
+        let lower = name.as_str();
+        if matches!(
+            lower,
+            "host"
+                | "content-length"
+                | "connection"
+                | "transfer-encoding"
+                | "upgrade"
+                | "accept-encoding"
+        ) || lower.starts_with("x-berry-")
+        {
+            continue;
+        }
+        builder = builder.header(name, value);
+    }
+    let response = match builder.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            return error_response(
+                protocol,
+                StatusCode::BAD_GATEWAY,
+                &format!("the hub relay could not be reached: {err}"),
+                "gateway-unreachable",
+            );
+        }
+    };
+    let status =
+        StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut out = Response::builder().status(status);
+    for (name, value) in response.headers().iter() {
+        let lower = name.as_str();
+        if matches!(
+            lower,
+            "content-length" | "connection" | "transfer-encoding" | "upgrade" | "accept-encoding"
+        ) {
+            continue;
+        }
+        out = out.header(name, value);
+    }
+    let stream = response
+        .bytes_stream()
+        .map(|item| item.map_err(|err| std::io::Error::other(err.to_string())));
+    out.body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
 fn resolve_key(route: &RouteConfig) -> Result<String, String> {
@@ -921,6 +1086,8 @@ mod tests {
             api_key: Some("sk-inline".to_string()),
             source_id: Some("src_1".to_string()),
             channel: Some("super".to_string()),
+            relay_via_hub: false,
+            relay_agent: None,
         };
         assert_eq!(
             state
@@ -953,6 +1120,114 @@ mod tests {
         );
         state.replace_routes(RoutesConfig::default()).unwrap();
         assert!(state.route_for("glm-5.4", None).is_none());
+    }
+
+    #[test]
+    fn source_paths_name_the_channel_and_strip_cleanly() {
+        assert_eq!(
+            split_source_path("/s/src_abc123/v1/messages"),
+            (Some("src_abc123".to_string()), "/v1/messages".to_string())
+        );
+        assert_eq!(
+            split_source_path("/v1/messages"),
+            (None, "/v1/messages".to_string())
+        );
+        assert_eq!(
+            split_source_path("/s/../etc/v1/messages"),
+            (None, "/s/../etc/v1/messages".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_relay_route_forwards_to_the_hub_relay_with_the_agents_token() {
+        use axum::Router;
+        use axum::extract::{Request, State};
+        use axum::routing::any;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Seen(Arc<Mutex<Vec<String>>>);
+        async fn capture(State(seen): State<Seen>, req: Request) -> axum::Json<Value> {
+            let (parts, body) = req.into_parts();
+            let bytes = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();
+            seen.0.lock().unwrap().push(format!(
+                "{} {} {} {}",
+                parts.method,
+                parts.uri,
+                parts
+                    .headers
+                    .get("x-api-key")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or(""),
+                String::from_utf8_lossy(&bytes)
+            ));
+            axum::Json(json!({"ok": true}))
+        }
+        let seen = Seen::default();
+        let hub_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hub_addr = hub_listener.local_addr().unwrap();
+        let hub = Router::new()
+            .fallback(any(capture))
+            .with_state(seen.clone());
+        tokio::spawn(async move { axum::serve(hub_listener, hub).await.unwrap() });
+
+        let local = GatewayState::new(RoutesConfig::default(), None).unwrap();
+        let applied = local
+            .apply_dispatch(
+                RoutesConfig {
+                    token: None,
+                    routes: vec![RouteConfig {
+                        model: "remote-model".to_string(),
+                        upstream_protocol: "anthropic-messages".to_string(),
+                        base_url: String::new(),
+                        upstream_model: None,
+                        api_key_env: None,
+                        api_key_file: None,
+                        api_key: None,
+                        source_id: Some("src_remote".to_string()),
+                        channel: Some("remote".to_string()),
+                        relay_via_hub: true,
+                        relay_agent: Some("claude".to_string()),
+                    }],
+                },
+                Some("hub-relay-token".to_string()),
+                Some(format!("http://{hub_addr}/api/v1/relay")),
+            )
+            .unwrap();
+        assert_eq!(applied, 1);
+        let gateway_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gateway_addr = gateway_listener.local_addr().unwrap();
+        let local = Arc::new(local);
+        let router_app = router(local);
+        tokio::spawn(async move { axum::serve(gateway_listener, router_app).await.unwrap() });
+
+        let response = reqwest::Client::new()
+            .post(format!(
+                "http://{gateway_addr}/s/src_remote/v1/messages?beta=true"
+            ))
+            .header("x-api-key", "session-relay-token")
+            .header("anthropic-version", "2023-06-01")
+            .json(&json!({"model": "remote-model", "max_tokens": 8, "messages": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["ok"], true);
+        let seen = seen.0.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert!(
+            seen[0].contains("POST /api/v1/relay/claude/src_remote/v1/messages?beta=true"),
+            "{seen:?}"
+        );
+        assert!(
+            seen[0].contains("session-relay-token"),
+            "the agent's session token is kept for the hub relay: {seen:?}"
+        );
+        assert!(
+            seen[0].contains("remote-model"),
+            "the body is forwarded as it came: {seen:?}"
+        );
     }
 
     #[tokio::test]

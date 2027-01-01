@@ -35,6 +35,9 @@ pub const DSH_PROTOCOLS: &[&str] = &[
 pub const DSH_DEFAULT_PROTOCOL: &str = "anthropic-messages";
 /// The name of the machine's own fixed dsh route (its `llm-deepseek` plugin).
 pub const DSH_OWN_ROUTE: &str = "deepseek-official";
+/// Where a runtime's embedded model gateway listens on its own loopback
+/// (`2.2-W1-08` / P10): the only model endpoint Agent processes connect to.
+pub const LOCAL_MODEL_GATEWAY_URL: &str = "http://127.0.0.1:18790";
 /// Key environment variable of a catalog route: `BERRY_DSH_KEY_<8 hex>`.
 pub const DSH_KEY_ENV_PREFIX: &str = "BERRY_DSH_KEY_";
 /// Key environment variable of the pointed fixed route.

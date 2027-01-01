@@ -31,6 +31,19 @@ pub struct GatewayRouteConfig {
     /// Model name to send upstream when it differs from the inbound one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_model: Option<String>,
+    /// This channel is served by another runtime: the local gateway forwards
+    /// the call to the hub relay with the agent's session token instead of
+    /// dialing an upstream itself (`2.2-W1-08` / P10).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub relay_via_hub: bool,
+    /// The agent facet the hub relay path uses for this channel (`claude` |
+    /// `dsh` | `codex`), for a `relay_via_hub` route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_agent: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// `hub.gateway.configure` params: the full route table of one runtime's
@@ -45,6 +58,10 @@ pub struct GatewayConfigureParams {
     /// relay (`x-berry-source-id` selects the channel). Never shown back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_token: Option<String>,
+    /// `<hub>/api/v1/relay`: where this runtime's gateway forwards a call for
+    /// a channel served by another runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_base_url: Option<String>,
     #[serde(default)]
     pub routes: Vec<GatewayRouteConfig>,
 }

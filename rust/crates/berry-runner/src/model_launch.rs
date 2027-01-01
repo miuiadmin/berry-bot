@@ -25,6 +25,41 @@ use berry_protocol::{
     normalize_gateway_url,
 };
 
+/// The embedded model gateway's loopback base URL: the only model endpoint
+/// Agent processes connect to (`2.2-W1-08` / P10). `BERRY_RUNNER_MODEL_GATEWAY_BIND`
+/// overrides the default bind when it names a loopback address.
+pub fn local_gateway_base() -> String {
+    let bind = std::env::var("BERRY_RUNNER_MODEL_GATEWAY_BIND")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| {
+            !value.is_empty()
+                && !matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "off" | "0" | "false" | "no"
+                )
+        });
+    match bind {
+        Some(bind)
+            if bind.starts_with("127.")
+                || bind.starts_with("localhost:")
+                || bind.starts_with("[::1]") =>
+        {
+            format!("http://{bind}")
+        }
+        _ => berry_protocol::LOCAL_MODEL_GATEWAY_URL.to_string(),
+    }
+}
+
+/// The local gateway endpoint of one channel: `<gateway>/s/<source_id>`.
+pub fn local_source_base_url(source_id: &str) -> String {
+    format!(
+        "{}/s/{}",
+        local_gateway_base().trim_end_matches('/'),
+        source_id.trim()
+    )
+}
+
 /// Output cap a dsh model row gets when its definition names none: gateways
 /// reject dsh's adapter-wide default (observed 1210 out of range).
 const DSH_FALLBACK_MAX_TOKENS: i64 = 131_072;
@@ -120,11 +155,7 @@ pub fn claude_env_in(
     } else {
         let relay = relay?;
         (
-            format!(
-                "{}/claude/{}",
-                relay.url_base.trim_end_matches('/'),
-                claude.source_id
-            ),
+            local_source_base_url(&claude.source_id),
             relay.token.clone(),
         )
     };
@@ -411,7 +442,7 @@ const ROUTE_STATED: &[&str] = &["displayName", "api", "baseURL", "apiKeyEnv", "m
 /// each model as that route defined it. `only` narrows the models to one.
 fn dsh_route_provider(
     route: &DshRoute,
-    relay_url: &str,
+    _relay_url: &str,
     only: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     if let Some(provider) = &route.provider {
@@ -420,7 +451,7 @@ fn dsh_route_provider(
     let mut provider = serde_json::json!({
         "displayName": route.display_name,
         "api": route.api.clone().unwrap_or_else(|| DSH_DEFAULT_PROTOCOL.to_string()),
-        "baseURL": format!("{}/dsh/{}", relay_url.trim_end_matches('/'), route.source_id),
+        "baseURL": local_source_base_url(&route.source_id),
         "apiKeyEnv": route.api_key_env,
     });
     if let (Some(object), Some(extra)) = (
@@ -697,7 +728,7 @@ pub fn dsh_overlay_rows(
         } else if let Some(first) = mounted.first() {
             serde_json::json!({
                 "api": first.api.clone().unwrap_or_else(|| DSH_DEFAULT_PROTOCOL.to_string()),
-                "baseURL": format!("{}/dsh/{}", relay_url.unwrap_or_default().trim_end_matches('/'), first.source_id),
+                "baseURL": local_source_base_url(&first.source_id),
                 "apiKeyEnv": first.api_key_env,
                 "models": [only_model],
             })
@@ -964,7 +995,7 @@ mod tests {
         .expect("an environment");
         assert_eq!(
             env["ANTHROPIC_BASE_URL"],
-            "https://hub.test/api/v1/relay/claude/src_aaaaaaaa"
+            "http://127.0.0.1:18790/s/src_aaaaaaaa"
         );
         // The plan blanked `ANTHROPIC_API_KEY`: the token is the auth token.
         assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "session-token");
@@ -1062,7 +1093,7 @@ mod tests {
             json!({"env": {
                 "ANTHROPIC_API_KEY": "",
                 "ANTHROPIC_AUTH_TOKEN": "session-token",
-                "ANTHROPIC_BASE_URL": "https://hub.test/api/v1/relay/claude/src_aaaaaaaa",
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:18790/s/src_aaaaaaaa",
                 "ANTHROPIC_MODEL": "glm-5.4",
                 "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "900000",
             }})
@@ -1177,7 +1208,7 @@ mod tests {
             own: None,
             fixed: Some(DshFixedRoute {
                 original: json!({"baseURL": "https://gateway-a.example.com", "apiKeyEnv": "HOME_KEY", "model": "deepseek-v4-flash", "models": [{"id": "old"}], "modelsExtra": "kept"}),
-                base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                base_url: "http://127.0.0.1:18790".into(),
                 api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                 models: vec![DshFixedModel {
                     source_id: "src_aaaaaaaa".into(),
@@ -1253,10 +1284,7 @@ mod tests {
         );
         let fixed = &rows[0];
         assert_eq!(fixed["id"], "llm-deepseek");
-        assert_eq!(
-            fixed["config"]["baseURL"],
-            "https://hub.test/api/v1/relay/dsh/fixed"
-        );
+        assert_eq!(fixed["config"]["baseURL"], "http://127.0.0.1:18790");
         assert_eq!(fixed["config"]["apiKeyEnv"], "BERRY_DSH_KEY_FIXED");
         assert_eq!(
             fixed["config"]["modelsExtra"], "kept",
@@ -1277,7 +1305,7 @@ mod tests {
         let providers = &rows[1]["config"]["providers"];
         assert_eq!(
             providers["berry-dddddddd"]["baseURL"],
-            "https://hub.test/api/v1/relay/dsh/src_dddddddd"
+            "http://127.0.0.1:18790/s/src_dddddddd"
         );
         assert_eq!(providers["berry-dddddddd"]["api"], "openai-responses");
         assert_eq!(
@@ -1292,8 +1320,7 @@ mod tests {
         assert_eq!(undefined["input"], json!(["text", "image"]));
         assert_eq!(undefined["maxTokens"], 131072);
         assert_eq!(
-            providers["berry-dddddddd"]["baseURL"],
-            "https://hub.test/api/v1/relay/dsh/src_dddddddd",
+            providers["berry-dddddddd"]["baseURL"], "http://127.0.0.1:18790/s/src_dddddddd",
             "the provider's own address does not win"
         );
         assert_eq!(
@@ -1330,7 +1357,7 @@ mod tests {
             dsh: Some(DshLaunch {
                 fixed: Some(DshFixedRoute {
                     original: json!({"api": "anthropic-messages"}),
-                    base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                    base_url: "http://127.0.0.1:18790".into(),
                     api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                     models: vec![],
                 }),
@@ -1372,13 +1399,13 @@ mod tests {
             .expect("an overlay");
         let text = std::fs::read_to_string(&overlay.path).unwrap();
         assert!(
-            text.contains("llm-deepseek") && text.contains("/relay/dsh/fixed"),
+            text.contains("llm-deepseek") && text.contains("/s/src_dddddddd"),
             "the pointed route: {text}"
         );
         assert!(
             text.contains("llm-pi-ai")
                 && text.contains("berry-dddddddd")
-                && text.contains("/relay/dsh/src_dddddddd"),
+                && text.contains("/s/src_dddddddd"),
             "{text}"
         );
         assert_eq!(
@@ -1468,7 +1495,7 @@ mod tests {
                     dsh: Some(DshLaunch {
                         fixed: Some(DshFixedRoute {
                             original: json!({"api": "anthropic-messages", "headers": {"password": "the-fixed-password"}}),
-                            base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                            base_url: "http://127.0.0.1:18790".into(),
                             api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                             models: vec![DshFixedModel {
                                 source_id: "src_aaaaaaaa".into(),
@@ -1665,7 +1692,7 @@ mod tests {
         assert_eq!(providers["berry-oldgate"]["displayName"], "gpt");
         assert_eq!(
             providers["berry-oldgate"]["baseURL"],
-            "https://hub.test/api/v1/relay/dsh/src_dddddddd"
+            "http://127.0.0.1:18790/s/src_dddddddd"
         );
         assert_eq!(
             providers["berry-oldgate"]["apiKeyEnv"],
@@ -1693,7 +1720,7 @@ mod tests {
         let providers = &rows[0]["config"]["providers"];
         assert_eq!(
             providers["old"],
-            json!({"api": "anthropic-messages", "baseURL": "https://hub.test/api/v1/relay/dsh/src_dddddddd", "apiKeyEnv": "BERRY_DSH_KEY_dddddddd", "models": [{"id": "glm-9", "maxTokens": 131072}]})
+            json!({"api": "anthropic-messages", "baseURL": "http://127.0.0.1:18790/s/src_dddddddd", "apiKeyEnv": "BERRY_DSH_KEY_dddddddd", "models": [{"id": "glm-9", "maxTokens": 131072}]})
         );
 
         // No catalog route: as the pointed fixed route, which speaks whatever
@@ -1702,7 +1729,7 @@ mod tests {
             dsh: Some(DshLaunch {
                 fixed: Some(DshFixedRoute {
                     original: json!({"api": "openai-responses", "baseURL": "https://gateway-a.example.com/v1", "apiKeyEnv": "HOME_KEY", "extra": "kept"}),
-                    base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                    base_url: "http://127.0.0.1:18790".into(),
                     api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                     models: vec![DshFixedModel {
                         source_id: "src_aaaaaaaa".into(),
@@ -1727,7 +1754,7 @@ mod tests {
         let providers = &rows[1]["config"]["providers"];
         assert_eq!(
             providers["old"],
-            json!({"api": "openai-responses", "baseURL": "https://hub.test/api/v1/relay/dsh/fixed", "apiKeyEnv": "BERRY_DSH_KEY_FIXED", "models": [{"id": "glm-9", "maxTokens": 131072}]})
+            json!({"api": "openai-responses", "baseURL": "http://127.0.0.1:18790", "apiKeyEnv": "BERRY_DSH_KEY_FIXED", "models": [{"id": "glm-9", "maxTokens": 131072}]})
         );
         let own = ModelLaunchPlan {
             dsh: Some(DshLaunch {
@@ -1825,7 +1852,7 @@ mod tests {
             own: None,
             fixed: Some(DshFixedRoute {
                 original: json!({"baseURL": "https://gateway-a.example.com", "apiKeyEnv": "HOME_KEY"}),
-                base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                base_url: "http://127.0.0.1:18790".into(),
                 api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                 models: vec![],
             }),
@@ -1866,10 +1893,7 @@ mod tests {
             .find(|row| row["id"] == "llm-pi-ai")
             .expect("the pi-ai row")["config"]["providers"];
         let provider = &providers["hapi-c12b178c"];
-        assert_eq!(
-            provider["baseURL"],
-            "https://hub.test/api/v1/relay/dsh/fixed"
-        );
+        assert_eq!(provider["baseURL"], "http://127.0.0.1:18790");
         assert_eq!(provider["apiKeyEnv"], "BERRY_DSH_KEY_FIXED");
         let model = &provider["models"][0];
         assert_eq!(model["id"], "gpt-6.3-astra");

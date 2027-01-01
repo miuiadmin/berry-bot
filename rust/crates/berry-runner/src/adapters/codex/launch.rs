@@ -35,11 +35,8 @@ pub fn build_codex_injection(
     if !grant.sources.iter().any(|s| s == &expected_scope) {
         return None;
     }
-    let relay_base = format!(
-        "{}/codex/{}",
-        grant.url_base.trim_end_matches('/'),
-        codex.source_id
-    );
+    let relay_base = crate::model_launch::local_source_base_url(&codex.source_id);
+    let _ = &grant.url_base;
     let mut env = BTreeMap::new();
     env.insert(codex.env_key.clone(), grant.token.clone());
     let mut providers = serde_json::Map::new();
@@ -137,10 +134,7 @@ mod tests {
         assert_eq!(params["modelProvider"], "berry-12345678");
         assert_eq!(params["model"], "gpt-6.3-astra");
         let prov = &params["config"]["model_providers"]["berry-12345678"];
-        assert_eq!(
-            prov["base_url"],
-            "https://berry.ucyy.cn/api/v1/relay/codex/src_12345678"
-        );
+        assert_eq!(prov["base_url"], "http://127.0.0.1:18790/s/src_12345678");
         assert_eq!(prov["wire_api"], "responses");
         assert_eq!(prov["env_key"], "BERRY_CODEX_KEY_12345678");
         assert_eq!(prov["requires_openai_auth"], false);
