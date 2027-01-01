@@ -13,7 +13,9 @@ use crate::alerts::{HTTP_DURATION_BUCKETS, HttpHistogramSnapshot};
 use crate::error::ApiError;
 use crate::http::require_client;
 use crate::relay_metrics::{RELAY_BUCKETS, call_snapshots, first_byte_snapshots};
-use crate::rpc_metrics::{RPC_BUCKETS, ping_rtt_snapshot, snapshots as rpc_snapshots};
+use crate::rpc_metrics::{
+    RPC_BUCKETS, ping_rtt_snapshot, ping_send_wait_snapshot, snapshots as rpc_snapshots,
+};
 use crate::state::{AppState, now_ms};
 use berry_store::{
     INGEST_BUCKETS, IngestLagSnapshot, SQL_BUCKETS, append_tx_snapshot, ingest_lag_snapshots,
@@ -129,30 +131,31 @@ fn render_store_histograms() -> String {
         &[append_tx_snapshot()],
         false,
     );
-    let ping = ping_rtt_snapshot();
-    if ping.count > 0 {
-        out.push_str(
-            "# HELP berry_hub_runner_ping_rtt_seconds Hub hub.ping to runner hub.pong round-trip in seconds.\n             # TYPE berry_hub_runner_ping_rtt_seconds histogram\n",
-        );
+    for (name, help, snapshot) in [
+        (
+            "berry_hub_runner_ping_rtt_seconds",
+            "Hub hub.ping to runner hub.pong round-trip in seconds.",
+            ping_rtt_snapshot(),
+        ),
+        (
+            "berry_hub_runner_ping_send_wait_seconds",
+            "Hub-side wait from queuing hub.ping to writing it on the runner socket, in seconds.",
+            ping_send_wait_snapshot(),
+        ),
+    ] {
+        if snapshot.count == 0 {
+            continue;
+        }
+        out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} histogram\n"));
         let mut cumulative = 0u64;
         for (index, bound) in RPC_BUCKETS.iter().enumerate() {
-            cumulative += ping.buckets[index];
-            out.push_str(&format!(
-                "berry_hub_runner_ping_rtt_seconds_bucket{{le=\"{bound}\"}} {cumulative}\n"
-            ));
+            cumulative += snapshot.buckets[index];
+            out.push_str(&format!("{name}_bucket{{le=\"{bound}\"}} {cumulative}\n"));
         }
-        cumulative += ping.buckets[RPC_BUCKETS.len()];
-        out.push_str(&format!(
-            "berry_hub_runner_ping_rtt_seconds_bucket{{le=\"+Inf\"}} {cumulative}\n"
-        ));
-        out.push_str(&format!(
-            "berry_hub_runner_ping_rtt_seconds_sum {:.6}\n",
-            ping.sum
-        ));
-        out.push_str(&format!(
-            "berry_hub_runner_ping_rtt_seconds_count {}\n",
-            ping.count
-        ));
+        cumulative += snapshot.buckets[RPC_BUCKETS.len()];
+        out.push_str(&format!("{name}_bucket{{le=\"+Inf\"}} {cumulative}\n"));
+        out.push_str(&format!("{name}_sum {:.6}\n", snapshot.sum));
+        out.push_str(&format!("{name}_count {}\n", snapshot.count));
     }
     out
 }

@@ -41,14 +41,36 @@ fn metrics() -> &'static Mutex<HashMap<(String, String), Histogram>> {
     METRICS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn ping_rtt_metrics() -> &'static Mutex<Histogram> {
-    static PING_RTT: OnceLock<Mutex<Histogram>> = OnceLock::new();
-    PING_RTT.get_or_init(|| Mutex::new(Histogram::default()))
+static PING_RTT_METRICS: OnceLock<Mutex<Histogram>> = OnceLock::new();
+static PING_SEND_METRICS: OnceLock<Mutex<Histogram>> = OnceLock::new();
+
+fn ping_snapshot(slot: &'static OnceLock<Mutex<Histogram>>, outcome: &str) -> RpcHistogramSnapshot {
+    let histogram = slot
+        .get_or_init(|| Mutex::new(Histogram::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    RpcHistogramSnapshot {
+        method: "hub.ping".to_string(),
+        outcome: outcome.to_string(),
+        buckets: histogram.buckets,
+        count: histogram.count,
+        sum: histogram.sum,
+    }
 }
 
 /// Record the round trip from sending `hub.ping` to receiving `hub.pong`.
 pub fn observe_ping_rtt(seconds: f64) {
-    ping_rtt_metrics()
+    PING_RTT_METRICS
+        .get_or_init(|| Mutex::new(Histogram::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .observe(seconds);
+}
+
+/// Hub-side wait from queuing `hub.ping` to the writer putting it on the socket.
+pub fn observe_ping_send_wait(seconds: f64) {
+    PING_SEND_METRICS
+        .get_or_init(|| Mutex::new(Histogram::default()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .observe(seconds);
@@ -56,16 +78,12 @@ pub fn observe_ping_rtt(seconds: f64) {
 
 /// Snapshot of the hub.ping -> hub.pong round-trip histogram.
 pub fn ping_rtt_snapshot() -> RpcHistogramSnapshot {
-    let histogram = ping_rtt_metrics()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    RpcHistogramSnapshot {
-        method: "hub.ping".to_string(),
-        outcome: "pong".to_string(),
-        buckets: histogram.buckets,
-        count: histogram.count,
-        sum: histogram.sum,
-    }
+    ping_snapshot(&PING_RTT_METRICS, "pong")
+}
+
+/// Snapshot of the hub-side hub.ping control-frame send-wait histogram.
+pub fn ping_send_wait_snapshot() -> RpcHistogramSnapshot {
+    ping_snapshot(&PING_SEND_METRICS, "send")
 }
 
 fn normalize_method(method: &str) -> &'static str {
@@ -153,8 +171,10 @@ mod tests {
         assert_eq!(histogram.count, 3);
         assert_eq!(histogram.buckets.iter().sum::<u64>(), 3);
         observe_ping_rtt(0.02);
+        observe_ping_send_wait(0.001);
         let ping = ping_rtt_snapshot();
         assert_eq!(ping.method, "hub.ping");
         assert!(ping.count >= 1);
+        assert!(ping_send_wait_snapshot().count >= 1);
     }
 }

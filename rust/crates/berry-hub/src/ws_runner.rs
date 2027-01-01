@@ -191,6 +191,8 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
     let (relay_tx, mut relay_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
+    let ping_enqueued = Arc::new(std::sync::Mutex::new(None::<Instant>));
+    let writer_ping = Arc::clone(&ping_enqueued);
     let mut writer_shutdown = state.shutdown.subscribe();
     let conn_id = state.next_conn_id();
     let write_wait = Duration::from_millis(state.config.socket_write_wait_ms.max(1));
@@ -207,6 +209,12 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 _ = writer_shutdown.changed() => {}
                 text = out_rx.recv() => match text {
                     Some(text) => {
+                        if text.contains("\"hub.ping\"")
+                            && let Ok(mut q) = writer_ping.lock()
+                            && let Some(sent) = q.take()
+                        {
+                            crate::rpc_metrics::observe_ping_send_wait(sent.elapsed().as_secs_f64());
+                        }
                         if let Err(reason) = crate::ws_util::send_on_socket(
                             &mut sink,
                             Message::Text(text.into()),
@@ -300,7 +308,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 }
                 if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({}))) {
                     if out_tx.try_send(frame).is_ok() {
-                        last_ping_sent = Some(Instant::now());
+                        let now = Instant::now();
+                        last_ping_sent = Some(now);
+                        if let Ok(mut q) = ping_enqueued.lock() { *q = Some(now); }
                     }
                 }
             }

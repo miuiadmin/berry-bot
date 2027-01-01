@@ -150,6 +150,10 @@ async fn hub_ping_pong_records_round_trip_histogram() {
         body.contains("berry_hub_runner_ping_rtt_seconds_bucket{le=\"0.05\"}"),
         "ping RTT histogram must be exposed: {body}"
     );
+    assert!(
+        body.contains("berry_hub_runner_ping_send_wait_seconds_count "),
+        "hub-side ping send-wait histogram must be exposed: {body}"
+    );
     let count_line = body
         .lines()
         .find(|line| line.starts_with("berry_hub_runner_ping_rtt_seconds_count "))

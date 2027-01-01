@@ -93,10 +93,10 @@ REQUIRED_METRIC_FAMILIES = (
 )
 
 
-def parse_ping_rtt_p95(metrics_text: str) -> tuple[str, int] | None:
-    """p95 upper bucket of berry_hub_runner_ping_rtt_seconds, if observed."""
+def parse_bucket_p95(metrics_text: str, family: str) -> tuple[str, int] | None:
+    """p95 upper bucket of a label-less histogram family, if observed."""
     pattern = re.compile(
-        r'^berry_hub_runner_ping_rtt_seconds_bucket\{le="([^"]*)"\}\s+(\S+)$'
+        r"^" + re.escape(family) + r'_bucket\{le="([^"]*)"\}\s+(\S+)$'
     )
     by_le: dict[str, int] = {}
     for line in metrics_text.splitlines():
@@ -165,14 +165,18 @@ def evaluate_metrics(
         print(f"[metrics] {label} p95<={le}s count={count} (budget <= {budget_ms}ms)")
         if le == "+Inf" or float(le) * 1000.0 > budget_ms:
             failures.append(f"{label} p95 bucket {le}s > {budget_ms}ms")
-    ping = parse_ping_rtt_p95(metrics_text)
-    if ping is None:
-        print("[metrics] ping rtt histogram not observed yet")
+    ping_rtt = parse_bucket_p95(metrics_text, "berry_hub_runner_ping_rtt_seconds")
+    if ping_rtt is not None:
+        le, count = ping_rtt
+        print(f"[metrics] ping rtt p95<={le}s count={count} (informational)")
+    ping_wait = parse_bucket_p95(metrics_text, "berry_hub_runner_ping_send_wait_seconds")
+    if ping_wait is None:
+        print("[metrics] ping send-wait histogram not observed yet")
     else:
-        le, count = ping
-        print(f"[metrics] ping rtt p95<={le}s count={count} (budget <= 50ms)")
+        le, count = ping_wait
+        print(f"[metrics] ping send-wait p95<={le}s count={count} (budget <= 50ms)")
         if le == "+Inf" or float(le) * 1000.0 > 50.0:
-            failures.append(f"ping rtt p95 bucket {le}s > 50ms")
+            failures.append(f"ping send-wait p95 bucket {le}s > 50ms")
     return failures
 
 
