@@ -52,7 +52,7 @@ private class FakeModelCatalogApi(
                 gateway = "Primary",
                 model = "claude-sonnet-4",
                 caller = "Office",
-                provider = "Home",
+                provider = "Gateway A",
                 end = "ok",
                 status = 200,
                 ms = 420L,
@@ -141,7 +141,7 @@ private fun sampleStatus(): ModelCatalogStatusResponse = ModelCatalogStatusRespo
     machines = listOf(
         ModelCatalogMachineStatus(
             machineId = "mach-home",
-            name = "Home Mac",
+            name = "Host A",
             online = true,
             capable = true,
             collectedAt = 1_700_000_000_000L,
@@ -319,7 +319,7 @@ class ModelCatalogTest {
 
         composeRule.onNodeWithText("Primary Gateway").assertIsDisplayed()
         composeRule.onNodeWithText("Claude Sonnet 4").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Home Mac").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Host A").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("models-disable-button").performScrollTo().performClick()
         composeRule.onNodeWithText("Turn off the shared model catalog? Machines will answer with their own model lists again.").assertIsDisplayed()
         composeRule.onAllNodesWithText("Turn off")[1].performClick()

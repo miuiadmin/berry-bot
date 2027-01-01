@@ -10,7 +10,7 @@ function mount(metadata: unknown, gatewayNameOf?: (sourceId: string) => string |
     return render(<I18nProvider><ModelFallbackNotice metadata={metadata} gatewayNameOf={gatewayNameOf} /></I18nProvider>)
 }
 
-const names: Record<string, string> = { src_aaaaaaaa: 'Home gateway', src_bbbbbbbb: 'Work gateway' }
+const names: Record<string, string> = { src_aaaaaaaa: 'Gateway A', src_bbbbbbbb: 'Gateway B' }
 
 /**
  * What the hub records when a dsh session whose model is on a gateway that is not mounted on the
@@ -31,7 +31,7 @@ describe('ModelFallbackNotice', () => {
         expect(notice).toHaveTextContent('b-second')
         expect(notice).toHaveTextContent('That machine is offline')
         expect(notice).not.toHaveTextContent('berry-bbbbbbbb')
-        // What it runs on is said in words, not left blank ("running on  on Home gateway" says nothing).
+        // What it runs on is said in words, not left blank ("running on  on Gateway A" says nothing).
         expect(notice).toHaveTextContent(`This is running on ${en['modelCatalog.fallback.machineDefault']};`)
         expect(notice.textContent).not.toMatch(/running on\s+on\b/i)
         expect(notice.textContent).not.toMatch(/running on\s*;/i)
@@ -48,7 +48,7 @@ describe('ModelFallbackNotice', () => {
 
     it('says a model the hub did record as that model, with its gateway', () => {
         mount({ modelFallback: { ...BACK_TO_THE_MACHINE_DEFAULT, to: 'glm-5.4' } }, (id) => names[id] ?? null)
-        expect(screen.getByTestId('model-fallback-notice')).toHaveTextContent('This is running on glm-5.4 on Home gateway;')
+        expect(screen.getByTestId('model-fallback-notice')).toHaveTextContent('This is running on glm-5.4 on Gateway A;')
     })
 
     it('says nothing for a session that has neither record, nor once the hub cleared them', () => {

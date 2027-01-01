@@ -34,7 +34,7 @@ class ModelCatalogP6tChipsTest {
 
     private fun machine(
         id: String = "m-home",
-        name: String = "Home",
+        name: String = "Host A",
         online: Boolean = true,
         capable: Boolean = true,
         claudeStatus: String = "managed",

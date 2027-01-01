@@ -766,7 +766,7 @@ describe('unreachableModelGroups', () => {
     })
 
     it('says the one reason a gateway gives while the machine holding its key is away, and nothing when its rows disagree', () => {
-        // Every model of the company gateway goes through the machine that holds its key; with that machine offline, all are greyed for the same reason.
+        // Every model of Gateway B goes through the machine that holds its key; with that machine offline, all are greyed for the same reason.
         const away = buildClaudeCatalogPickerOptions({
             catalogRevision: 3,
             otherModelsLabel: 'Other models',

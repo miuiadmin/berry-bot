@@ -127,7 +127,7 @@ Legend: **[V]** = verified against committed code at `4a04f143` (and re-checked 
 
 #### S-12 — W1 permission-rules P0 (deployment + remaining revocation/concurrency boundary) is missing from Master Backlog; T0-7 "done" unverified; rollback note absent; `D1` mis-cited; note `:114` stale
 - **Raw:** backlog-4 (P1, confirmed); gap-11 (P3, adjusted).
-- **Evidence [V]:** `architecture-plan:52,60` still say `c4170cda` W1 is "待随最新 Runner 构建推到生产两台机" and P0 "补齐 W1 剩余撤销/并发边界"; Master Backlog has no W1/permission_rules row (T0-1 only; T0-5 unrelated). `master-backlog:33` T0-7 claims company Mac switched to `20261230-berry-2.0-final` and home staged; the earlier gate "两台机器均为最新 sha" (`b876236e`) was dropped at `5c42d78b`; no repo/cutover record exists (`rg 20261230-berry-2.0-final` hits only the two backlog copies; cutover record ends 12-29 23:21). `permission_rules.rs:49` `RULES_VERSION=2`, `:388-399` ignores `version<2` files (pre-W1 wrote version 1), so binary rollback silently drops v2 rules — safe but user-visible; no rollback step in plan `:23,:235`. `BERRY_PERMISSION_RULES` only in plan `:113` (plan offered alternative "或默认仅精确规则", which `c4170cda` shipped, so kill-switch absence is weak evidence); `ws.rs:192` uses `with_state_dir(config.rules_dir())`, making plan `:114` stale; `D1` citation refers to alert channels, not permissions.
+- **Evidence [V]:** `architecture-plan:52,60` still say `c4170cda` W1 is "待随最新 Runner 构建推到生产两台机" and P0 "补齐 W1 剩余撤销/并发边界"; Master Backlog has no W1/permission_rules row (T0-1 only; T0-5 unrelated). `master-backlog:33` T0-7 claims Host B switched to `20261230-berry-2.0-final` and Host A staged; the earlier gate "两台机器均为最新 sha" (`b876236e`) was dropped at `5c42d78b`; no repo/cutover record exists (`rg 20261230-berry-2.0-final` hits only the two backlog copies; cutover record ends 12-29 23:21). `permission_rules.rs:49` `RULES_VERSION=2`, `:388-399` ignores `version<2` files (pre-W1 wrote version 1), so binary rollback silently drops v2 rules — safe but user-visible; no rollback step in plan `:23,:235`. `BERRY_PERMISSION_RULES` only in plan `:113` (plan offered alternative "或默认仅精确规则", which `c4170cda` shipped, so kill-switch absence is weak evidence); `ws.rs:192` uses `with_state_dir(config.rules_dir())`, making plan `:114` stale; `D1` citation refers to alert channels, not permissions.
 - **Fix:** add explicit W1 track row (both production Macs' runner build labels/sha + ledger evidence, revocation/concurrency boundary tests, rollback/backfill note for v2 rules); fix D1 citation and stale `:114`; clarify kill-switch vs exact-default decision.
 
 #### S-13 — Orphaned work packages and finalised decisions with no task/owner (W5-2/W5-3/W6-7..10, W5-4's 18 details, W7, D2/D5/D6/D10/D11, owner-13, missed-1)
@@ -425,7 +425,7 @@ Legend: **[V]** = verified against committed code at `4a04f143` (and re-checked 
 18. **W1 deployment:** Have both production Macs actually switched to a runner build containing `c4170cda`? Please provide build labels/sha/ledger entries. Is a `BERRY_PERMISSION_RULES=off` kill switch still wanted given exact-rule default shipped?
 19. **Ownership & capacity:** Who owns each Track/Wave and each orphaned package (W5-2/W5-3/W6-7..10/W7/W5-4 details/dialogue-stability IDs)? Is the ~1-day Wave 1–6 completion narrative a scope cut from the 20–30 person-day estimate, and should remaining work be re-estimated?
 20. **Multi-user scope:** Is multi-user hub deployment in scope? (Affects severity/priority of cross-namespace session IDOR in MCP and peer tools.)
-21. **Codex/Telegram decision reconciliation & W4-5:** Should "Telegram：不接" be revisited (perhaps the "经在线家里机代发" proxy in T0-5 means something different)? For W4-5 seedHistory, should the offline forget-native-session signal and clear-after-accept be implemented, or is partial acceptable?
+21. **Codex/Telegram decision reconciliation & W4-5:** Should "Telegram：不接" be revisited (perhaps the "经在线主机 A代发" proxy in T0-5 means something different)? For W4-5 seedHistory, should the offline forget-native-session signal and clear-after-accept be implemented, or is partial acceptable?
 22. **Relay cost governance:** Are per-session/owner/model token budgets and provider circuit breakers required for Track 3, or explicitly out of scope for now?
 
 ---
@@ -681,7 +681,7 @@ re-verified (see §4).
 1. **Production state claims in the Master Backlog**: `telegram.configured=true` and
    Telegram wired in production `/etc/berry/hub.env` (S-07); `hub-sla.py` installed at
    `/usr/local/sbin/berry-hub-sla` and "实测全绿" (S-22); both Macs on
-   `20261230-berry-2.0-final` / "家里机 staged" (S-12); "已上线" for Waves 2–4.
+   `20261230-berry-2.0-final` / "主机 A staged" (S-12); "已上线" for Waves 2–4.
    No repo or local record after 12-29 23:21 confirms any of these. The audit flags
    them as open questions (good), but they remain unverified, and the D1/Telegram case
    has a contrary written record (`Berry-Rust切流记录…:1875`, "Telegram：不接";

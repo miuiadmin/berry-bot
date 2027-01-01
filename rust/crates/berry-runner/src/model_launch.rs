@@ -1176,7 +1176,7 @@ mod tests {
         let dsh = DshLaunch {
             own: None,
             fixed: Some(DshFixedRoute {
-                original: json!({"baseURL": "https://home.example.com", "apiKeyEnv": "HOME_KEY", "model": "deepseek-v4-flash", "models": [{"id": "old"}], "modelsExtra": "kept"}),
+                original: json!({"baseURL": "https://gateway-a.example.com", "apiKeyEnv": "HOME_KEY", "model": "deepseek-v4-flash", "models": [{"id": "old"}], "modelsExtra": "kept"}),
                 base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
                 api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                 models: vec![DshFixedModel {
@@ -1701,7 +1701,7 @@ mod tests {
         let fixed = ModelLaunchPlan {
             dsh: Some(DshLaunch {
                 fixed: Some(DshFixedRoute {
-                    original: json!({"api": "openai-responses", "baseURL": "https://home.example.com/v1", "apiKeyEnv": "HOME_KEY", "extra": "kept"}),
+                    original: json!({"api": "openai-responses", "baseURL": "https://gateway-a.example.com/v1", "apiKeyEnv": "HOME_KEY", "extra": "kept"}),
                     base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
                     api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                     models: vec![DshFixedModel {
@@ -1732,7 +1732,7 @@ mod tests {
         let own = ModelLaunchPlan {
             dsh: Some(DshLaunch {
                 own: Some(DshOwnRoute {
-                    config: json!({"baseURL": "https://home.example.com", "apiKeyEnv": "HOME_KEY", "model": "deepseek-v4", "models": [{"id": "deepseek-v4"}]}),
+                    config: json!({"baseURL": "https://gateway-a.example.com", "apiKeyEnv": "HOME_KEY", "model": "deepseek-v4", "models": [{"id": "deepseek-v4"}]}),
                     models: vec![],
                 }),
                 ..Default::default()
@@ -1755,7 +1755,7 @@ mod tests {
         let providers = &rows[1]["config"]["providers"];
         assert_eq!(
             providers["old"],
-            json!({"baseURL": "https://home.example.com", "apiKeyEnv": "HOME_KEY", "models": [{"id": "glm-9", "maxTokens": 131072}]})
+            json!({"baseURL": "https://gateway-a.example.com", "apiKeyEnv": "HOME_KEY", "models": [{"id": "glm-9", "maxTokens": 131072}]})
         );
 
         // Through it all: a session opened again gets its providers from dsh's
@@ -1824,7 +1824,7 @@ mod tests {
         let dsh = DshLaunch {
             own: None,
             fixed: Some(DshFixedRoute {
-                original: json!({"baseURL": "https://home.example.com", "apiKeyEnv": "HOME_KEY"}),
+                original: json!({"baseURL": "https://gateway-a.example.com", "apiKeyEnv": "HOME_KEY"}),
                 base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
                 api_key_env: "BERRY_DSH_KEY_FIXED".into(),
                 models: vec![],

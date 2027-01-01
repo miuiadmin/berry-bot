@@ -1674,7 +1674,7 @@ mod tests {
     #[test]
     fn machine_record_reads_the_legacy_shape() {
         let raw = r#"{
-            "name": "家里", "collectedAt": 1798320548123, "readWith": 3,
+            "name": "主机 A", "collectedAt": 1798320548123, "readWith": 3,
             "setupFingerprint": "9e656428c29b6f94fed208cd8769d0da2098cd570019394316f5fb4086ca2290",
             "claude": {"status": "managed", "ownSourceId": "src_2a4de0c9", "seats": {"ANTHROPIC_SMALL_FAST_MODEL": "glm-5.3-flash"}},
             "dsh": {"status": "routes", "ownSourceId": "src_2a4de0c9", "defaultModelId": "deepseek-v4-flash",

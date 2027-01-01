@@ -19,8 +19,8 @@ const api = { getModelCatalog, setModelCatalogModelsShown } as unknown as ApiCli
 // A gateway as the hub stores it: no key, not even a hint of one. Which machines hold a key is in each machine's `holds`.
 const HOME: ModelCatalogSourceView = {
     id: 'src_home001',
-    name: 'Home gateway',
-    baseUrl: 'https://home.example.com',
+    name: 'Gateway A',
+    baseUrl: 'https://gateway-a.example.com',
     claude: { authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: true },
     dsh: {},
     discoveredAt: 1000,
@@ -28,8 +28,8 @@ const HOME: ModelCatalogSourceView = {
 
 const WORK: ModelCatalogSourceView = {
     id: 'src_work001',
-    name: 'Work gateway',
-    baseUrl: 'https://work.example.com',
+    name: 'Gateway B',
+    baseUrl: 'https://gateway-b.example.com',
     dsh: {},
     discoveredAt: 1000,
 }
@@ -45,8 +45,8 @@ const DEEPSEEK: ModelCatalogModel = {
 }
 
 const HOME_MAC: ModelCatalogMachineStatus = {
-    machineId: 'home-mac',
-    name: 'Home Mac',
+    machineId: 'host-a',
+    name: 'Host A',
     online: true,
     capable: true,
     collectedAt: 1000,
@@ -83,7 +83,7 @@ function renderDialog(open = true) {
     const view = render(
         <QueryClientProvider client={queryClient}>
             <I18nProvider>
-                <ModelCatalogDialog open={open} onOpenChange={onOpenChange} api={api} agent="claude" machineId="home-mac" />
+                <ModelCatalogDialog open={open} onOpenChange={onOpenChange} api={api} agent="claude" machineId="host-a" />
             </I18nProvider>
         </QueryClientProvider>,
     )
@@ -113,12 +113,12 @@ describe('ModelCatalogDialog', () => {
         renderDialog()
         expect(await screen.findByRole('dialog', { name: 'More models' })).toBeInTheDocument()
 
-        expect(await screen.findByRole('region', { name: 'Home gateway' })).toBeInTheDocument()
+        expect(await screen.findByRole('region', { name: 'Gateway A' })).toBeInTheDocument()
         // deepseek-v4 is for DSH only: the Claude Code dialog does not offer it, and so not its gateway.
-        expect(screen.queryByRole('region', { name: 'Work gateway' })).toBeNull()
+        expect(screen.queryByRole('region', { name: 'Gateway B' })).toBeNull()
         expect(screen.getByRole('checkbox', { name: 'GLM-5.4' })).toBeChecked()
         expect(screen.getByRole('checkbox', { name: 'glm-5.3-flash' })).not.toBeChecked()
-        expect(screen.getAllByText('Home Mac ✓')).toHaveLength(2)
+        expect(screen.getAllByText('Host A ✓')).toHaveLength(2)
         expect(screen.queryByRole('button', { name: 'Show more models…' })).toBeNull()
         // No key is anywhere in the hub, so nothing here asks for one.
         expect(screen.queryByRole('button', { name: 'Replace key' })).toBeNull()
@@ -139,7 +139,7 @@ describe('ModelCatalogDialog', () => {
         await screen.findByRole('checkbox', { name: 'GLM-5.4' })
 
         // Still listed (and still tickable: the tick is about the list, not this machine), only marked.
-        expect(screen.getAllByText('Home Mac ✗ machine offline')).toHaveLength(2)
+        expect(screen.getAllByText('Host A ✗ machine offline')).toHaveLength(2)
         expect(checkbox('GLM-5.4')).toBeEnabled()
     })
 
@@ -148,7 +148,7 @@ describe('ModelCatalogDialog', () => {
         await screen.findByRole('checkbox', { name: 'GLM-5.4' })
         const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
         // A picker that already loaded its list is cached; it must ask again after the tick.
-        queryClient.setQueryData(queryKeys.machineClaudeModels('home-mac'), { success: true, availableModels: [] })
+        queryClient.setQueryData(queryKeys.machineClaudeModels('host-a'), { success: true, availableModels: [] })
         queryClient.setQueryData(queryKeys.sessionDshModels('session-1'), { success: true, availableModels: [] })
 
         fireEvent.click(checkbox('glm-5.3-flash'))
@@ -158,7 +158,7 @@ describe('ModelCatalogDialog', () => {
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['machine-claude-models'] })
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['machine-dsh-models'] })
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['session-dsh-models'] })
-        expect(queryClient.getQueryState(queryKeys.machineClaudeModels('home-mac'))?.isInvalidated).toBe(true)
+        expect(queryClient.getQueryState(queryKeys.machineClaudeModels('host-a'))?.isInvalidated).toBe(true)
         // The dialog stays open: the point is to tick, then pick from the list.
         expect(screen.getByRole('dialog', { name: 'More models' })).toBeInTheDocument()
     })

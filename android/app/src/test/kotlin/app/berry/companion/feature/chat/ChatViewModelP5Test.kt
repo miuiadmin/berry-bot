@@ -546,10 +546,10 @@ class ChatViewModelP5Test {
             catalogRevision = 7,
             availableModels = listOf(
                 // The list's own default row is the dialog's own first row, in the page's language: left out.
-                ClaudeModelSummary(value = "default", displayName = "Sonnet", sourceId = "src_home", sourceName = "Home"),
-                ClaudeModelSummary(value = "src_home:opus", displayName = "Opus", sourceId = "src_home", sourceName = "Home"),
-                ClaudeModelSummary(value = "src_away:qwen", displayName = "Qwen", sourceId = "src_away", sourceName = "Company", available = false, unavailableReason = "machine-offline"),
-                ClaudeModelSummary(value = "src_away:glm", displayName = "GLM", sourceId = "src_away", sourceName = "Company"),
+                ClaudeModelSummary(value = "default", displayName = "Sonnet", sourceId = "src_home", sourceName = "Gateway A"),
+                ClaudeModelSummary(value = "src_home:opus", displayName = "Opus", sourceId = "src_home", sourceName = "Gateway A"),
+                ClaudeModelSummary(value = "src_away:qwen", displayName = "Qwen", sourceId = "src_away", sourceName = "Gateway B", available = false, unavailableReason = "machine-offline"),
+                ClaudeModelSummary(value = "src_away:glm", displayName = "GLM", sourceId = "src_away", sourceName = "Gateway B"),
             ),
         )
         harness.openWith(session("claude"))
@@ -558,9 +558,9 @@ class ChatViewModelP5Test {
         val options = harness.viewModel.loadBranchModels("claude").getOrThrow()
         assertEquals(
             listOf(
-                BranchModelOption(id = "src_home:opus", label = "Opus", group = "Home"),
-                BranchModelOption(id = "src_away:qwen", label = "Qwen", disabled = true, group = "Company", disabledReason = "machine-offline"),
-                BranchModelOption(id = "src_away:glm", label = "GLM", group = "Company"),
+                BranchModelOption(id = "src_home:opus", label = "Opus", group = "Gateway A"),
+                BranchModelOption(id = "src_away:qwen", label = "Qwen", disabled = true, group = "Gateway B", disabledReason = "machine-offline"),
+                BranchModelOption(id = "src_away:glm", label = "GLM", group = "Gateway B"),
             ),
             options,
         )

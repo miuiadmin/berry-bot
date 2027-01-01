@@ -60,13 +60,13 @@ describe('ModelSelector', () => {
                 {...baseProps}
                 options={[
                     { value: 'auto', label: 'Default' },
-                    { value: '["deepseek-official","glm-5.4"]', label: 'GLM-5.4', group: 'Home gateway' },
+                    { value: '["deepseek-official","glm-5.4"]', label: 'GLM-5.4', group: 'Gateway A' },
                     { value: '["berry-bbbbbbbb","qwen4-max"]', label: 'qwen4-max', group: 'Company gateway', disabled: true, disabledReason: "This machine can't connect" },
                 ]}
             />
         )
         const groups = container.querySelectorAll('optgroup')
-        expect(groups[0]?.getAttribute('label')).toBe('Home gateway')
+        expect(groups[0]?.getAttribute('label')).toBe('Gateway A')
         expect(groups[1]?.getAttribute('label')).toBe('Company gateway')
         const options = Array.from(container.querySelectorAll('option'))
         expect(options.map((option) => option.value)).toEqual([

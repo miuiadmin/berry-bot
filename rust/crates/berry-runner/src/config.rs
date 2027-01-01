@@ -399,7 +399,7 @@ impl Default for RunnerConfig {
 /// taken none for this long is not there any more: the connection went
 /// half-open — a NAT or a VPN dropped it without telling either end — and
 /// the stack keeps retransmitting to it for about fifteen minutes before it
-/// says so. On 2026-12-29 the company machine's events reached the hub that
+/// says so. On 2026-12-29 Host B's events reached the hub that
 /// late, all at once: the runner's one loop was waiting in that write, and
 /// its "hub silent for 45 s" watch could not fire from inside it.
 pub const DEFAULT_SOCKET_WRITE_WAIT_MS: u64 = 20_000;

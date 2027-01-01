@@ -45,7 +45,7 @@ class ModelCatalogCallsP6sTest {
 
     private val machine = ModelCatalogMachineStatus(
         machineId = "m-home",
-        name = "Home",
+        name = "Host A",
         online = true,
         capable = true,
         collectedAt = 1L,
@@ -155,7 +155,7 @@ class ModelCatalogCallsP6sTest {
         compose.onNodeWithText("Sent", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Received", substring = true).assertDoesNotExist()
         compose.onNodeWithText("the machine holding the gateway's key is not online", substring = true).assertExists()
-        compose.onNodeWithText("the machine that holds the key: Home", substring = true).assertExists()
+        compose.onNodeWithText("the machine that holds the key: Host A", substring = true).assertExists()
     }
 
     @Test

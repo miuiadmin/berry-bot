@@ -106,13 +106,13 @@ describe('ConfirmDialog', () => {
 
     it('says the hub\'s reason when the confirmed action was refused, not the HTTP status line', async () => {
         // The hub refuses: a machine still holds this gateway's key, and it says which.
-        const body = JSON.stringify({ error: 'Still held by Home Mac and Company Mac', code: 'gateway-in-use' })
+        const body = JSON.stringify({ error: 'Still held by Host A and Host B', code: 'gateway-in-use' })
         renderRefusing(vi.fn().mockRejectedValue(new ApiError(`HTTP 409 Conflict: ${body}`, 409, 'gateway-in-use', body)))
 
         fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
         const dialog = await screen.findByRole('dialog')
-        expect(dialog).toHaveTextContent('Still held by Home Mac and Company Mac')
+        expect(dialog).toHaveTextContent('Still held by Host A and Host B')
         expect(dialog).not.toHaveTextContent('HTTP')
         expect(dialog).not.toHaveTextContent('gateway-in-use')
     })
@@ -138,11 +138,11 @@ describe('ConfirmDialog', () => {
 
     it('reports the hub\'s reason in the background when the dialog closed while the request was in flight', async () => {
         const onBackgroundError = vi.fn()
-        const { close } = renderRefusing(vi.fn().mockRejectedValue(new ApiError('HTTP 409 Conflict: {"error":"Still held by Home Mac"}', 409, undefined, '{"error":"Still held by Home Mac"}')), onBackgroundError)
+        const { close } = renderRefusing(vi.fn().mockRejectedValue(new ApiError('HTTP 409 Conflict: {"error":"Still held by Host A"}', 409, undefined, '{"error":"Still held by Host A"}')), onBackgroundError)
         fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
         close()
 
-        await waitFor(() => expect(onBackgroundError).toHaveBeenCalledWith('Still held by Home Mac'))
+        await waitFor(() => expect(onBackgroundError).toHaveBeenCalledWith('Still held by Host A'))
     })
 
     it('centers an opted-in title on the close button centerline', () => {

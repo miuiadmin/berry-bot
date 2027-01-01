@@ -177,7 +177,7 @@ async fn models_and_machines_round_trip_and_the_catalog_clears_as_a_whole() {
         .await
         .unwrap();
     let record = ModelCatalogMachine {
-        name: "家里".into(),
+        name: "主机 A".into(),
         collected_at: 1_797_000_000_000,
         read_with: Some(3),
         last_read_error: None,

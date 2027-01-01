@@ -140,7 +140,7 @@ class ModelCatalogP6tTest {
     fun `each model says what every machine can do with it`() {
         val home = machine(
             "m-home",
-            "Home",
+            "Host A",
             reachability = mapOf("src_1" to ModelCatalogReachabilityView(claude = reachable(), dsh = reachable(), checkedAt = 5L)),
         )
         val office = machine(
@@ -152,7 +152,7 @@ class ModelCatalogP6tTest {
 
         // One chip per machine under every model row of the gateway.
         compose.onAllNodesWithTag("model-chip-m-home")[0].assertExists()
-        compose.onAllNodesWithText(word(R.string.settings_models_chip_ok, "Home"))[0].assertExists()
+        compose.onAllNodesWithText(word(R.string.settings_models_chip_ok, "Host A"))[0].assertExists()
         // The machine's name, a cross, and why: a wrong key is the thing to fix first (web `formatChipUnavailableReason`).
         compose.onAllNodesWithText(
             word(R.string.settings_models_chip_bad, "Office", word(R.string.settings_models_chip_reason_bad_key)),
@@ -161,13 +161,13 @@ class ModelCatalogP6tTest {
 
     @Test
     fun `a machine never asked and one on an old berry say so instead of a cross`() {
-        val home = machine("m-home", "Home")
+        val home = machine("m-home", "Host A")
         val old = machine("m-old", "Attic", capable = false)
         val away = machine("m-away", "Cabin", online = false)
         mount(ModelCatalogScreenState(loading = false, status = status(listOf(home, old, away))))
 
         compose.onAllNodesWithText(
-            word(R.string.settings_models_chip_muted, "Home", word(R.string.settings_models_chip_not_checked)),
+            word(R.string.settings_models_chip_muted, "Host A", word(R.string.settings_models_chip_not_checked)),
         )[0].assertExists()
         compose.onAllNodesWithText(
             word(R.string.settings_models_chip_muted, "Attic", word(R.string.settings_models_chip_old_runner)),
@@ -183,7 +183,7 @@ class ModelCatalogP6tTest {
     fun `gateways are grouped under the machine's own groups, with what each group is for`() {
         val home = machine(
             "m-home",
-            "Home",
+            "Host A",
             groups = listOf(
                 ModelCatalogGroupView(
                     sourceId = "src_1",
@@ -217,7 +217,7 @@ class ModelCatalogP6tTest {
         mount(
             ModelCatalogScreenState(
                 loading = false,
-                status = status(listOf(machine("m-home", "Home", groups = emptyList()))),
+                status = status(listOf(machine("m-home", "Host A", groups = emptyList()))),
             ),
         )
 
@@ -233,7 +233,7 @@ class ModelCatalogP6tTest {
 
     @Test
     fun `a hub that says nothing of groups keeps the flat list`() {
-        mount(ModelCatalogScreenState(loading = false, status = status(listOf(machine("m-home", "Home")))))
+        mount(ModelCatalogScreenState(loading = false, status = status(listOf(machine("m-home", "Host A")))))
 
         compose.onAllNodesWithTag("catalog-section-m-home").assertCountEquals(0)
         compose.onNodeWithTag("gateway-fold-src_1").assertIsDisplayed()
@@ -243,7 +243,7 @@ class ModelCatalogP6tTest {
 
     @Test
     fun `the calls section says what it is about and how much was turned away in the last hour`() {
-        val machine = machine("m-home", "Home")
+        val machine = machine("m-home", "Host A")
         mount(
             ModelCatalogScreenState(
                 loading = false,
@@ -268,7 +268,7 @@ class ModelCatalogP6tTest {
 
     @Test
     fun `a counter that never carried an hour reads zero rather than an invented number`() {
-        val machine = machine("m-home", "Home")
+        val machine = machine("m-home", "Host A")
         mount(
             ModelCatalogScreenState(
                 loading = false,

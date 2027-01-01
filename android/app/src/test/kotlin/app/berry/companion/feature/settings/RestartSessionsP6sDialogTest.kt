@@ -44,7 +44,7 @@ class RestartSessionsP6sDialogTest {
                     RestartSessionsDialog(
                         state = state,
                         onlineCount = onlineCount,
-                        machineName = { "Home" },
+                        machineName = { "Host A" },
                         sessionName = { id -> "Session $id" },
                         onStart = { starts += it },
                         onCancel = {},

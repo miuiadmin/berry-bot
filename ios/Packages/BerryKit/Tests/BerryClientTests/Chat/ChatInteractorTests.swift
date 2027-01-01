@@ -1760,7 +1760,7 @@ struct ChatInteractorTests {
         harness.interactor.modelNoticeDismissals = dismissals
         await harness.performer.serve(
             "GET", "/api/machines/mach-1/claude-models",
-            json: #"{"success":true,"catalogRevision":3,"availableModels":[{"value":"default"},{"value":"src_aaaaaaaa:sonnet","sourceId":"src_aaaaaaaa","sourceName":"Home gateway","available":true},{"value":"src_bbbbbbbb:opus","sourceId":"src_bbbbbbbb","sourceName":"Work gateway","available":true}]}"#
+            json: #"{"success":true,"catalogRevision":3,"availableModels":[{"value":"default"},{"value":"src_aaaaaaaa:sonnet","sourceId":"src_aaaaaaaa","sourceName":"Gateway A","available":true},{"value":"src_bbbbbbbb:opus","sourceId":"src_bbbbbbbb","sourceName":"Gateway B","available":true}]}"#
         )
 
         // Before the rows are read the models are named without their
@@ -1772,11 +1772,11 @@ struct ChatInteractorTests {
 
         await harness.interactor.loadModelGatewayNames()
 
-        #expect(harness.interactor.modelGatewayNames == ["src_aaaaaaaa": "Home gateway", "src_bbbbbbbb": "Work gateway"])
+        #expect(harness.interactor.modelGatewayNames == ["src_aaaaaaaa": "Gateway A", "src_bbbbbbbb": "Gateway B"])
         #expect(harness.interactor.unnamedModelGatewayIds.isEmpty)
         let notice = try #require(harness.interactor.modelNotices.first)
         #expect(notice.rendered().body
-            == "This is running on sonnet on Home gateway; planned was opus on Work gateway (That machine is offline).")
+            == "This is running on sonnet on Gateway A; planned was opus on Gateway B (That machine is offline).")
         // Read once: the names stand, the rows are not asked for again.
         await harness.interactor.loadModelGatewayNames()
         #expect(await harness.performer.count("GET", pathSuffix: "/claude-models") == 1)
@@ -1795,7 +1795,7 @@ struct ChatInteractorTests {
         }
         #expect(harness.interactor.modelNotices.count == 1)
         #expect(harness.interactor.modelNotices.first?.rendered().body
-            == "This is running on sonnet on Home gateway; planned was opus on Work gateway (That machine is offline).")
+            == "This is running on sonnet on Gateway A; planned was opus on Gateway B (That machine is offline).")
 
         // The hub clears it: nothing left to say, nothing left to look up.
         harness.store.updateDetailLocal(harness.sessionID) { session in

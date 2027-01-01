@@ -73,8 +73,8 @@ class ModelCatalogKeyHoldersTest {
     @Test
     fun `claude's key is the one machine set to that gateway`() {
         val machines = listOf(
-            machine("home", "Home", claude = "src_1"),
-            machine("work", "Work", claude = "src_2"),
+            machine("home", "Host A", claude = "src_1"),
+            machine("work", "Host B", claude = "src_2"),
         )
         assertEquals(listOf("home"), modelCatalogKeyHolders(machines, "src_1", "claude").map { it.machineId })
     }
@@ -82,8 +82,8 @@ class ModelCatalogKeyHoldersTest {
     @Test
     fun `dsh's key is every machine with a route to the gateway`() {
         val machines = listOf(
-            machine("home", "Home", dsh = listOf("src_1", "src_2")),
-            machine("work", "Work", dsh = listOf("src_2")),
+            machine("home", "Host A", dsh = listOf("src_1", "src_2")),
+            machine("work", "Host B", dsh = listOf("src_2")),
             machine("laptop", "Laptop", dsh = listOf("src_1")),
         )
         assertEquals(
@@ -95,18 +95,18 @@ class ModelCatalogKeyHoldersTest {
     @Test
     fun `the two agents are never mixed`() {
         // dsh has a route to the gateway here; Claude Code is set to another one.
-        val machines = listOf(machine("home", "Home", claude = "src_2", dsh = listOf("src_1")))
+        val machines = listOf(machine("home", "Host A", claude = "src_2", dsh = listOf("src_1")))
         assertEquals(emptyList(), modelCatalogKeyHolders(machines, "src_1", "claude"))
         assertEquals(listOf("home"), modelCatalogKeyHolders(machines, "src_1", "dsh").map { it.machineId })
         // And the other way round.
-        val other = listOf(machine("work", "Work", claude = "src_1", dsh = listOf("src_2")))
+        val other = listOf(machine("work", "Host B", claude = "src_1", dsh = listOf("src_2")))
         assertEquals(listOf("work"), modelCatalogKeyHolders(other, "src_1", "claude").map { it.machineId })
         assertEquals(emptyList(), modelCatalogKeyHolders(other, "src_1", "dsh"))
     }
 
     @Test
     fun `a machine with no key of this gateway holds nothing`() {
-        val machines = listOf(machine("home", "Home", claude = "src_2", dsh = emptyList()))
+        val machines = listOf(machine("home", "Host A", claude = "src_2", dsh = emptyList()))
         assertTrue(modelCatalogKeyHolders(machines, "src_1", "claude").isEmpty())
         assertTrue(modelCatalogKeyHolders(machines, "src_1", "dsh").isEmpty())
     }
@@ -116,14 +116,14 @@ class ModelCatalogKeyHoldersTest {
     @Test
     fun `online is the machine's own flag and nothing else`() {
         // A machine whose relay is down still holds its key: the card says so.
-        val relayDown = machine("home", "Home", online = true, relayConnected = false, claude = "src_1")
+        val relayDown = machine("home", "Host A", online = true, relayConnected = false, claude = "src_1")
         assertTrue(modelCatalogKeyHolderOnline(relayDown))
         assertEquals(R.string.settings_models_machine_online, modelCatalogKeyHolderStateRes(relayDown))
     }
 
     @Test
     fun `an away machine reads offline`() {
-        val away = machine("home", "Home", online = false, relayConnected = true, claude = "src_1")
+        val away = machine("home", "Host A", online = false, relayConnected = true, claude = "src_1")
         assertEquals(false, modelCatalogKeyHolderOnline(away))
         assertEquals(R.string.settings_models_machine_offline, modelCatalogKeyHolderStateRes(away))
     }
@@ -131,11 +131,11 @@ class ModelCatalogKeyHoldersTest {
     @Test
     fun `every holder is listed, online or away, in the hub's machine order`() {
         val machines = listOf(
-            machine("home", "Home", online = true, claude = "src_1"),
-            machine("work", "Work", online = false, claude = "src_1"),
+            machine("home", "Host A", online = true, claude = "src_1"),
+            machine("work", "Host B", online = false, claude = "src_1"),
         )
         val holders = modelCatalogKeyHolders(machines, "src_1", "claude")
-        assertEquals(listOf("Home", "Work"), holders.map { it.name })
+        assertEquals(listOf("Host A", "Host B"), holders.map { it.name })
         assertEquals(
             listOf(R.string.settings_models_machine_online, R.string.settings_models_machine_offline),
             holders.map { modelCatalogKeyHolderStateRes(it) },

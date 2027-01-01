@@ -346,7 +346,7 @@ mod tests {
         ],
         "machines": {
           "9713add0-7d5f-40cd-bf84-29583121c5d0": {
-            "name": "home machine", "collectedAt": 1798324268309, "readWith": 3,
+            "name": "Host A", "collectedAt": 1798324268309, "readWith": 3,
             "setupFingerprint": "abc",
             "claude": {"status": "managed", "ownSourceId": "src_aaaaaaaa",
                        "seats": {"ANTHROPIC_MODEL": "glm-5.4"}},

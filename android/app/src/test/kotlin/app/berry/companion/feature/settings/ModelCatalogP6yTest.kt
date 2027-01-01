@@ -49,8 +49,8 @@ class ModelCatalogP6yTest {
 
     // ----------------------------------------------------------- fixtures --
 
-    private val work = ModelCatalogSourceView(id = "src_work", name = "Work gateway", baseUrl = "https://work.example.test/v1")
-    private val home = ModelCatalogSourceView(id = "src_home", name = "Home", baseUrl = "https://home.example.test/v1")
+    private val work = ModelCatalogSourceView(id = "src_work", name = "Gateway B", baseUrl = "https://gateway-b.example.test/v1")
+    private val home = ModelCatalogSourceView(id = "src_home", name = "Gateway A", baseUrl = "https://gateway-a.example.test/v1")
 
     private fun model(
         id: String,
@@ -157,7 +157,7 @@ class ModelCatalogP6yTest {
         compose.onNodeWithTag("catalog-model-glm-5.3-flash").assertExists()
 
         // The gateway's name: its own rows stay, the other gateway's rows go.
-        compose.onNodeWithTag("models-filter-input").performTextInput("Work gateway")
+        compose.onNodeWithTag("models-filter-input").performTextInput("Gateway B")
         compose.waitForIdle()
         compose.onNodeWithTag("catalog-model-glm-5.4").assertExists()
         compose.onAllNodesWithTag("catalog-model-glm-5.3-flash").assertCountEquals(0)
@@ -229,7 +229,7 @@ class ModelCatalogP6yTest {
         val taken = ApiError(
             status = 409,
             code = "name-taken",
-            body = """{"error":"Another gateway is named \"Home\" already","code":"name-taken"}""",
+            body = """{"error":"Another gateway is named \"Gateway A\" already","code":"name-taken"}""",
         )
         val refusal = catalogChangeErrorMessage(taken)
         val words = assertIs<CatalogChangeErrorText.Words>(refusal, "the hub's code has words of this app")
@@ -279,7 +279,7 @@ class ModelCatalogP6yTest {
                 ApiError(
                     status = 409,
                     code = "name-taken",
-                    body = """{"error":"Another gateway is named \"Home\" already","code":"name-taken"}""",
+                    body = """{"error":"Another gateway is named \"Gateway A\" already","code":"name-taken"}""",
                 ),
             ),
         )
@@ -287,7 +287,7 @@ class ModelCatalogP6yTest {
         compose.onNodeWithTag("models-mutation-error").assertIsDisplayed()
         compose.onNodeWithText(word(R.string.settings_models_error_name_taken)).assertIsDisplayed()
         // One sentence, once: the hub's English line is not said beside the page's own.
-        compose.onAllNodesWithText("Another gateway is named \"Home\" already").assertCountEquals(0)
+        compose.onAllNodesWithText("Another gateway is named \"Gateway A\" already").assertCountEquals(0)
     }
 
     @Test

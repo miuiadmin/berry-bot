@@ -763,17 +763,17 @@ describe('ApiClient error mapping', () => {
         const record = {
             retainedDays: 7,
             calls: [
-                { at: 1_700_000_000_000, sessionId: 'session-1', caller: 'home mac', provider: 'work-mac', gateway: 'src_work001', model: 'qwen4-max', end: 'ok', reason: null, bytesIn: 2048, bytesOut: 40_960, ms: 8_200 },
+                { at: 1_700_000_000_000, sessionId: 'session-1', caller: 'host-a', provider: 'host-b', gateway: 'src_work001', model: 'qwen4-max', end: 'ok', reason: null, bytesIn: 2048, bytesOut: 40_960, ms: 8_200 },
             ],
         }
         fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(record), { status: 200 }))
 
         const api = new ApiClient('test-token')
-        await expect(api.getModelCatalogCalls('home mac')).resolves.toEqual(record)
+        await expect(api.getModelCatalogCalls('host-a')).resolves.toEqual(record)
 
         // A read, not a change: nothing but the query, and the id is encoded as a query value.
         const [url, init] = fetchMock.mock.calls[0] ?? []
-        expect(url).toBe('/api/model-catalog/calls?machineId=home%20mac')
+        expect(url).toBe('/api/model-catalog/calls?machineId=host-a')
         expect(init?.method ?? 'GET').toBe('GET')
         expect(init?.body).toBeUndefined()
     })

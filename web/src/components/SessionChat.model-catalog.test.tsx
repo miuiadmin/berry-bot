@@ -60,7 +60,7 @@ function renderChat(token: string, model = 'src_home001:glm-5.4', metadata: Reco
         active: true,
         thinking: false,
         activeTurnStartedAt: null,
-        machineId: 'home-mac',
+        machineId: 'host-a',
         model,
         metadata: { flavor: 'claude', modelSourceId: 'src_home001', ...metadata },
         agentState: { controlledByUser: false, requests: {}, completedRequests: {} },

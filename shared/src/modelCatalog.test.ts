@@ -103,7 +103,7 @@ describe('model catalog contract', () => {
         expect(stripClaude1mSuffix('glm-5.4[1m]')).toBe('glm-5.4')
         expect(stripClaude1mSuffix('glm-5.4[1M]')).toBe('glm-5.4')
         expect(stripClaude1mSuffix('glm-5.4')).toBe('glm-5.4')
-        const source = { id: SOURCE_ID, name: 'home', baseUrl: URL_, claude: { authEnvName: 'ANTHROPIC_AUTH_TOKEN' as const, context1m: true }, dsh: {}, discoveredAt: null }
+        const source = { id: SOURCE_ID, name: 'gateway-a', baseUrl: URL_, claude: { authEnvName: 'ANTHROPIC_AUTH_TOKEN' as const, context1m: true }, dsh: {}, discoveredAt: null }
         const model = { id: 'm_00000001', sourceId: SOURCE_ID, model: 'glm-5.4', shownInPicker: true, origin: 'machine' as const, agents: ['claude', 'dsh'] as Array<'claude' | 'dsh'> }
         expect(claudeModelString(source, model)).toBe('glm-5.4[1m]')
         expect(claudeModelString({ ...source, claude: { ...source.claude, context1m: false } }, model)).toBe('glm-5.4')
@@ -124,7 +124,7 @@ describe('model catalog contract', () => {
 
     it('keeps no key in a stored gateway, and drops the keys and route tables an earlier version stored', () => {
         const source = ModelCatalogSourceSchema.parse({
-            id: SOURCE_ID, name: 'home', baseUrl: URL_,
+            id: SOURCE_ID, name: 'gateway-a', baseUrl: URL_,
             claude: { apiKey: OLD_KEY, keyEdited: true, authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: true },
             dsh: { apiKey: OLD_KEY, keyEdited: false, protocol: 'openai-responses', provider: { reasoning: 'high' } },
             discoveredAt: null,
@@ -138,7 +138,7 @@ describe('model catalog contract', () => {
         const stored = {
             revision: 1,
             updatedAt: 1,
-            sources: [{ id: SOURCE_ID, name: 'home', baseUrl: URL_, claude: { apiKey: OLD_KEY, keyEdited: false, authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: true }, dsh: { apiKey: OLD_KEY, keyEdited: true }, discoveredAt: null }],
+            sources: [{ id: SOURCE_ID, name: 'gateway-a', baseUrl: URL_, claude: { apiKey: OLD_KEY, keyEdited: false, authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: true }, dsh: { apiKey: OLD_KEY, keyEdited: true }, discoveredAt: null }],
             models: [{ id: 'm_00000001', sourceId: SOURCE_ID, model: 'glm-5.4', agents: ['claude', 'dsh'], shownInPicker: true, origin: 'machine' }],
             machines: {
                 m1: {
@@ -172,7 +172,7 @@ describe('model catalog contract', () => {
                 ],
             },
         }
-        const catalog = ModelCatalogSchema.parse({ revision: 1, updatedAt: 1, sources: [{ id: SOURCE_ID, name: 'home', baseUrl: URL_, discoveredAt: null }], models: [], machines: { m1: machine } })
+        const catalog = ModelCatalogSchema.parse({ revision: 1, updatedAt: 1, sources: [{ id: SOURCE_ID, name: 'gateway-a', baseUrl: URL_, discoveredAt: null }], models: [], machines: { m1: machine } })
         expect(catalog.machines.m1?.dsh?.ownRoutes).toEqual(machine.dsh.ownRoutes)
         expect(MODEL_CATALOG_READ_VERSION).toBe(3)
         // A route's configuration is never a part of the record: not its key, not the name of the variable one lives in.
@@ -301,8 +301,8 @@ describe('model catalog contract', () => {
 
         expect(UpdateModelCatalogSourceRequestSchema.parse({ name: 'Mine', fastModel: null, context1m: true })).toEqual({ name: 'Mine', fastModel: null, context1m: true })
         // A source can be pinned to one machine's relay, read back in the view and cleared on update.
-        expect(ModelCatalogSourceSchema.parse({ id: SOURCE_ID, name: 'home', baseUrl: URL_, relayMachineId: 'work-mac', discoveredAt: null }).relayMachineId).toBe('work-mac')
-        expect(UpdateModelCatalogSourceRequestSchema.parse({ relayMachineId: 'work-mac' })).toEqual({ relayMachineId: 'work-mac' })
+        expect(ModelCatalogSourceSchema.parse({ id: SOURCE_ID, name: 'gateway-a', baseUrl: URL_, relayMachineId: 'host-b', discoveredAt: null }).relayMachineId).toBe('host-b')
+        expect(UpdateModelCatalogSourceRequestSchema.parse({ relayMachineId: 'host-b' })).toEqual({ relayMachineId: 'host-b' })
         expect(UpdateModelCatalogSourceRequestSchema.parse({ relayMachineId: null })).toEqual({ relayMachineId: null })
         expect(UpdateModelCatalogSourceRequestSchema.parse({ relayMachineId: '' })).toEqual({ relayMachineId: null })
         // A gateway is moved to another address with `baseUrl`.

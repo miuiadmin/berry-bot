@@ -308,7 +308,7 @@ mod tests {
     const OTHER_ID: &str = "03b67e4e-e9b4-4ad5-9b77-87041e02f7f6";
 
     fn hostname() -> Option<&'static str> {
-        Some("MIUIMacBook-Pro")
+        Some("host-a")
     }
 
     #[test]
@@ -396,8 +396,8 @@ mod tests {
         home.write("settings.json", r#"{"cliApiToken":"x"}"#);
         home.write("runner.state.json", r#"{"pid":4242}"#);
 
-        let found = resolve_in(None, None, &[home.path()], Some("MIUIMacBook-Pro")).unwrap();
-        assert_eq!(found.id, "MIUIMacBook-Pro");
+        let found = resolve_in(None, None, &[home.path()], Some("host-a")).unwrap();
+        assert_eq!(found.id, "host-a");
         assert_eq!(found.source, MachineIdSource::Hostname);
 
         let err = resolve_in(None, None, &[], None).unwrap_err();
@@ -419,10 +419,7 @@ mod tests {
 
     #[test]
     fn a_host_name_is_made_valid() {
-        assert_eq!(
-            from_hostname("MIUIMacBook-Pro").as_deref(),
-            Some("MIUIMacBook-Pro")
-        );
+        assert_eq!(from_hostname("host-a").as_deref(), Some("host-a"));
         assert_eq!(from_hostname("box.local").as_deref(), Some("box.local"));
         assert_eq!(
             from_hostname("的 MacBook  Pro").as_deref(),

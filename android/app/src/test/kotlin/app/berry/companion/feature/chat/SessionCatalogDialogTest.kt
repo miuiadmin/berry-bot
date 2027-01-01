@@ -48,8 +48,8 @@ import org.robolectric.annotation.GraphicsMode
 class SessionCatalogDialogTest {
     @get:Rule val compose = createComposeRule()
 
-    private val home = ModelCatalogSourceView(id = "src_home001", name = "Home", baseUrl = "https://home.example")
-    private val work = ModelCatalogSourceView(id = "src_work001", name = "Work", baseUrl = "https://work.example")
+    private val home = ModelCatalogSourceView(id = "src_home001", name = "Gateway A", baseUrl = "https://gateway-a.example")
+    private val work = ModelCatalogSourceView(id = "src_work001", name = "Gateway B", baseUrl = "https://gateway-b.example")
 
     private fun model(
         id: String,
@@ -132,11 +132,11 @@ class SessionCatalogDialogTest {
     fun `the rows are the session's own agent's, under the gateway that carries them`() {
         val api = FakeCatalogApi()
         val gateways = sessionCatalogGateways(api.current, "claude")
-        assertEquals(listOf("Home"), gateways.map { it.name })
+        assertEquals(listOf("Gateway A"), gateways.map { it.name })
         assertEquals(listOf("glm-5.4", "qwen4-max"), gateways.single().models.map { it.model })
         // The DSH-only and opencode-only rows are another agent's; the gateways with none of this agent's
         // rows are not drawn at all (web `ModelCatalogList`'s `agentFilter`).
-        assertEquals(listOf("Work"), sessionCatalogGateways(api.current, "dsh").map { it.name })
+        assertEquals(listOf("Gateway B"), sessionCatalogGateways(api.current, "dsh").map { it.name })
         assertEquals(emptyList(), sessionCatalogGateways(api.current, "copilot"))
         assertEquals(emptyList(), sessionCatalogGateways(null, "claude"))
     }
@@ -220,7 +220,7 @@ class SessionCatalogDialogTest {
 
         compose.onNodeWithText("More models").assertIsDisplayed()
         compose.onNodeWithTag("chat-catalog-dialog").assertIsDisplayed()
-        compose.onNodeWithText("Home").assertIsDisplayed()
+        compose.onNodeWithText("Gateway A").assertIsDisplayed()
         compose.onNodeWithTag("chat-catalog-read-only").assertDoesNotExist()
         // Two rows of this agent's; the ticked one says so.
         compose.onNodeWithTag("catalog-model-m1").assertIsDisplayed()

@@ -23,7 +23,7 @@ struct SessionModelNoticeTests {
     )
 
     private func gatewayName(_ sourceId: String) -> String? {
-        ["src_aaaaaaaa": "Home gateway", "src_bbbbbbbb": "Work gateway"][sourceId]
+        ["src_aaaaaaaa": "Gateway A", "src_bbbbbbbb": "Gateway B"][sourceId]
     }
 
     @Test func decodesBothRecordsAndReadsAbsentAndClearedAsNone() throws {
@@ -74,7 +74,7 @@ struct SessionModelNoticeTests {
         // pickers' words; what it runs on in words, not blank.
         #expect(notice?.rendered().title == "Running on another model than planned")
         #expect(notice?.rendered().body
-            == "This is running on the machine's own default model; planned was b-second on Work gateway (That machine is offline).")
+            == "This is running on the machine's own default model; planned was b-second on Gateway B (That machine is offline).")
     }
 
     @Test func aGatewayTheScreenDoesNotKnowStaysUnnamed() {
@@ -92,7 +92,7 @@ struct SessionModelNoticeTests {
             )
         )
         #expect(SessionModelNotices.notices(metadata: metadata, gatewayName: gatewayName).first?.rendered().body
-            == "This is running on glm-5.4 on Home gateway; planned was opus on Work gateway (This machine can't use it).")
+            == "This is running on glm-5.4 on Gateway A; planned was opus on Gateway B (This machine can't use it).")
     }
 
     @Test func theStalePlanNoticeSaysWhyAndToReopen() {
@@ -150,7 +150,7 @@ struct SessionModelNoticeTests {
             from: "opus", fromSourceId: "src_aaaaaaaa", to: "haiku", toSourceId: "src_aaaaaaaa", at: 1, reasonCode: "no-key"
         )))
         // A gateway's name learned later is not a new record.
-        #expect(identity(record, gatewayName: { _ in "Home gateway" }) == same)
+        #expect(identity(record, gatewayName: { _ in "Gateway A" }) == same)
         // A stale plan's notice follows its own record.
         func staleIdentity(_ stale: SessionModelPlanStale) -> String? {
             SessionModelNotices.notices(

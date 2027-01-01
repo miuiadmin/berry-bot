@@ -52,15 +52,15 @@ class ModelPickerListTest {
         val threeGatewaysFourRows = listOf(default, row("a", group = "A"), row("b", group = "B"), row("c", group = "C"))
         assertFalse(ModelPickerList.foldsGatewaysByDefault(threeGatewaysFourRows))
 
-        val thirteen = listOf(default, row("h1", group = "Home", isCurrent = true)) + (1..11).map { row("a$it", group = "Away") }
+        val thirteen = listOf(default, row("h1", group = "Gateway A", isCurrent = true)) + (1..11).map { row("a$it", group = "Away") }
         assertTrue(ModelPickerList.foldsGatewaysByDefault(thirteen))
         assertTrue(ModelPickerList.isLong(thirteen))
     }
 
     @Test
     fun `gateway sizes count the rows under each gateway in their order, and Default is no gateway's`() {
-        val options = listOf(default, row("a", group = "Home"), row("b", group = "Away"), row("c", group = "Home"))
-        assertEquals(linkedMapOf("Home" to 2, "Away" to 1), ModelPickerList.gatewaySizes(options))
+        val options = listOf(default, row("a", group = "Gateway A"), row("b", group = "Away"), row("c", group = "Gateway A"))
+        assertEquals(linkedMapOf("Gateway A" to 2, "Away" to 1), ModelPickerList.gatewaySizes(options))
         assertTrue(ModelPickerList.gatewaySizes(listOf(default, row("x"))).isEmpty())
     }
 
@@ -70,7 +70,7 @@ class ModelPickerListTest {
     fun `the groups in which no model can be used are named with how many each holds and the one reason they share - and no other`() {
         val options = listOf(
             default,
-            row("home", group = "Home"),
+            row("home", group = "Gateway A"),
             row("s1", group = "Gateway B", enabled = false, reason = "network"),
             row("s2", group = "Gateway B", enabled = false, reason = "network"),
             // A route of the machine's own that is no gateway of the list: it belongs to a group all the same.
@@ -90,13 +90,13 @@ class ModelPickerListTest {
     fun `a gateway whose greyed rows disagree says how many and not why`() {
         val mixed = listOf(
             default,
-            row("q1", group = "Company", enabled = false, reason = "machine-offline"),
-            row("q2", group = "Company", enabled = false, reason = "http-401"),
+            row("q1", group = "Gateway B", enabled = false, reason = "machine-offline"),
+            row("q2", group = "Gateway B", enabled = false, reason = "http-401"),
             row("q3", group = "Other", enabled = false, reason = null),
         )
         assertEquals(
             mapOf(
-                "Company" to UnreachableModelGroup(count = 2, reason = null),
+                "Gateway B" to UnreachableModelGroup(count = 2, reason = null),
                 "Other" to UnreachableModelGroup(count = 1, reason = null),
             ),
             ModelPickerList.unreachableGroups(mixed),

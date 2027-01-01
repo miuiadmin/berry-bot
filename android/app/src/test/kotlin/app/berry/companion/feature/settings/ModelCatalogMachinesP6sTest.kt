@@ -44,7 +44,7 @@ class ModelCatalogMachinesP6sTest {
 
     private val machine = ModelCatalogMachineStatus(
         machineId = "m-home",
-        name = "Home",
+        name = "Host A",
         online = true,
         capable = true,
         collectedAt = 1_700_000_000_000L,

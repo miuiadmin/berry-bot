@@ -149,7 +149,7 @@ async fn a_session_names_what_keeps_it_from_taking_a_prompt() {
     store
         .register_machine(MachineRegistration {
             id: HOME.to_string(),
-            name: Some("家里".to_string()),
+            name: Some("主机 A".to_string()),
             runner_version: Some("0.2.87".to_string()),
             ..Default::default()
         })
@@ -173,7 +173,7 @@ async fn a_session_names_what_keeps_it_from_taking_a_prompt() {
     // The machine keeps the name the import gave it (`{"machine": …}`).
     let machine =
         get_json(&client, &hub, &format!("/api/v1/machines/{HOME}")).await["machine"].clone();
-    assert_eq!(machine["name"], "家里");
+    assert_eq!(machine["name"], "主机 A");
     assert_eq!(machine["onlineState"], "online");
 
     // A session on an agent the runner did not offer says so, and is refused

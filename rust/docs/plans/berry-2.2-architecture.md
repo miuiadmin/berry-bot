@@ -1,7 +1,7 @@
 # Berry 2.2 架构演进计划（基于 7 域法证复盘）
 
 > - **实测基线快照**：`db87af0a`（2026-12-31 生产 Hub `08e57b97` / Web `db87af0a` / Runner `db87af0a` 三端在线实测）——**§2 与 §5 的审计/量化数字均以此为准**。
-> - **执行基线（2027-01-01 08:30 CST 快照）**：`main = origin/main = origin/rust-rewrite = eb396355`；生产 Hub `dbaf8283`、Web `41eb3e60`、Runner 办公机 `1affae58` / 家里机 `20261230-berry-2.1-aa60a75c`（详见 §0.1；基线指针不重写 §5 实测列）。
+> - **执行基线（2027-01-01 08:30 CST 快照）**：`main = origin/main = origin/rust-rewrite = eb396355`；生产 Hub `dbaf8283`、Web `41eb3e60`、Runner 主机 B `1affae58` / 主机 A `20261230-berry-2.1-aa60a75c`（详见 §0.1；基线指针不重写 §5 实测列）。
 > - **评审方式**：两轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent 并行剖析代码、Wasm 编译器符号、行数、MySQL 与生产 SLA）；② **近三天 415 次提交尸检**（4-Agent 考古 `2026-12-29..2027-01-01` 全部返工链与弯路，沉淀为 10 条机械化「永不再犯」铁律与 26 项硬门禁任务）。
 > - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
 
@@ -35,8 +35,8 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | 仓库基线 | `eb396355` | `main = origin/main = origin/rust-rewrite`（`dbaf8283` 2.2 计划发布后又有 `41eb3e60`、`eb396355` 两个 web/docs 提交） |
 | 生产 Hub | `dbaf8283` | 08:29 部署，迁移 max=43（`0043_native_push.sql`），冒烟通过；备份 `/root/berry-backups/berry-20270101-082543` |
 | 生产 Web | `41eb3e60` | 08:24 部署（`workspace-container-guard`） |
-| Runner 办公机 | `1affae58` | 已升级；sha `a3947642c70e…` |
-| Runner 家里机 | `20261230-berry-2.1-aa60a75c` | **落后（标红）**：`fbc8a573` 等更新已 staged，但因有活动会话未空闲未切换；下次空闲自动换装，换装后核对此行 |
+| Runner 主机 B | `1affae58` | 已升级；sha `a3947642c70e…` |
+| Runner 主机 A | `20261230-berry-2.1-aa60a75c` | **落后（标红）**：`fbc8a573` 等更新已 staged，但因有活动会话未空闲未切换；下次空闲自动换装，换装后核对此行 |
 
 **已交付（2.1 收尾，进基线，不占 2.2 任务号）**：
 

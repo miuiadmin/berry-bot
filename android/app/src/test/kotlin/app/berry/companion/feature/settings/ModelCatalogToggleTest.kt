@@ -220,7 +220,7 @@ private fun statusOf(models: List<ModelCatalogModel>): ModelCatalogStatusRespons
     machines = listOf(
         ModelCatalogMachineStatus(
             machineId = "m-home",
-            name = "Home",
+            name = "Host A",
             online = true,
             capable = true,
             collectedAt = 1L,

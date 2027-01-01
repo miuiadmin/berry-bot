@@ -40,7 +40,7 @@
 - **防呆**：一切异步取消/定时器必须绑定 `turn_id` 围栏，并在新回合被接受时显式 `release()`。
 
 ### 坑 2.4：多会话宿主机 `drain-then-upgrade` 用无超时标志位，卡死同机所有空闲会话
-- **现象**：2026-12-30 05:02 对家里 Mac（`9713add0`，当时并行跑着 6 个会话）下发 `--upgrade-mode drain` 后，因同机其他 5 个长会话持续运行导致 Runner 停在 `state=staged`、未重启重连；本会话已空闲，但 `05:08` 定时任务消息与 `06:08` 人工消息均被无期限拦在 `session_prompt_queue` 中长达 1 小时，手机端显示「服务端已收到，Agent 尚未确认接收」（直至 `06:20` Runner 重连才放行）。
+- **现象**：2026-12-30 05:02 对主机 A（`9713add0`，当时并行跑着 6 个会话）下发 `--upgrade-mode drain` 后，因同机其他 5 个长会话持续运行导致 Runner 停在 `state=staged`、未重启重连；本会话已空闲，但 `05:08` 定时任务消息与 `06:08` 人工消息均被无期限拦在 `session_prompt_queue` 中长达 1 小时，手机端显示「服务端已收到，Agent 尚未确认接收」（直至 `06:20` Runner 重连才放行）。
 - **根因**：初版 `AppState.draining_machines` 用了无超时的 `HashSet<String>`，且只在 `runner.hello` 时清除，既无有界租约（lease），也无到期看门狗自动释放并刷队列（`dispatch_machine_queues_locked`）。
 - **防呆**（已在 `40264a2f` 修复）：
   1. 任何机器级暂停派发（drain / hold / freeze）**一律禁止用无界布尔位 / `HashSet`**，必须带硬性到期时间租约（`HashMap<machine_id, expires_at_ms>`，`DEFAULT_DRAIN_LEASE_MS = 180_000`，`restarting` 态 30s，`current` 态立刻清）；
@@ -113,7 +113,7 @@
 - **防呆**：遵守宪法 **G11**——所有运维脚本严格两阶段：Stage 1 全部校验通过前，绝不触碰活进程。
 
 ### 坑 6.2：并发宿主机上 Runner `staged` 永远等不到全空闲
-- **现象**：家里机有 4–5 个并行会话轮流跑，默认 `staged` 升级等整机 0 活跃回合，卡住 1 小时以上切不到新版，导致已修的 `内核` 误报继续在旧 runner 上复现。
+- **现象**：主机 A有 4–5 个并行会话轮流跑，默认 `staged` 升级等整机 0 活跃回合，卡住 1 小时以上切不到新版，导致已修的 `内核` 误报继续在旧 runner 上复现。
 - **防呆**：遵守宪法 **G11**——2.0 必须落地 `drain-then-upgrade`（停派新 turn、等当前在途 turn 结束立刻换盘）。
 
 ### 坑 6.3：多会话共用同一工作树互相污染 commit

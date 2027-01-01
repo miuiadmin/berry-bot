@@ -1009,9 +1009,7 @@ mod tests {
                 &conn,
                 "machine-1",
                 "default",
-                Some(
-                    r#"{"host":"MIUIMacBook-Pro","displayName":"家里","happyCliVersion":"0.2.87"}"#,
-                ),
+                Some(r#"{"host":"host-a","displayName":"主机 A","happyCliVersion":"0.2.87"}"#),
                 1_600_000_000_000,
             );
             // Named by nobody: falls back to the host the old runner reported.
@@ -1019,7 +1017,7 @@ mod tests {
                 &conn,
                 "machine-2",
                 "team",
-                Some(r#"{"host":"office-laptop","happyCliVersion":"0.2.80"}"#),
+                Some(r#"{"host":"host-b","happyCliVersion":"0.2.80"}"#),
                 1_600_000_100_000,
             );
             // A row from before the CLI reported any metadata.
@@ -1073,12 +1071,12 @@ mod tests {
         assert_eq!(machines.len(), 3);
         assert_eq!(machines[0].id, "machine-1");
         assert_eq!(machines[0].namespace.as_deref(), Some("default"));
-        assert_eq!(machines[0].name.as_deref(), Some("家里"));
+        assert_eq!(machines[0].name.as_deref(), Some("主机 A"));
         assert_eq!(machines[0].runner_version.as_deref(), Some("0.2.87"));
         assert_eq!(machines[0].created_at, 1_600_000_000_000);
         assert_eq!(machines[1].id, "machine-2");
         assert_eq!(machines[1].namespace.as_deref(), Some("team"));
-        assert_eq!(machines[1].name.as_deref(), Some("office-laptop"));
+        assert_eq!(machines[1].name.as_deref(), Some("host-b"));
         assert_eq!(machines[1].runner_version.as_deref(), Some("0.2.80"));
         assert_eq!(machines[2].id, "machine-3");
         assert!(machines[2].name.is_none());

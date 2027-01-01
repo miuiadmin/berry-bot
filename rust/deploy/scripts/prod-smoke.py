@@ -2,7 +2,7 @@
 """prod-smoke.py — 生产冒烟：在一台真机器上跑一轮真 agent（中文 + 一次工具调用）。
 
 `hub-smoke.py` 不调用模型（网关慢或不可达不该把一次好的换装回滚掉）；这个脚本
-是换完中枢 / runner 之后、像用户那样走一遍：建一个临时会话（默认在「家里」的
+是换完中枢 / runner 之后、像用户那样走一遍：建一个临时会话（默认在「主机 A」的
 claude），发一条中文 prompt，要求用 Read 工具读一个文件并用中文回答；等
 turn.ended completed，并确认事件里出现了 tool.started 和 message.settled。
 跑完归档并删除临时会话。
@@ -11,7 +11,7 @@ turn.ended completed，并确认事件里出现了 tool.started 和 message.sett
 （token 也可从 --token-file 读，文件里第一行非空行就是 token）
 选项：
   --base <url>      默认 https://berry.ucyy.cn（或 BERRY_HUB_PUBLIC_URL）
-  --machine <id>    默认「家里」9713add0-7d5f-40cd-bf84-29583121c5d0
+  --machine <id>    默认「主机 A」9713add0-7d5f-40cd-bf84-29583121c5d0
   --cwd <dir>       默认 /Users/murongcheng
   --agent <name>    默认 claude
   --timeout <秒>    默认 180
@@ -28,7 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_MACHINE = "9713add0-7d5f-40cd-bf84-29583121c5d0"  # 家里
+DEFAULT_MACHINE = "9713add0-7d5f-40cd-bf84-29583121c5d0"  # 主机 A
 DEFAULT_PROMPT = "请用 Read 工具读取 /etc/hostname（不存在就读 /etc/os-release），然后用中文一句话告诉我里面的内容。"
 
 

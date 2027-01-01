@@ -90,7 +90,7 @@ class BranchConversationTest {
         BranchModelOption(
             id = "src-${if (n <= 4) "home" else "away"}:m$n",
             label = "Model $n",
-            group = if (n <= 4) "Home" else "Company",
+            group = if (n <= 4) "Gateway A" else "Gateway B",
         )
     }
 
@@ -118,15 +118,15 @@ class BranchConversationTest {
         // A short list: each gateway's name over its rows, in the list's order, and no filter.
         composeRule.onNodeWithTag(MODEL_PICKER_FILTER_TAG).assertDoesNotExist()
         val yOf: (String) -> Float = { text -> composeRule.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y }
-        val home = yOf("Home")
+        val home = yOf("Gateway A")
         val one = yOf("Model 1")
         val four = yOf("Model 4")
-        val company = yOf("Company")
+        val company = yOf("Gateway B")
         val five = yOf("Model 5")
         val nine = yOf("Model 9")
         assertTrue(home < one && one < four && four < company && company < five && five < nine, "$home < $one < $four < $company < $five < $nine")
-        composeRule.onAllNodesWithText("Home").assertCountEquals(1)
-        composeRule.onAllNodesWithText("Company").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Gateway A").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Gateway B").assertCountEquals(1)
 
         composeRule.onNodeWithText("Model 9").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         composeRule.onNodeWithText("Model 9").assertIsSelected()
@@ -145,9 +145,9 @@ class BranchConversationTest {
         showBranchDialog(
             models = {
                 listOf(
-                    BranchModelOption("src-home:m1", "Opus", group = "Home"),
-                    BranchModelOption("src-away:q1", "Qwen", group = "Company", disabled = true, disabledReason = "machine-offline"),
-                    BranchModelOption("src-away:q2", "Qwen Ultra", group = "Company", disabled = true, disabledReason = "http-401"),
+                    BranchModelOption("src-home:m1", "Opus", group = "Gateway A"),
+                    BranchModelOption("src-away:q1", "Qwen", group = "Gateway B", disabled = true, disabledReason = "machine-offline"),
+                    BranchModelOption("src-away:q2", "Qwen Ultra", group = "Gateway B", disabled = true, disabledReason = "http-401"),
                 )
             },
             submitted = { submitted = it },
@@ -156,7 +156,7 @@ class BranchConversationTest {
         composeRule.onNodeWithText("Cannot connect · 2").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("Qwen").assertCountEquals(0)
 
-        composeRule.onNode(hasTestTag(MODEL_PICKER_GATEWAY_TAG) and hasText("Company")).performClick()
+        composeRule.onNode(hasTestTag(MODEL_PICKER_GATEWAY_TAG) and hasText("Gateway B")).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Qwen").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithText("That machine is offline").assertIsDisplayed()

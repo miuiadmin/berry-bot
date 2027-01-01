@@ -1313,7 +1313,7 @@ mod tests {
                 own_source_id: Some("src_aaaaaaaa".into()),
                 default_model_id: Some("glm-5.4".into()),
                 own_llm_config: Some(json!({
-                    "baseURL": "https://home.example.com",
+                    "baseURL": "https://gateway-a.example.com",
                     "apiKeyEnv": "HOME_KEY",
                     "models": [{"id": "glm-5.4", "maxTokens": 131072}]
                 })),
@@ -1332,7 +1332,7 @@ mod tests {
                 own_source_id: Some("src_aaaaaaaa".into()),
                 default_model_id: Some("glm-5.4".into()),
                 own_llm_config: Some(json!({
-                    "baseURL": "https://home.example.com",
+                    "baseURL": "https://gateway-a.example.com",
                     "apiKeyEnv": "HOME_KEY",
                     "models": [{"id": "glm-5.4"}]
                 })),
@@ -1396,14 +1396,14 @@ mod tests {
             vec![
                 source(
                     "src_aaaaaaaa",
-                    "https://home.example.com",
+                    "https://gateway-a.example.com",
                     &["claude", "dsh"],
                     true,
                     true,
                 ),
                 source(
                     "src_bbbbbbbb",
-                    "https://work.example.com",
+                    "https://gateway-b.example.com",
                     &["claude"],
                     false,
                     false,
@@ -1430,7 +1430,7 @@ mod tests {
         assert_eq!(plan.source_id.as_deref(), Some("src_aaaaaaaa"));
         assert_eq!(plan.model.as_deref(), Some("glm-5.4[1m]"));
         let claude = plan.launch.as_ref().unwrap().claude.as_ref().unwrap();
-        assert_eq!(claude.base_url, "https://home.example.com");
+        assert_eq!(claude.base_url, "https://gateway-a.example.com");
         assert!(
             claude.key_here,
             "the machine already holds this gateway's key"
@@ -1606,7 +1606,7 @@ mod tests {
             vec![
                 source(
                     "src_aaaaaaaa",
-                    "https://home.example.com",
+                    "https://gateway-a.example.com",
                     &["claude", "dsh"],
                     true,
                     true,
@@ -1660,7 +1660,7 @@ mod tests {
             vec![
                 source(
                     "src_aaaaaaaa",
-                    "https://home.example.com",
+                    "https://gateway-a.example.com",
                     &["claude", "dsh"],
                     true,
                     true,
@@ -1758,7 +1758,7 @@ mod tests {
             vec![
                 source(
                     "src_aaaaaaaa",
-                    "https://home.example.com",
+                    "https://gateway-a.example.com",
                     &["claude", "dsh"],
                     true,
                     true,
@@ -1826,7 +1826,7 @@ mod tests {
             vec![
                 source(
                     "src_aaaaaaaa",
-                    "https://home.example.com",
+                    "https://gateway-a.example.com",
                     &["claude", "dsh"],
                     true,
                     true,
@@ -1881,7 +1881,7 @@ mod tests {
         let dsh_snap = snapshot(
             vec![source(
                 "src_aaaaaaaa",
-                "https://home.example.com",
+                "https://gateway-a.example.com",
                 &["dsh"],
                 false,
                 true,

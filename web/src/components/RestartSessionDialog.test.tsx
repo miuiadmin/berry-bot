@@ -26,7 +26,7 @@ function renderDialog(restart: SingleSessionRestart) {
                 sessionId="session-a"
                 sessionName="Fix the flaky test"
                 machineId="machine-a"
-                machineName="Home"
+                machineName="Host A"
             />
         </I18nProvider>
     )
@@ -65,8 +65,8 @@ describe('RestartSessionDialog', () => {
             }
         }))
 
-        // The company machine has not been told yet that the hub may touch its files; nothing is broken.
-        expect(screen.getByRole('status')).toHaveTextContent('Open a new dsh session on Home and allow "Documents" first')
+        // Host B has not been told yet that the hub may touch its files; nothing is broken.
+        expect(screen.getByRole('status')).toHaveTextContent('Open a new dsh session on Host A and allow "Documents" first')
         expect(screen.queryByRole('alert')).toBeNull()
     })
 

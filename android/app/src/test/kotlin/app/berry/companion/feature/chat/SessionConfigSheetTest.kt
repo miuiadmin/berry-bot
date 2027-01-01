@@ -50,7 +50,7 @@ class SessionConfigSheetTest {
 
     private val default = CatalogOption(value = null, label = "Default")
     private val home = CatalogOption(
-        value = """["berry-11111111","made-up-model"]""", label = "Made-up", group = "gw-home", isCurrent = true,
+        value = """["berry-11111111","made-up-model"]""", label = "Made-up", group = "gw-a", isCurrent = true,
     )
     private val away = CatalogOption(
         value = """["berry-22222222","made-up-model"]""", label = "Made-up", group = "gw-away",
@@ -90,8 +90,8 @@ class SessionConfigSheetTest {
     /** A long list: Default, two rows of the session's gateway and eleven of another — more than a dozen rows, two gateways. */
     private fun longList(): List<CatalogOption> = listOf(
         default,
-        CatalogOption("src-home:m1", "Home model 1", group = "gw-home"),
-        CatalogOption("src-home:m2", "Home model 2", group = "gw-home", isCurrent = true),
+        CatalogOption("src-home:m1", "Gateway A model 1", group = "gw-a"),
+        CatalogOption("src-home:m2", "Gateway A model 2", group = "gw-a", isCurrent = true),
     ) + (1..11).map { CatalogOption("src-away:a$it", "Away model $it", group = "gw-away") }
 
     /** A gateway's heading that can be folded, by its name. */
@@ -102,7 +102,7 @@ class SessionConfigSheetTest {
     fun `each gateway heads its rows and a model the machine cannot use says why`() {
         show(listOf(default, home, away))
         // A short list: the reachable gateway's name is a plain title over its rows.
-        compose.onNodeWithText("gw-home").assertIsDisplayed()
+        compose.onNodeWithText("gw-a").assertIsDisplayed()
         compose.onNodeWithText("Made-up").assertIsDisplayed()
         compose.onAllNodesWithText("Made-up").assertCountEquals(1)
     }
@@ -184,10 +184,10 @@ class SessionConfigSheetTest {
         compose.onNodeWithText("Filter models or gateways…").assertIsDisplayed()
 
         // The session's gateway: open, its heading saying how many models are under it.
-        gateway("gw-home").assertIsDisplayed()
+        gateway("gw-a").assertIsDisplayed()
         compose.onNodeWithText("2 models").assertIsDisplayed()
-        compose.onNodeWithText("Home model 1").assertIsDisplayed()
-        compose.onNodeWithText("Home model 2").assertIsSelected()
+        compose.onNodeWithText("Gateway A model 1").assertIsDisplayed()
+        compose.onNodeWithText("Gateway A model 2").assertIsSelected()
         // The other: folded to its name with its count, none of its rows in sight.
         compose.onNodeWithText("11 models").assertIsDisplayed()
         compose.onAllNodesWithText("Away model 1").assertCountEquals(0)
@@ -202,9 +202,9 @@ class SessionConfigSheetTest {
         compose.onAllNodesWithText("Away model 1").assertCountEquals(0)
 
         // And the session's own can be folded by hand.
-        gateway("gw-home").performClick()
+        gateway("gw-a").performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText("Home model 1").assertCountEquals(0)
+        compose.onAllNodesWithText("Gateway A model 1").assertCountEquals(0)
     }
 
     @Test
@@ -216,14 +216,14 @@ class SessionConfigSheetTest {
         compose.onNodeWithText("Away model 1").assertIsDisplayed()
         compose.onNodeWithText("Away model 11").assertIsDisplayed()
         compose.onNodeWithText("Away model 2").assertDoesNotExist()
-        compose.onAllNodesWithText("Home model 1").assertCountEquals(0)
+        compose.onAllNodesWithText("Gateway A model 1").assertCountEquals(0)
         compose.onAllNodesWithText("Default").assertCountEquals(0)
 
         // By gateway.
         compose.onNodeWithTag(MODEL_PICKER_FILTER_TAG).performTextReplacement(" GW-home ")
         compose.waitForIdle()
-        compose.onNodeWithText("Home model 1").assertIsDisplayed()
-        compose.onNodeWithText("Home model 2").assertIsDisplayed()
+        compose.onNodeWithText("Gateway A model 1").assertIsDisplayed()
+        compose.onNodeWithText("Gateway A model 2").assertIsDisplayed()
         compose.onAllNodesWithText("Away model 1").assertCountEquals(0)
 
         // Cleared: the list is as it was, folded as by default.
@@ -247,19 +247,19 @@ class SessionConfigSheetTest {
         show(
             listOf(
                 default,
-                CatalogOption("src-home:m1", "Home model 1", group = "gw-home", isCurrent = true),
-                CatalogOption("src-away:q1", "Company Qwen 1", group = "gw-company", enabled = false, unavailableReason = "machine-offline"),
-                CatalogOption("src-away:q2", "Company Qwen 2", group = "gw-company", enabled = false, unavailableReason = "machine-offline"),
-            ) + (1..9).map { CatalogOption("src-home:h$it", "Home model ${it + 1}", group = "gw-home") },
+                CatalogOption("src-home:m1", "Gateway A model 1", group = "gw-a", isCurrent = true),
+                CatalogOption("src-away:q1", "Gateway B Qwen 1", group = "gw-b", enabled = false, unavailableReason = "machine-offline"),
+                CatalogOption("src-away:q2", "Gateway B Qwen 2", group = "gw-b", enabled = false, unavailableReason = "machine-offline"),
+            ) + (1..9).map { CatalogOption("src-home:h$it", "Gateway A model ${it + 1}", group = "gw-a") },
         )
         compose.onNodeWithTag(MODEL_PICKER_FILTER_TAG).performTextInput("qwen")
         compose.waitForIdle()
         // The gateway is still folded to its name — which says why — and opens on it.
         compose.onNodeWithText("That machine is offline · 2").assertIsDisplayed()
-        compose.onAllNodesWithText("Company Qwen 1").assertCountEquals(0)
-        gateway("gw-company").performClick()
+        compose.onAllNodesWithText("Gateway B Qwen 1").assertCountEquals(0)
+        gateway("gw-b").performClick()
         compose.waitForIdle()
-        val row = compose.onNodeWithText("Company Qwen 1")
+        val row = compose.onNodeWithText("Gateway B Qwen 1")
         row.assertIsDisplayed()
         row.assertIsNotEnabled()
         // Each greyed row says why beside its label.

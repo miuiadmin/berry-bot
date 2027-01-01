@@ -6,7 +6,7 @@
   2. /api/v1/machines：至少一台机器在 --wait-online 秒内回到 online（一台都没有不算失败，只是警告）；
   3. WebSocket /ws/v1/client 能用令牌握手（101）；
   4. /api/v1/sessions 列表能读；
-  5. 在 --machine（默认「家里」）上建一个临时会话 → 改标题 → 读回 → 归档 → 删除 → 读不到。
+  5. 在 --machine（默认「主机 A」）上建一个临时会话 → 改标题 → 读回 → 归档 → 删除 → 读不到。
      这一条走的是中枢的写路径、数据库和 runner 的会话命令；2026-12-28 早上「换完中枢，会话创建坏了」就是这一类。
 令牌从环境变量 BERRY_CLIENT_TOKEN 读（hub-swap.sh 从 /etc/berry/hub.env 取），从不打印。
 
@@ -70,7 +70,7 @@ class Smoke:
 def main():
     ap = argparse.ArgumentParser(description="换装门禁的 API 冒烟（不调用模型）")
     ap.add_argument("--base", default="http://127.0.0.1:8787")
-    ap.add_argument("--machine", default="9713add0-7d5f-40cd-bf84-29583121c5d0", help="临时会话建在哪台机器上（默认「家里」）")
+    ap.add_argument("--machine", default="9713add0-7d5f-40cd-bf84-29583121c5d0", help="临时会话建在哪台机器上（默认「主机 A」）")
     ap.add_argument("--cwd", default="/Users/murongcheng", help="临时会话的工作目录（那台机器上存在的）")
     ap.add_argument("--agent", default="claude")
     ap.add_argument("--wait-online", type=int, default=30)

@@ -822,7 +822,7 @@ describe('NewSession launch preferences', () => {
         // The machine that holds the gateway's key went away after the form drew its list: the hub refuses the session (409, model_unavailable).
         mocks.claudeModels = [
             { value: 'default', displayName: 'Default (recommended)' },
-            { value: 'src_home001:glm-5.4', displayName: 'GLM-5.4', sourceId: 'src_home001', sourceName: 'Home gateway', available: true },
+            { value: 'src_home001:glm-5.4', displayName: 'GLM-5.4', sourceId: 'src_home001', sourceName: 'Gateway A', available: true },
         ]
         savePreferredAgent('claude')
         savePreferredLaunchSettings('machine-1', 'claude', {
@@ -865,8 +865,8 @@ describe('NewSession launch preferences', () => {
         mocks.claudeCatalogRevision = 7
         mocks.claudeModels = [
             { value: 'default', displayName: 'Default (recommended)' },
-            { value: 'src_home001:glm-5.4', displayName: 'GLM-5.4', sourceId: 'src_home001', sourceName: 'Home gateway', available: true },
-            { value: 'src_work0001:qwen4-max', displayName: 'Qwen4 Max', sourceId: 'src_work0001', sourceName: 'Work gateway', available: false, unavailableReason: 'machine-offline' },
+            { value: 'src_home001:glm-5.4', displayName: 'GLM-5.4', sourceId: 'src_home001', sourceName: 'Gateway A', available: true },
+            { value: 'src_work0001:qwen4-max', displayName: 'Qwen4 Max', sourceId: 'src_work0001', sourceName: 'Gateway B', available: false, unavailableReason: 'machine-offline' },
         ]
         mocks.nextModelValue = 'src_home001:glm-5.4'
         savePreferredAgent('claude')
@@ -929,8 +929,8 @@ describe('NewSession launch preferences', () => {
         // is greyed, Create waits, and the form says why.
         mocks.dshCatalogRevision = 7
         mocks.dshModels = [
-            { modelId: '["berry-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Home gateway', available: true },
-            { modelId: '["berry-bbbbbbbb","made-up-small"]', name: 'Made-up Small', sourceId: 'src_bbbbbbbb', sourceName: 'Work gateway', available: false, unavailableReason: 'machine-offline' },
+            { modelId: '["berry-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Gateway A', available: true },
+            { modelId: '["berry-bbbbbbbb","made-up-small"]', name: 'Made-up Small', sourceId: 'src_bbbbbbbb', sourceName: 'Gateway B', available: false, unavailableReason: 'machine-offline' },
         ]
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'dsh-session' })
         savePreferredAgent('dsh')
@@ -959,7 +959,7 @@ describe('NewSession launch preferences', () => {
         // A pair the answering list does not offer at all (the gateway was removed): nothing to keep.
         mocks.dshCatalogRevision = 7
         mocks.dshModels = [
-            { modelId: '["berry-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Home gateway', available: true },
+            { modelId: '["berry-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Gateway A', available: true },
         ]
         savePreferredAgent('dsh')
         savePreferredLaunchSettings('machine-1', 'dsh', { model: '["berry-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })

@@ -20,7 +20,7 @@ async fn a_connecting_runner_keeps_the_name_the_row_already_has() {
     store
         .register_machine(MachineRegistration {
             id: "machine-1".into(),
-            name: Some("家里".into()),
+            name: Some("主机 A".into()),
             ..Default::default()
         })
         .await
@@ -37,7 +37,7 @@ async fn a_connecting_runner_keeps_the_name_the_row_already_has() {
         })
         .await
         .unwrap();
-    assert_eq!(online.name.as_deref(), Some("家里"));
+    assert_eq!(online.name.as_deref(), Some("主机 A"));
     assert_eq!(online.online_state, "online");
     assert_eq!(online.runner_version.as_deref(), Some("0.1.0"));
     assert_eq!(online.capabilities.as_ref().unwrap()["agents"][1], "dsh");
@@ -55,7 +55,7 @@ async fn a_connecting_runner_keeps_the_name_the_row_already_has() {
         .unwrap();
     assert_eq!(again.runner_version.as_deref(), Some("0.1.0"));
     assert_eq!(again.capabilities.as_ref().unwrap()["agents"][0], "claude");
-    assert_eq!(again.name.as_deref(), Some("家里"));
+    assert_eq!(again.name.as_deref(), Some("主机 A"));
 
     db.cleanup().await;
 }
@@ -70,7 +70,7 @@ async fn registering_a_machine_leaves_a_connected_one_untouched() {
     let live = store
         .upsert_machine(NewMachine {
             id: "machine-1".into(),
-            name: Some("家里".into()),
+            name: Some("主机 A".into()),
             runner_version: Some("0.1.0".into()),
             capabilities: Some(json!({"agents": ["dsh"]})),
             online: true,
@@ -96,7 +96,7 @@ async fn registering_a_machine_leaves_a_connected_one_untouched() {
     assert_eq!(after.last_seen_at, seen_before);
     assert_eq!(after.runner_version.as_deref(), Some("0.1.0"));
     assert_eq!(after.capabilities.as_ref().unwrap()["agents"][0], "dsh");
-    assert_eq!(after.name.as_deref(), Some("家里"));
+    assert_eq!(after.name.as_deref(), Some("主机 A"));
     assert_eq!(after.created_at, live.created_at);
 
     db.cleanup().await;

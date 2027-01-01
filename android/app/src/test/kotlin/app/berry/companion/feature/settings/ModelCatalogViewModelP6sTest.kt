@@ -145,7 +145,7 @@ class ModelCatalogViewModelP6sTest {
 
 private fun machine(checkedAt: Long, online: Boolean = true) = ModelCatalogMachineStatus(
     machineId = "m-home",
-    name = "Home",
+    name = "Host A",
     online = online,
     capable = true,
     collectedAt = 1L,

@@ -336,7 +336,7 @@ impl LegacyFixture {
             params![
                 MACHINE_ALPHA,
                 MACHINE_CREATED_AT,
-                r#"{"host":"MIUIMacBook-Pro","happyCliVersion":"0.2.87","displayName":"家里"}"#
+                r#"{"host":"host-a","happyCliVersion":"0.2.87","displayName":"主机 A"}"#
             ],
         )
         .unwrap();
@@ -348,7 +348,7 @@ impl LegacyFixture {
             params![
                 MACHINE_IDLE,
                 MACHINE_CREATED_AT + 500,
-                r#"{"host":"office-laptop","happyCliVersion":"0.2.80"}"#
+                r#"{"host":"host-b","happyCliVersion":"0.2.80"}"#
             ],
         )
         .unwrap();
@@ -641,7 +641,7 @@ async fn imports_sessions_messages_and_replay_events_idempotently() {
     // machine is a row the hub knows, under the name the person gave it.
     let alpha_machine = db.store.get_machine(MACHINE_ALPHA).await.unwrap().unwrap();
     assert_eq!(alpha_machine.namespace, "default");
-    assert_eq!(alpha_machine.name.as_deref(), Some("家里"));
+    assert_eq!(alpha_machine.name.as_deref(), Some("主机 A"));
     assert_eq!(alpha_machine.runner_version.as_deref(), Some("0.2.87"));
     assert_eq!(alpha_machine.online_state, "offline");
     assert!(alpha_machine.last_seen_at.is_none());
@@ -650,7 +650,7 @@ async fn imports_sessions_messages_and_replay_events_idempotently() {
     // A machine nobody named keeps the host its old runner reported.
     let idle_machine = db.store.get_machine(MACHINE_IDLE).await.unwrap().unwrap();
     assert_eq!(idle_machine.namespace, "team-b");
-    assert_eq!(idle_machine.name.as_deref(), Some("office-laptop"));
+    assert_eq!(idle_machine.name.as_deref(), Some("host-b"));
     assert_eq!(idle_machine.runner_version.as_deref(), Some("0.2.80"));
     assert_eq!(idle_machine.created_at, MACHINE_CREATED_AT + 500);
     assert_eq!(count_rows(&db, "machines").await, 2);
@@ -993,7 +993,7 @@ async fn registering_machines_alone_leaves_sessions_and_messages_alone() {
     assert_eq!(report.machines_total, 2);
     assert_eq!(report.machines_registered, 2);
     let machine = db.store.get_machine(MACHINE_ALPHA).await.unwrap().unwrap();
-    assert_eq!(machine.name.as_deref(), Some("家里"));
+    assert_eq!(machine.name.as_deref(), Some("主机 A"));
     assert_eq!(machine.online_state, "offline");
 
     // The sessions that name these machines, and their messages, are not
@@ -1198,7 +1198,7 @@ async fn a_reimport_leaves_a_machine_whose_runner_connected_as_it_is() {
     assert_eq!(second.machines_registered, 2);
     let machine = store.get_machine(MACHINE_ALPHA).await.unwrap().unwrap();
     assert_eq!(machine.online_state, "online");
-    assert_eq!(machine.name.as_deref(), Some("家里"));
+    assert_eq!(machine.name.as_deref(), Some("主机 A"));
     assert_eq!(machine.runner_version.as_deref(), Some("0.1.0"));
     assert_eq!(machine.capabilities.as_ref().unwrap()["agents"][1], "dsh");
     assert!(machine.last_seen_at.is_some());

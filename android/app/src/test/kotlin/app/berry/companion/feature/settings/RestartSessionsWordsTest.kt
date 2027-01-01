@@ -59,10 +59,10 @@ class RestartSessionsWordsTest {
     fun `a machine that has not allowed Documents yet is named, and is not a failure`() {
         val line = restartRowLine(
             row(status = SessionRestartStatuses.SKIPPED, machineId = "m2", code = SessionRestartCodes.PERMISSION_NEEDED),
-            machineName = { id -> if (id == "m2") "Company Mac" else null },
+            machineName = { id -> if (id == "m2") "Host B" else null },
         )
 
-        assertEquals(RestartRowLine.Words(R.string.restart_all_skip_permission_needed, "Company Mac"), line)
+        assertEquals(RestartRowLine.Words(R.string.restart_all_skip_permission_needed, "Host B"), line)
         // Nothing is broken: the row reads like any other skip.
         assertEquals(
             RestartRowTone.SKIPPED,

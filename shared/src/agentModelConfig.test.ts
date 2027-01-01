@@ -106,7 +106,7 @@ describe('agentModelConfig contract', () => {
             machineOverrides: {
                 'machine-work': {
                     claude: {
-                        baseUrl: 'https://work.example.com',
+                        baseUrl: 'https://gateway-b.example.com',
                         aliases: {
                             opus: { name: 'work-opus' },
                         },
@@ -121,7 +121,7 @@ describe('agentModelConfig contract', () => {
         // says (no default model, no default aliases) and DSH still follows the defaults.
         expect(resolveEffectiveProfile(config, 'machine-work')).toEqual({
             claude: {
-                baseUrl: 'https://work.example.com',
+                baseUrl: 'https://gateway-b.example.com',
                 aliases: {
                     opus: { name: 'work-opus' },
                 },
@@ -136,7 +136,7 @@ describe('agentModelConfig contract', () => {
             dsh: { baseUrl: 'https://default.example.com', defaultModel: 'glm-5.3', models: [{ id: 'glm-5.3' }] },
         }
 
-        // The company machine talks to its own DeepSeek with its own model list.
+        // Host B talks to its own DeepSeek with its own model list.
         expect(resolveEffectiveProfile({ defaults, machineOverrides: { work: { dsh: {} } } }, 'work')).toEqual({
             claude: defaults.claude,
         })
@@ -151,8 +151,8 @@ describe('agentModelConfig contract', () => {
             dsh: { defaultModel: ' ' },
         })).toEqual({ claude: { model: 'work-model' }, dsh: {} })
         expect(normalizeAgentModelProfileOverride({ claude: { baseUrl: '  ' } })).toEqual({ claude: {} })
-        expect(normalizeAgentModelProfileOverride({ dsh: { baseUrl: 'https://work.example.com' } })).toEqual({
-            dsh: { baseUrl: 'https://work.example.com' },
+        expect(normalizeAgentModelProfileOverride({ dsh: { baseUrl: 'https://gateway-b.example.com' } })).toEqual({
+            dsh: { baseUrl: 'https://gateway-b.example.com' },
         })
         expect(normalizeAgentModelProfileOverride({})).toEqual({})
         expect(normalizeAgentModelProfileOverride(undefined)).toEqual({})

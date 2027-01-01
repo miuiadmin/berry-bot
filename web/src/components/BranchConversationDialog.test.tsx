@@ -32,8 +32,8 @@ const CATALOG_LIST: ClaudeModelsResponse = {
     catalogRevision: 3,
     availableModels: [
         { value: 'default', displayName: 'default' },
-        { value: 'src_home001:glm-5.4', displayName: 'GLM-5.4', sourceId: 'src_home001', sourceName: 'Home gateway', available: true },
-        { value: 'src_work001:qwen4-max', displayName: 'Qwen4 Max', sourceId: 'src_work001', sourceName: 'Work gateway', available: false, unavailableReason: 'machine-offline' },
+        { value: 'src_home001:glm-5.4', displayName: 'GLM-5.4', sourceId: 'src_home001', sourceName: 'Gateway A', available: true },
+        { value: 'src_work001:qwen4-max', displayName: 'Qwen4 Max', sourceId: 'src_work001', sourceName: 'Gateway B', available: false, unavailableReason: 'machine-offline' },
     ],
 }
 
@@ -111,9 +111,9 @@ describe('BranchConversationDialog', () => {
     it('groups the shared list by gateway, greys out what is out of reach with the reason, and leaves out the hub\'s own "default" row', async () => {
         mount(vi.fn().mockResolvedValue(undefined), { messageLocalId: 'turn-two' }, CATALOG_LIST)
 
-        const home = await screen.findByRole('group', { name: 'Home gateway' })
+        const home = await screen.findByRole('group', { name: 'Gateway A' })
         expect(within(home).getByRole('option', { name: 'GLM-5.4' })).toBeEnabled()
-        const work = screen.getByRole('group', { name: 'Work gateway' })
+        const work = screen.getByRole('group', { name: 'Gateway B' })
         const outOfReach = within(work).getByRole('option', { name: 'Qwen4 Max (That machine is offline)' })
         expect(outOfReach).toBeDisabled()
         // "Harness default" is the dialog's own first row; the hub's `default` row would say it twice.
@@ -123,7 +123,7 @@ describe('BranchConversationDialog', () => {
 
     it('offers exactly one way to say "default", and it is the dialog\'s own row in the page\'s language', async () => {
         mount(vi.fn().mockResolvedValue(undefined), { messageLocalId: 'turn-two' }, CATALOG_LIST)
-        await screen.findByRole('group', { name: 'Home gateway' })
+        await screen.findByRole('group', { name: 'Gateway A' })
 
         // The new-session form\'s list, which the rows are built with, starts with a "Default" row of its own (`auto`,
         // in hard-coded English): next to the dialog\'s first row that is a second way to say the same thing, and the
@@ -138,7 +138,7 @@ describe('BranchConversationDialog', () => {
     it('creates the branch on the default when its own default row stays selected', async () => {
         const onSubmit = vi.fn().mockResolvedValue(undefined)
         mount(onSubmit, { messageLocalId: 'turn-two' }, CATALOG_LIST)
-        await screen.findByRole('group', { name: 'Home gateway' })
+        await screen.findByRole('group', { name: 'Gateway A' })
 
         expect(modelSelect()).toHaveValue('')
         fireEvent.change(instruction(), { target: { value: 'Continue' } })
@@ -160,7 +160,7 @@ describe('BranchConversationDialog', () => {
     it('submits the value of the gateway row it picked', async () => {
         const onSubmit = vi.fn().mockResolvedValue(undefined)
         mount(onSubmit, { messageLocalId: 'turn-two' }, CATALOG_LIST)
-        await screen.findByRole('group', { name: 'Home gateway' })
+        await screen.findByRole('group', { name: 'Gateway A' })
 
         fireEvent.change(modelSelect(), { target: { value: 'src_home001:glm-5.4' } })
         fireEvent.change(instruction(), { target: { value: 'Continue' } })
@@ -172,7 +172,7 @@ describe('BranchConversationDialog', () => {
     it('forgets a picked model that went out of reach while the dialog was open, and creates the branch on the default', async () => {
         const onSubmit = vi.fn().mockResolvedValue(undefined)
         const { getMachineClaudeModels, queryClient } = mount(onSubmit, { messageLocalId: 'turn-two' }, CATALOG_LIST)
-        await screen.findByRole('group', { name: 'Home gateway' })
+        await screen.findByRole('group', { name: 'Gateway A' })
         // Every row of the other gateway can be used now.
         getMachineClaudeModels.mockResolvedValue({
             ...CATALOG_LIST,
