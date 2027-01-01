@@ -9,6 +9,8 @@ import { createContext, useContext, useEffect, useState } from 'react'
 export const SESSION_FILES_PANEL_QUERY = '(min-width: 1200px)'
 /** A phone in desktop-site mode can report a desktop layout viewport; never dock on a phone-sized screen. */
 export const SESSION_FILES_PANEL_MIN_SCREEN_WIDTH = 1024
+/** Touch-first devices use the full-screen workspace even if their viewport lies about its width. */
+export const SESSION_FILES_PANEL_POINTER_QUERY = '(hover: hover) and (pointer: fine)'
 
 export const SESSION_FILES_PANEL_RESIZE = {
     storageKey: 'berry-files-panel-width',
@@ -25,23 +27,39 @@ function screenSupportsDockedPanel(): boolean {
     return screenWidth >= SESSION_FILES_PANEL_MIN_SCREEN_WIDTH
 }
 
+function primaryPointerSupportsDockedPanel(): boolean {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    try {
+        return window.matchMedia(SESSION_FILES_PANEL_POINTER_QUERY).matches
+    } catch {
+        return false
+    }
+}
+
+function viewportSupportsDockedPanel(mql: Pick<MediaQueryList, 'matches'>): boolean {
+    return mql.matches && screenSupportsDockedPanel() && primaryPointerSupportsDockedPanel()
+}
+
 export function useSessionFilesPanelAvailable(): boolean {
-    const [matches, setMatches] = useState(() => (
-        typeof window !== 'undefined'
-        && typeof window.matchMedia === 'function'
-        && window.matchMedia(SESSION_FILES_PANEL_QUERY).matches
-        && screenSupportsDockedPanel()
-    ))
+    const [matches, setMatches] = useState(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+        return viewportSupportsDockedPanel(window.matchMedia(SESSION_FILES_PANEL_QUERY))
+    })
 
     useEffect(() => {
         if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
             return
         }
         const mql = window.matchMedia(SESSION_FILES_PANEL_QUERY)
-        const update = () => setMatches(mql.matches && screenSupportsDockedPanel())
+        const pointerMql = window.matchMedia(SESSION_FILES_PANEL_POINTER_QUERY)
+        const update = () => setMatches(viewportSupportsDockedPanel(mql))
         update()
         mql.addEventListener('change', update)
-        return () => mql.removeEventListener('change', update)
+        pointerMql.addEventListener('change', update)
+        return () => {
+            mql.removeEventListener('change', update)
+            pointerMql.removeEventListener('change', update)
+        }
     }, [])
 
     return matches

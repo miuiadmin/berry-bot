@@ -6,12 +6,18 @@ function Harness() {
     return <div data-testid="docked">{String(useSessionFilesPanelAvailable())}</div>
 }
 
-function mockViewport(matches: boolean) {
+function mockViewport(options: boolean | { wide?: boolean; finePointer?: boolean } = true) {
+    const wide = typeof options === 'boolean' ? options : options.wide ?? true
+    const finePointer = typeof options === 'boolean' ? true : options.finePointer ?? true
     Object.defineProperty(window, 'matchMedia', {
         writable: true,
         configurable: true,
         value: vi.fn().mockImplementation((query: string) => ({
-            matches,
+            matches: query.includes('min-width: 1200px')
+                ? wide
+                : query.includes('pointer: fine')
+                    ? finePointer
+                    : false,
             media: query,
             onchange: null,
             addListener: vi.fn(),
@@ -60,6 +66,13 @@ describe('useSessionFilesPanelAvailable', () => {
 
     it('stays undocked below the viewport breakpoint', () => {
         mockViewport(false)
+        setScreenWidth(1440)
+        render(<Harness />)
+        expect(screen.getByTestId('docked')).toHaveTextContent('false')
+    })
+
+    it('never docks on a touch-primary screen, even when the viewport and screen report desktop sizes', () => {
+        mockViewport({ wide: true, finePointer: false })
         setScreenWidth(1440)
         render(<Harness />)
         expect(screen.getByTestId('docked')).toHaveTextContent('false')

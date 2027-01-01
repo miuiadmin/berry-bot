@@ -192,7 +192,9 @@ export function SidePaneHost(props: {
                         resize.isDragging ? '' : 'transition-[width] duration-200 ease-out'
                     }`}
                     style={{
-                        width: store.collapsed ? 0 : `min(${resize.width}px, calc(100% - 424px))`,
+                        // clamp() returns 0px (never the negative/auto fallback) when the
+                        // available row cannot hold the 424px chat and this pane.
+                        width: store.collapsed ? 0 : `clamp(0px, calc(100% - 424px), ${resize.width}px)`,
                         borderLeftWidth: store.collapsed ? 0 : 1,
                     }}
                 >
@@ -213,7 +215,7 @@ export function SidePaneHost(props: {
             data-collapsed={store.collapsed || undefined}
             aria-hidden={store.collapsed || undefined}
             inert={store.collapsed}
-            className={`absolute inset-0 z-30 overflow-hidden bg-[var(--app-bg)] ${store.collapsed ? 'pointer-events-none' : ''}`}
+            className={`fixed inset-0 z-50 overflow-hidden bg-[var(--app-bg)] ${store.collapsed ? 'pointer-events-none' : ''}`}
         >
             <div
                 data-testid="workspace-narrow-panel"

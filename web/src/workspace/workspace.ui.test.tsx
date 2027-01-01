@@ -379,6 +379,7 @@ describe('SessionWorkspaceLayout narrow overlay', () => {
         expect(screen.getByTestId('chat-stub')).toBeTruthy()
         const overlay = screen.getByTestId('workspace-narrow-overlay')
         expect(overlay).toHaveAttribute('data-workspace-pane', 'overlay')
+        expect(overlay.className).toContain('fixed')
         expect(overlay.className).toContain('overflow-hidden')
         const panel = screen.getByTestId('workspace-narrow-panel')
         expect(panel.className).toContain('w-full')
