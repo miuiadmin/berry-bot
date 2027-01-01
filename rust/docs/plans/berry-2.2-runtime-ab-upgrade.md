@@ -131,3 +131,9 @@
 - **零停机门禁**：忙回合期间触发 `runner.upgrade`，升级全过程设备状态永不掉线（`active: true` 连续无断档），新会话首包在 Cutover 后 `≤ 2s` 由 B 承接，A 名下在途回合 100% 正常完结并自动退出；对 A 在途回合的 `approve/answer/cancel/steer/plan_response` 100% 到达 A。
 - **自动回滚门禁**：注入 3 类故障 B 包（非法签名 / 启动即崩溃 / 拒绝握手超时），Hub 与 `berry-shim` 在预算内自动回退，A 进程全程零断流、`slot-state.json` 正确记录回退原因并上报可观测回执。
 - **隔离与安全门禁**：`reap_orphans` 单测覆盖存活 `draining` owner 不误杀 + 死亡孤儿必清扫；双活并发测试覆盖动态网关端口、spool、tool-sock、`permission-rules.json` 0 冲突 0 Lost Update；`turn.ended` transcript flush 栅栏测试；PTY 重连测试；Hub 重启后 `draining` 重连与事件补偿测试；macOS 同签名切槽实测 0 TCC 弹窗；`berry-shim` 保持无业务依赖（纳入 `check-architecture.sh` 依赖红线 A1）。
+
+### 9.7 签名 `tar.zst` 双二进制包契约（`9bfe6607`）
+
+- 上传：`POST /api/v1/runner-builds?platform=<platform>&version=<version>&format=tar.zst`，请求体为 archive，`X-Berry-Ota-Manifest` 为 base64({ payload, signature })；`payload` 由发布私钥签名，包含 `version`、archive 的 `sha256`/`size`、`package: "tar.zst"` 与 `files: { "berry-runner": { sha256, size }, "berry": { sha256, size } }`。
+- 下载：`GET /api/v1/runner-builds/{id}/content` 返回 archive bytes 与原样 `X-Berry-Ota-Manifest`，支持 `Range: bytes=<start>-` → 206 `Content-Range`（越界 416），`Accept-Ranges: bytes`；`RunnerUpgradeParams.sha256/size` 仍是 `berry-runner` 的可执行文件身份（用于 current 比较与槽位匹配），`packageSha256/packageSize` 才描述下载 archive。
+- 安装：Runner 仅在内置公钥验签成功、archive hash/size 匹配、清单内两个维护文件逐一匹配 sha256+size 且解包无危险条目时才调用 `ab::install_candidate_bundle` 原子换入非活跃槽；`RunnerCapabilities.otaTarZstd` 只有 A/B 模式开启才为 true，Hub 对不支持该能力的机器拒发 tar.zst 构建。`sessions/*.json`/`auth.json` 跨代共享与原生 transcript 实际落盘仍需在后续混沌验收中确认。
