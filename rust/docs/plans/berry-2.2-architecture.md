@@ -1,8 +1,8 @@
 # Berry 2.2 架构演进计划（基于 7 域法证复盘）
 
 > - **实测基线快照**：`db87af0a`（2026-12-31 生产 Hub `08e57b97` / Web `db87af0a` / Runner `db87af0a` 三端在线实测）——**§2 与 §5 的审计/量化数字均以此为准**。
-> - **执行基线（2027-01-01 08:30 CST 快照）**：`main = origin/main = origin/rust-rewrite = eb396355`；生产 Hub `dbaf8283`、Web `41eb3e60`、Runner 主机 B `1affae58` / 主机 A `20261230-berry-2.1-aa60a75c`（详见 §0.1；基线指针不重写 §5 实测列）。
-> - **评审方式**：两轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent 并行剖析代码、Wasm 编译器符号、行数、MySQL 与生产 SLA）；② **近三天 415 次提交尸检**（4-Agent 考古 `2026-12-29..2027-01-01` 全部返工链与弯路，沉淀为 10 条机械化「永不再犯」铁律与 26 项硬门禁任务）。
+> - **执行基线（2027-01-01 红队复核快照）**：`origin/main = rust-rewrite`（动态追踪最新 tip；生产 Hub `dbaf8283`、Web `41eb3e60`、Runner 主机 B `1affae58` / 主机 A `20261230-berry-2.1-aa60a75c`，详见 §0.1；基线指针不重写 §5 实测列）。
+> - **评审方式**：三轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀 10 条机械铁律）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱，收敛为 **9 大支柱 / 29 项任务 / 20 项硬指标**）。
 > - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
 >
 > **★2.2 总纲（Owner 2027-01-01 拍板 · 已确认）**：Berry 2.2 = **彻底全面转 Rust、彻底淘汰旧栈、全面迁移**。终态定义：协议/事件/状态机/存储/调度/通知/模型网关/中继/鉴权/CLI/工具/Runner/Web 数据层/移动端数据内核 **100% 为 Rust（含 Wasm/UniFFI 产物）**；旧 TS 栈与旧实现（`web/src/core-bridge`、TS 影子状态、`shared/` TS、`android-next/`、`ios-next/`、旧 MCP 胶水、Bun 运行时路径、旧 TS 工作流/脚本）**物理删除至 0 文件/0 引用**。不保留双轨、不保留“旧实现回退”、不把新逻辑写回 TS/Bun；Web 与移动端只允许保留**无业务逻辑的原生呈现 UI 薄壳**（React/TS、Compose、SwiftUI）。
@@ -49,7 +49,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | HB-L1 rescue 接线 | `0c3032b8` | `rescue.sh` 调 Rust `berry-runner run --cwd`（launchd/systemd 优先）、日志 `~/.berry-rust/logs`；hub 侧写 `/opt/berry/rescue/rescue.cmd`；临时 HOME 冒烟通过 |
 | Web 样式/交互尾项 | `e7bdca73`, `9b6ede85`, `a83f6c28`, `8917eba3` | composer/menus/model picker/header/side-pane 修复与测试 |
 | `relayMachineId` 表单 | `fbc8a573` | shared zod 补字段（视图 + 更新请求，空串归一 `null`）；网关卡片加「经指定机器代发」下拉与提示；四语言 + 页面 79 条测试/typecheck 绿 |
-| 共享模型网关收尾 | `b42b13e2`, `42e3a733`, `ead34927`, `1affae58`, `ba12f387` | pin 固定代发、清密钥持久化、真实 `relayConnected`、真流式上游/工具名配对/慢回合保活、三 agent catalog 与类型修复 |
+| 共享模型网关收尾 | `b42b13e2`, `42e3a733`, `ead34927`, `1affae58`, `ba12f387` | pin 固定代发、清密钥持久化、真实 `relayConnected`、上游 `stream:true` + 工具名配对 + 慢回合保活（注：跨协议入站仍整包缓冲，真增量 SSE 归 `2.2-W1-05`）、三 agent catalog 与类型修复 |
 
 ## 1. 近三天实战复盘（12-29 ~ 01-01 · 415 次提交）→ 8 大真实弯路与 10 条「永不再犯」2.2 铁律
 
@@ -174,7 +174,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
      - **6 大业务 Presenter 统一收口至 Rust**：① `TimelineRenderModel`（`toolGroup` 折叠、连续 thinking/tool 合并、子代理/工作流嵌套卡片、稳定 `rowKey`/`rowHash` 与窗口去重）；② `SidebarViewModel`（置顶/归档/分组/未读/注意力优先级/搜索高亮）；③ `ComposerCapabilityModel`（9 种 Agent model/effort/mode/reasoning 联动与 Context Window 预算格式化）；④ `InteractionPresenter`（权限/提问/计划卡摘要、ACP `optionId` 匹配与 allow-always 推导）；⑤ `Drafts & Outbox`（草稿、排队对账、附件与退避重试）；⑥ `PushDecoder`（`berry-push-v1` E2E 解密 + DeepLink 路由）。
      - **增量 Patch 过边界**：实时帧只跨 Wasm/UniFFI 传 `TimelinePatch { upsertItems, removeKeys, headSeq }`（单次流式增量只传 1 条变动卡片），严禁每次事件整树序列化。
      - **5 条端侧物理红线（严禁塞进 Rust）**：60–120fps 滚动/手势/IME 光标输入态；重型渲染引擎（`shiki`/`katex`/`mermaid`/`xterm.js`）；OS 原生服务（FCM/APNs/Keychain/Service Worker/文件选择器）；i18n 多语言字典（Rust 只吐 `code + params`）；React/Compose/SwiftUI 视觉组件。
-- **硬指标**：Store / Client-Core / Wasm 78 事件交叉回放 **0 差异**；裸核 Wasm **`≤ 420 KiB`**、含全部 6 大 Presenter 后 Wasm 稳守 **`≤ 450 KiB` gzip-9**（CI `twiggy` 确认 `ContentDeserializer = 0 B`）；最小 `MessageDelta` **`≤ 300 B`**；流式单帧跨边界 Patch 仅含变动项。
+- **硬指标**：Store / Client-Core / Wasm 78 事件交叉回放 **0 差异**；两阶段 Wasm 单口径：**`W1-02` 裸核 `≤ 420 KiB`** → **`W1-07` 含 6 大 Presenter 终态 `≤ 450 KiB` gzip-9**（单 Presenter PR 净增 `≤ 15 KiB`，CI `twiggy` 确认 `ContentDeserializer = 0 B`）；最小 `MessageDelta` **`≤ 300 B`**；`TimelinePatch` 拆分 `AppendText`（16–32ms 合并）+ `UpsertItem` 杜绝 `O(N²)` 拷贝，UniFFI 热路径用强类型 `uniffi::Record` + `ArcSwap` 清零 `block_on`/`thread::park`。
 - **明确非目标**：不引入二进制协议（Protobuf/FlatBuffers）破坏 HTTP/WS 调试可读性；不把高频滚动/IME/代码高亮/i18n 字典塞进 Rust Core。
 
 ### P3 · 真零复制 `epoch_cuts`、4x 写放大止血与分段锁高并发中枢
@@ -259,22 +259,22 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
 |---|---|---|---|---|
 | `2.2-W0-01` | P0 | Notice Outbox 冷却时序修复与 7 类 P0 告警同事务入库 | — | 500→200 混沌重试 100% 送达不误标 `sent`；Hub SIGKILL 后 P0 告警 100% 恢复；`/metrics` 列名实查验证 |
-| `2.2-W0-02` | P0 | 零信任多租户加固：Per-Machine 凭据、4 类类型安全 Extractor、去 Legacy Admin/`?token=` 与子进程密钥白名单 | — | 独立 `Human/Runner/BotTool/SessionTool` Extractor 全路由 403 遍历集测绿；伪造 `machine_id`/跨机回执/旧 HS256/`?token=` 全返 401/403；4 适配器+PTY 0 宿主密钥泄露 |
+| `2.2-W0-02` | P0 | 零信任多租户加固（Expand→Observe→Contract 零停机）：先迁 `hub-smoke.py`/`load-smoke.ts`/`terminal.ts` 走 `Bearer`/`stream-ticket` + `BERRY_ALLOW_QUERY_TOKEN=warn→deny`；`BERRY_RUNNER_AUTH_MODE=dual→per_machine` 热切换每机凭据；4 类类型安全 Extractor；去 Legacy Admin 与子进程密钥白名单 | — | 先迁冒烟/终端客户端防 `hub-swap` 回滚；`warn` 观测 24h 归零后切 `deny`；主机 A/B `auth enroll` 100% 切 `per_machine` 后关共享 token；4 类 Extractor 全路由 403 遍历集测绿；4 适配器+PTY 0 宿主密钥泄露 |
 | `2.2-W0-03` | P0 | 控制帧抢占修复与 Relay Chunk `chunk_count+sha256` 完整性握手 | — | 注入丢片拒发空 POST（502）且 `req_chunks` 归零；满载中继下 `hub.ping` p99 ≤ 50ms |
 | `2.2-W0-04` | P0 | 异地加密备份（AWS 备机 `age` + `rsync`）、`OnFailure` 精准告警与 Restore-Drill `--hub-bin` | — | `selftest.sh` 验证加密异地同步、unit 失败 100% 告警、`restore-drill` 验 `/health 200` |
 | `2.2-W0-05` | P0 | Web 入口瘦身快赢：断静态 Facade 链 + 删 6.1K LOC 死 Voice/Passkey | — | `vendor-voice = 0 KB`、`index-*.js ≤ 550 KB` raw、0 `@elevenlabs`/`@simplewebauthn` |
 | `2.2-W0-06` | P0 | 恢复 `berry-client-uniffi` 编译 + 四合一架构门禁（零环/`--all-targets`/`-D dead_code`/单调 A3）+ 并行 CI `mysql:8.4` + 修 A7 | — | `rust-check.yml` 含 uniffi + `cargo-audit` + `mysql:8.4` 墙钟 ≤ 5m 全绿；协议公共枚举加 `#[non_exhaustive]`；`architecture-limits.json` 禁新增 `overrides`；A7 捕获 3 段 Action |
-| `2.2-W0-07` | P0 | **（3 天复盘新增）** 彻底移除 git 中 `.wasm` 二进制与粗指纹，改 `wasm32` 传递闭环内容寻址缓存构建 | — | `berry-client-wasm/pkg/` 从 git 移除（0 MB 未来二进制污染）；`deploy-web.sh`/CI 按 `cargo metadata --filter-platform wasm32-unknown-unknown` 缓存按需构建 + `twiggy` 门禁生效 |
-| `2.2-W0-08` | P1 | **（3 天复盘新增）** 工程底座加固：`rust-toolchain.toml`、迁移号分配器、合流防吞没检查、`env-vars.gen.md` 代码生成与规则自测 CI | — | 本地与 CI 锁死同一 Rust 版本；`config_schema.rs` 自动生成 `env-vars.gen.md`（忽略 `env_remove`）；`architecture.yml` 强制 `check-pitfalls.test.ts` + `gen-web-parity-baseline --check` + 退役目录 0 引用扫描 |
-| `2.2-W0-09` | P0 | **（Owner 2027-01-01 新增）机器级 Runtime 无运行目录**：runner 一次启动、去掉工作区根/允许根限制；任意目录可浏览/读取/开工作区建会话；权限不足走 OS 提权引导 | — | 无 `--cwd`/`BERRY_WORKSPACE_ROOTS` 启动一次即可工作；任意绝对路径可新建会话（无“无根”死路）；`permission_denied` 带 OS 授权引导；跨 namespace 机器绑定 403 |
-| `2.2-W0-10` | P0 | **（Owner 2027-01-01 新增）全栈统一版本与构建身份系统**：根 `VERSION` 真源 + Rust `build.rs`/Vite 自动注入 `BuildStamp`（版本/构建号/构建日期/SHA）+ API 版本契约 + `/version.json` 更新感知 + 关于/机器页全景展示 | — | `GET /health`、`/api/v1/version`、`/api/v1/machines`、`/version.json` 与设置「关于」页同屏展示前端/API/Hub/Runtime/CLI 的 `version + buildNumber + builtAt + gitSha`；`check-version-sync.sh` 守门；部署脚本拒发 `-dirty` 构建 |
+| `2.2-W0-07` | P0 | **（3 天复盘新增）** 彻底移除 git 中 `.wasm` 二进制与粗指纹，同步改造 4 条构建链（`rust-check.yml`/`webapp.yml`/`deploy-web.sh`/`check.sh`）改 `wasm32` 传递闭环内容寻址缓存构建 | — | 4 条构建链全量按需缓存生成 `pkg/` 后再从 git 移除 `pkg/`（0 MB 未来污染）；过渡期保持 `≤ 570 KiB` 棘轮 + `twiggy` 门禁生效 |
+| `2.2-W0-08` | P1 | **（3 天复盘新增）** 工程底座加固：`rust-toolchain.toml`、迁移号分配器、合流防吞没检查、`env-vars.gen.md` 代码生成与规则自测 CI | — | 本地与 CI 锁死同一 Rust 版本；`config_schema.rs` 自动生成 `env-vars.gen.md`（忽略 `env_remove`）；`architecture.yml` 强制 `check-pitfalls.test.ts` + `gen-web-parity-baseline --check` + 退役目录 0 引用扫描 + 计划文档 SHA 可达校验 |
+| `2.2-W0-09` | P0 | **（Owner 2027-01-01 新增）机器级 Runtime 无运行目录 + 防 DoS/提权隔离**：取消目录白名单；`local.rs` 补 `permission_denied`(403)/`symlink_loop`(400)、分页(`limit=500`)/5s 预算/`(dev,ino)` 防环/`Semaphore(4)`；子进程 `SUDO_ASKPASS=/bin/false` 且**严禁远程代执行 sudo RPC**；清 `WorkspaceBrowser` 空 roots 死路与 `rescue.sh --cwd` | `W0-02` | **必须待 `W0-02` Per-Machine 隔离生效后再放开白名单**；无 `--cwd`/`BERRY_WORKSPACE_ROOTS` 启动可浏览 `/` 及任意路径建会话；macOS/Linux `permission_denied` 引导测试绿（Windows 归 `W2-06`）；`PermissionMode::Auto` 永不触发 OS 提权 |
+| `2.2-W0-10` | P0 | **（Owner 2027-01-01 新增）全栈统一版本与构建身份系统（防缓存雪崩版）**：根 `VERSION` + `berry-protocol/src/version.rs` 纯结构（**禁 `build.rs`**）；仅 5 叶产物 crate `build.rs` 监听 `BERRY_BUILD_STAMP`；保 `/health` 顶层 `"build"` 兼容；Android `versionCode` 守 epoch 下界；`/version.json`（nginx `no-store`）仅触发 `swRegistration.update()` | — | 仅改 `BERRY_BUILD_STAMP` 不触发 `berry-protocol` 重编；`/health`（保留 `"build"`）、`/api/v1/version`、`/api/v1/machines`、`berry-runner --version` 与 `/version.json` 一致返回 `BuildStamp`；`check-version-sync.sh` 绿；部署脚本全仓拒 `-dirty` |
 
 ### Wave 1 · 统一核心平面（3–4 周）
 
 | 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
 |---|---|---|---|---|
 | `2.2-W1-01` | P0 | `berry-domain` 78/78 唯一状态机收口 + 强类型握手 + 修 `affects_transcript` | `W0-06` | 78 事件 Store/Client-Core/Wasm 交叉回放 0 差异；6 项历史分叉回归全绿 |
-| `2.2-W1-02` | P0 | Wasm `≤ 420 KiB` 深度瘦身（清 `ContentDeserializer`/死 serde/`tokio`）+ Wire Null 压缩 | `W1-01` | Wasm `≤ 420 KiB` gz-9；`twiggy` 中 `ContentDeserializer = 0 B`；最小 `MessageDelta ≤ 300 B` |
+| `2.2-W1-02` | P0 | Wasm `≤ 420 KiB` 深度瘦身（清 `ContentDeserializer`/死 serde/`tokio`）+ Wire Null 压缩 | `W0-07`, `W1-01` | 裸核 Wasm `≤ 420 KiB` gz-9；`twiggy` 中 `ContentDeserializer = 0 B`；最小 `MessageDelta ≤ 300 B` |
 | `2.2-W1-03` | P0 | 真零复制 `epoch_cuts`、唯一水合管线（`RawProjectionRow→HydratedProjection`）、控制面显式 FSM + 持久化时钟、分段锁、封装 `BoundedMap` 与零重解析广播 | `W0-01`, `W1-01` | 50K Fork/Rewind 写 ≤ 5 行 p99 < 50ms；单批 SQL 降 ≥ 70%；MySQL 8.4 全链溢表+`?light=1` 测试绿；控制面 FSM 矩阵与非 ASCII panic 拆连 100% 绿；`AppState` 0 裸无界 Map |
 | `2.2-W1-04` | P0 | 独立 `/ws/v1/runner-relay`、在途预算预占、熔断备源切换与 `v1||kid` 密钥环轮换 | `W0-03` | 并发突刺 0 超支；主源 429/503 自动切备源；在线轮换 0 中断且 Debug 无明文 |
 | `2.2-W1-05` | P0 | 4×4 真流式无损模型网关 + 失败语义四象限契约（先状态码再 200 SSE / 共享超时与 32 MiB 构造器 / `AddrInUse` 热切） | `W1-04` | 16 组 Golden Codec + 4×4×`{200,401,429,500}`×`{>6MiB,首字节取消,AddrInUse}` 100% PASS；跨协议 TTFT ≤ 500ms |
@@ -286,21 +286,21 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
 |---|---|---|---|---|
 | `2.2-W2-01` | P0 | `berry-tools` 22+ 单一工具源、Hub 写操作/`display_image` 上传与温态 ACP `turn_id` 修复 | `W1-01` | 22+ 工具在 Registry/Hub/ToolTransport/CLI 100% 对齐；温态第 2 轮 `berry ask` 归因准确 |
-| `2.2-W2-02` | P0 | 4 架构 Ed25519 双钥过渡签名发布、Hub `X-Berry-Ota-Manifest` + HTTP 206 + 每机锁 + CLI 原子协同 OTA（单原子闭环交付） | `W0-06`, `W2-01` | CI 签名 OTA + 双钥过渡 + 206 续传 + 篡改拒装 + `selftest.sh` 双二进制断言 + 多会话并发升级 0 竞态 409 全绿 |
-| `2.2-W2-03` | P0 | Web Strangler Stages 1–3：153 条 Legacy Route 迁原生 `/api/v1` + 393px Playwright 几何/Hook/CSS `@layer` 门禁 + 分片 Fallback i18n | `W0-05`, `W1-02` | §6 Web Parity 100% PASS；0 shadowed route & Blob 契约绿；393px 4 浮层/气泡/ThoughtSlider/HappyThread 回归绿；`eslint-plugin-react-hooks` + `bun audit` + Vite 门禁生效 |
+| `2.2-W2-02` | P0 | 4 架构 Ed25519 双钥过渡签名 + 两阶段 Stepping-Stone OTA（`otaFormats:["raw","tar.zst"]` + `otaPubkeys` 过渡）+ Hub HTTP 206 + 每机锁 + CLI 原子双换装/双回滚 | `W0-06`, `W0-10`, `W2-01` | 先经 `raw` 轨道推送 Stepping-Stone Runner 确认全网支持 `tar.zst` 与新公钥后再发 `tar.zst` 协同包；CI 签名/206/篡改拒装/双回滚/`selftest.sh` 双二进制 + 0 并发 409 全绿 |
+| `2.2-W2-03` | P0 | Web Strangler Stages 1–3：153 条 Legacy Route 迁原生 `/api/v1` + 393px Playwright 几何/Hook/CSS `@layer` 门禁 + 分片 Fallback i18n | `W0-05`, `W1-02`, `W1-07` | §6 Web Parity 100% PASS；0 shadowed route & Blob 契约绿；393px 4 浮层/气泡/ThoughtSlider/HappyThread 回归绿；`eslint-plugin-react-hooks` + `bun audit` + Vite 门禁生效 |
 | `2.2-W2-04` | P0 | Hub 原生推送平面（APNs HTTP/2 + FCM v1 + `berry-push-v1` E2E + GFW Runner 中继） | `W0-01`, `W1-04` | APNs/FCM Mock 与真机 E2E 解密全通；无直连 FCM 时经中继投递成功 |
-| `2.2-W2-05` | P0 | UniFFI 全量对齐（`SqliteStorage` + 33 方法 + 22 domain 辅助 + PTY + Outbox 附件） | `W0-06`, `W1-01` | CI `kotlinc`/`swiftc` 绑定编译绿；杀进程重启后游标与含附件 Outbox 100% 恢复 |
-| `2.2-W2-06` | P1 | Windows Runner 运行时补齐（Named Pipe/Job Object/OTA）与 `berry-plugin` Hub/Runner 接入 | `W2-01`, `W2-02` | `windows-x64` CI 编译与 Named Pipe/进程树测试绿；Tier 1 自愈 & Tier 2 HMAC + 防提权绿 |
+| `2.2-W2-05` | P0 | UniFFI 全量对齐（`berry-client-native` + `SqliteStorage` + 清零 `block_on`/`thread::park` + 强类型 `TimelinePatch` + PTY + Outbox 附件）+ 真 `macos-14` iOS XCFramework CI | `W0-06`, `W0-10`, `W1-07` | `berry-client-uniffi` 回归 `default-members`；CI `kotlinc` + `macos-14` `BerryClientUniffi.xcframework` + `ios.yml` PR 路径触发编过 iOS Sim/Mac Catalyst；杀进程重启 100% 恢复 |
+| `2.2-W2-06` | P1 | Windows Runner 运行时补齐（Named Pipe/Job Object/Windows OTA/`permission_denied` UAC）与 `berry-plugin` Hub/Runner 接入（`Workspace` 层仅锚定会话 `cwd` 禁向上遍历） | `W0-09`, `W2-01`, `W2-02` | `windows-x64` CI 编译与 Named Pipe/进程树/UAC 引导测试绿；Tier 1 自愈 & Tier 2 HMAC + 路径防遍历绿 |
 
 ### Wave 3 · 彻底拆旧、移动端切流与棘轮封箱（3–4 周）
 
 | 任务 ID | 优先级 | 标题 | 依赖 | 机械退出门禁 |
 |---|---|---|---|---|
 | `2.2-W3-01` | P0 | 4 家 Adapter 注入 `berry` CLI 引导并物理删除 4,616 LOC 旧 MCP 胶水与明文 `SESSION_TOKEN` | `W2-01`, `W2-02`, `W2-06` | `berry-runner/src` 中 `BERRY_SESSION_TOKEN` = 0 命中；4 端全工具 E2E 绿 |
-| `2.2-W3-02` | P0 | Web Strangler Stage 4：物理删 `core-bridge` 与 23.7K LOC TS 影子状态，只留 `≤ 2K` 无业务逻辑原生 v1 呈现薄壳 + 拆 `SessionChat` | `W2-03` | `core-bridge` = **0 文件/0 LOC（0 Legacy RouteDef）**；旧 TS 影子状态 = **0 LOC**；`index-*.js ≤ 350 KB`、`SessionChat ≤ 350 KB`；全部 Web 单测与 E2E 绿 |
-| `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 数据层 UniFFI 换核 | `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；双端真机登录/发消息/断点续传/原生推送 E2E 绿 |
-| `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成 0 遗留旧栈 TS（仅呈现 UI 可为 TS/React） | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；旧栈 TS/业务逻辑 0 引用、0 文件；全 CI 与规则自测 100% 绿 |
-| `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store 6 个 + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
+| `2.2-W3-02` | P0 | Web Strangler Stage 4：物理删 `core-bridge` 与 23.7K LOC TS 影子状态，收敛目录边界（`web/src/core/ ≤ 2K LOC`、全站非 UI `web/src/{core,api,hooks,lib,store} ≤ 8K LOC`）+ 拆 `SessionChat` | `W1-07`, `W2-03` | `core-bridge` = **0 文件/0 LOC（0 Legacy RouteDef）**；旧 TS 影子状态 = **0 LOC**；`web/src/core/ ≤ 2K` 且全站非 UI `≤ 8K`；`index-*.js ≤ 350 KB`、`SessionChat ≤ 350 KB`；全部 Web 测试绿 |
+| `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 极薄壳换核（**冻结并待删 `android/.../data/compat/` 过渡壳**，直消费 `W1-07` Rust Presenter） | `W1-07`, `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；`android/.../data/compat/` 物理删除；Android 非 UI `≤ 10K`、iOS `≤ 6K`；双端真机 E2E 绿 |
+| `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`（及已断链的 `desktop/macos/` 若决定退役，否则纳入 `W0-09`/`W0-10` 修复并加 `macos-14` CI），达成 0 遗留旧栈 TS | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；`desktop/macos/` 无断链悬空；根 `workspaces` 仅余 `web`/`website`/`docs`；全 CI 与规则自测 100% 绿 |
+| `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store **7 个**含新超标 `berry-hub/src/config.rs` 1,511 LOC + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
 | `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 20/20 达标 |
 
 ---
@@ -315,10 +315,21 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W0-03` | 部分 | `6b03fc77` `RunnerRelayOpenParams` 携带 `chunkCount+bodySha256`，Runner 校验缺片/哈希不符回 `relay_chunks_incomplete`（Hub 映射 502）；chunk 序列化失败不再静默跳过；Runner `req_chunks` 30s TTL、64 MiB 全局限额、断连清空；Runner WS writer 控制帧 `out_rx` 先于中继 `relay_rx`；7 MiB 分片 E2E 断言 502 与完整性字段 | 满载中继下 `hub.ping` p99 ≤ 50ms 实测留账；独立 `/ws/v1/runner-relay` 归 W1-04 |
 | `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` 精准 unit 失败告警 + `restore-drill --hub-bin` | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；周度演练 `/health 200` 留账 |
 | `2.2-W1-06` | 完成 | `80663165` 指标驱动 SLA（p95/必需族/构建匹配）；`cde5056f` HTTP route latency 直方图；`7d571ded` ingest lag + append tx 直方图；`f683e98d` relay call/first-byte 直方图；`45c9f2cb` route 直方图 128 系列上限与标签归一测试；`e39e3735` hub→runner RPC latency 直方图（有界方法/结局标签）；`--metrics-file` 离线 SLA 注入（高延迟夹具退出 1）；`8dc58e6a` `BERRY_LOG_FORMAT=json` NDJSON 日志开关（current span 字段）；`f5523ca8` SQL 查询延迟直方图 `berry_hub_sql_query_duration_seconds{query=...}`（静态有界标签 + RAII QueryTimer）；`b85339b7`/`0debe059` OTLP/HTTP JSON 日志导出（`BERRY_OTLP_LOGS_URL`，有界队列 1024 + 2s/200 条批，本地 collector 投递测试通过） | 无（OTLP 采集端接入按部署环境设置 URL 即启用） |
-| `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + 迁移 `0043_native_push.sql` | FCM 经海外 Runner 中继真机 E2E（§6 #2 已拍板）；设备 `push_key` 迁移与生产推送收据 |
-| `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core；`1877168b` Android `:core:uniffi` 绑定与包装；`aed743b9` Android core-backed session list/detail + `CoreSessionStore`（slice 1） | `SqliteStorage`、33 缺失核心方法、22 domain 辅助、PTY、Outbox 附件与删清；`kotlinc`/`swiftc` CI；杀进程恢复测试 |
-| `2.2-W3-03` | 部分 | `1877168b`, `aed743b9`（见 W2-05）；`e5174eaf` slice 2（Rust-hub auth compat + core message projection + `CoreMessagesApi`）；`33e80ef2` Android JVM gate 纳入 `:core:uniffi` | Android/iOS 数据层全量换核与真机 E2E；`contracts/` 抽离；`shared/`/`*-next/` 物理删除 |
-| `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx | OOB 真机救援演练留账；A3 巨石清零（基线 6 个 Rust 生产文件 >1,500 行） |
+| `2.2-W2-04` | 部分 | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + `0043_native_push.sql`（含 `push_key`） | FCM 经海外 Runner 中继真机 E2E 与生产推送收据 |
+| `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core（含 `SqliteStorage`、PTY 等）；`1877168b` Android `:core:uniffi` 绑定；`aed743b9` slice 1 | 移回 `default-members`、清零 `lib.rs` 中 `block_on`/`thread::park`、接 `W1-07` 强类型 `TimelinePatch`、`macos-14` XCFramework CI 与杀进程恢复测试 |
+| `2.2-W3-03` | 部分（**compat 已冻结**） | `1877168b`/`aed743b9`/`e5174eaf`/`33e80ef2`；`250f52a9`（`CoreHubStream.kt`）与 `abd8370e`（`CompatSessionRoutes.kt` 等 5,953 LOC）**按红队 FIX-02 立即冻结，禁止继续扩写兼容壳，待 `W1-07` 后直切 Rust Presenter 并物理删除** | 冻结 `android/.../data/compat/`；待 `W1-07` 落地后 Android/iOS 直消费 6 大 Presenter + 物理删 compat + `contracts/` 抽离 |
+| `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx（见 §0.1） | OOB 真机救援演练留账；A3 巨石清零（现 **7 个** Hub/Store 文件 >1,500 行，含 `berry-hub/src/config.rs` 1,511 LOC） |
+
+### 4.2 混版本双读与零停机回滚兼容窗矩阵（红队 FIX-10 硬门禁）
+
+> `hub-rollback.sh` 只回滚二进制不回滚 MySQL 数据，且常存在滞后 Runner 混跑窗口。凡涉及落库格式、鉴权协议、OTA 包格式或独立 WS 的任务，一律严格遵守**两步发版**（先双读上线晋升 `last-good` 稳跑，再切写开关）：
+
+| 任务 | 阶段 A（双读 / 双轨兼容窗 · 默认写旧） | 切阶段 B 前置门禁 | 阶段 B（切写新格式 / 关旧轨）与无损回滚 |
+|---|---|---|---|
+| **`2.2-W0-02`**（鉴权） | 先迁 `hub-smoke`/`load-smoke`/`terminal.ts`；`BERRY_ALLOW_QUERY_TOKEN=warn` + `BERRY_RUNNER_AUTH_MODE=dual` | `/metrics` `?token=` 连续 24h 为 0；主机 A/B 100% 完成 `auth enroll` | 切 `deny` + `per_machine`；异常改 env 回 `warn`/`dual` 重启即无损回滚 |
+| **`2.2-W1-03`**（零复制） | 全 8 读路径上线 `LineageResolver`，默认 `BERRY_ZERO_COPY_FORK=0`（仍写物理前缀） | `hub-swap` 晋升 `last-good` 且零复制读回放测试 100% 绿 | 切 `=1` 停写物理复制（老二进制不会再被回滚到无 `LineageResolver` 版本） |
+| **`2.2-W1-04`**（密钥环 + Relay WS） | `KeyCipher::open` 双格式解密（旧裸密文 + `v1||kid` AAD），默认 `BERRY_KEYRING_WRITE_V1=0`；`/ws/v1/runner-relay` 按 `separateRelayWs` 能力自动回落 | `last-good` 稳跑 48h；全网在线 Runner 均声明 `separateRelayWs` | 切 `=1` 并调 `/keys/rotate`；未升 Runner 自动回落 `/ws/v1/runner` 不断服 |
+| **`2.2-W2-02`**（协同 OTA） | `runner.hello` 上报 `otaFormats:["raw","tar.zst"]` 与 `otaPubkeys`；先走 `raw` 轨道推 Stepping-Stone Runner | 全网活跃 Runner 均声明支持 `tar.zst` 与新公钥 | 发布 `tar.zst` 双二进制包 + 开默认 `BERRY_OTA_REQUIRE_SIGNATURE=1` + 原子双回滚 |
 
 ## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（20 项硬指标）
 
@@ -326,7 +337,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 | 指标 | Berry 2.1 实测（`db87af0a`） | Berry 2.2 硬目标 | 机械门禁 |
 |---|---|---|---|
-| **浏览器 Wasm 体积（gzip-9）** | `566.5 KB`（553.2 KiB，余量 2.9%） | **`≤ 420 KiB`**（`ContentDeserializer = 0 B`） | `check-wasm-size.sh` + `twiggy` CI |
+| **浏览器 Wasm 体积（gzip-9）** | `566.5 KB`（553.2 KiB，余量 2.9%） | **两阶段单口径：`W1-02` 裸核 `≤ 420 KiB` → `W1-07` 含 Presenter `≤ 450 KiB`**（`ContentDeserializer = 0 B`） | `check-wasm-size.sh` + `twiggy` CI |
 | **最小 `MessageDelta` 帧大小** | `636 B`（46.9% `null` 键） | **`≤ 300 B`**（0 冗余 `null`） | `berry-protocol` wire 体积单测 |
 | **事件 Reducer 数量 / 分叉** | 3 套实现 / 6 处实测分叉 | **1 套（`berry-domain` 78/78）/ 0 分叉** | 78 变体跨层交叉回放测试 |
 | **Fork / Rewind（50K 事件）** | 物理全复制 `O(N)` + 全局锁阻塞 | **逻辑 `epoch_cuts` `≤ 5` 行写 / p99 `< 50 ms`** | MySQL 8.4 集测 + 延迟断言 |
@@ -335,7 +346,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **Runner 旧 MCP / 明文 Token** | `4,616 LOC` + 4 端明文 `SESSION_TOKEN` | **`0 LOC` 旧 MCP / `0` 明文 Token** | `grep` 硬门禁 + 4 端 CLI E2E |
 | **OTA 供应链与协同换装** | 无签名 / 无 206 / 漏 `berry` CLI / 2 架构 | **全链 Ed25519 + 206 + 双二进制 + 4 架构** | CI 签名篡改拒装与双回滚演练 |
 | **Web 入口块 / `core-bridge` / 废弃 Voice** | `1,097 KB` / `16.4K LOC` / `488 KB` | **`≤ 350 KB` / `0 LOC`（0 文件）/ `0 KB`** | Vite 体积门禁 + `check-architecture` |
-| **Web TS 影子状态 & 遗留 `shared/`** | `23.7K LOC` 影子 + `58.9K LOC` `shared/` | **旧 TS 影子 `0 LOC`（仅 ≤2K LOC 无逻辑呈现薄壳）/ `shared/` = `0 文件` / `*-next` = `0 文件`** | 目录存在性、0 引用与行数门禁 |
+| **Web TS 影子状态 & 遗留 `shared/`** | `23.7K LOC` 影子 + `58.9K LOC` `shared/` | **旧 TS 影子 `0 LOC`（`web/src/core/ ≤ 2K`、全站非 UI `≤ 8K`）/ `shared/` = `0 文件` / `*-next` = `0 文件`** | 目录存在性、0 引用与目录级 LOC 门禁 |
 | **移动端 UniFFI 与原生推送** | 编译报错 `E0004`；0 `SqliteStorage`；0 APNs/FCM | **100% 核心对齐 + SQLite + APNs/FCM E2E** | `kotlinc`/`swiftc` CI + 真机 E2E |
 | **多租户鉴权与密钥管理** | 单静态 Runner Token + 单静态模型密钥 | **Per-Machine DB 凭据 + RBAC + `v1||kid` 轮换** | 越权/伪造 403 集测 + 轮换测试 |
 | **生产 DR 异地 RPO 与告警** | 同机明文（异地 RPO=∞）；OnFailure 静默 | **异地加密 RPO `≤ 24h`；100% 失败精准告警** | `selftest.sh` + 周度 `--hub-bin` 演练 |
