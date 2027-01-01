@@ -268,6 +268,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn flush_batch_posts_otlp_json_to_collector() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone)]
+        struct Seen(Arc<Mutex<Option<Value>>>);
+        async fn collect(
+            axum::extract::State(seen): axum::extract::State<Seen>,
+            axum::Json(body): axum::Json<Value>,
+        ) -> axum::http::StatusCode {
+            *seen.0.lock().expect("seen lock") = Some(body);
+            axum::http::StatusCode::OK
+        }
+        let seen = Seen(Arc::new(Mutex::new(None)));
+        let app = axum::Router::new()
+            .route("/v1/logs", axum::routing::post(collect))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind collector");
+        let addr = listener.local_addr().expect("collector addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = reqwest::Client::new();
+        let mut batch = vec![log_record(
+            &Level::ERROR,
+            "export me".to_string(),
+            &[],
+            None,
+        )];
+        flush_batch(&client, &format!("http://{addr}/v1/logs"), &mut batch).await;
+        assert!(batch.is_empty(), "flushed batch is drained");
+        let mut got = None;
+        for _ in 0..50 {
+            if let Some(body) = seen.0.lock().expect("seen lock").take() {
+                got = Some(body);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let body = got.expect("collector received the OTLP batch");
+        let record = &body["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0];
+        assert_eq!(record["body"]["stringValue"], "export me");
+        assert_eq!(record["severityNumber"], 17);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn layer_captures_message_fields_and_span() {
         let (tx, mut rx) = mpsc::channel::<Value>(8);
         let subscriber = tracing_subscriber::registry()
