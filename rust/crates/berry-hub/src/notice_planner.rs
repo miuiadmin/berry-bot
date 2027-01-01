@@ -9,8 +9,7 @@
 use std::time::Duration;
 
 use berry_domain::NoticeState;
-use berry_protocol::notice_codes::{ChannelMask, Severity};
-use berry_protocol::{BerryEvent, NoticeLifecycle, NoticeRecord, Origin};
+use berry_protocol::{BerryEvent, NoticeRecord, Origin};
 
 use crate::notify::Sinks;
 use crate::state::{AppState, now_ms};
@@ -171,39 +170,8 @@ pub fn notices_for_event(event: &BerryEvent) -> Vec<NoticeRecord> {
     state.apply_event(event)
 }
 
-/// The policy gate for which derived records should notify outbound. Inline /
-/// transcript delivery still happens through the event stream / snapshots.
-pub fn should_notify(record: &NoticeRecord) -> bool {
-    let terminal = matches!(
-        record.lifecycle,
-        NoticeLifecycle::Terminal | NoticeLifecycle::Instant
-    );
-    match record.code.as_str() {
-        "model.error" | "model.rate_limited" => record.lifecycle == NoticeLifecycle::Terminal,
-        "context.overflow" => terminal && record.severity == Severity::Critical,
-        "context.compaction" => terminal && record.severity == Severity::Error,
-        // Fallback / provider reroute rows are warnings with in_transcript;
-        // manual user switches are Info and never pushed.
-        "model.route.changed" => terminal && record.in_transcript,
-        "model.switch_refused"
-        | "model.quota_exhausted"
-        | "model.auth_failed"
-        | "context.too_long"
-        | "agent.abnormal" => terminal,
-        "agent.exited" => terminal && record.severity >= Severity::Error,
-        "background.task.attention" | "background.task.failed" | "background.task.lost" => terminal,
-        "subagent.failed" | "workflow.failed" => terminal,
-        // The legacy pipeline still handles these during the transition.
-        "agent.notify" | "turn.stalled" => terminal,
-        // The legacy pipeline still handles these during the transition.
-        "permission.requested"
-        | "question.requested"
-        | "turn.failed"
-        | "turn.cancelled"
-        | "session.title.changed" => false,
-        _ => false,
-    }
-}
+pub use berry_domain::notice_policy::{channels_for, should_notify};
+use berry_domain::notice_policy::{outbox_payload, sanitize_record, sanitize_text};
 
 /// Whether the planner owns outbound delivery for this event. Used by the
 /// legacy notify/push fan-out to avoid duplicate delivery while the planner
@@ -215,59 +183,7 @@ pub fn owns_event(state: &AppState, event: &BerryEvent) -> bool {
     notices_for_event(event).iter().any(should_notify)
 }
 
-/// Sanitize a record before it enters the durable outbox or an outbound
-/// channel: redact credentials/tokens and cap user-visible text.
-fn sanitize_text(raw: &str, max_chars: usize) -> String {
-    let redacted = berry_protocol::bots::redact_secrets(raw);
-    if redacted.chars().count() <= max_chars {
-        return redacted;
-    }
-    let mut out: String = redacted.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
-fn sanitize_record(record: &mut NoticeRecord) {
-    if let Some(title) = record.title.as_mut() {
-        *title = sanitize_text(title, 200);
-    }
-    if let Some(message) = record.message.as_mut() {
-        *message = sanitize_text(message, 2000);
-    }
-}
-
-/// Outbound channels for a notify-worthy record: `(channel, target)` pairs.
-pub fn channels_for(record: &NoticeRecord) -> Vec<(&'static str, &'static str)> {
-    let spec = berry_protocol::notice_codes::spec(&record.code);
-    let mut out = Vec::new();
-    if spec.channels.contains(ChannelMask::PUSH) {
-        // Native first (lower outbox id): a delivered native push suppresses
-        // the Web Push fallback for the same notice — one OS notification.
-        out.push(("native_push", ""));
-        out.push(("webpush", ""));
-    }
-    if spec.channels.contains(ChannelMask::WEBHOOK)
-        || spec.channels.contains(ChannelMask::TELEGRAM)
-        || spec.channels.contains(ChannelMask::SERVERCHAN)
-    {
-        // ServerChan has the tight daily budget: only quota/auth/critical
-        // notices spend it.
-        let target = if record.severity >= Severity::Critical
-            || matches!(
-                record.code.as_str(),
-                "model.quota_exhausted" | "model.auth_failed"
-            ) {
-            "all"
-        } else {
-            "noserverchan"
-        };
-        out.push(("sinks", target));
-    }
-    out
-}
-
 const NOTICE_STATE_HYDRATE_EVENTS: i64 = 300;
-const MAX_OUTBOX_PAYLOAD_BYTES: usize = 64 * 1024;
 
 fn lock_notice_states(
     state: &AppState,
@@ -319,8 +235,20 @@ pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
         let derived = states.entry(event.session_id.clone()).or_default();
         derived.apply_event(event)
     };
+    // Direct `Notice` events already write their outbox intents inside the
+    // append transaction when the store switch is on (W0-01); the planner
+    // still folds the event into its in-memory notice state above but must
+    // not insert a second copy.
+    let direct_notice_in_tx = state.store.notice_outbox_enabled()
+        && matches!(
+            event.payload,
+            berry_protocol::BerryEventPayload::Notice { .. }
+        );
     let mut enqueued_any = false;
     for mut record in records.into_iter().filter(should_notify) {
+        if direct_notice_in_tx {
+            continue;
+        }
         let dedupe_spec = berry_protocol::notice_codes::spec(&record.code).dedupe;
         match state
             .store
@@ -341,13 +269,7 @@ pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
             ),
         }
         sanitize_record(&mut record);
-        let mut payload = serde_json::to_string(&record).unwrap_or_default();
-        if payload.len() > MAX_OUTBOX_PAYLOAD_BYTES {
-            let mut trimmed = record.clone();
-            trimmed.data = None;
-            trimmed.params = None;
-            payload = serde_json::to_string(&trimmed).unwrap_or_default();
-        }
+        let payload = outbox_payload(&record);
         if payload.is_empty() {
             continue;
         }

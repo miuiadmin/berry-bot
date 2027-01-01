@@ -1152,16 +1152,18 @@ impl Notifier {
             text: truncate_chars(text, MAX_TEXT_CHARS),
             timestamp: now,
         };
-        let (before_taken, before_failed) = {
-            let guard = self
+        let tallies = |this: &Self| {
+            let guard = this
                 .tallies
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             (
                 guard.iter().map(|t| u64::from(t.taken)).sum::<u64>(),
                 guard.iter().map(|t| u64::from(t.failed)).sum::<u64>(),
+                guard.iter().map(|t| u64::from(t.refused)).sum::<u64>(),
             )
         };
+        let (before_taken, before_failed, before_refused) = tallies(self);
         let sanitized = sanitize_notification(&message);
         let hub = self.hub();
         send_notification_message(
@@ -1174,21 +1176,13 @@ impl Notifier {
             sinks,
         )
         .await;
-        let (after_taken, after_failed) = {
-            let guard = self
-                .tallies
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (
-                guard.iter().map(|t| u64::from(t.taken)).sum::<u64>(),
-                guard.iter().map(|t| u64::from(t.failed)).sum::<u64>(),
-            )
-        };
+        let (after_taken, after_failed, after_refused) = tallies(self);
         let delta_taken = after_taken.saturating_sub(before_taken);
         let delta_failed = after_failed.saturating_sub(before_failed);
-        if delta_failed > 0 && delta_taken == 0 {
+        let delta_refused = after_refused.saturating_sub(before_refused);
+        if delta_taken == 0 && (delta_failed > 0 || delta_refused > 0) {
             return Err(format!(
-                "notification sink delivery failed ({delta_failed} failed, 0 delivered)"
+                "notification sink delivery failed ({delta_failed} failed, {delta_refused} refused, 0 delivered)"
             ));
         }
         Ok(())

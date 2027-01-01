@@ -296,3 +296,103 @@ async fn concurrent_outbox_claims_never_return_the_same_row() {
     );
     assert_eq!(total, 6);
 }
+
+#[tokio::test]
+async fn direct_notice_event_enqueues_outbox_in_append_transaction() {
+    let Some(db) = TempDb::new().await else {
+        return;
+    };
+    let store = &db.store;
+    store.set_notice_outbox_enabled(true);
+    let session = store
+        .create_session(berry_store::NewSession {
+            tag: Some("outbox-tx".into()),
+            agent: Some("claude".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    let notice = |id: &str, code: &str| {
+        berry_protocol::BerryEvent::new(
+            id,
+            &session.id,
+            berry_protocol::Channel::Transcript,
+            berry_protocol::BerryEventPayload::Notice {
+                severity: Some("warning".into()),
+                title: Some("Turn quiet".into()),
+                description: None,
+                message: Some("no output for a while token=secretvalue".into()),
+                code: Some(code.into()),
+                source: Some("hub".into()),
+                data: None,
+                in_transcript: Some(true),
+            },
+        )
+    };
+    store
+        .append_event(&session.id, notice("evt-stall-1", "turn.stalled"))
+        .await
+        .expect("append turn.stalled");
+
+    // Committed with the event: no planner/worker pass has run here.
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT channel, target, code FROM notice_outbox WHERE session_id = ? ORDER BY channel",
+    )
+    .bind(&session.id)
+    .fetch_all(store.pool())
+    .await
+    .expect("query outbox");
+    assert_eq!(
+        rows.iter().map(|(c, _, _)| c.as_str()).collect::<Vec<_>>(),
+        vec!["native_push", "sinks", "webpush"],
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().all(|(_, _, code)| code == "turn.stalled"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|(c, _, _)| c == "sinks")
+            .map(|(_, t, _)| t.as_str()),
+        Some("noserverchan")
+    );
+    // Payload stored in the outbox is already redacted.
+    let payload: String =
+        sqlx::query_scalar("SELECT payload_json FROM notice_outbox WHERE session_id = ? LIMIT 1")
+            .bind(&session.id)
+            .fetch_one(store.pool())
+            .await
+            .expect("payload");
+    assert!(!payload.contains("secretvalue"), "{payload}");
+    assert!(payload.contains("[REDACTED]") || !payload.contains("token=secretvalue"));
+
+    // Replaying the same event id is idempotent: no duplicate outbox rows.
+    store
+        .append_event(&session.id, notice("evt-stall-1", "turn.stalled"))
+        .await
+        .expect("replay");
+    let count: i64 = sqlx::query_scalar(
+        "SELECT CAST(COUNT(*) AS SIGNED) FROM notice_outbox WHERE session_id = ?",
+    )
+    .bind(&session.id)
+    .fetch_one(store.pool())
+    .await
+    .expect("count");
+    assert_eq!(count, 3);
+
+    // A store with the switch off (planner disabled) writes no outbox rows.
+    store.set_notice_outbox_enabled(false);
+    store
+        .append_event(&session.id, notice("evt-stall-2", "turn.stalled"))
+        .await
+        .expect("append with switch off");
+    let after: i64 = sqlx::query_scalar(
+        "SELECT CAST(COUNT(*) AS SIGNED) FROM notice_outbox WHERE session_id = ?",
+    )
+    .bind(&session.id)
+    .fetch_one(store.pool())
+    .await
+    .expect("count after");
+    assert_eq!(after, 3);
+}

@@ -28,13 +28,20 @@ pub(super) async fn send_webhook(
             Some(SinkOutcome::Taken)
         }
         Ok(resp) => {
+            let status = resp.status();
             tracing::warn!(
                 sink = "webhook",
                 event_id = %message.event_id,
-                status = resp.status().as_u16(),
+                status = status.as_u16(),
                 "notification sink returned non-2xx"
             );
-            Some(SinkOutcome::Refused)
+            // 5xx is a server fault the durable outbox should retry; 4xx is a
+            // definitive refusal.
+            if status.is_server_error() {
+                Some(SinkOutcome::Failed)
+            } else {
+                Some(SinkOutcome::Refused)
+            }
         }
         Err(err) => {
             tracing::warn!(
@@ -77,11 +84,11 @@ pub(super) async fn send_telegram(
         .body(body.clone())
         .send()
         .await;
-    let (outcome, how) = match direct {
+    let (outcome, status_code, how) = match direct {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let bytes = resp.bytes().await.unwrap_or_default();
-            (telegram_outcome(status, &bytes), "direct")
+            (telegram_outcome(status, &bytes), status, "direct")
         }
         Err(err) => {
             // No answer at all. The hub's host has no way to the Bot API; a
@@ -104,7 +111,7 @@ pub(super) async fn send_telegram(
             );
             match crate::relay::http_via_machine(hub, "POST", &url, headers, &body, "default").await
             {
-                Ok((status, bytes)) => (telegram_outcome(status, &bytes), "machine"),
+                Ok((status, bytes)) => (telegram_outcome(status, &bytes), status, "machine"),
                 Err(_) => {
                     // A machine's reason may name the URL it was asked to call,
                     // and the URL carries the token: the reason is not logged.
@@ -135,7 +142,11 @@ pub(super) async fn send_telegram(
                 status = %reason,
                 "telegram refused the message"
             );
-            Some(SinkOutcome::Refused)
+            if (500..600).contains(&status_code) {
+                Some(SinkOutcome::Failed)
+            } else {
+                Some(SinkOutcome::Refused)
+            }
         }
     }
 }
@@ -301,6 +312,7 @@ pub(super) async fn send_serverchan(
     let mut outcome = SinkOutcome::Failed;
     match client.post(&url).json(&body).send().await {
         Ok(resp) => {
+            let status = resp.status();
             outcome = SinkOutcome::Refused;
             match serverchan_outcome(resp).await {
                 Ok(()) => outcome = SinkOutcome::Taken,
@@ -314,6 +326,9 @@ pub(super) async fn send_serverchan(
                     );
                 }
                 Err(ServerChanRefusal::Other(reason)) => {
+                    if status.is_server_error() {
+                        outcome = SinkOutcome::Failed;
+                    }
                     tracing::warn!(
                         sink = "serverchan",
                         event_id = %message.event_id,

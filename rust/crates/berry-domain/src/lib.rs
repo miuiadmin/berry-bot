@@ -9,6 +9,7 @@
 pub mod effects;
 pub mod handshake;
 pub mod notice;
+pub mod notice_policy;
 pub mod status;
 pub mod turn;
 

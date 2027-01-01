@@ -425,6 +425,7 @@ impl AppState {
     /// (or built-ins). An unreadable/invalid catalog file returns
     /// [`CatalogError`] so startup can fail fast.
     pub fn new(store: Store, config: Config) -> Result<Self, CatalogError> {
+        store.set_notice_outbox_enabled(config.notice_planner);
         let catalog = load_model_catalog(config.model_catalog_file.as_deref())?;
         let notifier = Notifier::from_config(&config.notify).map(Arc::new);
         // Precompute the dummy password hash once at startup so unknown-user

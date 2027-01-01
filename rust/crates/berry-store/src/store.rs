@@ -1,7 +1,8 @@
 //! `Store`: connection pool + migration entry + shared helpers.
 
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sqlx::ConnectOptions;
@@ -19,6 +20,10 @@ pub struct Store {
     /// event-append writes on `pool`. Uses `connect_lazy_with` so idle callers
     /// and tests allocate zero extra connections until read traffic runs.
     pub(crate) read_pool: MySqlPool,
+    /// Whether `append_events_in_tx` enqueues direct outbound notices into
+    /// `notice_outbox` in the same transaction (W0-01). Off by default for a
+    /// bare store; the hub turns it on when `BERRY_NOTICE_PLANNER` is on.
+    pub(crate) notice_outbox: Arc<AtomicBool>,
 }
 
 impl Store {
@@ -46,7 +51,11 @@ impl Store {
             .max_connections(read_max_connections)
             .acquire_timeout(Duration::from_secs(10))
             .connect_lazy_with(opts);
-        Ok(Self { pool, read_pool })
+        Ok(Self {
+            pool,
+            read_pool,
+            notice_outbox: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     /// Connect and run embedded `sqlx::migrate!` migrations.
@@ -81,6 +90,16 @@ impl Store {
     /// Dedicated read pool isolating read-heavy queries from live event writes.
     pub fn read_pool(&self) -> &MySqlPool {
         &self.read_pool
+    }
+
+    /// Enable/disable same-transaction outbox enqueue for direct outbound
+    /// notices. Clones of this `Store` share the switch.
+    pub fn set_notice_outbox_enabled(&self, enabled: bool) {
+        self.notice_outbox.store(enabled, Ordering::Release);
+    }
+
+    pub fn notice_outbox_enabled(&self) -> bool {
+        self.notice_outbox.load(Ordering::Acquire)
     }
 
     pub async fn ping(&self) -> Result<()> {

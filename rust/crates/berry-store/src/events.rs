@@ -86,6 +86,43 @@ pub(crate) fn is_content_event_type(event_type: &str) -> bool {
     berry_protocol::event_class::is_content_event(event_type)
 }
 
+/// Enqueue durable outbox intents for one direct `Notice` event using the
+/// shared pure notice policy. The event row is already stamped with its
+/// authoritative epoch/seq in `tx`.
+async fn enqueue_direct_notice_outbox(
+    tx: &mut Transaction<'_, MySql>,
+    event: &BerryEvent,
+    now: i64,
+) -> Result<()> {
+    use berry_domain::notice_policy::{
+        channels_for, outbox_payload, sanitize_record, should_notify,
+    };
+    let mut state = berry_domain::NoticeState::new();
+    for mut record in state.apply_event(event).into_iter().filter(should_notify) {
+        sanitize_record(&mut record);
+        let payload = outbox_payload(&record);
+        if payload.is_empty() {
+            continue;
+        }
+        for (channel, target) in channels_for(&record) {
+            let dedupe = format!("{}:{}:{}", record.notice_id, channel, target);
+            Store::upsert_notice_outbox_in_tx(
+                tx,
+                &record.notice_id,
+                &dedupe,
+                Some(&event.session_id),
+                &record.code,
+                channel,
+                target,
+                Some(&payload),
+                now,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Append a batch of events in one transaction: one session lock, one
 /// idempotency lookup, one head allocation, one projection load/save. A
 /// runner sends many small batches (a streaming delta burst), so the fixed
@@ -94,6 +131,7 @@ async fn append_events_in_tx(
     tx: &mut Transaction<'_, MySql>,
     session_id: &str,
     events: Vec<BerryEvent>,
+    notice_outbox: bool,
 ) -> Result<Vec<AppendOutcome>> {
     use std::collections::HashMap;
     let append_started = std::time::Instant::now();
@@ -302,6 +340,15 @@ async fn append_events_in_tx(
             event.event_id.clone(),
             (epoch, seq, now, event_type.clone(), payload_json.clone()),
         );
+        // W0-01: a direct outbound notice's durable outbox intents are written
+        // in the same transaction as its event row, so a crash between commit
+        // and a detached planner pass cannot lose a P0 notification.
+        if notice_outbox
+            && !matches!(event.origin, Some(Origin::Replay))
+            && matches!(event.payload, BerryEventPayload::Notice { .. })
+        {
+            enqueue_direct_notice_outbox(tx, &event, now).await?;
+        }
         // The session's live turn lives on its row (migration 0022), written in
         // the same transaction as the event that says it: a hub that starts
         // again knows what the session is running before any runner hello.
@@ -523,7 +570,13 @@ impl Store {
     /// `(session_id, event_id)`.
     pub async fn append_event(&self, session_id: &str, event: BerryEvent) -> Result<AppendOutcome> {
         let mut tx = self.pool.begin().await?;
-        let mut outcomes = append_events_in_tx(&mut tx, session_id, vec![event]).await?;
+        let mut outcomes = append_events_in_tx(
+            &mut tx,
+            session_id,
+            vec![event],
+            self.notice_outbox_enabled(),
+        )
+        .await?;
         tx.commit().await?;
         outcomes
             .pop()
@@ -537,7 +590,8 @@ impl Store {
         events: Vec<BerryEvent>,
     ) -> Result<Vec<AppendOutcome>> {
         let mut tx = self.pool.begin().await?;
-        let out = append_events_in_tx(&mut tx, session_id, events).await?;
+        let out =
+            append_events_in_tx(&mut tx, session_id, events, self.notice_outbox_enabled()).await?;
         tx.commit().await?;
         Ok(out)
     }
@@ -563,7 +617,13 @@ impl Store {
             Some(0) => {}
             Some(_) => return Err(StoreError::TitleLocked),
         }
-        let mut outcomes = append_events_in_tx(&mut tx, session_id, vec![event]).await?;
+        let mut outcomes = append_events_in_tx(
+            &mut tx,
+            session_id,
+            vec![event],
+            self.notice_outbox_enabled(),
+        )
+        .await?;
         tx.commit().await?;
         outcomes
             .pop()
