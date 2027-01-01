@@ -1036,56 +1036,89 @@ impl Store {
         bounds: &[(String, i64)],
         limit: i64,
     ) -> Result<std::collections::HashMap<String, Vec<TranscriptEventRow>>> {
+        let _sql_timer = crate::sql_metrics::QueryTimer::start("events.tool_lookback");
         let mut out: std::collections::HashMap<String, Vec<TranscriptEventRow>> =
             std::collections::HashMap::new();
         let limit = limit.clamp(1, 512) as usize;
+        // Only a call that has a `tool.started` before its page boundary can
+        // be completed by lookback (the fold only includes a chain whose first
+        // event is `tool.started`). Find those starts through the
+        // `(session_id, event_type)` index — the previous query scanned the
+        // whole epoch's payloads with JSON_EXTRACT, which took ~10s and held
+        // the write pool on long sessions. Then read each started call's
+        // bounded [start, boundary) range in primary-key order.
         for chunk in bounds.chunks(500) {
             let Some(max_before) = chunk.iter().map(|(_, seq)| *seq).max() else {
                 continue;
             };
+            let bound_of: std::collections::HashMap<&str, i64> =
+                chunk.iter().map(|(id, seq)| (id.as_str(), *seq)).collect();
             let placeholders = vec!["?"; chunk.len()].join(", ");
-            let sql = format!(
-                "SELECT seq, `timestamp`, event_type, payload, \
-                        JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.callId')) AS call_id \
+            let start_sql = format!(
+                "SELECT seq, JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.callId')) AS call_id \
                  FROM session_events \
-                 WHERE session_id = ? AND epoch = ? AND seq < ? AND event_type IN ( \
-                   'tool.started', 'tool.updated', 'tool.output', 'tool.diff', \
-                   'tool.completed', 'tool.failed', 'tool.cancelled') \
+                 WHERE session_id = ? AND event_type = 'tool.started' AND epoch = ? AND seq < ? \
                    AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.callId')) IN ({placeholders}) \
                  ORDER BY seq ASC"
             );
-            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            let mut start_query = sqlx::query(sqlx::AssertSqlSafe(start_sql))
                 .bind(session_id)
                 .bind(epoch)
                 .bind(max_before);
             for (call_id, _) in chunk {
-                query = query.bind(call_id);
+                start_query = start_query.bind(call_id);
             }
-            let rows = query.fetch_all(&self.pool).await?;
-            let bounds: std::collections::HashMap<&str, i64> = chunk
-                .iter()
-                .map(|(call_id, seq)| (call_id.as_str(), *seq))
-                .collect();
-            for row in &rows {
+            let start_rows = start_query.fetch_all(&self.read_pool).await?;
+            let mut starts: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+            for row in &start_rows {
                 let call_id: Option<String> = row.try_get("call_id")?;
+                let seq: i64 = row.try_get("seq")?;
                 let Some(call_id) = call_id else {
                     continue;
                 };
-                let seq: i64 = row.try_get("seq")?;
-                if bounds.get(call_id.as_str()).is_none_or(|b| seq >= *b) {
+                let Some(bound) = bound_of.get(call_id.as_str()) else {
                     continue;
+                };
+                if seq < *bound && !starts.contains_key(&call_id) {
+                    starts.insert(call_id, seq);
                 }
-                let list = out.entry(call_id).or_default();
-                if list.len() >= limit {
+            }
+            for (call_id, start_seq) in starts {
+                let Some(bound) = bound_of.get(call_id.as_str()).copied() else {
                     continue;
+                };
+                let rows = sqlx::query(
+                    "SELECT seq, `timestamp`, event_type, payload \
+                     FROM session_events \
+                     WHERE session_id = ? AND epoch = ? AND seq >= ? AND seq < ? \
+                       AND event_type IN ( \
+                         'tool.started', 'tool.updated', 'tool.output', 'tool.diff', \
+                         'tool.completed', 'tool.failed', 'tool.cancelled') \
+                       AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.callId')) = ? \
+                     ORDER BY seq ASC LIMIT ?",
+                )
+                .bind(session_id)
+                .bind(epoch)
+                .bind(start_seq)
+                .bind(bound)
+                .bind(&call_id)
+                .bind(limit as i64)
+                .fetch_all(&self.read_pool)
+                .await?;
+                let mut list = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    let payload: String = row.try_get("payload")?;
+                    list.push(TranscriptEventRow {
+                        seq: row.try_get("seq")?,
+                        timestamp: row.try_get("timestamp")?,
+                        event_type: row.try_get("event_type")?,
+                        payload: serde_json::from_str(&payload)?,
+                    });
                 }
-                let payload: String = row.try_get("payload")?;
-                list.push(TranscriptEventRow {
-                    seq,
-                    timestamp: row.try_get("timestamp")?,
-                    event_type: row.try_get("event_type")?,
-                    payload: serde_json::from_str(&payload)?,
-                });
+                if !list.is_empty() {
+                    out.insert(call_id, list);
+                }
             }
         }
         for list in out.values_mut() {

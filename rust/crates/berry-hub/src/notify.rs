@@ -29,8 +29,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::routing::get;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use crate::auth::require_admin;
@@ -1266,7 +1266,58 @@ pub async fn notify_status(state: &AppState) -> NotifyStatus {
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/v1/notify/status", get(status))
+    Router::new()
+        .route("/api/v1/notify/status", get(status))
+        .route("/api/v1/notify/host-alert", post(host_alert))
+}
+
+/// A host-side watchdog alert (`hub-alert.sh`): delivered through the hub's
+/// configured non-ServerChan sinks (Telegram / webhook), so a spent ServerChan
+/// daily quota cannot silence unit or SLA failure alerts while the hub is up.
+async fn host_alert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    require_admin(&caller)?;
+    let text = body
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| ApiError::bad_request("invalid_request", "text is required"))?;
+    let title = body
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("Berry 主机告警");
+    let Some(notifier) = state.notifier.as_ref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_notify_sink",
+            "no notification sink is configured",
+        ));
+    };
+    if !notifier.config().has_sink(Sinks::NoServerChan) {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_notify_sink",
+            "no non-ServerChan notification sink is configured",
+        ));
+    }
+    notifier
+        .deliver_notice(Sinks::NoServerChan, "host", "host.alert", title, text)
+        .await
+        .map_err(|err| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "host_alert_failed",
+                format!("host alert delivery failed: {err}"),
+            )
+        })?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn status(
