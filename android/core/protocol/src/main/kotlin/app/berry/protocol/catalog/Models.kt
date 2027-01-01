@@ -73,6 +73,10 @@ data class CatalogOption(
     val isCurrent: Boolean = false,
     /** The hub's id of [group]'s gateway, when the catalog listed the row. */
     val sourceId: String? = null,
+    /** The Agent Runtime machine serving that gateway (P10). */
+    val sourceRuntime: String? = null,
+    /** That gateway's upstream protocol (P10). */
+    val sourceProtocol: String? = null,
 )
 
 object ModelCatalog {
@@ -160,6 +164,8 @@ object ModelCatalog {
                 unavailableReason = if (disabled) row.unavailableReason else null,
                 isCurrent = row.isCurrent == true,
                 sourceId = row.sourceId,
+                sourceRuntime = row.sourceRuntime,
+                sourceProtocol = row.sourceProtocol,
             )
         }
         // The session's own value names a row — Default when it is on no model: that row is the session's, whatever
@@ -250,6 +256,8 @@ object ModelCatalog {
                 enabled = !disabled,
                 unavailableReason = if (disabled) row.unavailableReason else null,
                 sourceId = row.sourceId,
+                sourceRuntime = row.sourceRuntime,
+                sourceProtocol = row.sourceProtocol,
             )
         }
         val normalized = normalizeClaudeModel(currentModel)

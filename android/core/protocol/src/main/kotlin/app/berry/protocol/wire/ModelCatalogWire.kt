@@ -25,6 +25,8 @@ data class ModelCatalogSourceView(
     val name: String,
     val baseUrl: String,
     val machineId: String? = null,
+    val servingRuntimeId: String? = null,
+    val collectedPlatform: String? = null,
     val formerIds: List<String>? = null,
     val claude: ModelCatalogSourceClaude? = null,
     val dsh: ModelCatalogSourceDsh? = null,
@@ -219,6 +221,7 @@ data class UpdateModelCatalogSourceRequest(
     val baseUrl: String? = null,
     val fastModel: OptionalField<String?> = OptionalField.Absent,
     val context1m: Boolean? = null,
+    val servingRuntimeId: OptionalField<String?> = OptionalField.Absent,
 ) {
     fun toJsonObject(): JsonObject = buildJsonObject {
         name?.let { put("name", JsonPrimitive(it)) }
@@ -231,6 +234,13 @@ data class UpdateModelCatalogSourceRequest(
             }
         }
         context1m?.let { put("context1m", JsonPrimitive(it)) }
+        when (servingRuntimeId) {
+            OptionalField.Absent -> Unit
+            is OptionalField.Present -> {
+                val trimmed = servingRuntimeId.value?.trim()?.takeIf { it.isNotEmpty() }
+                put("servingRuntimeId", trimmed?.let(::JsonPrimitive) ?: JsonNull)
+            }
+        }
     }
 }
 

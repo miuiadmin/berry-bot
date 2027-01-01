@@ -92,6 +92,18 @@ pub struct RouteConfig {
     pub source_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
+    /// This channel is served by another runtime: forward the call through
+    /// the hub relay with the agent's own session token instead of calling
+    /// an upstream from here (`2.2-W1-08` / P10).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub relay_via_hub: bool,
+    /// Agent facet for the hub relay path (`claude` | `dsh` | `codex`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_agent: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// The gateway's routes file.
@@ -118,6 +130,27 @@ impl RoutesConfig {
                     "route {} names unknown upstream_protocol {}",
                     route.model, route.upstream_protocol
                 ));
+            }
+            if route.relay_via_hub {
+                if route
+                    .relay_agent
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+                {
+                    return Err(format!("relay route {} names no agent", route.model));
+                }
+                if route
+                    .source_id
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+                {
+                    return Err(format!("relay route {} names no channel", route.model));
+                }
+                continue;
             }
             let url = reqwest::Url::parse(route.base_url.trim())
                 .map_err(|_| format!("route {} has an invalid base_url", route.model))?;
@@ -279,7 +312,10 @@ pub fn spawn_in_background(state_dir: Option<&Path>) -> Option<std::sync::Arc<Ga
         tracing::warn!(routes = ?missing_keys, "embedded model gateway routes have no api key from their env/file");
     }
     let state = match GatewayState::new(config, token) {
-        Ok(state) => std::sync::Arc::new(state),
+        Ok(state) => {
+            state.set_loopback(is_loopback_bind(&bind));
+            std::sync::Arc::new(state)
+        }
         Err(err) => {
             tracing::warn!(error = %err, "embedded model gateway could not start");
             return None;

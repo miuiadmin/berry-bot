@@ -482,6 +482,8 @@
     <string name="settings_models_gateway_rename">重命名</string>
     <string name="settings_models_gateway_address">网关地址</string>
     <string name="settings_models_gateway_address_edit">修改地址</string>
+    <string name="settings_models_gateway_serving_runtime">服务 Runtime</string>
+    <string name="settings_models_gateway_serving_runtime_none">未绑定</string>
     <string name="settings_models_gateway_discover">刷新模型</string>
     <string name="settings_models_gateway_discovering">刷新中…</string>
     <string name="settings_models_gateway_add_model">添加模型</string>

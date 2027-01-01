@@ -350,7 +350,7 @@ impl ModelCatalog {
                 )
                 .await?;
             if let Some(fixed) = launch.dsh.as_mut().and_then(|dsh| dsh.fixed.as_mut()) {
-                fixed.base_url = format!("{}/dsh/fixed", grant.url_base);
+                fixed.base_url = berry_protocol::LOCAL_MODEL_GATEWAY_URL.to_string();
             }
             Some(grant)
         };

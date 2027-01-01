@@ -163,6 +163,15 @@ const val MODEL_PICKER_GATEWAY_TAG = "chat-config-model-gateway"
 /** A model row of the picker; [CatalogOption.value] is its `value` semantic property. */
 const val MODEL_PICKER_ROW_TAG = "chat-config-model-row"
 
+/** The current channel header of the model popup (P10): opens the channel switch page. */
+const val MODEL_PICKER_CHANNEL_HEADER_TAG = "chat-config-model-channel-header"
+
+/** One channel group on the channel switch page (P10): click selects and expands it. */
+const val MODEL_PICKER_CHANNEL_OPTION_TAG = "chat-config-model-channel-option"
+
+/** Back from the channel switch page to the model popup (P10). */
+const val MODEL_PICKER_CHANNEL_BACK_TAG = "chat-config-model-channel-back"
+
 /**
  * The rows of a model picker — the session's settings sheet and the branch
  * dialog's — as the web's `HappyComposer` lists them: each gateway's rows
@@ -192,11 +201,36 @@ internal fun ModelPickerRows(
     onPick: (CatalogOption) -> Unit,
     gatewayReason: (String) -> String = { it },
 ) {
+    // P10 (`2.2-W1-08`): when the hub sent channel metadata (Runtime machine /
+    // protocol), the model popup opens on the current channel's models and the
+    // channel switch page groups channels with runtime/protocol/name headers.
+    if (options.any { it.group != null && (it.sourceRuntime != null || it.sourceProtocol != null) }) {
+        P10ModelPickerRows(
+            options = options,
+            isSelected = isSelected,
+            pickEnabled = pickEnabled,
+            disabledReason = disabledReason,
+            onPick = onPick,
+            gatewayReason = gatewayReason,
+        )
+        return
+    }
     var filter by rememberSaveable { mutableStateOf("") }
     val filtering = filter.trim().isNotEmpty()
     val shown = ModelPickerList.filter(options, filter)
     val unreachable = ModelPickerList.unreachableGroups(options)
     val sizes = ModelPickerList.gatewaySizes(options)
+    // Runtime machine + protocol of each channel, for the heading (P10); empty when the hub sent none.
+    val gatewayMeta = options.filter { it.group != null && (it.sourceRuntime != null || it.sourceProtocol != null) }
+        .groupBy { it.group!! }
+        .mapValues { (_, rows) ->
+            val row = rows.first { it.sourceRuntime != null || it.sourceProtocol != null }
+            listOfNotNull(
+                row.sourceRuntime?.takeIf { it.isNotBlank() }?.let { "Runtime · $it" },
+                row.sourceProtocol?.takeIf { it.isNotBlank() }?.let { "Protocol · $it" },
+            ).joinToString("   ")
+        }
+        .filterValues { it.isNotEmpty() }
     val long = ModelPickerList.isLong(options)
     val foldByDefault = ModelPickerList.foldsGatewaysByDefault(options)
     // The gateway the picked row is on is the one that starts open when the others start folded.
@@ -310,12 +344,13 @@ internal fun ModelPickerRows(
                     ModelGatewayHeading(
                         name = group,
                         note = note,
+                        meta = gatewayMeta[group],
                         expanded = expanded,
                         unreachable = away != null,
                         onToggle = { toggle(group, isFolded(group)) },
                     )
                 } else {
-                    GroupTitle(text = group, note = note)
+                    GroupTitle(text = group, note = note, meta = gatewayMeta[group])
                 }
 
                 val rowsBody: @Composable () -> Unit = {
@@ -369,6 +404,252 @@ internal fun ModelPickerRows(
     }
 }
 
+/** Runtime / protocol line of a channel group (P10). */
+@Composable
+private fun channelMetaText(option: CatalogOption): String {
+    val parts = mutableListOf<String>()
+    option.sourceRuntime?.takeIf { it.isNotBlank() }?.let {
+        parts += stringResource(R.string.chat_config_model_channel_runtime, it)
+    }
+    option.sourceProtocol?.takeIf { it.isNotBlank() }?.let {
+        parts += stringResource(R.string.chat_config_model_channel_protocol, it)
+    }
+    return parts.joinToString("   ")
+}
+
+/**
+ * The P10 model chooser: the model popup's first screen lists the current
+ * channel's models expanded, under a header naming the channel and its
+ * Runtime/protocol; tapping the header opens the channel switch page, where
+ * each channel is a group that selects and expands to its models.
+ */
+@Composable
+private fun P10ModelPickerRows(
+    options: List<CatalogOption>,
+    isSelected: (CatalogOption) -> Boolean,
+    pickEnabled: (CatalogOption) -> Boolean,
+    disabledReason: (CatalogOption) -> String?,
+    onPick: (CatalogOption) -> Unit,
+    gatewayReason: (String) -> String,
+) {
+    var channelView by rememberSaveable { mutableStateOf(false) }
+    var activeChannel by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedChannel by rememberSaveable { mutableStateOf<String?>(null) }
+    val groups = options.mapNotNull { it.group }.distinct()
+    val pickedGroup = options.firstOrNull { isSelected(it) && it.group != null }?.group
+    val currentChannel = activeChannel?.takeIf { it in groups } ?: pickedGroup ?: groups.firstOrNull()
+    val metaRow = groups.associateWith { group ->
+        options.firstOrNull { it.group == group && (it.sourceRuntime != null || it.sourceProtocol != null) }
+    }
+    val tokens = MaterialTheme.berryTokens
+    val hint = MaterialTheme.berry.hint
+    if (channelView) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.chat_config_model_channel_back),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.link,
+                modifier = Modifier.clickable { channelView = false }.testTag(MODEL_PICKER_CHANNEL_BACK_TAG),
+            )
+            Text(
+                text = stringResource(R.string.chat_config_model_channel_switch),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = tokens.fg,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            groups.forEach { group ->
+                val expanded = expandedChannel == group
+                val groupOptions = options.filter { it.group == group }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (tokens.isDark) Color.White.copy(alpha = 0.045f) else BerryDesign.groupedCanvas(tokens))
+                        .border(0.5.dp, BerryDesign.whisperRim(tokens), RoundedCornerShape(16.dp)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                activeChannel = group
+                                expandedChannel = if (expanded) null else group
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag(MODEL_PICKER_CHANNEL_OPTION_TAG),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = group,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tokens.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            metaRow[group]?.let { meta ->
+                                val text = channelMetaText(meta)
+                                if (text.isNotEmpty()) {
+                                    Text(
+                                        text = text,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = hint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(
+                                if (groupOptions.any { isSelected(it) }) R.string.chat_config_model_channel_selected
+                                else R.string.chat_config_model_channel_select
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (groupOptions.any { isSelected(it) }) tokens.link else hint,
+                        )
+                        Icon(
+                            imageVector = BerryIcons.Chevron,
+                            contentDescription = null,
+                            tint = hint,
+                            modifier = Modifier.size(14.dp).rotate(if (expanded) 90f else 0f),
+                        )
+                    }
+                    if (expanded) {
+                        HorizontalDivider(thickness = 0.5.dp, color = BerryDesign.insetDivider(tokens))
+                        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            groupOptions.forEach { option ->
+                                OptionRow(
+                                    label = option.label,
+                                    selected = isSelected(option),
+                                    enabled = pickEnabled(option),
+                                    reason = if (option.enabled) null else disabledReason(option),
+                                    onClick = {
+                                        if (pickEnabled(option)) {
+                                            onPick(option)
+                                            channelView = false
+                                        }
+                                    },
+                                    modifier = Modifier.testTag(MODEL_PICKER_ROW_TAG),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    // First screen: the current channel's models, expanded, under its header.
+    val current = currentChannel
+    if (current != null) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (tokens.isDark) Color.White.copy(alpha = 0.045f) else BerryDesign.groupedCanvas(tokens))
+                .clickable { channelView = true }
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag(MODEL_PICKER_CHANNEL_HEADER_TAG),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = current,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.chat_config_model_channel_switch),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.link,
+                )
+                Icon(
+                    imageVector = BerryIcons.Chevron,
+                    contentDescription = null,
+                    tint = hint,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            metaRow[current]?.let { meta ->
+                val text = channelMetaText(meta)
+                if (text.isNotEmpty()) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = hint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+    val scoped = options.filter { it.group == null || it.group == currentChannel }
+    val tokensCardShape = RoundedCornerShape(18.dp)
+    val cardBg = if (tokens.isDark) Color.White.copy(alpha = 0.045f) else BerryDesign.groupedCanvas(tokens)
+    val cardRim = BerryDesign.whisperRim(tokens)
+    val standalones = scoped.filter { it.group == null }
+    standalones.forEach { option ->
+        OptionRow(
+            label = option.label,
+            selected = isSelected(option),
+            enabled = pickEnabled(option),
+            reason = if (option.enabled) null else disabledReason(option),
+            onClick = { onPick(option) },
+            modifier = Modifier.testTag(MODEL_PICKER_ROW_TAG),
+        )
+    }
+    if (currentChannel != null) {
+        val groupOptions = scoped.filter { it.group == currentChannel }
+        val allDisabled = groupOptions.isNotEmpty() && groupOptions.all { !it.enabled }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 3.dp)
+                .clip(tokensCardShape)
+                .background(cardBg, tokensCardShape)
+                .border(0.5.dp, cardRim, tokensCardShape),
+        ) {
+            if (allDisabled) {
+                val reason = groupOptions.map { it.unavailableReason }.distinct().singleOrNull()
+                val note = if (reason != null) {
+                    stringResource(R.string.chat_config_gateway_unreachable_reason, gatewayReason(reason), groupOptions.size)
+                } else {
+                    stringResource(R.string.chat_config_gateway_unreachable, groupOptions.size)
+                }
+                GroupTitle(text = currentChannel, note = note, meta = metaRow[currentChannel]?.let { channelMetaText(it) })
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                groupOptions.forEach { option ->
+                    OptionRow(
+                        label = option.label,
+                        selected = isSelected(option),
+                        enabled = pickEnabled(option),
+                        reason = if (option.enabled) null else disabledReason(option),
+                        onClick = { onPick(option) },
+                        modifier = Modifier.testTag(MODEL_PICKER_ROW_TAG),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * Berry Design collapsible gateway accordion header: generous 48dp touch target,
  * rounded press highlight, crisp SemiBold title, subtle count/status pill, and
@@ -378,6 +659,7 @@ internal fun ModelPickerRows(
 private fun ModelGatewayHeading(
     name: String,
     note: String,
+    meta: String? = null,
     expanded: Boolean,
     unreachable: Boolean = false,
     onToggle: () -> Unit,
@@ -399,17 +681,27 @@ private fun ModelGatewayHeading(
             .testTag(MODEL_PICKER_GATEWAY_TAG),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = if (unreachable) tokens.hint else tokens.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = if (unreachable) tokens.hint else tokens.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta != null) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = tokens.hint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Spacer(Modifier.width(8.dp))
         Box(
             modifier = Modifier
@@ -450,7 +742,7 @@ private fun ModelGatewayHeading(
 
 /** Berry Design non-collapsible gateway header for compact model lists. */
 @Composable
-internal fun GroupTitle(text: String, note: String? = null) {
+internal fun GroupTitle(text: String, note: String? = null, meta: String? = null) {
     val tokens = MaterialTheme.berryTokens
     Row(
         modifier = Modifier
@@ -458,17 +750,27 @@ internal fun GroupTitle(text: String, note: String? = null) {
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = tokens.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = tokens.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta != null) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = tokens.hint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (note != null) {
             Spacer(Modifier.width(8.dp))
             Box(

@@ -130,11 +130,17 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                                 source_id: (!route.source_id.is_empty())
                                     .then(|| route.source_id.clone()),
                                 channel: (!route.channel.is_empty()).then(|| route.channel.clone()),
+                                relay_via_hub: route.relay_via_hub,
+                                relay_agent: route.relay_agent.clone(),
                             })
                             .collect(),
                     };
                     match shared.gateway.as_ref() {
-                        Some(gateway) => match gateway.apply_dispatch(config, params.relay_token) {
+                        Some(gateway) => match gateway.apply_dispatch(
+                            config,
+                            params.relay_token,
+                            params.relay_base_url,
+                        ) {
                             Ok(applied) => {
                                 tracing::info!(
                                     runtime_id = %params.runtime_id,

@@ -236,6 +236,15 @@ class ModelCatalogViewModel(
         }
     }
 
+    suspend fun setSourceServingRuntime(sourceId: String, runtimeId: String?) {
+        applyStatusMutation {
+            api.updateModelCatalogSource(
+                sourceId,
+                UpdateModelCatalogSourceRequest(servingRuntimeId = OptionalField.Present(runtimeId)),
+            )
+        }
+    }
+
     suspend fun setSourceFastModel(sourceId: String, fastModel: String?) {
         applyStatusMutation {
             api.updateModelCatalogSource(

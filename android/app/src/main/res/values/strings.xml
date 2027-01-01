@@ -480,6 +480,8 @@
     <string name="settings_models_gateway_rename">Rename</string>
     <string name="settings_models_gateway_address">Address</string>
     <string name="settings_models_gateway_address_edit">Change address</string>
+    <string name="settings_models_gateway_serving_runtime">Serving runtime</string>
+    <string name="settings_models_gateway_serving_runtime_none">Not bound</string>
     <string name="settings_models_gateway_discover">Refresh models</string>
     <string name="settings_models_gateway_discovering">Refreshing…</string>
     <string name="settings_models_gateway_add_model">Add model</string>

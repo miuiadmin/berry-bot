@@ -73,6 +73,13 @@ pub fn routes_for_runtime(
 
 /// [`routes_for_runtime`] with the key lookup passed in (so it can be tested
 /// without a hub state).
+///
+/// Direct routes come first: channels this runtime serves (`servingRuntimeId`)
+/// carry their upstream address and key. After them come relay routes: every
+/// model of a channel served by another runtime (or a legacy source the hub
+/// can fall back to), with no key, so this runtime's gateway can forward the
+/// call to the hub relay with the caller's session token. This runtime's own
+/// channels win a same-name tie.
 pub(crate) fn routes_with_key_provider(
     snapshot: &Snapshot,
     runtime_id: &str,
@@ -81,27 +88,15 @@ pub(crate) fn routes_with_key_provider(
     if snapshot.disabled {
         return Vec::new();
     }
-    let mut routes = Vec::new();
+    let mut direct = Vec::new();
+    let mut relay = Vec::new();
     for entry in &snapshot.sources {
         let source = &entry.source;
-        if source.disabled
-            || effective_serving_runtime(snapshot, source).as_deref() != Some(runtime_id)
-        {
+        if source.disabled {
             continue;
         }
         let base_url = source.base_url.trim();
-        if base_url.is_empty()
-            || crate::model_catalog::ModelCatalog::is_embedded_gateway_url(base_url)
-        {
-            continue;
-        }
-        let Some(key) = key_for(&source.id) else {
-            continue;
-        };
-        let Ok(api_key) = String::from_utf8(key) else {
-            continue;
-        };
-        let protocol = upstream_protocol(source);
+        let serving = effective_serving_runtime(snapshot, source);
         let channel = source
             .dsh
             .as_ref()
@@ -109,6 +104,28 @@ pub(crate) fn routes_with_key_provider(
             .map(|name| name.trim().to_string())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| source.name.clone());
+        let protocol = upstream_protocol(source);
+        let direct_here = serving.as_deref() == Some(runtime_id);
+        let api_key = if direct_here {
+            if base_url.is_empty()
+                || crate::model_catalog::ModelCatalog::is_embedded_gateway_url(base_url)
+            {
+                None
+            } else {
+                key_for(&source.id)
+                    .and_then(|key| String::from_utf8(key).ok())
+                    .filter(|key| !key.is_empty())
+            }
+        } else {
+            None
+        };
+        let relay_here = !direct_here && serving.is_some() && source.has_key;
+        if !direct_here && !relay_here {
+            continue;
+        }
+        if direct_here && api_key.is_none() {
+            continue;
+        }
         for row in &snapshot.models {
             if row.source_id != source.id || row.missing == Some(true) {
                 continue;
@@ -117,18 +134,46 @@ pub(crate) fn routes_with_key_provider(
             if model.is_empty() {
                 continue;
             }
-            routes.push(GatewayRouteConfig {
-                model: model.to_string(),
-                source_id: source.id.clone(),
-                channel: channel.clone(),
-                upstream_protocol: protocol.clone(),
-                base_url: Some(base_url.to_string()),
-                api_key: Some(api_key.clone()),
-                upstream_model: None,
-            });
+            if direct_here {
+                direct.push(GatewayRouteConfig {
+                    model: model.to_string(),
+                    source_id: source.id.clone(),
+                    channel: channel.clone(),
+                    upstream_protocol: protocol.clone(),
+                    base_url: Some(base_url.to_string()),
+                    api_key: api_key.clone(),
+                    upstream_model: None,
+                    relay_via_hub: false,
+                    relay_agent: None,
+                });
+            } else if relay_here {
+                let relay_agent = row
+                    .agents
+                    .iter()
+                    .find(|agent| source.serves(agent))
+                    .cloned()
+                    .or_else(|| {
+                        RELAY_AGENTS
+                            .iter()
+                            .find(|agent| source.serves(agent))
+                            .map(|agent| (*agent).to_string())
+                    });
+                relay.push(GatewayRouteConfig {
+                    model: model.to_string(),
+                    source_id: source.id.clone(),
+                    channel: channel.clone(),
+                    upstream_protocol: protocol.clone(),
+                    base_url: None,
+                    api_key: None,
+                    upstream_model: None,
+                    relay_via_hub: true,
+                    relay_agent,
+                });
+            }
         }
     }
-    routes
+    direct.extend(relay);
+    direct
 }
 
 /// Push the runtime's routes to its connected runner and await the answer.
@@ -142,6 +187,7 @@ pub async fn configure_runtime(
         runtime_id: runtime_id.to_string(),
         revision: snapshot.revision,
         relay_token: state.model_catalog.gateway_relay_token(runtime_id),
+        relay_base_url: state.model_catalog.relay_url_base(),
         routes: routes_for_runtime(state, &snapshot, runtime_id),
     };
     let params = serde_json::to_value(params).map_err(|err| err.to_string())?;
@@ -316,23 +362,38 @@ mod tests {
             _ => None,
         };
         let routes = routes_with_key_provider(&snap, "m-a", &keys);
-        assert_eq!(routes.len(), 1);
-        let route = &routes[0];
-        assert_eq!(route.model, "glm-5.4");
-        assert_eq!(route.source_id, "src_a");
-        assert_eq!(route.upstream_protocol, "anthropic-messages");
-        assert_eq!(route.base_url.as_deref(), Some("https://gw.example.com"));
-        assert_eq!(route.api_key.as_deref(), Some("sk-a"));
-        assert!(
-            routes_with_key_provider(&snap, "m-b", &keys)
-                .iter()
-                .all(|route| route.source_id == "src_b")
-        );
+        assert_eq!(routes.len(), 2, "direct src_a + relay src_b: {routes:?}");
+        let direct = &routes[0];
+        assert_eq!(direct.model, "glm-5.4");
+        assert_eq!(direct.source_id, "src_a");
+        assert_eq!(direct.upstream_protocol, "anthropic-messages");
+        assert_eq!(direct.base_url.as_deref(), Some("https://gw.example.com"));
+        assert_eq!(direct.api_key.as_deref(), Some("sk-a"));
+        assert!(!direct.relay_via_hub);
+        let remote = &routes[1];
+        assert_eq!(remote.source_id, "src_b");
+        assert_eq!(remote.model, "gpt-5.5");
+        assert!(remote.relay_via_hub);
+        assert_eq!(remote.relay_agent.as_deref(), Some("claude"));
+        assert!(remote.api_key.is_none());
+        assert!(remote.base_url.is_none());
+        let other = routes_with_key_provider(&snap, "m-b", &keys);
+        assert!(other.iter().any(|route| route.source_id == "src_b"
+            && !route.relay_via_hub
+            && route.api_key.as_deref() == Some("sk-b")));
+        assert!(other.iter().any(|route| route.source_id == "src_a"
+            && route.relay_via_hub
+            && route.api_key.is_none()));
         let mut off = snap.clone();
         off.disabled = true;
         assert!(routes_with_key_provider(&off, "m-a", &keys).is_empty());
-        // No key held by the hub: no route (the runtime cannot call it).
-        assert!(routes_with_key_provider(&snap, "m-a", &|_| None).is_empty());
+        // A runtime whose own key is absent gets no direct route; relay routes
+        // to other runtimes do not depend on this runtime opening the key.
+        let no_keys: Vec<_> = routes_with_key_provider(&snap, "m-a", &|_| None)
+            .into_iter()
+            .filter(|route| route.source_id == "src_a")
+            .collect();
+        assert!(no_keys.is_empty());
     }
 
     #[test]
