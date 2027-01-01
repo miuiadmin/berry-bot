@@ -13,6 +13,7 @@ use crate::alerts::{HTTP_DURATION_BUCKETS, HttpHistogramSnapshot};
 use crate::error::ApiError;
 use crate::http::require_client;
 use crate::relay_metrics::{RELAY_BUCKETS, call_snapshots, first_byte_snapshots};
+use crate::rpc_metrics::{RPC_BUCKETS, snapshots as rpc_snapshots};
 use crate::state::{AppState, now_ms};
 use berry_store::{INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots};
 
@@ -274,9 +275,47 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         }
     }
 
+    fn render_rpc_histograms() -> String {
+        let rows = rpc_snapshots();
+        if rows.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(
+            "# HELP berry_hub_rpc_duration_seconds Hub to Runner RPC duration in seconds by method and outcome.\n         # TYPE berry_hub_rpc_duration_seconds histogram\n",
+        );
+        for row in rows {
+            let labels = format!(
+                "method=\"{}\",outcome=\"{}\"",
+                prom_escape(&row.method),
+                prom_escape(&row.outcome),
+            );
+            let mut cumulative = 0u64;
+            for (index, bound) in RPC_BUCKETS.iter().enumerate() {
+                cumulative += row.buckets[index];
+                out.push_str(&format!(
+                "berry_hub_rpc_duration_seconds_bucket{{{labels},le=\"{bound}\"}} {cumulative}\n"
+            ));
+            }
+            cumulative += row.buckets[RPC_BUCKETS.len()];
+            out.push_str(&format!(
+                "berry_hub_rpc_duration_seconds_bucket{{{labels},le=\"+Inf\"}} {cumulative}\n"
+            ));
+            out.push_str(&format!(
+                "berry_hub_rpc_duration_seconds_sum{{{labels}}} {:.6}\n",
+                row.sum
+            ));
+            out.push_str(&format!(
+                "berry_hub_rpc_duration_seconds_count{{{labels}}} {}\n",
+                row.count
+            ));
+        }
+        out
+    }
+
     let http_histogram_lines = render_http_histograms(&state.http_metrics.histogram_snapshots());
     let store_histogram_lines = render_store_histograms();
     let relay_histogram_lines = render_relay_histograms();
+    let rpc_histogram_lines = render_rpc_histograms();
     let build_info = format!(
         "# HELP berry_hub_build_info Hub build and version info.\n\
          # TYPE berry_hub_build_info gauge\n\
@@ -338,7 +377,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          {table_bytes_lines}\
          # HELP berry_hub_mysql_table_rows Estimated row count per core MySQL table (information_schema).\n\
          # TYPE berry_hub_mysql_table_rows gauge\n\
-         {table_rows_lines}{http_histogram_lines}{store_histogram_lines}{relay_histogram_lines}"
+         {table_rows_lines}{http_histogram_lines}{store_histogram_lines}{relay_histogram_lines}{rpc_histogram_lines}"
     );
 
     Ok((

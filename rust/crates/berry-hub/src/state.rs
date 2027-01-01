@@ -1090,6 +1090,7 @@ pub async fn runner_request(
     params: Value,
     timeout: Duration,
 ) -> Result<Value, RpcError> {
+    let started = std::time::Instant::now();
     let id = state.gen_id("rq");
     let (tx, rx) = oneshot::channel();
     state
@@ -1109,10 +1110,11 @@ pub async fn runner_request(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&id);
+        crate::rpc_metrics::observe(method, "unreachable", started.elapsed().as_secs_f64());
         return Err(RpcError::new("runner-unreachable", err.message));
     }
     let answer = tokio::time::timeout(timeout, rx).await;
-    match answer {
+    let result = match answer {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err(RpcError::new(
             "runner-disconnected",
@@ -1129,7 +1131,16 @@ pub async fn runner_request(
                 "the runner did not answer in time",
             ))
         }
-    }
+    };
+    let outcome = match &result {
+        Ok(_) => "ok",
+        Err(err) if err.code == "timeout" => "timeout",
+        Err(err) if err.code == "runner-disconnected" => "disconnected",
+        Err(err) if err.code == "runner-unreachable" => "unreachable",
+        Err(_) => "error",
+    };
+    crate::rpc_metrics::observe(method, outcome, started.elapsed().as_secs_f64());
+    result
 }
 
 /// Spawn the hub's periodic background tasks: the terminal sweeper (M-05
