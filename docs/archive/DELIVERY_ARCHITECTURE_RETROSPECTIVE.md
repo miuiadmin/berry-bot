@@ -98,7 +98,7 @@ unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `de
 
 0.2.18 把检查改成"先问 Core"，但 **Core 的地址是在 AppGraph 构造时取的一次性字符串**。配对的 hub 是从 DataStore
 异步加载的，冷启动那一刻 `hubRegistry.activeHubUrl` 还是 `null` → `coreOrigin` 永久为 null → 检查照旧去问 GitHub →
-公司网络不通 → 那句提示继续出现。**修的是路径，没修的是路径什么时候被决定。**
+次节点网络受限 → 那句提示继续出现。**修的是路径，没修的是路径什么时候被决定。**
 
 两处一起改：
 
@@ -117,7 +117,7 @@ unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `de
 
 | 规则 | 拦的是什么 | 那次事故 |
 |---|---|---|
-| `no-infinite-wait` | `nextAt/deadlineAt/expiresAt/retryAt/waitUntil: Infinity` | 一次"已接受"变成永久（`nextAt: Infinity`），公司设备停在 0.2.19 |
+| `no-infinite-wait` | `nextAt/deadlineAt/expiresAt/retryAt/waitUntil: Infinity` | 一次"已接受"变成永久（`nextAt: Infinity`），次节点设备停在 0.2.19 |
 | `no-literal-delivery-states` | `delivery_state IN ('…')` 字面量（迁移表除外） | 四个写入者各写一份清单，`lost` 被读成 `queued` |
 | `no-literal-capability` | `deliveryVerify: true` 字面量 | 机器级能力位对没装应答器的进程也为真 |
 | `no-cached-remote-origin` | 类体/构造参数里缓存的远程地址（lambda 与函数内 `val` 放行） | Core 地址在构图时取一次，冷启动为 null，"未能核对发布版本"复活 |
@@ -645,7 +645,7 @@ Agent 自己开的回合和它替空闲 Agent 捧着的提示——等的原因�
   `runtime/<版本>/` 在。
 - **runner 的升级只靠一条链路，而它是今天最不稳的一环。** runner 拿包是三个来源赛跑：中枢的 GitHub 反代（主机实时去取，
   当天多数是 502——主机自己到 github.com 都不稳）、macOS 上多一条走反代的系统读取、本机直连 GitHub（20 秒的预算）。三个都没在
-  预算内拿全 62 MB，就整次拒绝、保留原安装，30 分钟后再来。公司那台在 0.2.80 那一轮就是这样被拒的，到 0.2.81 那一轮才升上。
+  预算内拿全 62 MB，就整次拒绝、保留原安装，30 分钟后再来。次节点在 0.2.80 那一轮就是这样被拒的，到 0.2.81 那一轮才升上。
   而 CI 其实把每一版完整地暂存在主机上（`/var/www/berry-ota/.incoming-<版本>/`，21 GB），却没有任何东西对外提供它——0.2.12
   把静态镜像整体移除时就这样了，暂存却一直在写（每次发布约 350 MB，是今天盘满的一份）。要不要让中枢提供自己盘上那份、经过
   签名校验的发布包，而不只做实时反代，是要定的取舍：升级从此不依赖 GitHub 的连通，代价是恢复一个受控的镜像（只给认证过的

@@ -128,14 +128,14 @@ async fn a_registered_machine_starts_offline_and_can_be_named_later() {
     let named = store
         .register_machine(MachineRegistration {
             id: "03b67e4e-e9b4-4ad5-9b77-87041e02f7f6".into(),
-            name: Some("公司".into()),
+            name: Some("主机 B".into()),
             runner_version: Some("0.2.86".into()),
             created_at: Some(1),
             ..Default::default()
         })
         .await
         .unwrap();
-    assert_eq!(named.name.as_deref(), Some("公司"));
+    assert_eq!(named.name.as_deref(), Some("主机 B"));
     assert_eq!(named.runner_version.as_deref(), Some("0.2.87"));
     assert_eq!(named.created_at, 1_760_000_000_000);
     assert_eq!(named.online_state, "offline");

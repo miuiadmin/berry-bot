@@ -105,7 +105,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 
 ## Telegram
 
-两处代码都有 Telegram 通道：中枢 `BERRY_TELEGRAM_BOT_TOKEN` / `BERRY_TELEGRAM_CHAT_ID` / `BERRY_TELEGRAM_API_BASE`，主机 `BERRY_ALERT_TELEGRAM_*`。`api.telegram.org` 从中枢主机直连不通（大陆）。两台 runner 所在的机器（2026-12-28 晚各开一个临时会话跑同一条 curl 量的）：**家里到得了**（302，证书有效，0.58 s，走那台机器自己的 TUN 代理）；**公司到不了**（0.3 秒回一张验不过的证书链 `unable to get local issuer certificate`，TLS 握手完不成；同一台机器 Google、FCM 都通）。所以 Telegram 事件通知靠的是家里那台在线。
+两处代码都有 Telegram 通道：中枢 `BERRY_TELEGRAM_BOT_TOKEN` / `BERRY_TELEGRAM_CHAT_ID` / `BERRY_TELEGRAM_API_BASE`，主机 `BERRY_ALERT_TELEGRAM_*`。`api.telegram.org` 从中枢主机直连不通（大陆）。两台 runner 所在的机器（2026-12-28 晚各开一个临时会话跑同一条 curl 量的）：**主机 A（主节点）到得了**（302，证书有效，0.58 s，走该主机本地 TUN 代理）；**主机 B（远端节点）到不了**（0.3 秒回一张验不过的证书链 `unable to get local issuer certificate`，TLS 握手完不成；同一台主机 Google、FCM 都通）。所以 Telegram 事件通知依赖主机 A 在线。
 
 **中枢事件通知（权限请求、提问、失败回合）接 Telegram**——不需要代理，也不需要 API_BASE：
 
@@ -115,7 +115,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
    BERRY_TELEGRAM_CHAT_ID=<chat id>
    ```
 2. 重启中枢让它读到（`deploy-hub.sh` 换新构建，或只改环境时 `systemctl restart berry-rust-hub`）。
-3. 中枢自己发不出去（连接被拒或超时）时，把同一个请求交给在线 runner 代发（`default` namespace 的机器优先），**逐台试到成功为止**；一台都发不出去时（都不在线，或只有公司在线）日志里是 `the hub cannot reach the Bot API, and no online machine could make the call for it`。所以家里在线 Telegram 就通；只有公司在线时不通。机器发不出去的原因不记日志（地址里带着 bot token）。
+3. 中枢自己发不出去（连接被拒或超时）时，把同一个请求交给在线 runner 代发（`default` namespace 的机器优先），**逐台试到成功为止**；一台都发不出去时（都不在线，或只有主机 B 在线）日志里是 `the hub cannot reach the Bot API, and no online machine could make the call for it`。所以主机 A 在线 Telegram 就通；只有主机 B 在线时不通。机器发不出去的原因不记日志（地址里带着 bot token）。
 4. 验证：等下一次真实的权限请求或失败回合，中枢日志（脱敏见上）里应有 `telegram took the message`（`via=machine` 表示是机器代发的）；`telegram refused the message` 后面是 Bot API 的原话（`status 401: Unauthorized` = token 不对，`chat not found` = chat id 不对）。最后一步只有用户能证明：让用户看手机。Telegram 没有每日条数限制，一条测试不占任何额度。
 5. 登记文档和记忆。
 

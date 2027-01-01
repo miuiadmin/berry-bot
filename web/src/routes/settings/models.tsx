@@ -108,7 +108,7 @@ export default function SettingsModelsPage() {
     // Said under a machine's row when the hub did not carry out an action of the page and it is not a failure: with
     // the machine's last check as the status had it then, so the note goes once the status shows a later one.
     const [machineNote, setMachineNote] = useState<{ machineId: string; message: string; lastTriedAt: number } | null>(null)
-    // Machine names in the sentence of the page's own language ("Home and Company" / "家里和公司").
+    // Machine names in the sentence of the page's own language ("Host A and Host B" / "主机 A 和主机 B").
     const listNames = useMemo(() => {
         try {
             const format = new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' })

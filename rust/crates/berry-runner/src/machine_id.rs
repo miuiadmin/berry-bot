@@ -410,9 +410,9 @@ mod tests {
             err.contains("could not determine this machine's host name"),
             "{err}"
         );
-        let err = resolve_in(None, None, &[], Some("公司电脑")).unwrap_err();
+        let err = resolve_in(None, None, &[], Some("备用电脑")).unwrap_err();
         assert!(
-            err.contains("host name `公司电脑` has nothing usable"),
+            err.contains("host name `备用电脑` has nothing usable"),
             "{err}"
         );
     }

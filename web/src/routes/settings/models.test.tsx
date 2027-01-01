@@ -1619,7 +1619,7 @@ describe('SettingsModelsPage with a three-agent pinned source', () => {
     it('renders a claude+dsh+codex model on a pinned machine without crashing', async () => {
         const source: ModelCatalogSourceView = {
             id: 'src_engine01',
-            name: 'Agent Runtime 引擎（公司）',
+            name: 'Agent Runtime 引擎（主机 B）',
             baseUrl: 'http://127.0.0.1:18790',
             relayMachineId: 'home-mac',
             claude: { authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: false },
@@ -1649,6 +1649,6 @@ describe('SettingsModelsPage with a three-agent pinned source', () => {
         }))
         renderPage()
         expect(await screen.findByText('gemini-4-neon')).toBeInTheDocument()
-        expect(screen.getAllByText('Agent Runtime 引擎（公司）').length).toBeGreaterThan(0)
+        expect(screen.getAllByText('Agent Runtime 引擎（主机 B）').length).toBeGreaterThan(0)
     })
 })

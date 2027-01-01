@@ -127,7 +127,7 @@ export function gateOf(result: SessionRestartRunResult): string | undefined {
  * or what went wrong. `permission_needed` is not a failure and is not said as
  * one — nothing is broken; this machine has not been told yet that the hub may
  * touch the session's files, and one allowed window on it settles that for all
- * of them (W-company-machine).
+ * of them (W-remote-machine).
  */
 export function restartResultWords(
     t: Translate,

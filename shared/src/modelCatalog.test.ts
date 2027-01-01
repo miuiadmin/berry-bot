@@ -493,7 +493,7 @@ describe('three-agent catalog rows (codex facet, relayMachineId)', () => {
     it('parses a source shared by claude, dsh and codex with its relay machine', () => {
         const source = {
             id: 'src_1234abcd',
-            name: 'Agent Runtime 引擎（公司）',
+            name: 'Agent Runtime 引擎（主机 B）',
             baseUrl: 'http://127.0.0.1:18790',
             relayMachineId: 'machine-company',
             claude: { authEnvName: 'ANTHROPIC_AUTH_TOKEN', context1m: false },

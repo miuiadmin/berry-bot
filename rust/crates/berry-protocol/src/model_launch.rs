@@ -1650,7 +1650,7 @@ mod tests {
     #[test]
     fn catalog_source_shape_matches_the_legacy_settings_file() {
         let raw = r#"{
-            "id": "src_c12b178c", "name": "模型网关-gpt", "baseUrl": "https://llm-gateway.oppoer.me/v1",
+            "id": "src_c12b178c", "name": "模型网关-gpt", "baseUrl": "https://gateway.example.internal/v1",
             "formerIds": ["src_5d1ac292"], "dshRoute": "gateway", "dshFormerIds": ["src_5d1ac292"],
             "dsh": {"routeName": "模型网关-gpt", "protocol": "openai-responses",
                     "provider": {"retryPolicy": {"mode": "normal", "maxRetries": 5}}},

@@ -1976,7 +1976,7 @@ mod tests {
             Sinks::NoServerChan,
             "alert",
             "Berry 中枢：runner 离线",
-            "机器「公司」已离线 2 分钟。",
+            "机器「主机 B」已离线 2 分钟。",
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
         let requests = fake.requests();

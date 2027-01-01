@@ -21,7 +21,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -34,7 +34,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -65,7 +65,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -122,7 +122,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -135,7 +135,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -166,7 +166,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -223,7 +223,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -236,7 +236,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -267,7 +267,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -319,7 +319,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -332,7 +332,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -363,7 +363,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -420,7 +420,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -433,7 +433,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -464,7 +464,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -516,7 +516,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -529,7 +529,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -560,7 +560,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -617,7 +617,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -630,7 +630,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -661,7 +661,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -694,7 +694,7 @@
     },
     {
       "name": "query \"company-not-there\"",
-      "query": "company-not-there",
+      "query": "node-b-not-there",
       "rows": [
         {
           "id": "a1",
@@ -713,7 +713,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -726,7 +726,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -757,7 +757,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -802,7 +802,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -815,7 +815,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -846,7 +846,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],
@@ -891,7 +891,7 @@
           "title": "homelab notes",
           "summary": "deploy gateway checklist",
           "flavor": "codex",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/homelab",
             "/repo/gw"
@@ -904,7 +904,7 @@
           "worktreeLabel": "gateway-fix",
           "summary": "release",
           "flavor": "dsh",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/code/gateway"
           ]
@@ -935,7 +935,7 @@
           "id": "f6",
           "title": "Status report",
           "flavor": "pi",
-          "machine": "公司",
+          "machine": "主机 B",
           "paths": [
             "/repo/status-report"
           ],

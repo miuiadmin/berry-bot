@@ -79,7 +79,7 @@ python3 /usr/local/sbin/berry-hub-sla --hub http://127.0.0.1:8787 --token "$BERR
    - 执行 `bash rust/deploy/scripts/install-self-heal.sh` 装齐 `berry-rust-hub.service`、watch/rescue、每日备份 `berry-rust-backup.timer` 与主机告警 `berry-hub-alert`；
 5. **切换 DNS 与验活两台 Mac Runner**：
    - 更新 `berry.ucyy.cn` / `agent.supertoken.lol` A 记录指向新 IP；
-   - 确认 `GET /api/v1/machines` 显示公司机与家里机均为 `online`；
+   - 确认 `GET /api/v1/machines` 显示全部已注册主机（主机 A / 主机 B）均为 `online`；
    - 跑通 `/usr/local/sbin/berry-hub-sla` 与端到端对话发收测试。
 
 ---

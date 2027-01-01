@@ -18,10 +18,10 @@
 //! {
 //!   "routes": [
 //!     {"model": "gemini-4-*", "upstream_protocol": "google-generative-ai",
-//!      "base_url": "https://llm-gateway.oppoer.me/v1beta",
+//!      "base_url": "https://gateway.example.internal/v1beta",
 //!      "api_key_env": "COMPANY_GATEWAY_KEY"},
 //!     {"model": "*", "upstream_protocol": "openai-responses",
-//!      "base_url": "https://llm-gateway.oppoer.me/v1",
+//!      "base_url": "https://gateway.example.internal/v1",
 //!      "api_key_env": "COMPANY_GATEWAY_KEY"}
 //!   ]
 //! }
