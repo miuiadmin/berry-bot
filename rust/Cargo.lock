@@ -450,9 +450,12 @@ dependencies = [
 name = "berry-e2e"
 version = "0.2.87"
 dependencies = [
+ "base64 0.22.1",
  "futures-util",
+ "hex",
  "reqwest",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "tokio",
  "tokio-tungstenite 0.30.0",

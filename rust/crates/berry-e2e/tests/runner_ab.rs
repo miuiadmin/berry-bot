@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use berry_e2e::{
     CLIENT_TOKEN, RUNNER_TOKEN, TempDb, free_port, locate_binaries, recv_json, send_json,
     spawn_hub, wait_health, ws_connect,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 fn scratch_dir(tag: &str) -> PathBuf {
@@ -337,6 +339,163 @@ async fn gateway_listening(root: &Path, generation: u64) -> Option<String> {
         Ok(_) => Some(addr),
         Err(_) => None,
     }
+}
+
+fn runner_platform() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    format!("{os}-{arch}")
+}
+
+#[tokio::test]
+async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let Some(bins) = locate_binaries() else {
+        eprintln!("skip: binaries not built; run `cargo build --workspace` first");
+        db.cleanup().await;
+        return;
+    };
+    let shim_bin = bins.runner.with_file_name("berry-shim");
+    if !shim_bin.exists() {
+        eprintln!("skip: berry-shim binary not built");
+        db.cleanup().await;
+        return;
+    }
+    let port = free_port();
+    let _hub = spawn_hub(&bins, port, &db.url);
+    let base_http = format!("http://127.0.0.1:{port}");
+    wait_health(&base_http, Duration::from_secs(90))
+        .await
+        .expect("hub healthy");
+
+    let work = scratch_dir("badsig");
+    let root = work.join("runtime");
+    let state_dir = work.join("state");
+    std::fs::create_dir_all(&state_dir).expect("state dir");
+    shim_install(&shim_bin, &bins.runner, &root);
+    let machine = "m-ab-badsig";
+    let hub_url = format!("ws://127.0.0.1:{port}/ws/v1/runner");
+    let mock_spec = format!("mock:{}", bins.mock_agent.display());
+    let mut shim = clean_command(&shim_bin);
+    shim.args([
+        "--root",
+        root.to_str().unwrap(),
+        "run",
+        "--hub",
+        &hub_url,
+        "--token",
+        RUNNER_TOKEN,
+        "--machine-id",
+        machine,
+        "--agent",
+        &mock_spec,
+        "--heartbeat-ms",
+        "1000",
+        "--state-dir",
+        state_dir.to_str().unwrap(),
+    ])
+    .env("RUST_LOG", "warn")
+    .env("BERRY_AB_CONFIRM_MS", "500")
+    .env("BERRY_RUNNER_MODEL_GATEWAY_BIND", "127.0.0.1:0")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::inherit());
+    let child = shim.spawn().expect("spawn berry-shim");
+    let _guard = ShimGuard {
+        child,
+        root: root.clone(),
+        state_dir: state_dir.clone(),
+    };
+    wait_shim_socket(&root).await;
+    let http = reqwest::Client::new();
+    wait_machine_online(&http, &base_http, machine).await;
+    wait_active_generation(&db.url, machine, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(gateway_listening(&root, 1).await.is_some());
+
+    // A structurally valid tar.zst package whose Ed25519 manifest signature is
+    // fake: Hub accepts the upload binding, but the real runner must reject it
+    // before installing anything.
+    let archive = b"\x28\xb5\x2f\xfdbad-signature-package".to_vec();
+    let archive_sha = hex::encode(Sha256::digest(&archive));
+    let runner_sha = "1".repeat(64);
+    let cli_sha = "2".repeat(64);
+    let payload = json!({
+        "version": "bad-signed-v1",
+        "sha256": archive_sha,
+        "size": archive.len(),
+        "package": "tar.zst",
+        "files": {
+            "berry-runner": {"sha256": runner_sha, "size": 10},
+            "berry": {"sha256": cli_sha, "size": 5}
+        }
+    });
+    let envelope = json!({
+        "payload": payload.to_string(),
+        "signature": base64::engine::general_purpose::STANDARD.encode(vec![7u8; 64])
+    })
+    .to_string();
+    let manifest_header = base64::engine::general_purpose::STANDARD.encode(envelope.as_bytes());
+    let upload = http
+        .post(format!(
+            "{base_http}/api/v1/runner-builds?platform={}&version=bad-signed-v1&format=tar.zst",
+            runner_platform()
+        ))
+        .bearer_auth(CLIENT_TOKEN)
+        .header("x-berry-ota-manifest", manifest_header)
+        .body(archive)
+        .send()
+        .await
+        .expect("upload bad-signature package");
+    let upload_status = upload.status();
+    if upload_status != reqwest::StatusCode::CREATED {
+        let text = upload.text().await.unwrap_or_default();
+        panic!("upload failed ({upload_status}): {text}");
+    }
+    let uploaded: Value = upload.json().await.expect("upload json");
+    assert_eq!(uploaded["packageFormat"], "tar.zst");
+    assert_eq!(uploaded["sha256"], runner_sha);
+
+    let upgrade = http
+        .post(format!(
+            "{base_http}/api/v1/machines/{machine}/upgrade-runner"
+        ))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"mode": "idle"}))
+        .send()
+        .await
+        .expect("POST upgrade-runner");
+    assert_eq!(upgrade.status(), reqwest::StatusCode::CONFLICT);
+    let refusal: Value = upgrade.json().await.expect("upgrade error json");
+    assert_eq!(
+        refusal["error"]["code"], "upgrade_signature_invalid",
+        "runner should reject the forged Ed25519 manifest: {refusal}"
+    );
+
+    // Active A was never touched: still online on generation 1, no candidate
+    // staged, dynamic gateway keeps serving.
+    wait_machine_online(&http, &base_http, machine).await;
+    assert_eq!(active_generation(&db.url, machine).await, Some(1));
+    let slot_state: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("slot-state.json")).expect("slot-state"),
+    )
+    .expect("slot-state json");
+    assert_eq!(slot_state["activeSlot"], "a");
+    assert_eq!(slot_state["activeGeneration"], 1);
+    assert!(slot_state.get("candidateSlot").is_none() || slot_state["candidateSlot"].is_null());
+    assert!(gateway_listening(&root, 1).await.is_some());
+    db.cleanup().await;
 }
 
 #[tokio::test]

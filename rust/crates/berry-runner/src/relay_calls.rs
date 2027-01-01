@@ -311,7 +311,14 @@ fn build(
 ) -> Result<reqwest::RequestBuilder, String> {
     let method = reqwest::Method::from_bytes(params.method.as_bytes())
         .map_err(|_| format!("{} is not a method", params.method))?;
-    let url = reqwest::Url::parse(&params.url)
+    let raw_url = reqwest::Url::parse(&params.url)
+        .map_err(|err| format!("the gateway's address is not a URL: {err}"))?;
+    // The hub addresses a runtime's embedded gateway through the documented
+    // loopback default (`127.0.0.1:18790`); under A/B that listener lives on
+    // a per-generation dynamic port, so map the legacy loopback target onto
+    // this process's actual gateway base (path and query preserved).
+    let localized = crate::model_launch::localize_gateway_url(raw_url.as_str());
+    let url = reqwest::Url::parse(&localized)
         .map_err(|err| format!("the gateway's address is not a URL: {err}"))?;
     let body = match preassembled {
         Some(bytes) => bytes,

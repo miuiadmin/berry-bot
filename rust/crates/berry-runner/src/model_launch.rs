@@ -89,6 +89,73 @@ pub fn local_gateway_base() -> String {
     }
 }
 
+fn is_legacy_loopback_gateway(url: &reqwest::Url) -> bool {
+    url.port() == Some(18790)
+        && matches!(
+            url.host_str(),
+            Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+        )
+}
+
+/// Rewrite a catalog's default loopback gateway address (`127.0.0.1:18790`
+/// or `localhost:18790`) to this A/B generation's actual embedded gateway
+/// base (dynamic port from `BERRY_RUNNER_MODEL_GATEWAY_URL`/`gateway.port`).
+/// External upstream URLs and already-dynamic addresses pass through.
+pub fn localize_gateway_url(base: &str) -> String {
+    localize_gateway_url_to(base, &local_gateway_base())
+}
+
+fn localize_gateway_url_to(base: &str, actual: &str) -> String {
+    let trimmed = base.trim();
+    let Ok(parsed) = reqwest::Url::parse(trimmed) else {
+        return base.to_string();
+    };
+    if !is_legacy_loopback_gateway(&parsed) {
+        return base.to_string();
+    }
+    let actual = actual.trim().trim_end_matches('/');
+    if actual == trimmed.trim_end_matches('/') {
+        return base.to_string();
+    }
+    let mut out = actual.to_string();
+    let path = parsed.path();
+    if path != "/" || trimmed.ends_with('/') {
+        out.push_str(path);
+    }
+    if let Some(query) = parsed.query() {
+        out.push('?');
+        out.push_str(query);
+    }
+    out
+}
+
+/// Replace any legacy loopback gateway `baseURL` inside an agent config tree
+/// with this generation's actual gateway address.
+fn localize_gateway_urls_in(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map.iter_mut() {
+                if key == "baseURL"
+                    && let Some(raw) = inner.as_str()
+                {
+                    let localized = localize_gateway_url(raw);
+                    if localized != raw {
+                        *inner = serde_json::Value::String(localized);
+                    }
+                } else {
+                    localize_gateway_urls_in(inner);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                localize_gateway_urls_in(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The local gateway endpoint of one channel: `<gateway>/s/<source_id>`.
 pub fn local_source_base_url(source_id: &str) -> String {
     format!(
@@ -189,7 +256,7 @@ pub fn claude_env_in(
     };
     let (base_url, key) = if claude.key_here {
         let key = local_claude_key_in(settings, &process_env, &claude.base_url)?;
-        (claude.base_url.clone(), key)
+        (localize_gateway_url(&claude.base_url), key)
     } else {
         let relay = relay?;
         (
@@ -651,6 +718,7 @@ pub fn dsh_overlay_rows(
         if !config.is_object() {
             config = serde_json::json!({});
         }
+        localize_gateway_urls_in(&mut config);
         config["models"] = own
             .models
             .iter()
@@ -673,7 +741,8 @@ pub fn dsh_overlay_rows(
             }
             config = serde_json::Value::Object(object.clone());
         }
-        config["baseURL"] = fixed.base_url.clone().into();
+        localize_gateway_urls_in(&mut config);
+        config["baseURL"] = localize_gateway_url(&fixed.base_url).into();
         config["apiKeyEnv"] = fixed.api_key_env.clone().into();
         config["models"] = fixed
             .models
@@ -697,6 +766,7 @@ pub fn dsh_overlay_rows(
         if !config.is_object() {
             config = serde_json::json!({});
         }
+        localize_gateway_urls_in(&mut config);
         if let Some(object) = config.as_object_mut() {
             object.remove("models");
         }
@@ -782,7 +852,7 @@ pub fn dsh_overlay_rows(
                 .unwrap_or(DSH_DEFAULT_PROTOCOL);
             serde_json::json!({
                 "api": fixed_api,
-                "baseURL": dsh_route_address(&fixed.base_url, Some(fixed_api)),
+                "baseURL": dsh_route_address(&localize_gateway_url(&fixed.base_url), Some(fixed_api)),
                 "apiKeyEnv": fixed.api_key_env,
                 "models": [only_model],
             })
@@ -1953,6 +2023,36 @@ mod tests {
             providers["hapi-c12b178c"]["models"][0]
                 .get("reasoningEfforts")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn legacy_loopback_gateway_urls_follow_the_generation_port_and_keep_path_and_query() {
+        let actual = "http://127.0.0.1:54321";
+        assert_eq!(
+            localize_gateway_url_to("http://127.0.0.1:18790/s/src_a?beta=true", actual),
+            "http://127.0.0.1:54321/s/src_a?beta=true"
+        );
+        assert_eq!(
+            localize_gateway_url_to("http://127.0.0.1:18790", actual),
+            "http://127.0.0.1:54321"
+        );
+        assert_eq!(
+            localize_gateway_url_to("http://localhost:18790/v1/", actual),
+            "http://127.0.0.1:54321/v1/"
+        );
+        // External upstreams and an already-dynamic address are untouched.
+        assert_eq!(
+            localize_gateway_url_to("https://api.deepseek.com/anthropic", actual),
+            "https://api.deepseek.com/anthropic"
+        );
+        assert_eq!(
+            localize_gateway_url_to("http://127.0.0.1:54321/s/src_a", actual),
+            "http://127.0.0.1:54321/s/src_a"
+        );
+        assert_eq!(
+            localize_gateway_url_to("http://127.0.0.1:18790", "http://127.0.0.1:18790"),
+            "http://127.0.0.1:18790"
         );
     }
 }

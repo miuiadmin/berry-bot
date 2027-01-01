@@ -355,6 +355,15 @@ pub async fn dispatch_queue_for_machine(
 ) {
     let _gate = state.queue_gate.lock().await;
     let session_ids = machine_session_ids(state, machine_id).await;
+    // In-flight turns owned by a live draining generation survive an active
+    // generation's (re)hello: only turns of the replaced connection are let go.
+    let draining_conns: std::collections::HashSet<u64> = {
+        let draining = state.draining_runners.read().await;
+        draining
+            .get(machine_id)
+            .map(|list| list.iter().map(|handle| handle.conn_id).collect())
+            .unwrap_or_default()
+    };
     // What the hub held of this machine's turns across the connection
     // (`clear_machine_active_turns_if_current`) is let go of here: a turn the
     // runner does not name is ended once its spool is heard
@@ -365,7 +374,7 @@ pub async fn dispatch_queue_for_machine(
         .await
         .retain(|session_id, _| !session_ids.iter().any(|id| id == session_id));
     for session_id in &session_ids {
-        clear_session_active_turns_locked(state, session_id, Some(conn_id)).await;
+        clear_session_active_turns_locked(state, session_id, Some(conn_id), &draining_conns).await;
     }
     let now = now_ms();
     for turn in running {
@@ -438,12 +447,15 @@ pub(crate) async fn clear_session_active_turns_locked(
     state: &AppState,
     session_id: &str,
     keep: Option<u64>,
+    keep_draining: &std::collections::HashSet<u64>,
 ) {
     let mut guard = state.active_turns.write().await;
-    if guard
-        .get(session_id)
-        .is_none_or(|turn| turn.conn_id != keep)
-    {
+    if guard.get(session_id).is_none_or(|turn| {
+        let owned_by_draining = turn
+            .conn_id
+            .is_some_and(|conn_id| keep_draining.contains(&conn_id));
+        turn.conn_id != keep && !owned_by_draining
+    }) {
         guard.remove(session_id);
     }
     drop(guard);
