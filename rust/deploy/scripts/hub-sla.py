@@ -82,6 +82,59 @@ def parse_route_p95_buckets(metrics_text: str) -> dict[tuple[str, str, str], tup
         out[key] = (p95, total)
     return out
 
+REQUIRED_METRIC_FAMILIES = (
+    "berry_hub_build_info",
+    "berry_hub_runners_connected",
+    "berry_hub_http_request_duration_seconds_bucket",
+    "berry_hub_http_window_requests",
+    "berry_hub_db_pool_connections",
+    "berry_hub_read_pool_connections",
+    "berry_hub_notice_outbox_pending",
+)
+
+
+def evaluate_metrics(
+    metrics_text: str,
+    health_build: str | None,
+    max_timeline_p95_ms: int,
+    max_snapshot_p95_ms: int,
+) -> list[str]:
+    """Evaluate `/metrics` text against the SLA budgets; return failure messages."""
+    failures: list[str] = []
+    missing = [name for name in REQUIRED_METRIC_FAMILIES if name not in metrics_text]
+    if missing:
+        failures.append(f"metrics missing required families: {', '.join(missing)}")
+    metric_build = None
+    for line in metrics_text.splitlines():
+        if line.startswith("berry_hub_build_info{"):
+            try:
+                metric_build = line.split('build="', 1)[1].split('"', 1)[0]
+            except IndexError:
+                pass
+            break
+    health_build = str(health_build or "")
+    if metric_build is not None and health_build and metric_build != health_build:
+        failures.append(f"metrics build {metric_build} != health build {health_build}")
+    p95s = parse_route_p95_buckets(metrics_text)
+    for route, budget_ms, label in (
+        ("/api/v1/sessions/:id/timeline", max_timeline_p95_ms, "timeline"),
+        ("/api/v1/sessions/:id/snapshot", max_snapshot_p95_ms, "snapshot"),
+    ):
+        found = [
+            (le, count)
+            for (r, method, status_class), (le, count) in p95s.items()
+            if r == route and method == "GET" and status_class == "2xx"
+        ]
+        if not found:
+            print(f"[metrics] {label} histogram not observed yet")
+            continue
+        le, count = found[0]
+        print(f"[metrics] {label} p95<={le}s count={count} (budget <= {budget_ms}ms)")
+        if le == "+Inf" or float(le) * 1000.0 > budget_ms:
+            failures.append(f"{label} p95 bucket {le}s > {budget_ms}ms")
+    return failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Berry 2.0 Hub SLA check")
     ap.add_argument("--hub", default="http://127.0.0.1:8787", help="Hub base URL")
@@ -101,7 +154,27 @@ def main() -> int:
         action="store_true",
         help="Query MySQL lag using BERRY_HUB_MYSQL_URL env var (password passed via MYSQL_PWD, never argv)",
     )
+    ap.add_argument(
+        "--metrics-file",
+        default="",
+        help="Evaluate a saved /metrics text file offline (fault-injection/self-test) instead of calling the hub",
+    )
     args = ap.parse_args()
+
+    if args.metrics_file:
+        with open(args.metrics_file, encoding="utf-8") as handle:
+            metrics_text = handle.read()
+        failures = evaluate_metrics(
+            metrics_text,
+            None,
+            args.max_timeline_p95_ms,
+            args.max_snapshot_p95_ms,
+        )
+        if failures:
+            print("FAIL:", "; ".join(failures), file=sys.stderr)
+            return 1
+        print("OK: Berry 2.0 Hub SLA metrics check passed")
+        return 0
 
     token = args.token or os.environ.get("BERRY_CLIENT_TOKEN", "").strip()
     hub = args.hub.rstrip("/")
@@ -158,46 +231,14 @@ def main() -> int:
             metrics_text = ""
             failures.append(f"metrics scrape failed: {exc}")
         if metrics_text:
-            required = (
-                "berry_hub_build_info",
-                "berry_hub_runners_connected",
-                "berry_hub_http_request_duration_seconds_bucket",
-                "berry_hub_http_window_requests",
-                "berry_hub_db_pool_connections",
-                "berry_hub_read_pool_connections",
-                "berry_hub_notice_outbox_pending",
+            failures.extend(
+                evaluate_metrics(
+                    metrics_text,
+                    health.get("build"),
+                    args.max_timeline_p95_ms,
+                    args.max_snapshot_p95_ms,
+                )
             )
-            missing = [name for name in required if name not in metrics_text]
-            if missing:
-                failures.append(f"metrics missing required families: {', '.join(missing)}")
-            metric_build = None
-            for line in metrics_text.splitlines():
-                if line.startswith("berry_hub_build_info{"):
-                    try:
-                        metric_build = line.split('build="', 1)[1].split('"', 1)[0]
-                    except IndexError:
-                        pass
-                    break
-            health_build = str(health.get("build") or "")
-            if metric_build is not None and health_build and metric_build != health_build:
-                failures.append(f"metrics build {metric_build} != health build {health_build}")
-            p95s = parse_route_p95_buckets(metrics_text)
-            for route, budget_ms, label in (
-                ("/api/v1/sessions/:id/timeline", args.max_timeline_p95_ms, "timeline"),
-                ("/api/v1/sessions/:id/snapshot", args.max_snapshot_p95_ms, "snapshot"),
-            ):
-                found = [
-                    (le, count)
-                    for (r, method, status_class), (le, count) in p95s.items()
-                    if r == route and method == "GET" and status_class == "2xx"
-                ]
-                if not found:
-                    print(f"[metrics] {label} histogram not observed yet")
-                    continue
-                le, count = found[0]
-                print(f"[metrics] {label} p95<={le}s count={count} (budget <= {budget_ms}ms)")
-                if le == "+Inf" or float(le) * 1000.0 > budget_ms:
-                    failures.append(f"{label} p95 bucket {le}s > {budget_ms}ms")
 
     lag_sql = (
         "SELECT origin, COUNT(*) AS n, "
