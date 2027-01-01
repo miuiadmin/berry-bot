@@ -636,7 +636,7 @@ describe('picker options from the hub model catalog', () => {
 
     it('keeps a current model the list does not have as a row of its own', () => {
         const options = claudeOptions({ currentModel: 'glm-9', currentSourceId: 'src_aaaaaaaa' })
-        expect(options[1]).toEqual({ value: 'src_aaaaaaaa:glm-9', label: 'glm-9', sourceId: 'src_aaaaaaaa', isCurrent: true })
+        expect(options[1]).toEqual({ value: 'src_aaaaaaaa:glm-9', label: 'glm-9', group: 'Home', sourceId: 'src_aaaaaaaa', isCurrent: true })
     })
 
     it('ends with the show-more row, and leaves it out when none is asked for', () => {
@@ -710,6 +710,51 @@ describe('picker options from the hub model catalog', () => {
         const kept = dshOptions({ currentModel: '["deepseek-official","glm-5.3"]', currentSourceId: 'src_aaaaaaaa' })
         expect(kept?.[1]).toMatchObject({ value: '["deepseek-official","glm-5.3"]', label: 'glm-5.3', isCurrent: true })
         expect(kept?.at(-1)?.isMoreRow).toBe(true)
+    })
+
+    it('marks the matching model row when the session names a merged-away source id, without a phantom row', () => {
+        const rows = [
+            { modelId: '["berry-6828359b","gemini-4-neon"]', name: 'gemini-4-neon', sourceId: 'src_6828359b', sourceName: '模型网关-agy', sourceRuntime: '办公机', sourceProtocol: 'google-generative-ai', available: true },
+            { modelId: '["berry-6828359b","gemini-4-hydrogen"]', name: 'gemini-4-hydrogen', sourceId: 'src_6828359b', sourceName: '模型网关-agy', sourceRuntime: '办公机', sourceProtocol: 'google-generative-ai', available: true },
+        ]
+        const options = buildDshCatalogPickerOptions({
+            models: rows,
+            catalogRevision: 7,
+            currentModel: '["berry-ce0e0f96","gemini-4-neon"]',
+            currentSourceId: 'src_ce0e0f96',
+            formatUnavailableReason: words,
+        })!
+        expect(options).toHaveLength(3)
+        expect(options.map((option) => option.label)).toEqual(['Default', 'gemini-4-neon', 'gemini-4-hydrogen'])
+        expect(options[1]).toMatchObject({ isCurrent: true, group: '模型网关-agy', sourceId: 'src_6828359b', sourceRuntime: '办公机' })
+    })
+
+    it('gives a kept current model the source metadata of the row that names its source or model', () => {
+        const options = buildDshCatalogPickerOptions({
+            models: dshRows,
+            catalogRevision: 7,
+            currentModel: '["old-route","qwen4-missing"]',
+            currentSourceId: 'src_bbbbbbbb',
+            formatUnavailableReason: words,
+        })!
+        // The synthetic row gets the source's heading, so it never makes a
+        // `src_…` channel of its own.
+        expect(options.find((option) => option.value === '["old-route","qwen4-missing"]')).toMatchObject({
+            isCurrent: true,
+            group: 'Company',
+            sourceId: 'src_bbbbbbbb',
+        })
+        // A renamed route naming a model that is in the list marks that row instead.
+        const renamed = buildDshCatalogPickerOptions({
+            models: dshRows,
+            catalogRevision: 7,
+            currentModel: '["old-route","qwen4-max"]',
+            currentSourceId: 'src_bbbbbbbb',
+            formatUnavailableReason: words,
+        })!
+        expect(renamed.find((option) => option.isCurrent)?.value).toBe('["berry-bbbbbbbb","qwen4-max"]')
+        expect(renamed).toHaveLength(4)
+        expect(options.some((option) => option.group === undefined && option.sourceId !== undefined)).toBe(false)
     })
 
     it('is the old DSH list when the hub did not answer from the catalog', () => {

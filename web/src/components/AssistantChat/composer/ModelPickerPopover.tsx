@@ -206,10 +206,18 @@ export function ModelPickerPopover(props: {
     if (!showTrigger) return null
 
     const close = () => props.onOpenChange(false)
-    const visibleModelOptions = props.shownModelOptions.filter((option) => {
-        if (option.isMoreRow || scopeChannel === null) return true
-        return option.group === scopeChannel
-    })
+    const visibleModelOptions = (() => {
+        const seen = new Set<string>()
+        return props.shownModelOptions.filter((option) => {
+            if (option.isMoreRow) return true
+            if (scopeChannel !== null && option.group !== scopeChannel) return false
+            if (!option.group) return true
+            const key = `${option.group}\u0000${option.label}`
+            if (seen.has(key)) return false
+            seen.add(key)
+            return true
+        })
+    })()
     const filterNeedle = props.modelFilter.trim().toLowerCase()
     const piVisibleGroups = (props.piModelGroups ?? [])
         .filter((group) => scopeChannel === null || group.provider === scopeChannel)

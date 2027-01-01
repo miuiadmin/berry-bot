@@ -796,20 +796,37 @@ pub(super) fn merge_collected_gateway(
     };
     let normalized = normalize_gateway_url(base_url);
     let channel = gateway.channel.trim();
+    let matches_existing = |entry: &SourceEntry| {
+        normalize_gateway_url(&entry.source.base_url) == normalized
+            && match facet_platform {
+                "claude" => entry.source.claude.is_some(),
+                "codex" => entry.source.codex.is_some(),
+                "dsh" => entry.source.dsh.as_ref().is_some_and(|dsh| {
+                    let route_name = dsh.route_name.as_deref().map(str::trim).unwrap_or("");
+                    let dsh_route = entry
+                        .source
+                        .dsh_route
+                        .as_deref()
+                        .map(str::trim)
+                        .unwrap_or("");
+                    // `dsh_route` is the machine's own route id (the value
+                    // `hub.collect` reports as the channel); `route_name` is
+                    // the display name older reads stored. Both name the same
+                    // channel.
+                    !channel.is_empty() && (route_name == channel || dsh_route == channel)
+                }),
+                _ => false,
+            }
+    };
+    // Prefer the earliest source when a catalog already holds duplicates:
+    // sessions, relay tokens and machine groups point at the older id.
     let index = snap
         .sources
         .iter()
-        .position(|entry| {
-            normalize_gateway_url(&entry.source.base_url) == normalized
-                && match facet_platform {
-                    "claude" => entry.source.claude.is_some(),
-                    "codex" => entry.source.codex.is_some(),
-                    "dsh" => entry.source.dsh.as_ref().is_some_and(|dsh| {
-                        dsh.route_name.as_deref().map(str::trim).unwrap_or("") == channel
-                    }),
-                    _ => false,
-                }
-        })
+        .enumerate()
+        .filter(|(_, entry)| matches_existing(entry))
+        .map(|(index, _)| index)
+        .min_by_key(|index| snap.sources[*index].created_at)
         .unwrap_or_else(|| {
             let id = fresh_id("src_", |candidate| {
                 snap.sources
@@ -922,7 +939,122 @@ pub(super) fn merge_collected_gateway(
         snap.sources[index].source.has_key = true;
         gained.push(snap.sources[index].source.id.clone());
     }
+    if facet_platform == "dsh"
+        && snap.sources[index].source.dsh_route.is_none()
+        && !channel.is_empty()
+    {
+        snap.sources[index].source.dsh_route = Some(channel.to_string());
+    }
     let source_id = snap.sources[index].source.id.clone();
+    // A catalog written by an earlier read may hold two sources for the same
+    // dsh channel (the platform channel and its own old route entry): fold
+    // the duplicates into the earliest one and keep their ids as former ids
+    // so sessions and tokens that name them still resolve.
+    if facet_platform == "dsh" {
+        let target_id_for_dedupe = snap.sources[index].source.id.clone();
+        let target_url = normalize_gateway_url(&snap.sources[index].source.base_url);
+        let target_protocol = snap.sources[index].source.dsh_protocol().to_string();
+        let target_name = snap.sources[index].source.name.clone();
+        let target_dsh_route = snap.sources[index].source.dsh_route.clone();
+        let target_route_name = snap.sources[index]
+            .source
+            .dsh
+            .as_ref()
+            .and_then(|dsh| dsh.route_name.clone());
+        let same_nonempty = |a: Option<&str>, b: Option<&str>| {
+            let norm = |value: Option<&str>| {
+                value
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            };
+            let a = norm(a);
+            let b = norm(b);
+            a.is_some() && a == b
+        };
+        let mut duplicates: Vec<usize> = snap
+            .sources
+            .iter()
+            .enumerate()
+            .filter(|(other_index, entry)| {
+                *other_index != index
+                    && entry.source.id != target_id_for_dedupe
+                    && entry.source.dsh.is_some()
+                    && normalize_gateway_url(&entry.source.base_url) == target_url
+                    && entry.source.dsh_protocol() == target_protocol
+                    && (entry.source.name == target_name
+                        || same_nonempty(
+                            entry.source.dsh_route.as_deref(),
+                            target_dsh_route.as_deref(),
+                        )
+                        || same_nonempty(
+                            entry
+                                .source
+                                .dsh
+                                .as_ref()
+                                .and_then(|dsh| dsh.route_name.as_deref()),
+                            target_route_name.as_deref(),
+                        ))
+            })
+            .map(|(other_index, _)| other_index)
+            .collect();
+        duplicates.sort_unstable();
+        for duplicate_index in duplicates.into_iter().rev() {
+            let other = snap.sources.remove(duplicate_index);
+            let other_id = other.source.id.clone();
+            let Some(target_index) = snap
+                .sources
+                .iter()
+                .position(|entry| entry.source.id == target_id_for_dedupe)
+            else {
+                break;
+            };
+            {
+                let target = &mut snap.sources[target_index];
+                for former in std::iter::once(&other.source.id)
+                    .chain(other.source.former_ids.iter())
+                    .chain(other.source.dsh_former_ids.iter())
+                {
+                    if former != &target.source.id && !target.source.dsh_former_ids.contains(former)
+                    {
+                        target.source.dsh_former_ids.push(former.clone());
+                    }
+                }
+                if target.sealed_key.is_none() && other.sealed_key.is_some() {
+                    target.sealed_key = other.sealed_key.clone();
+                    target.source.has_key = true;
+                }
+                if target.source.serving_runtime_id.is_none() {
+                    target.source.serving_runtime_id = other.source.serving_runtime_id.clone();
+                }
+                if target.source.dsh_route.is_none() {
+                    target.source.dsh_route = other.source.dsh_route.clone();
+                }
+                if target.source.discovered_at.is_none() {
+                    target.source.discovered_at = other.source.discovered_at;
+                }
+            }
+            let other_models: Vec<ModelCatalogModel> = snap
+                .models
+                .iter()
+                .filter(|row| row.source_id == other_id)
+                .cloned()
+                .collect();
+            snap.models.retain(|row| row.source_id != other_id);
+            for mut row in other_models {
+                if let Some(existing) = snap.models.iter_mut().find(|candidate| {
+                    candidate.source_id == target_id_for_dedupe && candidate.model == row.model
+                }) {
+                    if row.shown_in_picker && existing.tick_chosen.is_none() {
+                        existing.shown_in_picker = true;
+                    }
+                    continue;
+                }
+                row.source_id = target_id_for_dedupe.clone();
+                snap.models.push(row);
+            }
+        }
+    }
     for raw in &gateway.models {
         let model = raw.trim();
         if model.is_empty()
@@ -1188,6 +1320,111 @@ mod collected_gateway_tests {
                 .as_deref(),
             Some("anthropic-messages")
         );
+        assert_eq!(snap.models.len(), 2);
+    }
+
+    #[test]
+    fn collecting_the_same_dsh_route_merges_the_catalog_duplicates_into_the_oldest_source() {
+        let mut snap = Snapshot::default();
+        let cipher = KeyCipher::from_secret(Some("test-secret-key"));
+        let mut gained = Vec::new();
+        let make_source = |id: &str, created_at: i64| SourceEntry {
+            source: ModelCatalogSource {
+                id: id.to_string(),
+                name: "模型网关-agy".to_string(),
+                base_url: "https://llm-gateway.oppoer.example/v1beta".to_string(),
+                dsh_route: Some("gateway-copy".to_string()),
+                dsh: Some(CatalogSourceDsh {
+                    route_name: Some("模型网关-agy".to_string()),
+                    protocol: Some("google-generative-ai".to_string()),
+                    ..Default::default()
+                }),
+                discovered_at: Some(created_at),
+                ..Default::default()
+            },
+            sealed_key: Some(Arc::new(cipher.seal(b"sk-agy").unwrap())),
+            created_at,
+        };
+        snap.sources.push(make_source("src_old00000", 100));
+        snap.sources.push(make_source("src_new00000", 200));
+        for (id, source_id) in [("m_1", "src_old00000"), ("m_2", "src_new00000")] {
+            snap.models.push(ModelCatalogModel {
+                id: id.to_string(),
+                source_id: source_id.to_string(),
+                model: "gemini-4-neon".to_string(),
+                agents: vec!["dsh".into()],
+                shown_in_picker: true,
+                origin: Some("machine".into()),
+                ..Default::default()
+            });
+        }
+        let gateway = CollectedGateway {
+            platform: "dsh".to_string(),
+            channel: "gateway-copy".to_string(),
+            display_name: Some("模型网关-agy".to_string()),
+            base_url: Some("https://llm-gateway.oppoer.example/v1beta".to_string()),
+            protocol: Some("google-generative-ai".to_string()),
+            api_key: Some("sk-agy".to_string()),
+            api_key_env: Some("CC_SWITCH_DSH_AGY".to_string()),
+            models: vec![
+                "gemini-3.1-flash-lite-preview".to_string(),
+                "gemini-4-hydrogen".to_string(),
+                "gemini-4-neon".to_string(),
+            ],
+            default_model: None,
+            extra: BTreeMap::new(),
+        };
+        merge_collected_gateway(&mut snap, "mach-1", &gateway, &cipher, &mut gained);
+        assert_eq!(snap.sources.len(), 1, "the duplicate source is folded away");
+        let source = &snap.sources[0].source;
+        assert_eq!(source.id, "src_old00000", "the oldest source id stays");
+        assert!(
+            source.dsh_former_ids.iter().any(|id| id == "src_new00000"),
+            "the folded-away id stays resolvable: {:?}",
+            source.dsh_former_ids
+        );
+        assert_eq!(source.serving_runtime_id.as_deref(), Some("mach-1"));
+        assert_eq!(
+            snap.models
+                .iter()
+                .filter(|row| row.source_id == "src_old00000")
+                .count(),
+            3
+        );
+        assert!(
+            snap.models
+                .iter()
+                .all(|row| row.source_id == "src_old00000")
+        );
+    }
+
+    #[test]
+    fn same_url_and_protocol_but_different_dsh_channels_are_not_folded() {
+        let mut snap = Snapshot::default();
+        let cipher = KeyCipher::from_secret(Some("test-secret-key"));
+        let mut gained = Vec::new();
+        for (channel, name, model) in [
+            ("gateway", "模型网关-gpt", "gpt-5.6"),
+            ("gateway-ms", "模型网关-微软gpt", "gpt-5.5"),
+        ] {
+            let gateway = CollectedGateway {
+                platform: "dsh".to_string(),
+                channel: channel.to_string(),
+                display_name: Some(name.to_string()),
+                base_url: Some("https://gw.oppoer.example/v1".to_string()),
+                protocol: Some("openai-responses".to_string()),
+                api_key: Some("sk-shared".to_string()),
+                api_key_env: None,
+                models: vec![model.to_string()],
+                default_model: None,
+                extra: BTreeMap::new(),
+            };
+            merge_collected_gateway(&mut snap, "mach-1", &gateway, &cipher, &mut gained);
+            assert!(snap.sources.iter().any(|entry| {
+                entry.source.dsh_route.as_deref() == Some(channel) && entry.source.name == name
+            }));
+        }
+        assert_eq!(snap.sources.len(), 2, "both channels stay");
         assert_eq!(snap.models.len(), 2);
     }
 }
