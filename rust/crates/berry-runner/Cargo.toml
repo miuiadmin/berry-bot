@@ -47,6 +47,8 @@ libc = "0.2"
 ring = "=0.17.14"
 reqwest.workspace = true
 axum.workspace = true
+toml = "1"
+serde_yaml = "0.9"
 
 [dev-dependencies]
 axum.workspace = true

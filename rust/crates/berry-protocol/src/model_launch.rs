@@ -331,6 +331,12 @@ pub struct ModelCatalogSource {
     /// `hub.relay_open` even when the call comes from another machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_machine_id: Option<String>,
+    /// The Agent Runtime that serves this channel by default (2.2-W1-08 /
+    /// P10): the runtime that reported it; the owner may rebind it. The hub
+    /// keeps the key and dispatches the routes to this runtime's embedded
+    /// gateway; upstream connections are always made there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serving_runtime_id: Option<String>,
     /// Ids of gateways merged into this one (the same address, spelled
     /// another way): their models, sessions and tokens are this gateway's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -913,100 +919,8 @@ where
     }
 }
 
-// ---------------------------------------------------------------------------
-// Reading a machine's setup (hub → runner request; the answer carries the
-// machine's keys to the hub, never the other way)
-// ---------------------------------------------------------------------------
-
-/// `hub.collect`: read the agent setups and the named keys on this machine.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct CollectModelSetupRequest {
-    /// Read Claude Code's setup (`~/.claude/settings.json`).
-    #[serde(default)]
-    pub claude: bool,
-    /// Environment variables to read the values of (the catalog knows their
-    /// names from the machine's own dsh routes).
-    #[serde(default)]
-    pub key_env_names: Vec<String>,
-}
-
-/// `hub.probe`: try gateways from this machine with its own keys, which the
-/// request does not carry. A gateway the machine holds no key for is
-/// `skipped`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ProbeModelSourcesRequest {
-    pub sources: Vec<ProbeSource>,
-}
-
-/// One gateway to try.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ProbeSource {
-    pub id: String,
-    pub base_url: String,
-    /// The protocol dsh uses with the gateway; it decides how the gateway
-    /// is asked. Absent means `anthropic-messages`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub protocol: Option<String>,
-    /// A model of the gateway, for the one-token request used when the
-    /// gateway lists nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub probe_model: Option<String>,
-    /// The variable the machine's own dsh route reads this gateway's key
-    /// from, when the catalog knows it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dsh_key_env: Option<String>,
-}
-
-/// What a machine's probes came to.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ProbeModelSourcesResponse {
-    pub results: Vec<ProbeSourceResults>,
-}
-
-/// A gateway's two results.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ProbeSourceResults {
-    pub id: String,
-    pub claude: ProbeResult,
-    pub dsh: ProbeResult,
-}
-
-/// Claude Code's setup as read on a machine.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct CollectedClaudeSetup {
-    /// `managed` (address and key read) | `legacy` | `unconfigured`.
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auth_env_name: Option<String>,
-    /// The key, when one was read. Only ever sent to the hub.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-    /// The seat values the machine's settings resolve.
-    #[serde(default)]
-    pub seats: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
-/// `hub.collect` answer.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct CollectModelSetupResponse {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claude: Option<CollectedClaudeSetup>,
-    /// Every credential the machine's dsh holds, by environment variable
-    /// name (its credentials file's `refs`), as far as it was read.
-    #[serde(default)]
-    pub key_refs: BTreeMap<String, String>,
-}
+mod collect;
+pub use collect::*;
 
 // ---------------------------------------------------------------------------
 // Settings page (management REST)

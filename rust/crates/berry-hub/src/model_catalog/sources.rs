@@ -139,6 +139,7 @@ impl ModelCatalog {
                     base_url: base_url.clone(),
                     machine_id: None,
                     relay_machine_id,
+                    serving_runtime_id: None,
                     former_ids: Vec::new(),
                     claude_former_ids: Vec::new(),
                     dsh_former_ids: Vec::new(),

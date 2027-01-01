@@ -16,8 +16,11 @@ use std::path::PathBuf;
 
 use berry_protocol::{
     CLAUDE_LAUNCH_ENV_KEYS, CollectModelSetupRequest, CollectModelSetupResponse,
-    CollectedClaudeSetup,
+    CollectedClaudeSetup, CollectedGateway,
 };
+
+mod dsh;
+pub use dsh::*;
 
 /// The three keys of a Claude Code `env` block that are not model seats.
 const CLAUDE_AUTH_URL_KEYS: &[&str] = &[
@@ -34,11 +37,25 @@ fn non_blank(value: Option<String>) -> Option<String> {
 pub fn collect(request: &CollectModelSetupRequest) -> CollectModelSetupResponse {
     let mut response = CollectModelSetupResponse::default();
     if request.claude {
-        response.claude = Some(collect_claude(
-            &claude_settings_env(),
+        let config_dir = claude_config_dir();
+        let settings_doc = config_dir
+            .as_deref()
+            .map(|dir| dir.join("settings.json"))
+            .and_then(|path| read_claude_settings_value(&path));
+        let settings = settings_doc
+            .as_ref()
+            .map(claude_env_from_value)
+            .unwrap_or_default();
+        let setup = collect_claude(
+            &settings,
             |name| std::env::var(name).ok(),
-            claude_config_dir().as_deref(),
-        ));
+            config_dir.as_deref(),
+        );
+        let models = claude_models(settings_doc.as_ref(), &setup.seats);
+        if let Some(gateway) = claude_gateway(&setup, models) {
+            response.gateways.push(gateway);
+        }
+        response.claude = Some(setup);
     }
     let refs = dsh_credentials_path()
         .as_deref()
@@ -49,7 +66,245 @@ pub fn collect(request: &CollectModelSetupRequest) -> CollectModelSetupResponse 
             response.key_refs.insert(name.clone(), value);
         }
     }
+    // Gateways configured on this machine's supported agent platforms
+    // (2.2-W1-08 / P10): exactly the channels and models each platform's own
+    // config declares — nothing is discovered from a gateway's model listing.
+    if let Some(text) = read_to_string(codex_config_path()) {
+        let auth = read_to_string(codex_auth_path());
+        response.gateways.extend(collect_codex(
+            &text,
+            |name| non_blank(std::env::var(name).ok()),
+            auth.as_deref(),
+        ));
+    }
+    let dsh_patches: Vec<String> = dsh_patch_paths()
+        .into_iter()
+        .filter_map(|path| read_to_string(Some(path)))
+        .collect();
+    if !dsh_patches.is_empty() {
+        response.gateways.extend(collect_dsh(
+            &dsh_patches,
+            |name| non_blank(std::env::var(name).ok()),
+            refs.as_ref(),
+        ));
+    }
     response
+}
+
+fn read_to_string(path: Option<PathBuf>) -> Option<String> {
+    let path = path?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// Where Codex CLI keeps its configuration: `$CODEX_HOME`, else `~/.codex`.
+fn codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .filter(|value| !value.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+}
+
+fn codex_config_path() -> Option<PathBuf> {
+    codex_home().map(|dir| dir.join("config.toml"))
+}
+
+fn codex_auth_path() -> Option<PathBuf> {
+    codex_home().map(|dir| dir.join("auth.json"))
+}
+
+/// Codex CLI's configured gateways as `hub.collect` reports them.
+///
+/// The config's `model_provider` names the provider table under
+/// `[model_providers.<id>]`; that table's `base_url`, `wire_api` and
+/// `env_key` (or the `~/.codex/auth.json` `OPENAI_API_KEY`) make one
+/// gateway, and the top-level `model` is the model the platform config
+/// declares for it. Other provider tables are reported only when they name
+/// a base URL and (through a profile) a model of their own; every provider
+/// config declares is kept — no `/v1/models` listing is ever asked for.
+pub fn collect_codex(
+    config_text: &str,
+    env: impl Fn(&str) -> Option<String>,
+    auth_json: Option<&str>,
+) -> Vec<CollectedGateway> {
+    let Ok(root) = toml::from_str::<toml::Value>(config_text) else {
+        return Vec::new();
+    };
+    let Some(table) = root.as_table() else {
+        return Vec::new();
+    };
+    let text = |value: Option<&toml::Value>| {
+        value
+            .and_then(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let selected = text(table.get("model_provider")).unwrap_or_else(|| "openai".to_string());
+    let default_model = text(table.get("model"));
+    let providers = table.get("model_providers").and_then(toml::Value::as_table);
+    let auth_key = || {
+        auth_json
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+            .and_then(|value| {
+                value
+                    .get("OPENAI_API_KEY")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+    };
+    let mut ids: Vec<String> = providers
+        .map(|providers| providers.keys().cloned().collect())
+        .unwrap_or_default();
+    if !ids.iter().any(|id| id == &selected) && selected != "openai" {
+        ids.push(selected.clone());
+    }
+    if ids.iter().all(|id| id != &selected) {
+        ids.insert(0, selected.clone());
+    }
+    let mut out = Vec::new();
+    for id in ids {
+        let provider = providers.and_then(|providers| providers.get(&id));
+        let provider_table = provider.and_then(toml::Value::as_table);
+        let base_url = text(provider_table.and_then(|p| p.get("base_url")));
+        let env_key = text(provider_table.and_then(|p| p.get("env_key")));
+        let name = text(provider_table.and_then(|p| p.get("name"))).unwrap_or_else(|| id.clone());
+        let requires_openai_auth = provider_table
+            .and_then(|p| p.get("requires_openai_auth"))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false);
+        let wire_api = text(provider_table.and_then(|p| p.get("wire_api")));
+        let protocol = match wire_api.as_deref().map(str::to_ascii_lowercase).as_deref() {
+            Some("chat") | Some("chat_completions") => "openai-completions".to_string(),
+            _ => berry_protocol::CODEX_DEFAULT_PROTOCOL.to_string(),
+        };
+        let key = if let Some(name) = env_key.as_deref() {
+            non_blank(env(name))
+        } else if requires_openai_auth || id == selected || id == "openai" {
+            auth_key().or_else(|| non_blank(env("OPENAI_API_KEY")))
+        } else {
+            non_blank(env("OPENAI_API_KEY"))
+        };
+        let models = if id == selected {
+            default_model.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        // Only a provider that names its gateway is a configured channel; the
+        // built-in provider nobody configured stays out.
+        if base_url.is_none() {
+            continue;
+        }
+        let mut extra = BTreeMap::new();
+        if let Some(wire_api) = wire_api {
+            extra.insert("wireApi".to_string(), serde_json::Value::String(wire_api));
+        }
+        if requires_openai_auth {
+            extra.insert(
+                "requiresOpenaiAuth".to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        let is_selected = id == selected;
+        out.push(CollectedGateway {
+            platform: "codex".to_string(),
+            channel: id,
+            display_name: Some(name),
+            base_url,
+            protocol: Some(protocol),
+            api_key: key,
+            api_key_env: env_key,
+            models,
+            default_model: if is_selected {
+                default_model.clone()
+            } else {
+                None
+            },
+            extra,
+        });
+    }
+    out
+}
+
+/// Claude Code's declared models: the keys of the settings' `modelSettings`
+/// table (the models its seat table is configured for), the top-level `model`
+/// and the model seats of its environment. Aliases and the `[1m]` suffix are
+/// not model names.
+pub fn claude_models(
+    settings_doc: Option<&serde_json::Value>,
+    seats: &BTreeMap<String, String>,
+) -> Vec<String> {
+    const ALIASES: &[&str] = &[
+        "default", "auto", "opus", "sonnet", "haiku", "fable", "opusplan",
+    ];
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(doc) = settings_doc {
+        if let Some(table) = doc
+            .get("modelSettings")
+            .and_then(serde_json::Value::as_object)
+        {
+            candidates.extend(table.keys().cloned());
+        }
+        if let Some(model) = doc.get("model").and_then(serde_json::Value::as_str) {
+            candidates.push(model.to_string());
+        }
+    }
+    for (key, value) in seats {
+        if key == "ANTHROPIC_MODEL"
+            || key == "CLAUDE_CODE_SUBAGENT_MODEL"
+            || key.ends_with("_MODEL")
+        {
+            candidates.push(value.clone());
+        }
+    }
+    let mut models: Vec<String> = Vec::new();
+    for raw in candidates {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || ALIASES
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(trimmed))
+        {
+            continue;
+        }
+        let bare = berry_protocol::strip_claude_1m_suffix(trimmed).trim();
+        if bare.is_empty() || models.iter().any(|model| model == bare) {
+            continue;
+        }
+        models.push(bare.to_string());
+    }
+    models
+}
+
+/// A managed Claude Code setup as a collected gateway (2.2-W1-08 / P10).
+pub fn claude_gateway(
+    setup: &CollectedClaudeSetup,
+    models: Vec<String>,
+) -> Option<CollectedGateway> {
+    if setup.status != "managed" {
+        return None;
+    }
+    let base_url = setup
+        .base_url
+        .clone()
+        .filter(|url| !url.trim().is_empty())?;
+    Some(CollectedGateway {
+        platform: "claude".to_string(),
+        channel: "claude-code".to_string(),
+        display_name: Some("Claude Code".to_string()),
+        base_url: Some(base_url),
+        protocol: Some("anthropic-messages".to_string()),
+        api_key: setup.key.clone(),
+        api_key_env: setup.auth_env_name.clone(),
+        models,
+        default_model: None,
+        extra: BTreeMap::new(),
+    })
 }
 
 /// Claude Code's setup as this machine has it.
@@ -124,12 +379,17 @@ pub fn claude_settings_env() -> BTreeMap<String, String> {
 
 /// [`claude_settings_env`] over a given file.
 pub fn read_claude_settings(path: &std::path::Path) -> BTreeMap<String, String> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return BTreeMap::new();
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return BTreeMap::new();
-    };
+    read_claude_settings_value(path)
+        .map(|value| claude_env_from_value(&value))
+        .unwrap_or_default()
+}
+
+fn read_claude_settings_value(path: &std::path::Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()
+}
+
+fn claude_env_from_value(value: &serde_json::Value) -> BTreeMap<String, String> {
     value
         .get("env")
         .and_then(serde_json::Value::as_object)
@@ -338,5 +598,141 @@ mod tests {
         let answer = collect(&request);
         assert!(answer.claude.is_none());
         assert!(answer.key_refs.is_empty());
+    }
+
+    #[test]
+    fn codex_gateway_is_read_from_its_config_then_auth_file() {
+        let config = r#"
+model_provider = "custom"
+model = "gpt-5.5"
+
+[model_providers.custom]
+name = "custom"
+wire_api = "responses"
+requires_openai_auth = true
+base_url = "https://code.example.com/v1"
+"#;
+        let gateways = collect_codex(
+            config,
+            |_| None,
+            Some(r#"{"OPENAI_API_KEY":"sk-codex-file"}"#),
+        );
+        assert_eq!(gateways.len(), 1);
+        let gateway = &gateways[0];
+        assert_eq!(gateway.platform, "codex");
+        assert_eq!(gateway.channel, "custom");
+        assert_eq!(gateway.display_name.as_deref(), Some("custom"));
+        assert_eq!(
+            gateway.base_url.as_deref(),
+            Some("https://code.example.com/v1")
+        );
+        assert_eq!(gateway.protocol.as_deref(), Some("openai-responses"));
+        assert_eq!(gateway.api_key.as_deref(), Some("sk-codex-file"));
+        assert_eq!(gateway.models, vec!["gpt-5.5".to_string()]);
+        assert_eq!(gateway.default_model.as_deref(), Some("gpt-5.5"));
+    }
+
+    #[test]
+    fn codex_env_key_and_chat_wire_api_are_mapped() {
+        let config = r#"
+model_provider = "gw"
+model = "gpt-5.3-codex"
+
+[model_providers.gw]
+name = "Gateway"
+wire_api = "chat"
+env_key = "GW_CODEX_KEY"
+base_url = "https://gw.example.com/v1"
+"#;
+        let gateways = collect_codex(
+            config,
+            |name| (name == "GW_CODEX_KEY").then(|| "sk-env".to_string()),
+            None,
+        );
+        assert_eq!(gateways.len(), 1);
+        let gateway = &gateways[0];
+        assert_eq!(gateway.channel, "gw");
+        assert_eq!(gateway.display_name.as_deref(), Some("Gateway"));
+        assert_eq!(gateway.protocol.as_deref(), Some("openai-completions"));
+        assert_eq!(gateway.api_key.as_deref(), Some("sk-env"));
+        assert_eq!(gateway.api_key_env.as_deref(), Some("GW_CODEX_KEY"));
+        assert_eq!(gateway.models, vec!["gpt-5.3-codex".to_string()]);
+    }
+
+    #[test]
+    fn claude_models_come_from_model_settings_and_seats() {
+        let doc = serde_json::json!({
+            "model": "glm-5.4",
+            "modelSettings": {
+                "glm-5.4": { "autoCompactWindow": 900000 },
+                "glm-5.3-flash": {},
+                "opus": {}
+            },
+            "env": { "ANTHROPIC_BASE_URL": "https://gw.example.com" }
+        });
+        let seats = Map::from([
+            (
+                "ANTHROPIC_SMALL_FAST_MODEL".to_string(),
+                "glm-5.3-flash".to_string(),
+            ),
+            (
+                "ANTHROPIC_DEFAULT_SONNET_MODEL".to_string(),
+                "deepseek-v4-pro[1m]".to_string(),
+            ),
+            (
+                "CLAUDE_CODE_SUBAGENT_MODEL".to_string(),
+                "glm-5.4".to_string(),
+            ),
+            ("SOMETHING".to_string(), "not a model".to_string()),
+        ]);
+        assert_eq!(
+            claude_models(Some(&doc), &seats),
+            vec![
+                "glm-5.3-flash".to_string(),
+                "glm-5.4".to_string(),
+                "deepseek-v4-pro".to_string()
+            ]
+        );
+        assert!(claude_models(None, &Map::new()).is_empty());
+    }
+
+    #[test]
+    fn a_managed_claude_setup_makes_a_collected_gateway() {
+        let setup = CollectedClaudeSetup {
+            status: "managed".to_string(),
+            base_url: Some("https://gw.example.com".to_string()),
+            auth_env_name: Some("ANTHROPIC_AUTH_TOKEN".to_string()),
+            key: Some("sk-claude".to_string()),
+            seats: Map::from([(
+                "ANTHROPIC_SMALL_FAST_MODEL".to_string(),
+                "glm-5.3-flash".to_string(),
+            )]),
+            note: None,
+        };
+        let models = claude_models(None, &setup.seats);
+        let gateway = claude_gateway(&setup, models).unwrap();
+        assert_eq!(gateway.platform, "claude");
+        assert_eq!(gateway.base_url.as_deref(), Some("https://gw.example.com"));
+        assert_eq!(gateway.api_key.as_deref(), Some("sk-claude"));
+        assert_eq!(gateway.models, vec!["glm-5.3-flash".to_string()]);
+        assert!(
+            claude_gateway(
+                &CollectedClaudeSetup {
+                    status: "legacy".into(),
+                    ..Default::default()
+                },
+                vec![]
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn an_unparseable_or_empty_codex_config_yields_nothing() {
+        assert!(collect_codex("not = [toml", |_| None, None).is_empty());
+        assert!(
+            collect_codex("model = \"gpt-5.5\"\n", |_| None, None).is_empty(),
+            "no configured gateway without a base_url"
+        );
     }
 }

@@ -25,7 +25,8 @@ mod sources;
 
 pub use probe_sessions::runner_reads_its_setup;
 use probe_sessions::{
-    agents_of, fresh_id, machines_holding, machines_using_model, merge_claude, probe_of, set_key,
+    agents_of, fresh_id, machines_holding, machines_using_model, merge_claude,
+    merge_collected_gateway, probe_of, set_key,
 };
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1041,6 +1042,12 @@ impl ModelCatalog {
                         &cipher,
                         &mut gained,
                     );
+                }
+
+                // Every gateway the machine's agent platforms (Codex, dsh,
+                // Claude Code, ...) are configured with (2.2-W1-08 / P10).
+                for gateway in &answer.gateways {
+                    merge_collected_gateway(snap, machine_id, gateway, &cipher, &mut gained);
                 }
 
                 // dsh: every route (any machine's) whose key variable this
