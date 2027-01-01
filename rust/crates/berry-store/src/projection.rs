@@ -888,6 +888,9 @@ impl SessionStateProjection {
             | ThinkingDelta { .. }
             | ThinkingSettled { .. }
             | Unknown => {}
+            // `BerryEventPayload` is `#[non_exhaustive]`: a newer protocol
+            // payload is ignored by an older projection fold.
+            _ => {}
         }
     }
 
