@@ -41,6 +41,7 @@ use berry_store::RelayTokenRow;
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use serde_json::json;
+use sha2::Digest;
 use tokio::sync::{Notify, mpsc};
 
 use crate::model_catalog::{Snapshot, SourceEntry};
@@ -1568,6 +1569,10 @@ fn unreachable_response(code: &str) -> Response {
             StatusCode::BAD_GATEWAY,
             "the machine that was to make this call went away",
         ),
+        "relay_chunks_incomplete" => (
+            StatusCode::BAD_GATEWAY,
+            "the machine did not receive the complete relay request body",
+        ),
         _ => (StatusCode::BAD_GATEWAY, "the gateway could not be reached"),
     };
     error_response(status, "api_error", message, code)
@@ -1695,9 +1700,13 @@ async fn open_via_machine(
     // 6 MiB WS threshold (e.g. multiple uncompressed multimodal images), ship it
     // via ordered 2 MiB `hub.relay_req_chunk` frames before `hub.relay_open`.
     let chunked = body_zstd_b64.is_none() && body.len() > MAX_VIA_BODY_BYTES;
+    let mut chunk_count: Option<u32> = None;
+    let mut body_sha256: Option<String> = None;
     if chunked {
         let chunks: Vec<&[u8]> = body.chunks(berry_protocol::RELAY_REQ_CHUNK_BYTES).collect();
         let last_idx = chunks.len().saturating_sub(1);
+        chunk_count = Some(chunks.len() as u32);
+        body_sha256 = Some(hex::encode(sha2::Sha256::digest(body)));
         for (seq, slice) in chunks.into_iter().enumerate() {
             let chunk_params = berry_protocol::RunnerRelayReqChunkParams {
                 call_id: call_id.clone(),
@@ -1705,21 +1714,35 @@ async fn open_via_machine(
                 data_b64: base64::engine::general_purpose::STANDARD.encode(slice),
                 last: seq == last_idx,
             };
-            if let Ok(val) = serde_json::to_value(&chunk_params) {
-                let frame = crate::ws_util::notification(methods::HUB_RELAY_REQ_CHUNK, val);
-                if handle.relay_tx.send(frame.to_string()).await.is_err() {
+            let val = match serde_json::to_value(&chunk_params) {
+                Ok(val) => val,
+                Err(err) => {
                     record.finish(
                         "error",
-                        Some("runner disconnected while sending relay request chunks".to_string()),
-                        Some("machine-disconnected".to_string()),
+                        Some(format!("a relay request chunk could not be written: {err}")),
+                        Some("internal".to_string()),
                     );
                     return Err(error_response(
                         StatusCode::BAD_GATEWAY,
                         "api_error",
-                        "the machine disconnected while receiving request chunks",
-                        "machine-disconnected",
+                        "a relay request chunk could not be written",
+                        "relay_chunks_encode_failed",
                     ));
                 }
+            };
+            let frame = crate::ws_util::notification(methods::HUB_RELAY_REQ_CHUNK, val);
+            if handle.relay_tx.send(frame.to_string()).await.is_err() {
+                record.finish(
+                    "error",
+                    Some("runner disconnected while sending relay request chunks".to_string()),
+                    Some("machine-disconnected".to_string()),
+                );
+                return Err(error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "api_error",
+                    "the machine disconnected while receiving request chunks",
+                    "machine-disconnected",
+                ));
             }
         }
     }
@@ -1740,6 +1763,8 @@ async fn open_via_machine(
             })
             .flatten(),
         body_zstd_b64,
+        chunk_count,
+        body_sha256,
     };
     let Ok(params) = serde_json::to_value(&params) else {
         record.finish(
@@ -1783,6 +1808,13 @@ async fn open_via_machine(
             "gateway-first-byte-timeout" | "timeout" => (
                 "gateway-first-byte-timeout",
                 format!("the gateway did not answer in time ({})", rpc.message),
+            ),
+            "relay_chunks_incomplete" => (
+                "relay_chunks_incomplete",
+                format!(
+                    "the relay request body arrived incomplete ({})",
+                    rpc.message
+                ),
             ),
             _ => (
                 "machine-went-away",
@@ -2028,6 +2060,8 @@ async fn machine_http(
             .map(|_| base64::engine::general_purpose::STANDARD.encode(body)),
         // The hub's own small calls (a probe, a collect) go as they are.
         body_zstd_b64: None,
+        chunk_count: None,
+        body_sha256: None,
     };
     let Ok(params) = serde_json::to_value(&params) else {
         stop(state);

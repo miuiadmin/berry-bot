@@ -1006,3 +1006,80 @@ async fn a_pinned_source_never_dials_from_the_hub_and_an_offline_pin_is_explicit
     );
     db.cleanup().await;
 }
+
+/// W0-03: an oversized body travels as `hub.relay_req_chunk` frames whose
+/// `hub.relay_open` declares `chunkCount` and `bodySha256`. A runner that
+/// reports the chunks incomplete is surfaced as 502 instead of an empty POST.
+#[tokio::test]
+async fn chunked_relay_call_declares_integrity_and_reports_incomplete_chunks_as_502() {
+    use sha2::Digest;
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    seed_office_gateway(&db).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner(&hub, true).await;
+    hand_key_to_hub(&client, &hub).await;
+    let source = wait_for_gateway(&client, &hub).await;
+    let token = session_token(&client, &hub, &mut runner).await;
+    let filler = "x".repeat(7 * 1024 * 1024);
+    let body = format!(
+        "{{\"model\":\"glm-5.4\",\"max_tokens\":16,\"messages\":[{{\"role\":\"user\",\"content\":\"{filler}\"}}]}}"
+    );
+    let expected_sha = hex::encode(sha2::Sha256::digest(body.as_bytes()));
+
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token.clone(),
+        body.clone(),
+    ));
+    let mut chunk_frames = 0u32;
+    let open = loop {
+        let frame = recv_json(&mut runner, WAIT)
+            .await
+            .expect("a case frame on the runner connection");
+        if frame["method"] == "hub.relay_req_chunk" {
+            chunk_frames += 1;
+            continue;
+        }
+        if frame["method"] == "hub.relay_open" {
+            break frame;
+        }
+    };
+    let params = &open["params"];
+    assert_eq!(chunk_frames, 4, "7 MiB at 2 MiB per chunk");
+    assert_eq!(params["chunkCount"], 4);
+    assert_eq!(params["bodySha256"], expected_sha);
+    assert!(params.get("body").is_none());
+    assert!(params.get("bodyB64").is_none());
+    assert!(params.get("bodyZstdB64").is_none());
+
+    // The runner's integrity check fails (e.g. a chunk was lost) and it
+    // answers with the specific error instead of making an empty call.
+    send_json(
+        &mut runner,
+        &json!({
+            "id": open["id"],
+            "error": {
+                "code": "relay_chunks_incomplete",
+                "message": "relay request expected 4 chunks, got 3"
+            }
+        }),
+    )
+    .await;
+    let (status, reason, text) = call.await.expect("relay call task");
+    assert_eq!(
+        status, 502,
+        "incomplete chunks must fail the HTTP call: {text}"
+    );
+    assert_eq!(reason, "relay_chunks_incomplete");
+    assert!(text.contains("complete relay request body"), "{text}");
+}

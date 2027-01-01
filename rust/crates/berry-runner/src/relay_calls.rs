@@ -9,13 +9,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use berry_protocol::{
     MAX_RELAY_REASSEMBLED_BYTES, RunnerRelayAbortParams, RunnerRelayChunk, RunnerRelayEnd,
     RunnerRelayFailed, RunnerRelayHead, RunnerRelayOpenParams, RunnerRelayReqChunkParams, methods,
 };
+use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -53,13 +54,30 @@ struct Live {
     held: watch::Sender<bool>,
 }
 
+/// How long staged request chunks may wait for their `hub.relay_open`.
+const REQ_CHUNK_TTL: Duration = Duration::from_secs(30);
+/// Ceiling on all staged request-chunk bytes across every call id (W0-03).
+const MAX_STAGED_REQ_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+
 /// In-flight chunked request body reassembly state for one `call_id`
 /// (`hub.relay_req_chunk`, Berry 2.1 `2.1-W2-02`).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct ReqChunkBuffer {
     expected_seq: u32,
     bytes: Vec<u8>,
     complete: bool,
+    updated_at: Instant,
+}
+
+impl Default for ReqChunkBuffer {
+    fn default() -> Self {
+        Self {
+            expected_seq: 0,
+            bytes: Vec::new(),
+            complete: false,
+            updated_at: Instant::now(),
+        }
+    }
 }
 
 /// The calls being made for the hub right now, by call id.
@@ -85,7 +103,17 @@ impl RelayCallManager {
         let piece = base64::engine::general_purpose::STANDARD
             .decode(params.data_b64.as_bytes())
             .map_err(|err| format!("invalid base64 in hub.relay_req_chunk: {err}"))?;
+        let now = Instant::now();
         let mut map = lock_or_recover(&self.req_chunks);
+        map.retain(|_, buf| now.saturating_duration_since(buf.updated_at) <= REQ_CHUNK_TTL);
+        let staged_total: usize = map.values().map(|buf| buf.bytes.len()).sum();
+        if staged_total.saturating_add(piece.len()) > MAX_STAGED_REQ_CHUNK_BYTES {
+            map.remove(&params.call_id);
+            return Err(format!(
+                "staged relay request chunks exceed {} byte limit",
+                MAX_STAGED_REQ_CHUNK_BYTES
+            ));
+        }
         let entry = map.entry(params.call_id.clone()).or_default();
         let expected = entry.expected_seq;
         if params.seq != expected {
@@ -105,17 +133,71 @@ impl RelayCallManager {
         entry.bytes.extend_from_slice(&piece);
         entry.expected_seq = entry.expected_seq.saturating_add(1);
         entry.complete = params.last;
+        entry.updated_at = now;
         Ok(entry.complete)
     }
 
-    /// Take the completed reassembled request body for `call_id`, if present.
-    pub fn take_reassembled_req_body(&self, call_id: &str) -> Option<Vec<u8>> {
+    /// Take the reassembled request body for `call_id` only if the staged
+    /// chunks match the open call's declared `chunk_count` and `body_sha256`.
+    /// Legacy opens that declare neither accept any complete staged body.
+    /// A mismatch drops the staged body and returns why.
+    pub fn take_reassembled_req_body_checked(
+        &self,
+        call_id: &str,
+        chunk_count: Option<u32>,
+        body_sha256: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let now = Instant::now();
         let mut map = lock_or_recover(&self.req_chunks);
-        if map.get(call_id).is_some_and(|buf| buf.complete) {
-            map.remove(call_id).map(|buf| buf.bytes)
-        } else {
-            None
+        let expired = map
+            .get(call_id)
+            .is_some_and(|buf| now.saturating_duration_since(buf.updated_at) > REQ_CHUNK_TTL);
+        if expired {
+            map.remove(call_id);
         }
+        let declared = chunk_count.is_some() || body_sha256.is_some();
+        let Some(buf) = map.get(call_id) else {
+            return if declared {
+                Err(format!(
+                    "no staged hub.relay_req_chunk frames for {call_id} (missing or expired)"
+                ))
+            } else {
+                Ok(None)
+            };
+        };
+        if !buf.complete {
+            map.remove(call_id);
+            return Err(format!(
+                "relay request chunks incomplete before hub.relay_open for {call_id}"
+            ));
+        }
+        if let Some(expected_count) = chunk_count {
+            let got = buf.expected_seq;
+            if got != expected_count {
+                map.remove(call_id);
+                return Err(format!(
+                    "relay request expected {expected_count} chunks, got {got} for {call_id}"
+                ));
+            }
+        }
+        if let Some(expected_sha) = body_sha256 {
+            let actual = hex::encode(Sha256::digest(&buf.bytes));
+            if !actual.eq_ignore_ascii_case(expected_sha) {
+                map.remove(call_id);
+                return Err(format!(
+                    "relay request body sha256 mismatch for {call_id}: expected {expected_sha}, got {actual}"
+                ));
+            }
+        }
+        Ok(map.remove(call_id).map(|buf| buf.bytes))
+    }
+
+    /// Take the completed reassembled request body for `call_id`, if present.
+    #[cfg(test)]
+    pub fn take_reassembled_req_body(&self, call_id: &str) -> Option<Vec<u8>> {
+        self.take_reassembled_req_body_checked(call_id, None, None)
+            .ok()
+            .flatten()
     }
 
     /// Drop any staged request chunks for an aborted `call_id`.
@@ -145,7 +227,20 @@ impl RelayCallManager {
             return;
         };
         let call_id = params.call_id.clone();
-        let preassembled = self.take_reassembled_req_body(&call_id);
+        let preassembled = match self.take_reassembled_req_body_checked(
+            &call_id,
+            params.chunk_count,
+            params.body_sha256.as_deref(),
+        ) {
+            Ok(body) => body,
+            Err(message) => {
+                let outbox = self.outbox.clone();
+                tokio::spawn(async move {
+                    reply(&outbox, &id, ("relay_chunks_incomplete", message)).await;
+                });
+                return;
+            }
+        };
         let request = match build(&params, preassembled) {
             Ok(request) => request,
             Err(message) => {
@@ -205,6 +300,8 @@ impl RelayCallManager {
         for token in tokens {
             token.cancel();
         }
+        // A connection that went away leaves no staged request chunks behind.
+        lock_or_recover(&self.req_chunks).clear();
     }
 }
 
@@ -602,5 +699,100 @@ mod tests {
             })
             .unwrap_err();
         assert!(err.contains("out-of-order"));
+    }
+
+    fn push_two(mgr: &RelayCallManager, call_id: &str, payload: &[u8]) -> String {
+        let sha = hex::encode(Sha256::digest(payload));
+        let half = payload.len() / 2;
+        mgr.push_req_chunk(RunnerRelayReqChunkParams {
+            call_id: call_id.into(),
+            seq: 0,
+            data_b64: base64::engine::general_purpose::STANDARD.encode(&payload[..half]),
+            last: false,
+        })
+        .expect("first chunk");
+        let done = mgr
+            .push_req_chunk(RunnerRelayReqChunkParams {
+                call_id: call_id.into(),
+                seq: 1,
+                data_b64: base64::engine::general_purpose::STANDARD.encode(&payload[half..]),
+                last: true,
+            })
+            .expect("second chunk");
+        assert!(done);
+        sha
+    }
+
+    #[test]
+    fn chunked_request_requires_declared_count_and_sha256() {
+        let mgr = RelayCallManager::new(Outbox::new(None));
+        let payload = b"a multimodal request body larger than one frame";
+        let sha = push_two(&mgr, "rc_ok", payload);
+        let body = mgr
+            .take_reassembled_req_body_checked("rc_ok", Some(2), Some(&sha))
+            .expect("matching integrity")
+            .expect("body");
+        assert_eq!(body, payload);
+
+        let _sha = push_two(&mgr, "rc_count", payload);
+        let err = mgr
+            .take_reassembled_req_body_checked("rc_count", Some(3), Some(&_sha))
+            .unwrap_err();
+        assert!(err.contains("expected 3 chunks"), "{err}");
+        // A failed take drops the staged bytes.
+        assert!(
+            mgr.take_reassembled_req_body_checked("rc_count", None, None)
+                .expect("no entry")
+                .is_none()
+        );
+
+        let sha = push_two(&mgr, "rc_sha", payload);
+        let wrong = "0".repeat(64);
+        assert_ne!(wrong, sha);
+        let err = mgr
+            .take_reassembled_req_body_checked("rc_sha", Some(2), Some(&wrong))
+            .unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+
+        // A declared open with no chunks staged is rejected, not an empty POST.
+        let err = mgr
+            .take_reassembled_req_body_checked("rc_missing", Some(2), Some(&sha))
+            .unwrap_err();
+        assert!(err.contains("no staged"), "{err}");
+
+        // Legacy open with no declarations still accepts a complete body.
+        let sha = push_two(&mgr, "rc_legacy", payload);
+        let _ = sha;
+        let body = mgr
+            .take_reassembled_req_body_checked("rc_legacy", None, None)
+            .expect("legacy")
+            .expect("body");
+        assert_eq!(body, payload);
+    }
+
+    #[test]
+    fn staged_chunks_expire_after_ttl_and_are_cleared_by_abort_all() {
+        let mgr = RelayCallManager::new(Outbox::new(None));
+        let payload = b"stale staged body";
+        let _ = push_two(&mgr, "rc_stale", payload);
+        {
+            let mut map = lock_or_recover(&mgr.req_chunks);
+            let buf = map.get_mut("rc_stale").expect("staged");
+            buf.updated_at = Instant::now() - REQ_CHUNK_TTL - Duration::from_secs(1);
+        }
+        assert!(
+            mgr.take_reassembled_req_body_checked("rc_stale", None, None)
+                .expect("expired is not an error for legacy")
+                .is_none(),
+            "expired chunks must not be reassembled"
+        );
+
+        let _ = push_two(&mgr, "rc_abort", payload);
+        mgr.abort_all();
+        assert!(
+            mgr.take_reassembled_req_body_checked("rc_abort", None, None)
+                .expect("cleared")
+                .is_none()
+        );
     }
 }

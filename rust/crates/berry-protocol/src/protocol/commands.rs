@@ -908,6 +908,15 @@ pub struct RunnerRelayOpenParams {
     pub body_b64: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_zstd_b64: Option<String>,
+    /// Number of `hub.relay_req_chunk` frames sent for this call, when the
+    /// body travelled chunked. The runner refuses the call unless exactly
+    /// this many chunks arrived and reassembled to `body_sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_count: Option<u32>,
+    /// Lowercase hex SHA-256 of the complete reassembled body when the body
+    /// travelled chunked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_sha256: Option<String>,
 }
 
 /// From how large a body on the hop to a machine is worth compressing.

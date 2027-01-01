@@ -197,28 +197,12 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // hold what waits on the queue it drains — the loop below included.
     let mut writer = tokio::spawn(async move {
         while !*writer_shutdown.borrow() {
+            // W0-03: control frames (`out_rx`) preempt bulk relay chunks
+            // (`relay_rx`); the biased select used to drain relay first and
+            // starve pings / command responses while a relay stream was full.
             tokio::select! {
                 biased;
                 _ = writer_shutdown.changed() => {}
-                text = relay_rx.recv() => match text {
-                    Some(text) => {
-                        if let Err(reason) = crate::ws_util::send_on_socket(
-                            &mut sink,
-                            Message::Text(text.into()),
-                            write_wait,
-                        )
-                        .await
-                        {
-                            tracing::warn!(
-                                conn_id,
-                                reason,
-                                "the runner stopped taking relay frames off its socket; closing the connection"
-                            );
-                            break;
-                        }
-                    }
-                    None => break,
-                },
                 text = out_rx.recv() => match text {
                     Some(text) => {
                         if let Err(reason) = crate::ws_util::send_on_socket(
@@ -232,6 +216,25 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                                 conn_id,
                                 reason,
                                 "the runner stopped taking frames off its socket; closing the connection"
+                            );
+                            break;
+                        }
+                    }
+                    None => break,
+                },
+                text = relay_rx.recv() => match text {
+                    Some(text) => {
+                        if let Err(reason) = crate::ws_util::send_on_socket(
+                            &mut sink,
+                            Message::Text(text.into()),
+                            write_wait,
+                        )
+                        .await
+                        {
+                            tracing::warn!(
+                                conn_id,
+                                reason,
+                                "the runner stopped taking relay frames off its socket; closing the connection"
                             );
                             break;
                         }

@@ -1770,6 +1770,8 @@ mod tests {
             body: None,
             body_b64: Some("aGk=".into()),
             body_zstd_b64: None,
+            chunk_count: None,
+            body_sha256: None,
         };
         let v = serde_json::to_value(&open).unwrap();
         assert_eq!(v["callId"], "rc_1");
