@@ -18,7 +18,8 @@
 use std::time::Duration;
 
 use berry_protocol::turn_notices::{
-    STALL_CODE, STALL_MAX_NOTICES, STALL_REPEAT, agent_label, stall_due, stall_notice,
+    QUEUED_CODE, QUEUED_MAX_NOTICES, STALL_CODE, STALL_MAX_NOTICES, STALL_REPEAT, agent_label,
+    queued_due, queued_notice, stall_due, stall_notice,
 };
 use berry_protocol::{BerryEventPayload, Channel};
 use std::collections::HashMap;
@@ -195,9 +196,58 @@ async fn say_if_quiet(
     let Ok(Some(session)) = state.store.get_session(session_id).await else {
         return false;
     };
+    let agent = agent_label(session.agent.as_deref().unwrap_or_default());
+    if !turn.started {
+        let (said, last_said_at_ms) = state
+            .store
+            .turn_notice_count(session_id, turn_id, QUEUED_CODE)
+            .await
+            .unwrap_or((0, None));
+        let waited_ms = now_ms.saturating_sub(turn.started_at_ms).max(0) as u64;
+        let since_line_ms = last_said_at_ms.map(|at| now_ms.saturating_sub(at).max(0) as u64);
+        let Some(waited_ms) = queued_due(waited_ms, since_line_ms, said) else {
+            return false;
+        };
+        let last = said + 1 >= QUEUED_MAX_NOTICES;
+        let notice_text = queued_notice(&agent, waited_ms, last);
+        let mut event = crate::queue::build_hub_event(
+            session_id,
+            "notice",
+            &format!("turn-queued:{turn_id}:{}", said + 1),
+            BerryEventPayload::Notice {
+                severity: Some("warning".into()),
+                title: None,
+                description: None,
+                message: Some(notice_text),
+                code: Some(QUEUED_CODE.into()),
+                source: Some("hub".into()),
+                data: None,
+                in_transcript: Some(true),
+            },
+        );
+        event.turn_id = Some(turn_id.to_string());
+        event.channel = Channel::Transcript;
+        match crate::queue::append_hub_turn_event(state, session_id, event).await {
+            Ok(Some(_)) => {
+                tracing::info!(
+                    session_id,
+                    turn_id,
+                    waited_ms,
+                    line = said + 1,
+                    "a prompt is still waiting for a machine turn slot"
+                );
+                return true;
+            }
+            Ok(None) => return false,
+            Err(err) => {
+                tracing::warn!(session_id, turn_id, error = %err, "could not say a queued prompt");
+                return false;
+            }
+        }
+    }
     let (said, last_said_at_ms) = state
         .store
-        .turn_stall_notices(session_id, turn_id)
+        .turn_notice_count(session_id, turn_id, STALL_CODE)
         .await
         .unwrap_or((0, None));
     let waiting_on_person = !crate::queue::pending_requests(state, session_id)
@@ -239,7 +289,6 @@ async fn say_if_quiet(
         return false;
     };
     let last = said + 1 >= STALL_MAX_NOTICES;
-    let agent = agent_label(session.agent.as_deref().unwrap_or_default());
     let notice_text = stall_notice(&agent, silent_ms, last);
     let mut event = crate::queue::build_hub_event(
         session_id,

@@ -735,7 +735,7 @@
 
 `GET /api/v1/sessions` 与详情的每行 `SessionDto`：
 - `thinking: bool` — 有活跃 turn，或已派发、等 runner 接的 prompt（列表不打开会话就能显示转圈）。
-- `activeTurnId?` / `activeTurnStatus?` / `activeTurnStartedAt?` — 活跃 turn 的身份与状态（`running` 等；没有活跃 turn 时缺省）。
+- `activeTurnId?` / `activeTurnStatus?` / `activeTurnStartedAt?` — 活跃 turn 的身份与状态（`running`；已下发但 runner 还没发 `turn.started`（例如在等并发槽位）时为 `queued`，`activeTurnStartedAt` 是下发时刻；没有活跃 turn 时缺省）。
 - `availability?: {state:"ready"|"unavailable", reason?}` — 中枢此刻能否把 prompt 路由到这个会话；不能时 `reason` 说为什么。
 - `activeTaskCount?` / `nextTaskRunAt?` — 会话的活跃任务（loop 与 queue）数量和最近一次到期时间。
 - `lastUserMessageAt?` — 用户最后发消息的时刻：只有 user 角色消息推进，对删除/回溯单调；agent 输出、活跃、已读都不动它。旧的 `updatedAt` 近似已被它取代。
@@ -835,6 +835,7 @@
 **协议**：`notice` payload 多一个可选字段 `inTranscript: bool`（schema 已更新）。`true` 表示这是**会话里的一行**：中枢把它当 timeline 行带着，客户端把它落进页面；其它 notice 照旧是「过一下的话」（旧壳弹 toast）。旧 runner 不带这个字段 → 行为与之前完全一样，两端分头升级兼容。
 
 **runner**（`berry-runner/src/turn_notices.rs`，`turn.rs` 的回合循环里）：
+- **等并发槽位**：prompt 已下发到 runner 但还没发 `turn.started` 超过 20 秒时，中枢每 5 分钟最多 3 次往会话里追加 `notice`（`code:"turn.queued"`、`inTranscript:true`）：提示机器上的回合槽位已满、正在排队，结束后会自动开始，不必重发。
 - **沉默**：默认开。`BERRY_RUNNER_TURN_STALL_MS`（`--turn-stall-ms`）未设 = 3 分钟；之后每 5 分钟一次；一个回合最多 6 次，最后一次说明「这是最后一次说，直到 agent 再说话」。`0` 关掉；设了值则首次阈值用它、重复间隔不短于 5 分钟。会话有权限请求或提问在等人回答时**不算沉默**，也不计时，从人回答的那一刻重新数。`code:"turn.stalled"`，`severity:"warning"`，`source:"runner"`，`inTranscript:true`；措辞照旧：`<Agent> has sent nothing for N minutes and the turn is still open. It may be waiting on the model or running a long tool call. If this goes on for far longer than usual, stop the turn and send the message again.`（Agent 名照旧 `getFlavorLabel`：claude→Claude、codex→Codex、dsh→DeepSeek Harness、pi→Pi… 见 `berry_protocol::turn_notices::agent_label`）。
 - **回合结束**：回合正常结束（`completed`、无 error、不是人停的、不是超时）而最后一段输出不是文本——是思考块或工具调用——就在 `turn.ended` 之前说一行：`<Agent> ended this turn without a text reply. Its last output was a thinking block (N characters).` / `…was the tool call <name>[, which failed].` + `Send a message to continue.`。`code:"turn.ended_without_reply"`，`severity:"info"`。**不说**的情况：有文本回复；agent 什么都没产出；runner 自己在最后一段输出之后说过话（notice / error / 权限 / 提问卡）；回合停在一个等人回答的工具上（`ToolKind::Question | SwitchMode`）；人停的；失败的；超时的。
 - 两句都只陈述、不决定任何事：不重发、不停止、不改动回合。

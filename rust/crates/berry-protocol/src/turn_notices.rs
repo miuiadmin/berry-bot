@@ -36,6 +36,56 @@ pub const STALL_RECHECK: Duration = Duration::from_secs(15);
 /// The `code` of the notice that says a turn is still open and silent.
 pub const STALL_CODE: &str = "turn.stalled";
 
+/// The `code` of the notice that says a prompt reached the machine but is
+/// still waiting for a free execution slot (the runner's concurrency limit).
+pub const QUEUED_CODE: &str = "turn.queued";
+/// How long a prompt may wait for a slot before the hub says so.
+pub const QUEUED_FIRST: Duration = Duration::from_secs(20);
+/// How often the queued notice repeats while it still waits.
+pub const QUEUED_REPEAT: Duration = Duration::from_secs(300);
+/// How many queued notices one turn gets at most.
+pub const QUEUED_MAX_NOTICES: usize = 3;
+
+/// Whether a prompt that has not started yet has waited long enough for a
+/// queued notice, and how long it waited. Same arithmetic as `stall_due`,
+/// but capped separately so a long queue does not fill the chat.
+pub fn queued_due(waited_ms: u64, since_line_ms: Option<u64>, said: usize) -> Option<u64> {
+    if said >= QUEUED_MAX_NOTICES {
+        return None;
+    }
+    let due = if said == 0 {
+        waited_ms >= QUEUED_FIRST.as_millis() as u64
+    } else {
+        since_line_ms
+            .map(|since| since.min(waited_ms))
+            .is_some_and(|waited| waited >= QUEUED_REPEAT.as_millis() as u64)
+    };
+    due.then_some(waited_ms)
+}
+
+/// What a prompt still waiting for a free execution slot is told.
+pub fn queued_notice(agent: &str, waited_ms: u64, last: bool) -> String {
+    let minutes = ((waited_ms + 30_000) / 60_000).max(1);
+    let wait = if waited_ms < 60_000 {
+        format!(
+            "{} second{}",
+            waited_ms / 1000,
+            if waited_ms / 1000 == 1 { "" } else { "s" }
+        )
+    } else {
+        format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+    };
+    format!(
+        "{agent} prompt reached the machine but is waiting for a free turn slot because other turns are still running. \
+         It will start on its own as soon as one finishes. Waiting for {wait}.{last}",
+        last = if last {
+            " No need to resend; this is the last reminder."
+        } else {
+            ""
+        }
+    )
+}
+
 /// The silence worth a line after `said` lines of this turn: the first
 /// line's threshold, then a repeat's worth. A watch arms its clock with it.
 pub fn stall_wait(said: usize, first: Duration, repeat: Duration) -> Duration {
@@ -120,6 +170,19 @@ mod tests {
     use super::*;
 
     const MIN: u64 = 60_000;
+
+    #[test]
+    fn a_queued_prompt_gets_a_notice_sooner_and_never_more_than_three() {
+        assert_eq!(queued_due(19_999, None, 0), None);
+        assert_eq!(queued_due(20_000, None, 0), Some(20_000));
+        assert_eq!(queued_due(20_000, Some(300_000), 1), None);
+        assert_eq!(queued_due(400_000, Some(300_000), 1), Some(400_000));
+        assert_eq!(queued_due(900_000, None, QUEUED_MAX_NOTICES), None);
+        let text = queued_notice("Claude", 20_000, false);
+        assert!(text.contains("Claude prompt"), "{text}");
+        assert!(text.contains("waiting for a free turn slot"), "{text}");
+        assert!(text.contains("20 seconds"), "{text}");
+    }
 
     #[test]
     fn the_first_line_waits_three_minutes_and_a_repeat_five_from_whatever_came_last() {

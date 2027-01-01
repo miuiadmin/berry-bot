@@ -938,6 +938,29 @@ impl Store {
         Ok(out)
     }
 
+    /// How many times a notice of `code` for one turn was already said — by
+    /// the runner or by the hub — and when the last of those lines was said.
+    pub async fn turn_notice_count(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        code: &str,
+    ) -> Result<(usize, Option<i64>)> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS n, MAX(`timestamp`) AS last_at FROM session_events \
+             WHERE session_id = ? AND turn_id = ? AND event_type = 'notice' \
+               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.code')) = ?",
+        )
+        .bind(session_id)
+        .bind(turn_id)
+        .bind(code)
+        .fetch_one(&self.pool)
+        .await?;
+        let n: i64 = row.try_get("n")?;
+        let last_at: Option<i64> = row.try_get("last_at")?;
+        Ok((n.max(0) as usize, last_at))
+    }
+
     /// How many times the silence of one turn was already spoken of — by the
     /// runner or by the hub — and when the last of those lines was said.
     pub async fn turn_stall_notices(
@@ -945,18 +968,8 @@ impl Store {
         session_id: &str,
         turn_id: &str,
     ) -> Result<(usize, Option<i64>)> {
-        let row = sqlx::query(
-            "SELECT COUNT(*) AS n, MAX(`timestamp`) AS last_at FROM session_events \
-             WHERE session_id = ? AND turn_id = ? AND event_type = 'notice' \
-               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.code')) = 'turn.stalled'",
-        )
-        .bind(session_id)
-        .bind(turn_id)
-        .fetch_one(&self.pool)
-        .await?;
-        let n: i64 = row.try_get("n")?;
-        let last_at: Option<i64> = row.try_get("last_at")?;
-        Ok((n.max(0) as usize, last_at))
+        self.turn_notice_count(session_id, turn_id, "turn.stalled")
+            .await
     }
 
     /// What one turn did, as `(last_at, answered_at)`: when the agent's last
