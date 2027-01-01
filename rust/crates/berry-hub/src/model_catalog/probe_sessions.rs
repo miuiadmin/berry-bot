@@ -776,9 +776,16 @@ pub(super) fn merge_collected_gateway(
     gained: &mut Vec<String>,
 ) {
     let platform = gateway.platform.trim();
-    if platform.is_empty() || !matches!(platform, "claude" | "codex" | "dsh") {
-        return;
-    }
+    // ACP-family platforms (Pi, OpenCode, Cursor, Copilot, Agy) speak one of
+    // the four protocols; they file under the generic gateway facet and keep
+    // their platform name for the settings view (`2.2-W1-08` / P10).
+    let facet_platform = match platform {
+        "claude" => "claude",
+        "codex" => "codex",
+        "dsh" => "dsh",
+        "pi" | "cursor" | "opencode" | "copilot" | "agy" => "dsh",
+        _ => return,
+    };
     let Some(base_url) = gateway
         .base_url
         .as_deref()
@@ -794,7 +801,7 @@ pub(super) fn merge_collected_gateway(
         .iter()
         .position(|entry| {
             normalize_gateway_url(&entry.source.base_url) == normalized
-                && match platform {
+                && match facet_platform {
                     "claude" => entry.source.claude.is_some(),
                     "codex" => entry.source.codex.is_some(),
                     "dsh" => entry.source.dsh.as_ref().is_some_and(|dsh| {
@@ -829,7 +836,7 @@ pub(super) fn merge_collected_gateway(
                     former_ids: Vec::new(),
                     claude_former_ids: Vec::new(),
                     dsh_former_ids: Vec::new(),
-                    dsh_route: (platform == "dsh" && !channel.is_empty())
+                    dsh_route: (facet_platform == "dsh" && !channel.is_empty())
                         .then(|| channel.to_string()),
                     claude: None,
                     dsh: None,
@@ -847,7 +854,14 @@ pub(super) fn merge_collected_gateway(
     if snap.sources[index].source.serving_runtime_id.is_none() {
         snap.sources[index].source.serving_runtime_id = Some(machine_id.to_string());
     }
-    match platform {
+    if facet_platform != platform || platform != "dsh" {
+        snap.sources[index]
+            .source
+            .extra
+            .entry("collectedPlatform".to_string())
+            .or_insert_with(|| serde_json::Value::String(platform.to_string()));
+    }
+    match facet_platform {
         "codex" => {
             let entry = snap.sources[index]
                 .source
@@ -913,7 +927,7 @@ pub(super) fn merge_collected_gateway(
         let model = raw.trim();
         if model.is_empty()
             || model.chars().count() > 256
-            || (platform == "claude"
+            || (facet_platform == "claude"
                 && CLAUDE_ALIASES
                     .iter()
                     .any(|alias| alias.eq_ignore_ascii_case(model)))
@@ -925,8 +939,8 @@ pub(super) fn merge_collected_gateway(
             .iter_mut()
             .find(|row| row.source_id == source_id && row.model == model)
         {
-            if !existing.agents.iter().any(|agent| agent == platform) {
-                existing.agents.push(platform.to_string());
+            if !existing.agents.iter().any(|agent| agent == facet_platform) {
+                existing.agents.push(facet_platform.to_string());
             }
             if existing.tick_chosen.is_none() {
                 existing.shown_in_picker = true;
@@ -941,7 +955,7 @@ pub(super) fn merge_collected_gateway(
             id,
             source_id: source_id.clone(),
             model: model.to_string(),
-            agents: vec![platform.to_string()],
+            agents: vec![facet_platform.to_string()],
             shown_in_picker: true,
             origin: Some("machine".into()),
             ..Default::default()

@@ -200,7 +200,7 @@ fn text_in(value: &Value, keys: &[&str]) -> Option<String> {
 
 /// A dsh `api` value as one of [`DSH_PROTOCOLS`]; unrecognised values fall
 /// back to [`DSH_DEFAULT_PROTOCOL`].
-fn dsh_protocol(raw: Option<&str>) -> String {
+pub(super) fn dsh_protocol(raw: Option<&str>) -> String {
     let Some(raw) = raw.map(str::trim).filter(|text| !text.is_empty()) else {
         return DSH_DEFAULT_PROTOCOL.to_string();
     };

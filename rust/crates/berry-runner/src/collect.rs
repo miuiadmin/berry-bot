@@ -20,7 +20,9 @@ use berry_protocol::{
 };
 
 mod dsh;
+mod pi;
 pub use dsh::*;
+pub use pi::*;
 
 /// The three keys of a Claude Code `env` block that are not model seats.
 const CLAUDE_AUTH_URL_KEYS: &[&str] = &[
@@ -87,6 +89,11 @@ pub fn collect(request: &CollectModelSetupRequest) -> CollectModelSetupResponse 
             |name| non_blank(std::env::var(name).ok()),
             refs.as_ref(),
         ));
+    }
+    if let Some(text) = read_to_string(pi_models_path()) {
+        response.gateways.extend(collect_pi(&text, |name| {
+            non_blank(std::env::var(name).ok())
+        }));
     }
     response
 }
