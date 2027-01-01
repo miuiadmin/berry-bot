@@ -1339,34 +1339,107 @@ async fn relay_inner(
     )
     .await;
     let machine_possible = body_bytes.len() <= berry_protocol::MAX_RELAY_REASSEMBLED_BYTES;
-    let opened = if let Some(pinned) = pinned_machine {
-        // A pinned source never calls its address from the hub: every call
-        // goes through the pinned machine's runner. If that machine cannot
-        // take it, fail clearly rather than silently trying another path.
-        let Some((machine_id, handle)) = holder.filter(|_| machine_possible) else {
-            let reason = format!(
-                "the machine pinned to relay this gateway ({pinned}) is not online or cannot relay"
-            );
-            record.finish(
-                "error",
-                Some(reason.clone()),
-                Some("pinned-machine-offline".to_string()),
-            );
-            return error_response_for_agent(
-                &agent,
-                StatusCode::BAD_GATEWAY,
-                "api_error",
-                &reason,
-                "pinned-machine-offline",
-            );
+    let runtime_handle: Option<(String, RunnerHandle)> = {
+        let serving = crate::gateway_dispatch::effective_serving_runtime(&snap, &entry.source);
+        match serving {
+            Some(serving_id) => {
+                let runners = state.runners.read().await;
+                runners
+                    .get(&serving_id)
+                    .filter(|handle| handle.relays && handle.gateway_routes)
+                    .cloned()
+                    .map(|handle| (serving_id, handle))
+            }
+            None => None,
+        }
+    };
+    // A runtime that takes pushed routes (2.2-W1-08 / P10) serves every call
+    // itself: the hub hands the call to that runtime's embedded gateway on
+    // loopback and never dials the upstream gateway. A legacy engine source
+    // (its address is the embedded gateway itself) is called there with the
+    // key it was registered with; every other channel goes with the hub's
+    // relay token and its channel id (`x-berry-source-id`).
+    let opened = if let Some((serving_id, handle)) = runtime_handle {
+        let legacy_loopback =
+            crate::model_catalog::ModelCatalog::is_embedded_gateway_url(&entry.source.base_url);
+        let (target_url, target_forward) = if legacy_loopback {
+            (url.clone(), forward.clone())
+        } else {
+            let base = if agent == "dsh" {
+                dsh_route_address("http://127.0.0.1:18790", Some(protocol))
+            } else {
+                "http://127.0.0.1:18790".to_string()
+            };
+            let target_url = format!("{base}/{tail}{query}");
+            if reqwest::Url::parse(&target_url).is_err() {
+                record.finish(
+                    "error",
+                    Some("the runtime gateway's address is not a URL".to_string()),
+                    Some("gateway-address".to_string()),
+                );
+                return error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "api_error",
+                    "the runtime gateway's address is not a URL",
+                    "gateway-address",
+                );
+            }
+            let Some(relay_token) = state.model_catalog.gateway_relay_token(&serving_id) else {
+                record.finish(
+                    "error",
+                    Some("the hub has no secret to authorize its relay to the runtime".to_string()),
+                    Some("gateway-no-secret".to_string()),
+                );
+                return error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "api_error",
+                    "the hub has no secret to authorize its relay to the runtime",
+                    "gateway-no-secret",
+                );
+            };
+            let token_value = if token_place == "authorization" {
+                format!("Bearer {relay_token}")
+            } else {
+                relay_token
+            };
+            let Ok(token_value) = token_value.parse() else {
+                record.finish(
+                    "error",
+                    Some("the gateway's key cannot be sent as it is".to_string()),
+                    Some("gateway-key".to_string()),
+                );
+                return error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "api_error",
+                    "the gateway's key cannot be sent as it is",
+                    "gateway-key",
+                );
+            };
+            let Ok(source_header) = entry.source.id.parse() else {
+                record.finish(
+                    "error",
+                    Some("the channel id cannot be sent as it is".to_string()),
+                    Some("gateway-channel".to_string()),
+                );
+                return error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "api_error",
+                    "the channel id cannot be sent as it is",
+                    "gateway-channel",
+                );
+            };
+            let mut fwd = forward.clone();
+            fwd.insert(token_place, token_value);
+            fwd.insert(HeaderName::from_static("x-berry-source-id"), source_header);
+            (target_url, fwd)
         };
         match open_via_machine(
             &state,
-            &machine_id,
+            &serving_id,
             &handle,
             &method,
-            &url,
-            &forward,
+            &target_url,
+            &target_forward,
             &body_bytes,
             &mut record,
         )
@@ -1376,67 +1449,108 @@ async fn relay_inner(
             Err(response) => return response,
         }
     } else {
-        let machine_first = machine_possible
-            && holder.is_some()
-            && state.relay_routes.is_unreachable(&source_id, now);
-        let direct = if machine_first {
-            None
-        } else {
-            let attempt = send_direct(&state, &method, &url, &forward, body_bytes.clone()).await;
-            if let Err((_, _, true)) = &attempt
-                && state.relay_routes.mark_unreachable(&source_id, now)
-            {
-                tracing::info!(
-                    source = %source_id,
-                    "the hub cannot reach this gateway: its calls go through a machine until it can"
+        if let Some(pinned) = pinned_machine {
+            // A pinned source never calls its address from the hub: every call
+            // goes through the pinned machine's runner. If that machine cannot
+            // take it, fail clearly rather than silently trying another path.
+            let Some((machine_id, handle)) = holder.filter(|_| machine_possible) else {
+                let reason = format!(
+                    "the machine pinned to relay this gateway ({pinned}) is not online or cannot relay"
                 );
+                record.finish(
+                    "error",
+                    Some(reason.clone()),
+                    Some("pinned-machine-offline".to_string()),
+                );
+                return error_response_for_agent(
+                    &agent,
+                    StatusCode::BAD_GATEWAY,
+                    "api_error",
+                    &reason,
+                    "pinned-machine-offline",
+                );
+            };
+            match open_via_machine(
+                &state,
+                &machine_id,
+                &handle,
+                &method,
+                &url,
+                &forward,
+                &body_bytes,
+                &mut record,
+            )
+            .await
+            {
+                Ok(opened) => opened,
+                Err(response) => return response,
             }
-            Some(attempt)
-        };
-        // A machine may make the call only when the hub has not sent it at all
-        // (the gateway is known to be out of reach) or when connecting itself
-        // failed. A call that reached the gateway and then timed out is never
-        // resent through a machine: that would duplicate the model call (and its
-        // billing) for a request the gateway already has.
-        match direct {
-            Some(Ok(response)) => Opened::Direct(response),
-            Some(Err((reason, code, false))) => {
-                record.finish("error", Some(reason), Some(code.to_string()));
-                return unreachable_response(code);
-            }
-            other => {
-                let holder = holder.filter(|_| machine_possible);
-                match holder {
-                    Some((machine_id, handle)) => match open_via_machine(
-                        &state,
-                        &machine_id,
-                        &handle,
-                        &method,
-                        &url,
-                        &forward,
-                        &body_bytes,
-                        &mut record,
-                    )
-                    .await
-                    {
-                        Ok(opened) => opened,
-                        Err(response) => return response,
-                    },
-                    None => match other {
-                        Some(Err((reason, code, _))) => {
-                            record.finish("error", Some(reason), Some(code.to_string()));
-                            return unreachable_response(code);
-                        }
-                        // Held unreachable with no machine to call through: the
-                        // hub's own try, however it goes.
-                        _ => match send_direct(&state, &method, &url, &forward, body_bytes).await {
-                            Ok(response) => Opened::Direct(response),
-                            Err((reason, code, _)) => {
+        } else {
+            let machine_first = machine_possible
+                && holder.is_some()
+                && state.relay_routes.is_unreachable(&source_id, now);
+            let direct = if machine_first {
+                None
+            } else {
+                let attempt =
+                    send_direct(&state, &method, &url, &forward, body_bytes.clone()).await;
+                if let Err((_, _, true)) = &attempt
+                    && state.relay_routes.mark_unreachable(&source_id, now)
+                {
+                    tracing::info!(
+                        source = %source_id,
+                        "the hub cannot reach this gateway: its calls go through a machine until it can"
+                    );
+                }
+                Some(attempt)
+            };
+            // A machine may make the call only when the hub has not sent it at all
+            // (the gateway is known to be out of reach) or when connecting itself
+            // failed. A call that reached the gateway and then timed out is never
+            // resent through a machine: that would duplicate the model call (and its
+            // billing) for a request the gateway already has.
+            match direct {
+                Some(Ok(response)) => Opened::Direct(response),
+                Some(Err((reason, code, false))) => {
+                    record.finish("error", Some(reason), Some(code.to_string()));
+                    return unreachable_response(code);
+                }
+                other => {
+                    let holder = holder.filter(|_| machine_possible);
+                    match holder {
+                        Some((machine_id, handle)) => match open_via_machine(
+                            &state,
+                            &machine_id,
+                            &handle,
+                            &method,
+                            &url,
+                            &forward,
+                            &body_bytes,
+                            &mut record,
+                        )
+                        .await
+                        {
+                            Ok(opened) => opened,
+                            Err(response) => return response,
+                        },
+                        None => match other {
+                            Some(Err((reason, code, _))) => {
                                 record.finish("error", Some(reason), Some(code.to_string()));
                                 return unreachable_response(code);
                             }
+                            // Held unreachable with no machine to call through: the
+                            // hub's own try, however it goes.
+                            _ => match send_direct(&state, &method, &url, &forward, body_bytes)
+                                .await
+                            {
+                                Ok(response) => Opened::Direct(response),
+                                Err((reason, code, _)) => {
+                                    record.finish("error", Some(reason), Some(code.to_string()));
+                                    return unreachable_response(code);
+                                }
+                            },
                         },
-                    },
+                    }
                 }
             }
         }

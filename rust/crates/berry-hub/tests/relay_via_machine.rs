@@ -103,6 +103,7 @@ async fn seed_office_gateway(db: &common::TempDb) {
                 id: "src_office".into(),
                 name: "office gateway".into(),
                 base_url: OFFICE.to_string(),
+                serving_runtime_id: Some(HOME.to_string()),
                 claude: Some(CatalogSourceClaude::default()),
                 ..Default::default()
             },
@@ -1082,4 +1083,74 @@ async fn chunked_relay_call_declares_integrity_and_reports_incomplete_chunks_as_
     );
     assert_eq!(reason, "relay_chunks_incomplete");
     assert!(text.contains("complete relay request body"), "{text}");
+}
+
+/// P10 (`2.2-W1-08`): a runtime that takes pushed routes serves the call
+/// itself. The hub hands it the call on its embedded gateway (`127.0.0.1:18790`)
+/// with its derived relay token and the channel id — never the upstream key,
+/// and the hub itself never dials the upstream gateway.
+#[tokio::test]
+async fn a_runtime_with_pushed_routes_gets_the_call_on_its_embedded_gateway() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    seed_office_gateway(&db).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner_with(&hub, true, json!({"gatewayRoutes": true})).await;
+    hand_key_to_hub(&client, &hub).await;
+    let source = wait_for_gateway(&client, &hub).await;
+    let token = session_token(&client, &hub, &mut runner).await;
+    let body = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token.clone(),
+        body.clone(),
+    ));
+    let open = recv_until_method(&mut runner, "hub.relay_open", WAIT)
+        .await
+        .expect("the hub hands the call to the runtime gateway");
+    let params = &open["params"];
+    assert_eq!(params["method"], "POST");
+    assert_eq!(
+        params["url"], "http://127.0.0.1:18790/v1/messages?beta=true",
+        "the runtime's embedded gateway, not the upstream"
+    );
+    let relay_token = berry_hub::model_keys::KeyCipher::from_secret(Some("test-secret"))
+        .derive_token(&format!("gateway-relay:{HOME}"))
+        .expect("derived relay token");
+    assert_eq!(params["headers"]["x-api-key"], relay_token);
+    assert_eq!(params["headers"]["x-berry-source-id"], source);
+    assert!(
+        !open.to_string().contains(KEY),
+        "the upstream key is dispatched to the runtime, never sent on the relay hop: {open}"
+    );
+    let call_id = params["callId"].as_str().unwrap().to_string();
+    send_json(
+        &mut runner,
+        &json!({"id": open["id"], "result": {"status": 200, "headers": {"content-type": "text/event-stream"}}}),
+    )
+    .await;
+    send_json(
+        &mut runner,
+        &json!({"method": "runner.relay_chunk", "params": {"callId": call_id, "data": b64("event: ok\n\n")}}),
+    )
+    .await;
+    send_json(
+        &mut runner,
+        &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+    )
+    .await;
+    assert_eq!(call.await.expect("the call task").2, "event: ok\n\n");
+    let rows = recorded(&client, &hub, 1).await;
+    assert_eq!(rows[0]["provider"], HOME);
+    assert_eq!(rows[0]["status"], 200);
+    db.cleanup().await;
 }

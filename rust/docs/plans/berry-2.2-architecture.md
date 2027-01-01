@@ -264,6 +264,10 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
   6. **只砍模型发现、保留探活**：删除 `discover`/`absorb_listing` 模型发现链路与 UI「读取网关模型列表」；保留连通性探活（不列模型，只标「连不上 / 钥匙不对 / 不可用」）与调用审计（7 天）。
   7. **刷新/冲突/迁移**：Runtime 启动全量上报、平台配置指纹变化自动重报、owner「重新读取」立即重报，hub 按「平台 + 渠道指纹」去重合并；采集源以平台配置为唯一真相（重报刷新地址/模型/密钥，hub 侧只改显示开关、服务 Runtime、显示名、主源优先级），手工源可自由编辑；清理现存 `origin=discovered` 模型并默认全开，现有手工源按 key 持有/`relayMachineId` 映射到服务 Runtime。
   8. **Web/Android 同步**：修 core 模式 owner 判定（不透明 bearer token 下用 `/api/v1/auth/me` / 核心身份判定 owner），恢复「模型设置」入口；页面按新模型重做；Android 补齐 model-catalog 兼容路由并接入 UniFFI 换核。
+  9. **模型选择 / 渠道切换交互（Owner 2027-01-01 追加 · 重点要求）**：
+     - **切换模型弹窗**：不在弹窗内做渠道切换（渠道在顶部/别处切换）；弹窗第一屏直接分组展开，列出**当前渠道的全部模型**即可。
+     - **切换渠道页面**：真正的改造在「切换渠道」页面——按**渠道分组**展示，分组可点击选中并展开，展开后包含该渠道下的多个模型；每个分组头必须显示三类信息：**(a) 该渠道服务的 Agent Runtime 是哪台机器**（`servingRuntimeId` 对应机器名）、**(b) 模型协议**（渠道的上游协议）、**(c) 渠道名字**。
+     - Web 与 Android 两端按同一交互落地。
 - **硬指标**：Claude Code / Codex / DSH / 至少 1 个 ACP 平台在真机上改配置后 ≤1 次重报即进入 hub 目录且本机小网关可调；0 次 `/v1/models` 发现调用；0 次 hub 直连上游（全部 runtime 本机 + 中继）；owner 改绑渠道后旧 Runtime 撤销、新 Runtime 生效；旧 `discovered` 模型 0 残留；模型开关按条/按名/主源全部生效；Web & Android 在 admin 不透明 token 下能看到并操作模型设置；跨 Runtime 调用审计 `provider` 为实际出上游的 Runtime。
 - **明确非目标**：不保留「凭据零出机」旧约束（Owner 明确改为全部上收 hub）；不保留模型发现/自动补模型；不在 hub 侧代连上游；不自建计费账单平台（仅微美元限额与审计聚合）。
 
@@ -309,7 +313,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W1-05` | P0 | 4×4 真流式无损模型网关 + 失败语义四象限契约（先状态码再 200 SSE / 共享超时与 32 MiB 构造器 / `AddrInUse` 热切） | `W1-04` | 16 组 Golden Codec + 4×4×`{200,401,429,500}`×`{>6MiB,首字节取消,AddrInUse}` 100% PASS；跨协议 TTFT ≤ 500ms |
 | `2.2-W1-06` | P1 | 可观测性补齐：SQL/Ingest/RPC 直方图、JSON+OTLP 日志与指标驱动 SLA | `W0-04` | `/metrics` 暴露全部新指标且基数有界；`hub-sla.py` 注入高延迟必报警退出非零 |
 | `2.2-W1-07` | P0 | **（Owner 2027-01-01 新增）双层厚 Rust Core + 6 大 Presenter + 增量 `TimelinePatch`**：拆 `berry-client-kernel`（Wasm+UniFFI）与 `berry-client-native`（SQLite/E2E/PTY 仅原生），统一实现 `TimelineRenderModel`/`SidebarViewModel`/`ComposerCapabilityModel`/`InteractionPresenter`/`Drafts&Outbox`/`PushDecoder` | `W1-01`, `W1-02` | 6 大 Presenter Golden 测试 100% PASS；含 Presenter 后 Wasm `≤ 450 KiB` gz-9；流式增量跨界仅传单条 `TimelinePatch`；Web/Android/iOS 共用同一 `RenderItem[]` 契约 |
-| `2.2-W1-08` | P0 | **（Owner 2027-01-01 新增 · P10）Agent Runtime 随行模型网关重构**：全平台配置自动采集（Claude Code/Codex/DSH/ACP 系）→ 全部上报 hub 密封保管 → 按渠道绑定的 Runtime 统一下发 routes+key → 本机小网关出上游 + 跨 Runtime 经 hub 中继统一管理；模型全平台通用；目录按 Runtime×渠道×模型（按条 + 按名快捷 + 主源优先级、默认全开、清 `discovered`、保留手工口子）；删模型发现、保留探活；Web/Android 修 owner 判定并还原模型设置页 | `W0-06`, `W1-04`, `W1-05` | 采集上报→hub 分发→本机小网关热载端到端通（四类平台真机配置变更重报可调）；0 次 `/v1/models` 发现、0 次 hub 直连上游；改绑/撤销/跨 Runtime 中继调用审计 `provider` 正确；默认全开 + 旧 `discovered` 0 残留；admin 不透明 token 下 Web/Android 模型设置可见可操作 |
+| `2.2-W1-08` | P0 | **（Owner 2027-01-01 新增 · P10）Agent Runtime 随行模型网关重构**：全平台配置自动采集（Claude Code/Codex/DSH/ACP 系）→ 全部上报 hub 密封保管 → 按渠道绑定的 Runtime 统一下发 routes+key → 本机小网关出上游 + 跨 Runtime 经 hub 中继统一管理；模型全平台通用；目录按 Runtime×渠道×模型（按条 + 按名快捷 + 主源优先级、默认全开、清 `discovered`、保留手工口子）；删模型发现、保留探活；Web/Android 修 owner 判定并还原模型设置页 | `W0-06`, `W1-04`, `W1-05` | 采集上报→hub 分发→本机小网关热载端到端通（四类平台真机配置变更重报可调）；0 次 `/v1/models` 发现、0 次 hub 直连上游；改绑/撤销/跨 Runtime 中继调用审计 `provider` 正确；默认全开 + 旧 `discovered` 0 残留；admin 不透明 token 下 Web/Android 模型设置可见可操作；模型弹窗首屏分组展开当前渠道全部模型、渠道切换页分组可展开且分组头显示 Runtime 机器/模型协议/渠道名 |
 
 ### Wave 2 · 端到端业务切流（4–5 周）
 
