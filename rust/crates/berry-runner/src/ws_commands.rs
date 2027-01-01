@@ -91,6 +91,10 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                             client_message_id = %cmid,
                             "skipping duplicate prompt already completed on this runner"
                         );
+                        // Explicit terminal receipt: the hub settles its
+                        // unstarted dispatch placeholder on this (and on an
+                        // older runner's bare `applied`), so the prompt is not
+                        // requeued and reported "starting" forever.
                         send_receipt(&shared.outbox, &params.command_id, "duplicate", None).await;
                         return;
                     }
@@ -1455,9 +1459,13 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
                 )
             }
         };
-        // Record non-cancelled completed prompts in the local dedup table so
-        // reconnect replays after a lost receipt cannot run the prompt twice;
-        // cancelled turns (e.g. cut by a `resume` upgrade) stay runnable.
+        // Record only prompts that completed in the local dedup table so
+        // reconnect replays after a lost receipt cannot run the prompt twice.
+        // Cancelled turns (e.g. cut by a `resume` upgrade) and failed turns
+        // (e.g. a transient upstream 502) stay runnable: the hub may hand the
+        // same clientMessageId out again after recovery, and it must run
+        // rather than come back as an already-completed duplicate. (A failed
+        // turn recorded here left a session stuck "starting" forever.)
         if outcome.outcome == "completed"
             && let Some(cmid) = prompt_client_message_id.as_deref()
         {
