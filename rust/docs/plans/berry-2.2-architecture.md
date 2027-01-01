@@ -151,7 +151,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | W5-6 通知管线 | outbox 不在事件同事务；7 类 P0 告警走内存 mpsc；冷却顺序缺陷 | `2.2-W0-01` | **部分**：冷却顺序与 SKIP LOCKED 已修（见 §4.1） |
 | P0 缺陷群（auth/relay/MCP/OTA/uniffi） | `?token=` 仍接受；旧 HS256 JWT 默认变 Admin；`/ws/v1/runner-relay` 仍绑同一 handler；旧 MCP 胶水 4,616 LOC + `BERRY_SESSION_TOKEN` 5 文件；`berry-client-uniffi` 被 workspace 排除 | `2.2-W0-02` / `W0-03` / `W0-06` / `W2-02` / `W3-01` | UniFFI 恢复已部分落（`21402a2c`，见 §4.1），其余未开工 |
 
-## 3. Berry 2.2 八大架构支柱（P1–P8）
+## 3. Berry 2.2 九大架构支柱（P1–P9）
 
 ### P1 · 零静默失效与零信任多租户底座
 - **目标设计**：
@@ -223,9 +223,29 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 - **硬指标**：单台 macOS/Linux 启动一次 runner（不带任何目录限制 env）后，Web 可浏览整机任意目录并以其为 `cwd` 新建会话成功；`BERRY_WORKSPACE_ROOTS` 未设/为空时工作区浏览器无「无根可用」死路；`permission_denied` 在 macOS/Linux/Windows 各有单测或真机验证且 UI 出现授权引导；跨 namespace 伪造机器绑定 403。
 - **明确非目标**：不引入容器/沙箱目录映射或每会话 chroot；不把应用层「允许根」配置作为默认安全手段（安全靠 OS 账户与机器归属）。本条取代 2.1 `W1-06`/`RC-M8` 中「`workspaceRoots` = `allowedRoots` 子集」的口径。
 
+### P9 · 全栈统一版本与构建身份管理体系（Owner 2027-01-01 拍板）
+
+- **问题根因**：当前 `rust/Cargo.toml` 与 `web/package.json` 长期写死静态 `0.2.87`，`vite.config.ts` 只注入静态 `__APP_VERSION__`，Rust 各端也缺少统一的编译期构建号与构建时间字段——导致连续数天高频修复并部署上线后，设置页与机器列表仍一直显示 `0.2.87`，无法一眼分辨前端、中枢 API、每台 Agent Runtime 实际在线的构建新旧与是否缓存陈旧。
+- **目标设计**：
+  1. **单一语义版本真源 + 统一 6 元组 `BuildStamp`（`berry-protocol/src/version.rs`）**：仓库根 `VERSION` 文件作为唯一语义版本真源（CI `check-version-sync.sh` 守门）；所有编译产物在构建期（Rust `build.rs` / Vite `define` / Mobile Gradle·Xcode）自动注入同一结构化 `BuildStamp`（**0 手动维护，每次提交/构建必变**）：
+     - `version`（语义版本，如 `2.2.0`）
+     - `buildNumber`（单调递增构建号 = `git rev-list --count HEAD`，每次提交必 +1，本地与 CI 完全一致）
+     - `gitSha`（8 位短 SHA，工作树脏时附 `-dirty` 且部署脚本直接拒发）
+     - `builtAt`（RFC 3339 UTC 构建时间戳，如 `2027-01-01T01:30:00Z`，UI 按本地时区展示日期时间）
+     - `channel`（`prod` / `canary` / `dev`）与 `target`（如 `darwin-arm64` / `linux-x64` / `browser-wasm`）
+     - 标准展示格式：`v2.2.0+#4812 (d5b473f7 · 2027-01-01 09:30)`。
+  2. **四端全覆盖（API / Hub / Agent Runtime / 前端 / 移动端）**：
+     - **API & Hub 版本**：`GET /health`、`GET /api/v1/version`、`GET /api/v1/bootstrap` 与 WS `hub.welcome` 统一返回 `api: { apiVersion, protocolVersion, eventSchemaVersion, minClientBuildNumber, minRunnerBuildNumber }` 与 `hub: BuildStamp`。
+     - **Agent Runtime 版本**：`berry-runner --version`、`berry --version`、`runner.hello` 与 `GET /api/v1/machines` 统一上报 `runtime: BuildStamp` + 伴生 `cli: BuildStamp`（校验 runner ↔ CLI 构建号一致）；在线升级与「有新版」提示一律按单调 `buildNumber` + `gitSha` 判定，彻底消灭静态版本号不变导致的升级盲区。
+     - **前端 Web 版本**：`web/vite.config.ts` 编译期注入 `__WEB_BUILD__`（含前端 `version`/`buildNumber`/`gitSha`/`builtAt` 及内嵌 `wasm` 的 `buildNumber`/`gitSha`），并同步输出无缓存 **`/version.json`**（`Cache-Control: no-store`）；浏览器切回前台或收到新 `hub.welcome` 时轻量比对 `/version.json`，发现线上 `buildNumber` 更新即提示一键刷新。
+     - **移动端版本**：Android `versionCode` / iOS `CFBundleVersion` 绑定同一单调 `buildNumber` 并透出 `berry-client-uniffi` 编译期 `BuildStamp`。
+  3. **全栈版本总览 UI 与部署闭环**：设置 →「关于」与机器列表同屏展示 **前端（版本 / 构建号 / 构建日期）**、**中枢 & API（API 版本 / 协议版本 / 中枢版本 / 构建号 / 构建日期）**、**每台 Agent Runtime（版本 / 构建号 / 构建日期 / CLI 构建号）** 及 **Wasm 内核构建号**，支持一键复制完整版本诊断块；`deploy-{hub,web,runner}.sh` 拒发 `-dirty` 构建并在换装台账自动记录旧→新 `version+#buildNumber (gitSha · builtAt)`。
+- **硬指标**：任意一次代码提交并部署后，前端、Hub API、Runtime 至少对应侧的 `buildNumber` / `gitSha` / `builtAt` 在 UI 与 `/health`/`/version.json`/`/api/v1/machines` **100% 实时可见变化**；0 硬编码版本漂移；部署脚本拦截 `-dirty` 构建 100% 生效。
+- **明确非目标**：不引入外部构建号数据库或中心发号服务，以 Git 提交拓扑单调计数 `git rev-list --count HEAD` + 短 SHA + 编译时间戳实现离线确定性、零外部依赖。
+
 ---
 
-## 4. 四波段 27 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
+## 4. 四波段 28 项编号实施路线图（Wave 0 → Wave 3 · 已吸收 3 天复盘护栏）
 
 ### Wave 0 · P0 止血、安全边界与零静默失效（1–2 周）
 
@@ -240,6 +260,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W0-07` | P0 | **（3 天复盘新增）** 彻底移除 git 中 `.wasm` 二进制与粗指纹，改 `wasm32` 传递闭环内容寻址缓存构建 | — | `berry-client-wasm/pkg/` 从 git 移除（0 MB 未来二进制污染）；`deploy-web.sh`/CI 按 `cargo metadata --filter-platform wasm32-unknown-unknown` 缓存按需构建 + `twiggy` 门禁生效 |
 | `2.2-W0-08` | P1 | **（3 天复盘新增）** 工程底座加固：`rust-toolchain.toml`、迁移号分配器、合流防吞没检查、`env-vars.gen.md` 代码生成与规则自测 CI | — | 本地与 CI 锁死同一 Rust 版本；`config_schema.rs` 自动生成 `env-vars.gen.md`（忽略 `env_remove`）；`architecture.yml` 强制 `check-pitfalls.test.ts` + `gen-web-parity-baseline --check` + 退役目录 0 引用扫描 |
 | `2.2-W0-09` | P0 | **（Owner 2027-01-01 新增）机器级 Runtime 无运行目录**：runner 一次启动、去掉工作区根/允许根限制；任意目录可浏览/读取/开工作区建会话；权限不足走 OS 提权引导 | — | 无 `--cwd`/`BERRY_WORKSPACE_ROOTS` 启动一次即可工作；任意绝对路径可新建会话（无“无根”死路）；`permission_denied` 带 OS 授权引导；跨 namespace 机器绑定 403 |
+| `2.2-W0-10` | P0 | **（Owner 2027-01-01 新增）全栈统一版本与构建身份系统**：根 `VERSION` 真源 + Rust `build.rs`/Vite 自动注入 `BuildStamp`（版本/构建号/构建日期/SHA）+ API 版本契约 + `/version.json` 更新感知 + 关于/机器页全景展示 | — | `GET /health`、`/api/v1/version`、`/api/v1/machines`、`/version.json` 与设置「关于」页同屏展示前端/API/Hub/Runtime/CLI 的 `version + buildNumber + builtAt + gitSha`；`check-version-sync.sh` 守门；部署脚本拒发 `-dirty` 构建 |
 
 ### Wave 1 · 统一核心平面（3–4 周）
 
@@ -272,7 +293,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-03` | P0 | 抽取无 TS `contracts/` 并完成 Android / iOS 数据层 UniFFI 换核 | `W2-04`, `W2-05` | Android JVM + iOS XCTest 全绿；双端真机登录/发消息/断点续传/原生推送 E2E 绿 |
 | `2.2-W3-04` | P0 | 按「冻结基线 → 全仓 0 引用 → 物理删除」严格串行退役 `shared/`、`android-next/`、`ios-next/`，达成 0 遗留旧栈 TS（仅呈现 UI 可为 TS/React） | `W3-02`, `W3-03`, `W0-08` | 先过 0 引用扫描再删目录；`shared/`、`*-next/` 归零；根 `workspaces` 仅余 `web`/`website`/`docs`；旧栈 TS/业务逻辑 0 引用、0 文件；全 CI 与规则自测 100% 绿 |
 | `2.2-W3-05` | P1 | A3 巨石全面清零（拆 Hub/Store 6 个 + Runner 顶部大文件）与 `rescue.sh` 实机演练 | `W1-03`, `W1-04`, `W3-01` | 全仓 Rust 生产文件 **0 个 > 1,500 LOC**、Web 逻辑/UI 文件 **0 个 > 800 LOC**；OOB 救援演练留账 |
-| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 18/18 达标 |
+| `2.2-W3-06` | P2 | Berry 2.2 全链路混沌验收（断网/杀进程/密钥轮换/DR 演练/压测）与 2.2 封版 | 全部前置 | SLA 连续 72h 绿、混沌套件 100% 绿、2.2 量化总表 19/19 达标 |
 
 ---
 
@@ -290,7 +311,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-03` | 部分 | `1877168b`, `aed743b9`（见 W2-05）；`e5174eaf` slice 2（Rust-hub auth compat + core message projection + `CoreMessagesApi`）；`33e80ef2` Android JVM gate 纳入 `:core:uniffi` | Android/iOS 数据层全量换核与真机 E2E；`contracts/` 抽离；`shared/`/`*-next/` 物理删除 |
 | `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx | OOB 真机救援演练留账；A3 巨石清零（基线 6 个 Rust 生产文件 >1,500 行） |
 
-## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（18 项硬指标）
+## 5. Berry 2.1（实测）→ Berry 2.2（硬目标）量化总表（19 项硬指标）
 
 > 实测列冻结于 `db87af0a`（见页首）；当前执行基线 `eb396355` 与生产对账见 §0.1，不改写本表。
 
@@ -314,12 +335,13 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **工程防回归（接线/Env/防吞没/UI 视口）** | 6 项半成品潜伏；`architecture.md` 33 次冲突；4 浮层被裁 | **0 死代码未接线 / 自动生成 Env 文档 / 393px E2E 绿** | `-D dead_code` + `env-vars.gen.md` + Playwright 393px |
 | **机器级 Runtime 目录访问与提权（P8 / #6）** | 强绑 `--workspace-root`/`BERRY_ALLOWED_ROOTS`；无权报错卡死 | **0 运行目录限制，一次启动全盘任意目录建会话 + 无权走 OS 提权** | 零 root 启动 E2E + `permission_denied` 提权引导测试 |
 | **全栈纯 Rust 化与旧栈物理清零（#7）** | 残留 `core-bridge`/旧 MCP/`shared/`/`*-next/`/旧鉴权兼容 | **全栈业务核心 100% 纯 Rust；0 旧兼容壳 / 0 遗留旧栈** | 退役目录 0 文件 + 旧路由/旧 Token 0 命中门禁 |
+| **全栈版本与构建可观测性（P9 / #8）** | 全端写死 `0.2.87`；无构建号/无构建日期/无前端更新感知 | **全端自动 `version+#buildNumber (gitSha·builtAt)` + API 版本 + `/version.json`** | `check-version-sync.sh` + 部署拒 `-dirty` + E2E 验 4 端展示 |
 
 ---
 
-## 6. Owner 拍板定稿（7 / 7 全部已确认生效）
+## 6. Owner 拍板定稿（8 / 8 全部已确认生效）
 
-> 全部 **7 项** Owner 拍板均已正式确认并即刻生效（#1–#5 于 2026-12-31 逐项确认；#6–#7 于 2027-01-01 确认生效），作为全部 2.2 Wave 0–3 实施与验收的唯一约束口径。
+> 全部 **8 项** Owner 拍板均已正式确认并即刻生效（#1–#5 于 2026-12-31 逐项确认；#6–#8 于 2027-01-01 确认生效），作为全部 2.2 Wave 0–3 实施与验收的唯一约束口径。
 
 | 决策项 | 关联任务 | Owner 拍板结论（全部已确认） | 落地约束 |
 |---|---|---|---|
@@ -330,6 +352,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **5. Windows Runner 范围** | `2.2-W2-06` | **✅ 已确认（2026-12-31）：2.2 必选，同步交付 `windows-x64` 全套运行时** | Wave 2 必选补齐 Windows Named Pipe `ToolTransport`、Job Object 进程树强杀、Windows OTA 原子换装与 `host_health`，`rust-release.yml` 与 CI 锁死 4 架构矩阵（`linux-x64`、`linux-arm64`、`darwin-arm64`、`windows-x64`）。 |
 | **6. Agent Runtime 目录与权限模型** | `2.2-W0-09` | **✅ 已确认（2027-01-01）：机器级常驻 Runtime，一次启动即可；不再需要“运行目录”，取消目录白名单，任意目录可读/可打开工作区新建会话；无权限走 OS 提权/授权** | 去掉 `--cwd`/`BERRY_WORKSPACE_ROOTS`/`BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` 作为默认限制（`workspaceRoots` 仅作 UI 快捷入口，可为空）；Hub/Runner 接受任意合法绝对路径 `cwd`；只校验路径合法性与存在性；权限不足返回 `permission_denied` + OS 授权入口（macOS TCC/FDA、Linux polkit/sudo、Windows UAC）；多租户隔离靠 per-machine 凭据绑定，不靠目录白名单 |
 | **7. 彻底全面转 Rust，彻底淘汰旧栈** | 全部任务（`W2-03`/`W3-01`/`W3-02`/`W3-04`/`W3-06` 为终态门） | **✅ 已确认（2027-01-01）：全面迁移到 Rust，旧 TS 栈/旧实现全部物理淘汰；不留双轨、不留旧回退** | 终态门禁：`core-bridge` = 0 文件、旧 TS 影子状态 = 0 LOC、`shared/` = 0 文件、`android-next/ios-next` = 0 文件、旧 MCP 胶水/明文 `SESSION_TOKEN` = 0、旧 TS 栈与旧工作流 0 引用；业务逻辑/状态/协议/存储/数据层/CLI/Runtime 100% Rust（Wasm/UniFFI），仅 Web 与移动端保无业务逻辑原生呈现 UI；任何缺失功能在 Rust 层实现，禁止写回 TS/Bun/旧桥接 |
+| **8. 全栈统一版本与构建身份系统** | `2.2-W0-10`（P9） | **✅ 已确认（2027-01-01）：建立 Runtime / 前端 / Hub / API 全端统一版本管理，自动追踪版本号、构建号、构建日期与短 SHA** | 根 `VERSION` 单一真源；Rust `build.rs` 与 Vite 编译期自动注入 `BuildStamp { version, buildNumber, gitSha, builtAt, channel, target }`，叠加 API/协议版本与无缓存 `/version.json`；设置「关于」与机器列表完整展示全部维度，部署脚本拒发 `-dirty`，彻底结束“反复部署但版本号一直不变”的盲区 |
 
 ---
 
