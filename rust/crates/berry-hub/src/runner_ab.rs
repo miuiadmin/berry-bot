@@ -241,6 +241,7 @@ async fn register_draining_turns(
             .or_insert_with(|| crate::state::ActiveTurn {
                 turn_id: Some(turn.turn_id.clone()),
                 started_at_ms: turn.started_at_ms,
+                waiting_since_ms: turn.started_at_ms,
                 machine_id: Some(machine_id.to_string()),
                 command_id: None,
                 prompt_message_id: turn.prompt_message_id.clone(),

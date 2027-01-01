@@ -203,7 +203,7 @@ async fn say_if_quiet(
             .turn_notice_count(session_id, turn_id, QUEUED_CODE)
             .await
             .unwrap_or((0, None));
-        let waited_ms = now_ms.saturating_sub(turn.started_at_ms).max(0) as u64;
+        let waited_ms = queued_wait_ms(turn.waiting_since_ms, now_ms);
         let since_line_ms = last_said_at_ms.map(|at| now_ms.saturating_sub(at).max(0) as u64);
         let Some(waited_ms) = queued_due(waited_ms, since_line_ms, said) else {
             return false;
@@ -328,6 +328,18 @@ async fn say_if_quiet(
     }
 }
 
+/// How long a queued prompt has waited: from its hand-off clock, never from
+/// `started_at_ms` (which stays 0 until `turn.started`). A placeholder with
+/// no recorded hand-off time starts its clock now, never at the epoch.
+fn queued_wait_ms(waiting_since_ms: i64, now_ms: i64) -> u64 {
+    let waiting_since_ms = if waiting_since_ms > 0 && waiting_since_ms <= now_ms {
+        waiting_since_ms
+    } else {
+        now_ms
+    };
+    now_ms.saturating_sub(waiting_since_ms).max(0) as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,6 +357,16 @@ mod tests {
             last_event_at_ms: last_event,
             turn_id: "turn_1",
         }
+    }
+
+    #[test]
+    fn queued_wait_counts_from_handoff_not_from_start_or_epoch() {
+        let clock = 1_000_000;
+        assert_eq!(queued_wait_ms(clock - 20_000, clock), 20_000);
+        // Unstarted placeholder with no hand-off recorded: clock starts now.
+        assert_eq!(queued_wait_ms(0, clock), 0);
+        // A future hand-off clock cannot go negative.
+        assert_eq!(queued_wait_ms(clock + 5_000, clock), 0);
     }
 
     #[test]

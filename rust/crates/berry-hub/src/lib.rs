@@ -65,6 +65,7 @@ pub mod session_view;
 pub mod sessions_http;
 pub mod sse_snapshot_http;
 pub mod state;
+mod state_hydrate;
 pub mod telemetry;
 pub mod terminal;
 pub mod timeline;

@@ -596,6 +596,7 @@ pub async fn steer_queued_prompt(
             ActiveTurn {
                 turn_id: Some(turn_id.clone()),
                 started_at_ms: 0,
+                waiting_since_ms: crate::state::now_ms(),
                 machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                 command_id: Some(item.command_id.clone()),
                 prompt_message_id: Some(item.client_message_id.clone()),
@@ -978,6 +979,7 @@ pub(crate) async fn dispatch_session_head_locked(state: &AppState, session_id: &
                 ActiveTurn {
                     turn_id: Some(turn_id),
                     started_at_ms: 0,
+                    waiting_since_ms: crate::state::now_ms(),
                     machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                     command_id: Some(item.command_id.clone()),
                     prompt_message_id: Some(item.client_message_id.clone()),
