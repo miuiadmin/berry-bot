@@ -16,10 +16,32 @@ fn log_format_is_json(raw: Option<&str>) -> bool {
 }
 
 fn init_tracing() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let json = log_format_is_json(std::env::var("BERRY_LOG_FORMAT").ok().as_deref());
+    let otlp = berry_hub::otlp_logs::layer_from_env();
+    if let Some(otlp) = otlp {
+        // BERRY_OTLP_LOGS_URL: stdout layer plus background OTLP/HTTP JSON export.
+        let registry = tracing_subscriber::registry().with(filter).with(otlp);
+        if json {
+            let _ = registry
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .json()
+                        .with_current_span(true)
+                        .with_span_list(false),
+                )
+                .try_init();
+        } else {
+            let _ = registry.with(tracing_subscriber::fmt::layer()).try_init();
+        }
+        return;
+    }
     // BERRY_LOG_FORMAT=json emits one JSON object per line (NDJSON) with the
     // current span attached, for log collectors; the default stays plain text.
-    if log_format_is_json(std::env::var("BERRY_LOG_FORMAT").ok().as_deref()) {
+    if json {
         let _ = tracing_subscriber::fmt()
             .json()
             .with_current_span(true)

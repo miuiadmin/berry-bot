@@ -36,6 +36,7 @@ pub mod modes;
 pub mod native_push;
 pub mod notice_planner;
 pub mod notify;
+pub mod otlp_logs;
 pub mod peer_tools;
 pub mod prompt_delivery;
 pub mod push;
