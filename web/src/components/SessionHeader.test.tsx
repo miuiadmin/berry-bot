@@ -262,6 +262,15 @@ describe('SessionHeader', () => {
         expect(screen.queryByRole('menuitem', { name: /Sync Pi history/ })).toBeNull()
     })
 
+    it('never makes the header an accidental vertical scroll container', () => {
+        const { container } = renderHeader(baseSession())
+        const root = container.firstElementChild as HTMLElement
+        // overflow-x-hidden computes overflow-y to auto; a hairline overflow
+        // then paints a draggable scrollbar over the header in WebViews.
+        expect(root.className).toContain('overflow-x-clip')
+        expect(root.className).not.toContain('overflow-x-hidden')
+    })
+
     it('shows only Back, title, workspace toggle and the more menu in the header', () => {
         const onToggleWorkspacePanel = vi.fn()
         render(

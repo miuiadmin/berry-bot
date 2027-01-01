@@ -493,7 +493,7 @@ export function SessionHeader(props: {
 
     return (
         <>
-            <div className="min-w-0 w-full max-w-full overflow-x-hidden bg-[var(--app-bg)] pt-[var(--route-safe-area-top,env(safe-area-inset-top))]">
+            <div className="min-w-0 w-full max-w-full overflow-x-clip bg-[var(--app-bg)] pt-[var(--route-safe-area-top,env(safe-area-inset-top))]">
                 <div className="mx-auto flex w-full max-w-content min-w-0 items-center gap-1.5 py-2.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:gap-2 sm:p-3">
                     {/* Back button */}
                     <button
