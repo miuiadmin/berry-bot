@@ -566,6 +566,48 @@ fn thinking_block_fallback_tool_progress_and_summary() {
 }
 
 #[test]
+fn claude_tool_progress_heartbeat_resolves_synthetic_id_to_running_call() {
+    // Captured from Claude Code 2.1.358 while a foreground Bash ran past 30s
+    // and 60s: the heartbeat carries `<call>-heartbeat-<n>` in `tool_use_id`
+    // and the real call id in `parent_tool_use_id`. Both older direct-id and
+    // the real heartbeat shape must land on the running call.
+    let mut state = ClaudeTurnState::new("turn_heartbeat");
+    let events = parse_lines(
+        &[
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"call_bash_1","name":"Bash","input":{"command":"for i in 1 2 3; do echo tick$i; sleep 10; done"}}]}}"#,
+            r#"{"type":"system","subtype":"task_started","task_id":"bqq3o38rl","run_id":"0mycynskl-3f93b502","tool_use_id":"call_bash_1","description":"Print seven tick markers ten seconds apart","is_backgrounded":false,"task_type":"local_bash"}"#,
+            r#"{"type":"tool_progress","tool_use_id":"call_bash_1-heartbeat-0","tool_name":"Bash","parent_tool_use_id":"call_bash_1","elapsed_time_seconds":30,"heartbeat":true,"description":"Print seven tick markers ten seconds apart"}"#,
+            r#"{"type":"tool_progress","tool_use_id":"call_bash_1-heartbeat-1","tool_name":"Bash","parent_tool_use_id":"call_bash_1","elapsed_time_seconds":60,"heartbeat":true,"description":"Print seven tick markers ten seconds apart"}"#,
+        ],
+        &mut state,
+    );
+    let updates: Vec<_> = events
+        .iter()
+        .filter_map(|p| match p {
+            BerryEventPayload::ToolUpdated { tool } => Some(tool.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(updates.len(), 2);
+    for (i, expected) in [30.0_f64, 60.0_f64].into_iter().enumerate() {
+        let tool = &updates[i];
+        assert_eq!(tool.call_id, "call_bash_1");
+        assert_eq!(tool.status, ToolStatus::InProgress);
+        let progress = tool.progress.as_ref().expect("progress");
+        assert_eq!(progress["elapsedSeconds"].as_f64(), Some(expected));
+        assert_eq!(progress["heartbeat"].as_bool(), Some(true));
+        assert_eq!(progress["toolName"].as_str(), Some("Bash"));
+        assert_eq!(
+            progress["description"].as_str(),
+            Some("Print seven tick markers ten seconds apart")
+        );
+    }
+    // The synthetic heartbeat id never becomes a tool call of its own.
+    assert!(state.tools.contains_key("call_bash_1"));
+    assert!(!state.tools.contains_key("call_bash_1-heartbeat-0"));
+}
+
+#[test]
 fn real_claude_2_1_358_stream_sample_parses_into_unified_events() {
     // Captured from `claude -p ... --output-format stream-json --verbose
     // --include-partial-messages` (Claude Code 2.1.358): init, status,
