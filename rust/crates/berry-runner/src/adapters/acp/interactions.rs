@@ -290,6 +290,47 @@ pub(super) fn prompt_content(
     content
 }
 
+/// Update a waiting `job_output` tool with live output from the DSH job
+/// registry. Returns the `ToolOutput` event to emit when a tool matched.
+pub(super) fn apply_job_output(
+    state: &mut AcpTurnState,
+    job_id: &str,
+    call_id: Option<&str>,
+    text: &str,
+) -> Option<AdapterEvent> {
+    let target = call_id
+        .filter(|id| {
+            state
+                .tools
+                .get(*id)
+                .is_some_and(|record| !record.status.is_terminal())
+        })
+        .map(str::to_string)
+        .or_else(|| {
+            state.tools.iter().find_map(|(id, record)| {
+                if record.status.is_terminal() {
+                    return None;
+                }
+                let input = record.input.as_ref()?;
+                let wanted = input
+                    .get("job_id")
+                    .or_else(|| input.get("jobId"))
+                    .or_else(|| input.get("jobID"))
+                    .and_then(Value::as_str)?;
+                (wanted == job_id).then(|| id.clone())
+            })
+        })?;
+    let mut record = state.tools.get(&target).cloned()?;
+    record.output = Some(json!([{ "type": "text", "text": text }]));
+    record.output_offset = Some(text.chars().count() as u64);
+    state.tools.insert(target.clone(), record.clone());
+    Some(
+        AdapterEvent::new(BerryEventPayload::ToolOutput { tool: record })
+            .with_item(target)
+            .with_native_type("dsh/job-output"),
+    )
+}
+
 /// Say something in the session that is neither the agent's nor a failure of
 /// the turn — a setting that could not be applied, for instance.
 pub(super) fn emit_notice(events: &crate::adapter::EventSink, message: &str) {

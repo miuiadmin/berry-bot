@@ -165,6 +165,11 @@ pub(crate) fn parse_notice(raw: &Value) -> Option<Notice> {
             root_call_id: optional_short(raw.get("rootCallId"), 128)?,
             owner: optional_short(raw.get("owner"), 128)?,
         },
+        "job-output" => Notice::JobOutput {
+            job_id: bounded(raw.get("jobId")?, 128)?,
+            call_id: optional_short(raw.get("callId"), 128)?,
+            text: optional_bounded(raw.get("text"), 4000)?.unwrap_or_default(),
+        },
         "job-settled" => Notice::JobSettled {
             job_id: bounded(raw.get("jobId")?, 128)?,
             status: bounded(raw.get("status")?, 32)?,
@@ -249,6 +254,7 @@ fn pacing(notice: &Notice) -> (&'static str, Duration) {
         Notice::TodoList { .. } => ("todo-list", Duration::ZERO),
         Notice::PlanMode { .. } => ("plan-mode", Duration::ZERO),
         Notice::JobStarted { .. } => ("job-started", Duration::ZERO),
+        Notice::JobOutput { .. } => ("job-output", Duration::ZERO),
         Notice::JobSettled { .. } => ("job-settled", Duration::ZERO),
         Notice::CommandDone { .. } => ("command-done", Duration::ZERO),
         Notice::GoalChange { .. } => ("goal-change", Duration::ZERO),
@@ -464,6 +470,9 @@ pub fn notice_message(notice: &Notice) -> String {
                 .map(|kind| format!(" [{kind}]"))
                 .unwrap_or_default()
         ),
+        Notice::JobOutput { job_id, text, .. } => {
+            format!("DSH job {job_id} output: {}", clean_detail_limit(text, 400))
+        }
         Notice::JobSettled {
             job_id,
             status,
