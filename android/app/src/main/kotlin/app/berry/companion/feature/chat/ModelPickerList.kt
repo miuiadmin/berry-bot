@@ -197,6 +197,17 @@ internal fun ModelPickerRows(
     val shown = ModelPickerList.filter(options, filter)
     val unreachable = ModelPickerList.unreachableGroups(options)
     val sizes = ModelPickerList.gatewaySizes(options)
+    // Runtime machine + protocol of each channel, for the heading (P10); empty when the hub sent none.
+    val gatewayMeta = options.filter { it.group != null && (it.sourceRuntime != null || it.sourceProtocol != null) }
+        .groupBy { it.group!! }
+        .mapValues { (_, rows) ->
+            val row = rows.first { it.sourceRuntime != null || it.sourceProtocol != null }
+            listOfNotNull(
+                row.sourceRuntime?.takeIf { it.isNotBlank() }?.let { "Runtime · $it" },
+                row.sourceProtocol?.takeIf { it.isNotBlank() }?.let { "Protocol · $it" },
+            ).joinToString("   ")
+        }
+        .filterValues { it.isNotEmpty() }
     val long = ModelPickerList.isLong(options)
     val foldByDefault = ModelPickerList.foldsGatewaysByDefault(options)
     // The gateway the picked row is on is the one that starts open when the others start folded.
@@ -310,12 +321,13 @@ internal fun ModelPickerRows(
                     ModelGatewayHeading(
                         name = group,
                         note = note,
+                        meta = gatewayMeta[group],
                         expanded = expanded,
                         unreachable = away != null,
                         onToggle = { toggle(group, isFolded(group)) },
                     )
                 } else {
-                    GroupTitle(text = group, note = note)
+                    GroupTitle(text = group, note = note, meta = gatewayMeta[group])
                 }
 
                 val rowsBody: @Composable () -> Unit = {
@@ -378,6 +390,7 @@ internal fun ModelPickerRows(
 private fun ModelGatewayHeading(
     name: String,
     note: String,
+    meta: String? = null,
     expanded: Boolean,
     unreachable: Boolean = false,
     onToggle: () -> Unit,
@@ -399,17 +412,27 @@ private fun ModelGatewayHeading(
             .testTag(MODEL_PICKER_GATEWAY_TAG),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = if (unreachable) tokens.hint else tokens.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = if (unreachable) tokens.hint else tokens.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta != null) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = tokens.hint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Spacer(Modifier.width(8.dp))
         Box(
             modifier = Modifier
@@ -450,7 +473,7 @@ private fun ModelGatewayHeading(
 
 /** Berry Design non-collapsible gateway header for compact model lists. */
 @Composable
-internal fun GroupTitle(text: String, note: String? = null) {
+internal fun GroupTitle(text: String, note: String? = null, meta: String? = null) {
     val tokens = MaterialTheme.berryTokens
     Row(
         modifier = Modifier
@@ -458,17 +481,27 @@ internal fun GroupTitle(text: String, note: String? = null) {
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = tokens.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = tokens.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta != null) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = tokens.hint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (note != null) {
             Spacer(Modifier.width(8.dp))
             Box(

@@ -20,10 +20,12 @@
 
 - **采集**：`hub.collect` 现自动读取 Claude Code（`settings.json` env + `modelSettings`/`model`/席位）、Codex（`config.toml` providers + `auth.json`）、DSH（全局与在用 profile 的 `cordis.patch.yml` `llm-pi-ai` provider，key 从 env→`.credentials.yaml` `refs`，备份 profile 跳过）与 Pi（`~/.pi/agent/models.json`，`$PI_CODING_AGENT_DIR` 可覆盖；`$ENV`/`${ENV}` key 引用解析）；全部上报为 `CollectedGateway`，不调用 `/v1/models`。Hub 按地址+平台 facet 合并、默认全开、密封 key、首报机为 `servingRuntimeId`；ACP 系（pi/opencode/cursor/copilot/agy）以通用 facet + `collectedPlatform` 落源。
 - **分发与热载**：`hub.gateway.configure` 把「绑定到该 Runtime」的渠道 routes+key（+ 派生 relay token）经 WSS 推给该 Runtime 的内置网关；Runner 网关路由表锁内原子替换、支持内存 `apiKey`、`x-berry-source-id` 精确选路、hub relay token 鉴权。Hub 在 runner 上线、采集、改源/改 key/改绑定/增删模型后自动重推。
-- **中继**：对声明 `gatewayRoutes` 的 Runtime，hub relay 一律经该 Runtime 内置网关（`http://127.0.0.1:18790/{tail}`，带 relay token + `x-berry-source-id`）出上游，hub 不再直连上游；旧 Runtime（未声明能力）保留兼容路径直至升级。旧回环引擎源（地址即内置网关）按原 key 直呼该网关。
+- **本机网关单入口**：Claude Code / Codex / DSH 的启动配置（`ANTHROPIC_BASE_URL`、per-turn provider `base_url`、DSH overlay `baseURL`）全部指向本机 `http://127.0.0.1:18790/s/{sourceId}`（固定 DSH 路由指向 `http://127.0.0.1:18790`）；凭据仍是会话 relay token。Runner 网关按 `/s/{sourceId}/...` 路径（或 hub 的 `x-berry-source-id` 头）精确选渠道。
+- **中继**：hub 给每台 Runtime 下发两类路由：绑定给它的直连路由（带地址+密封 key，排前）+ 由别的 Runtime 服务的模型中转路由（无 key、`relayViaHub`、agent facet）；本机网关收到中转路由时把原请求（方法/头/体/query，保留 Agent 会话 token）转发到 hub relay `/api/v1/relay/{agent}/{sourceId}/{tail}`，由 hub 鉴权/审计/预算/熔断后交目标 Runtime 小网关出上游；hub 不再直连上游。旧 Runtime（未声明 `gatewayRoutes`）保留兼容路径直至升级；旧回环引擎源按原 key 直呼该网关。
 - **只砍发现、保留探活**：`discover` / `absorb_listing` / `/sources/{id}/discover` 已删；`berry-probe` 只做一 token 请求连通性探活（无声明模型时 `skipped/no-model`）；迁移 `0046_purge_discovered_models.sql` 清 `origin=discovered`、把剩余隐藏模型设为显示、bump catalog revision。
 - **Web**：模型设置网关卡新增「服务 Runtime」选择器并移除「读取网关模型列表」按钮；模型弹窗首屏只显示当前渠道全部模型并按组展开；切换渠道页面按渠道分组可点击选中/展开，组头显示 (a) 服务 Runtime 机器 (b) 模型协议 (c) 渠道名；`/api/v1/models` 行新增 `sourceRuntime`/`sourceProtocol` 并透传到选项。
-- **仍待**：launch plan 把 Agent 进程本身直连本机 `127.0.0.1:18790`（当前 Agent 仍走 hub relay，由 hub 中继到目标 Runtime 小网关）；Android 端模型设置与选择器同款交互；Web 产物部署上线。
+- **Android（部分）**：模型设置网关卡新增「服务 Runtime」选择（清除/改绑）并移除「读取网关模型列表」按钮；wire/catalog option 透传 `sourceRuntime`/`sourceProtocol`，Android 网关分组标题显示 Runtime/协议。仍待 Android 端完整「切换渠道页面」分组展开交互（当前仍为单列表）。
+- **仍待**：其余 ACP 平台采集器（OpenCode/Cursor/Copilot/Agy）；Web/Android 产物与 hub/runner 新构建的部署上线。
 
 ## 1. 它是什么（2.1 现状实现）
 

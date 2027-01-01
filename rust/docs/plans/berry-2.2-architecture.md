@@ -357,7 +357,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | `2.2-W3-03` | 部分（**compat 已冻结**） | `1877168b`/`aed743b9`/`e5174eaf`/`33e80ef2`；`250f52a9`（`CoreHubStream.kt`）与 `abd8370e`（`CompatSessionRoutes.kt` 等 5,953 LOC）**按红队 FIX-02 立即冻结，禁止继续扩写兼容壳，待 `W1-07` 后直切 Rust Presenter 并物理删除** | 冻结 `android/.../data/compat/`；待 `W1-07` 落地后 Android/iOS 直消费 6 大 Presenter + 物理删 compat + `contracts/` 抽离 |
 | `2.2-W3-05` | 部分 | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx（见 §0.1） | OOB 真机救援演练留账；A3 巨石清零（现 **7 个** Hub/Store 文件 >1,500 行，含 `berry-hub/src/config.rs` 1,511 LOC） |
 
-- **2027-01-01 · `2.2-W1-08` P10 进行中**：已合入 ①全平台采集（Claude/Codex/DSH/Pi）；②`hub.gateway.configure` 路由+key 下发与本机网关热载；③中继经服务 Runtime 小网关（新 Runner 能力门控，hub 不再直连上游）；④删除模型发现、连通性探活改一 token、迁移清 `discovered` 并默认全开；⑤Web 网关卡服务 Runtime + 移除发现按钮、模型弹窗首屏当前渠道展开、切换渠道分组页显示 Runtime 机器/协议/渠道名；⑥Pi ACP 采集。仍在做：launch plan 本机网关单入口、Android 同款交互、Web 部署。
+- **2027-01-01 · `2.2-W1-08` P10 进行中**：已合入 ①全平台采集（Claude/Codex/DSH/Pi）；②`hub.gateway.configure` 路由+key 下发与本机网关热载；③中继经服务 Runtime 小网关（新 Runner 能力门控，hub 不再直连上游）；④删除模型发现、连通性探活改一 token、迁移清 `discovered` 并默认全开；⑤Web 网关卡服务 Runtime + 移除发现按钮、模型弹窗首屏当前渠道展开、切换渠道分组页显示 Runtime 机器/协议/渠道名；⑥Pi ACP 采集。随后：launch plan 已切换为 Agent 进程只连本机网关 `/s/{sourceId}`（中转路由回 hub relay）；Android 已落服务 Runtime 选择/移除发现按钮/分组元数据，仍待完整渠道切换页；余 OpenCode/Cursor/Copilot/Agy 采集与 Web/Android/hub/runner 上线部署。
 
 ### 4.2 混版本双读与零停机回滚兼容窗矩阵（红队 FIX-10 硬门禁）
 

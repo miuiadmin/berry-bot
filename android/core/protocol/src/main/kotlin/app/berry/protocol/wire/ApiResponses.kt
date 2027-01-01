@@ -879,6 +879,10 @@ data class ClaudeModelSummary(
     val sourceId: String? = null,
     /** That gateway's name; rows of one gateway sit under it. */
     val sourceName: String? = null,
+    /** The Agent Runtime machine serving that gateway (`2.2-W1-08` / P10). */
+    val sourceRuntime: String? = null,
+    /** The gateway's upstream protocol. */
+    val sourceProtocol: String? = null,
     /** `false` = shown but not pickable on this machine, with [unavailableReason] saying why. */
     val available: Boolean? = null,
     /** The hub's code of why not (`machine-offline`, `machine-old-runner`, …). */
@@ -925,6 +929,8 @@ data class PiModelSummary(
     val modelId: String,
     val name: String? = null,
     val contextWindow: Long? = null,
+    val sourceRuntime: String? = null,
+    val sourceProtocol: String? = null,
     val reasoning: Boolean? = null,
     val thinkingLevelMap: Map<String, String?>? = null,
 )
@@ -959,6 +965,10 @@ data class DshModelSummary(
     val sourceId: String? = null,
     /** That gateway's name; rows of one gateway sit under it. */
     val sourceName: String? = null,
+    /** The Agent Runtime machine serving that gateway (`2.2-W1-08` / P10). */
+    val sourceRuntime: String? = null,
+    /** The gateway's upstream protocol. */
+    val sourceProtocol: String? = null,
     /** `false` = shown but not pickable on this machine, with [unavailableReason] saying why. */
     val available: Boolean? = null,
     /** The hub's code of why not (`machine-offline`, `machine-old-runner`, `no-key`, `not-mounted`, …). */

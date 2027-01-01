@@ -3,6 +3,8 @@ package app.berry.companion.feature.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.berry.companion.R
+import app.berry.companion.feature.chat.OptionRow
 import app.berry.companion.ui.components.BerryAlertDialog
 import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonSize
@@ -93,6 +97,7 @@ fun SettingsModelsScreen(
         onRenameSource = viewModel::renameSource,
         onSetSourceAddress = viewModel::setSourceAddress,
         onSetSourceFastModel = viewModel::setSourceFastModel,
+        onSetSourceServingRuntime = viewModel::setSourceServingRuntime,
         onSetSourceContext1m = viewModel::setSourceContext1m,
         onDiscoverSource = viewModel::discoverSource,
         onDeleteSource = viewModel::deleteSource,
@@ -132,6 +137,7 @@ internal fun SettingsModelsContent(
     onRenameSource: suspend (String, String) -> Unit,
     onSetSourceAddress: suspend (String, String) -> Unit,
     onSetSourceFastModel: suspend (String, String?) -> Unit,
+    onSetSourceServingRuntime: suspend (String, String?) -> Unit = { _, _ -> },
     onSetSourceContext1m: (String, Boolean) -> Unit,
     onDiscoverSource: (String) -> Unit,
     onDeleteSource: suspend (String) -> Unit,
@@ -158,6 +164,7 @@ internal fun SettingsModelsContent(
     var filterText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ModelsDeleteTarget?>(null) }
     var sourceEditTarget by remember { mutableStateOf<SourceEditTarget?>(null) }
+    var servingRuntimeTarget by remember { mutableStateOf<ModelCatalogSourceView?>(null) }
     var renameModelTarget by remember { mutableStateOf<ModelCatalogModel?>(null) }
     var disableConfirmOpen by remember { mutableStateOf(false) }
 
@@ -361,7 +368,6 @@ internal fun SettingsModelsContent(
                         placement = placement,
                         machines = machines,
                         busy = state.mutationBusy,
-                        discovering = state.discoveringSourceId == source.id,
                         folded = q.isEmpty() && source.id in foldedSourceIds,
                         onToggleFold = {
                             foldedSourceIds = if (source.id in foldedSourceIds) foldedSourceIds - source.id
@@ -371,7 +377,7 @@ internal fun SettingsModelsContent(
                         onEditAddress = { sourceEditTarget = SourceEditTarget.Address(source) },
                         onEditFastModel = { sourceEditTarget = SourceEditTarget.FastModel(source) },
                         onToggleContext1m = { onSetSourceContext1m(source.id, it) },
-                        onDiscover = { onDiscoverSource(source.id) },
+                        onEditServingRuntime = { servingRuntimeTarget = source },
                         onAddModel = { sourceEditTarget = SourceEditTarget.AddModel(source) },
                         onDeleteSource = { deleteTarget = ModelsDeleteTarget.Source(source) },
                         onToggleModel = onToggleModelShown,
@@ -517,6 +523,64 @@ internal fun SettingsModelsContent(
             onSetAddress = onSetSourceAddress,
             onSetFastModel = onSetSourceFastModel,
             onAddModel = onAddModel,
+        )
+    }
+
+    servingRuntimeTarget?.let { source ->
+        var busy by remember(source.id) { mutableStateOf(false) }
+        var err by remember(source.id) { mutableStateOf<String?>(null) }
+        val failText = stringResource(R.string.settings_models_save_failed)
+        BerryAlertDialog(
+            onDismissRequest = { if (!busy) servingRuntimeTarget = null },
+            title = { Text(stringResource(R.string.settings_models_gateway_serving_runtime)) },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    // None first: clearing the binding.
+                    val choose: (String?) -> Unit = { runtimeId ->
+                        busy = true
+                        err = null
+                        scope.launch {
+                            try {
+                                onSetSourceServingRuntime(source.id, runtimeId)
+                                servingRuntimeTarget = null
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (e: Exception) {
+                                err = e.message?.takeIf { it.isNotBlank() } ?: failText
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                    OptionRow(
+                        label = stringResource(R.string.settings_models_gateway_serving_runtime_none),
+                        selected = source.servingRuntimeId == null,
+                        enabled = !busy,
+                        onClick = { if (!busy) choose(null) },
+                        modifier = Modifier.testTag("serving-runtime-none"),
+                    )
+                    machines.forEach { machine ->
+                        OptionRow(
+                            label = machine.name.ifBlank { machine.machineId },
+                            selected = source.servingRuntimeId == machine.machineId,
+                            enabled = !busy,
+                            onClick = { if (!busy) choose(machine.machineId) },
+                            modifier = Modifier.testTag("serving-runtime-${machine.machineId}"),
+                        )
+                    }
+                    err?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                BerryDialogDismissButton(
+                    label = stringResource(R.string.dialog_close),
+                    enabled = !busy,
+                    onClick = { servingRuntimeTarget = null },
+                )
+            },
         )
     }
 
@@ -782,14 +846,13 @@ private fun CatalogGatewayCard(
     placement: CatalogCardPlacement?,
     machines: List<ModelCatalogMachineStatus>,
     busy: Boolean,
-    discovering: Boolean,
     folded: Boolean,
     onToggleFold: () -> Unit,
     onRenameSource: () -> Unit,
     onEditAddress: () -> Unit,
     onEditFastModel: () -> Unit,
     onToggleContext1m: (Boolean) -> Unit,
-    onDiscover: () -> Unit,
+    onEditServingRuntime: () -> Unit,
     onAddModel: () -> Unit,
     onDeleteSource: () -> Unit,
     onToggleModel: (String, Boolean) -> Unit,
@@ -883,6 +946,18 @@ private fun CatalogGatewayCard(
                         )
                     }
 
+                    val servingName = source.servingRuntimeId
+                        ?.let { id -> machines.firstOrNull { it.machineId == id }?.name?.takeIf { n -> n.isNotBlank() } ?: id }
+                        ?: stringResource(R.string.settings_models_gateway_serving_runtime_none)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { onEditServingRuntime() }.padding(vertical = 4.dp).testTag("gateway-serving-runtime-${source.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(stringResource(R.string.settings_models_gateway_serving_runtime), style = MaterialTheme.typography.bodyMedium, color = tokens.fg)
+                        Text(servingName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
                     // Key holders — one line per agent (web `SourceKeyHolders`):
                     // whose key it is, then the machines that hold it, each read
                     // online or away. A line nobody holds is said to be empty
@@ -950,14 +1025,6 @@ private fun CatalogGatewayCard(
                     }
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BerryButton(
-                            label = stringResource(if (discovering) R.string.settings_models_gateway_discovering else R.string.settings_models_gateway_discover),
-                            onClick = onDiscover,
-                            enabled = !discovering && !busy,
-                            size = BerryButtonSize.Small,
-                            variant = BerryButtonVariant.Outline,
-                            modifier = Modifier.testTag("gateway-discover-${source.id}"),
-                        )
                         BerryButton(
                             label = stringResource(R.string.settings_models_gateway_add_model),
                             onClick = onAddModel,
