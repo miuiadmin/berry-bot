@@ -97,6 +97,13 @@ pub struct ChildRecord {
     /// `ps -o lstart=` start marker; guards against pid reuse.
     #[serde(default)]
     pub start_marker: Option<String>,
+    /// A/B slot that owned the runner when the child was spawned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_slot: Option<String>,
+    /// A/B generation that owned the child (a draining generation's live
+    /// children are never reaped by a newer generation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_generation: Option<u64>,
 }
 
 /// `kill(pid, 0)` liveness probe (Unix). Returns `false` for pid 0.
@@ -197,6 +204,8 @@ impl ProcessTracker {
             runner_pid: std::process::id(),
             started_at: now_ms(),
             start_marker: process_start_marker(pid),
+            owner_slot: crate::ab::current_slot().map(|slot| slot.as_str().to_string()),
+            owner_generation: crate::ab::current_generation(),
         };
         let path = self.record_path(pid);
         match atomic_write_json(&path, &record) {
@@ -452,6 +461,8 @@ mod tests {
             runner_pid: 1_000_000_000,
             started_at: now_ms(),
             start_marker: process_start_marker(pid),
+            owner_slot: None,
+            owner_generation: None,
         };
         atomic_write_json(&tracker.record_path(pid), &record).unwrap();
         let report = reap_orphans(&dir);
@@ -498,6 +509,8 @@ mod tests {
             runner_pid: 1_000_000_000,
             started_at: now_ms(),
             start_marker: Some("Thu Jan  1 00:00:00 1970".into()),
+            owner_slot: None,
+            owner_generation: None,
         };
         atomic_write_json(
             &children.join(format!("{}.json", std::process::id())),

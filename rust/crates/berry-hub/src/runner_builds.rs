@@ -522,6 +522,10 @@ fn message_for(state: &str, build: &RunnerBuildRow) -> String {
             "build {} is in place on the machine; its runner changes to it when nothing is running",
             build.version
         ),
+        "candidate_booting" => format!(
+            "build {} is installed in the inactive A/B slot on the machine; its candidate is booting and the hub cuts over when it is ready",
+            build.version
+        ),
         other => format!(
             "the machine's runner answered `{other}` for build {}",
             build.version
@@ -737,7 +741,7 @@ async fn upgrade_runner(
         }
     };
     if mode == "drain" {
-        if sent.state == "current" {
+        if sent.state == "current" || sent.state == "candidate_booting" {
             state.set_machine_draining(&id, false);
         } else {
             let effective_ms = if sent.state == "restarting" {

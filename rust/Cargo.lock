@@ -588,6 +588,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "berry-shim"
+version = "0.2.87"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "berry-store"
 version = "0.2.87"
 dependencies = [

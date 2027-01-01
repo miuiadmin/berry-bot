@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use server::GatewayState;
-pub use server::{router, serve};
+pub use server::{router, serve, serve_with_port_file};
 
 /// Default loopback address of the embedded gateway.
 pub const DEFAULT_BIND: &str = "127.0.0.1:18790";
@@ -335,8 +335,20 @@ pub fn spawn_in_background(state_dir: Option<&Path>) -> Option<std::sync::Arc<Ga
         );
     }
     let serve_state = state.clone();
+    let port_file = std::env::var(crate::ab::GATEWAY_PORT_FILE_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var(crate::ab::RUN_DIR_ENV)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(|dir| PathBuf::from(dir).join("gateway.port"))
+        });
     tokio::spawn(async move {
-        match serve(&bind, serve_state).await {
+        match serve_with_port_file(&bind, serve_state, port_file).await {
             Ok(()) => tracing::info!(bind = %bind, "embedded model gateway stopped"),
             Err(err) => {
                 tracing::warn!(bind = %bind, error = %err, "embedded model gateway could not listen")

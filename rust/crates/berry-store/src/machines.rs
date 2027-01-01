@@ -200,6 +200,36 @@ impl Store {
         Ok(())
     }
 
+    /// Record the active A/B generation a machine's runner announced
+    /// (`P12`), kept in `metadata.activeGeneration` so it survives a hub
+    /// restart and a draining generation can be validated after reconnect.
+    pub async fn set_machine_active_generation(&self, id: &str, generation: u64) -> Result<()> {
+        let now = now_ms();
+        let generation = i64::try_from(generation).unwrap_or(i64::MAX);
+        sqlx::query(
+            "UPDATE machines SET metadata = JSON_SET( \
+                 CASE WHEN JSON_TYPE(metadata) = 'OBJECT' THEN metadata ELSE JSON_OBJECT() END, \
+                 '$.activeGeneration', ?), \
+             updated_at = ? WHERE id = ?",
+        )
+        .bind(generation)
+        .bind(now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The active A/B generation persisted for a machine, if any.
+    pub async fn machine_active_generation(&self, id: &str) -> Result<Option<u64>> {
+        Ok(self
+            .get_machine(id)
+            .await?
+            .and_then(|machine| machine.metadata)
+            .and_then(|metadata| metadata.get("activeGeneration").cloned())
+            .and_then(|value| value.as_u64()))
+    }
+
     /// Reconcile persisted online state on hub startup (D12): no runner
     /// WebSocket can be connected yet, so any machine previously marked
     /// `online` is reset to `offline` until it sends `runner.hello`.

@@ -81,6 +81,14 @@ pub fn resolve_spool_dir_with(
     {
         return Some(PathBuf::from(raw));
     }
+    // A/B generation runtime isolation: a generation without an explicit
+    // spool path keeps its spool under its own `run/gen-<N>/spool`.
+    if let Some(run_dir) = env(crate::ab::RUN_DIR_ENV)
+        .map(|raw| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty())
+    {
+        return Some(PathBuf::from(run_dir).join("spool"));
+    }
     state_dir.map(|d| d.join("spool"))
 }
 

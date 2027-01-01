@@ -29,6 +29,31 @@ use berry_protocol::{
 /// Agent processes connect to (`2.2-W1-08` / P10). `BERRY_RUNNER_MODEL_GATEWAY_BIND`
 /// overrides the default bind when it names a loopback address.
 pub fn local_gateway_base() -> String {
+    if let Ok(url) = std::env::var(crate::ab::GATEWAY_URL_ENV)
+        && !url.trim().is_empty()
+    {
+        return url.trim().to_string();
+    }
+    // A/B dynamic loopback port: the gateway writes the actual address it
+    // bound here because the bind may have used port 0.
+    let port_file = std::env::var(crate::ab::GATEWAY_PORT_FILE_ENV)
+        .ok()
+        .map(|raw| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var(crate::ab::RUN_DIR_ENV)
+                .ok()
+                .map(|raw| raw.trim().to_string())
+                .filter(|raw| !raw.is_empty())
+                .map(|dir| PathBuf::from(dir).join("gateway.port"))
+        });
+    let read_port = || -> Option<String> {
+        let path = port_file.as_ref()?;
+        let text = std::fs::read_to_string(path).ok()?;
+        let addr = text.trim().to_string();
+        (!addr.is_empty()).then_some(addr)
+    };
     let bind = std::env::var("BERRY_RUNNER_MODEL_GATEWAY_BIND")
         .ok()
         .map(|value| value.trim().to_string())
@@ -40,6 +65,17 @@ pub fn local_gateway_base() -> String {
                 )
         });
     match bind {
+        Some(bind) if bind.ends_with(":0") => {
+            for _ in 0..100 {
+                if let Some(addr) = read_port() {
+                    return format!("http://{addr}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            read_port()
+                .map(|addr| format!("http://{addr}"))
+                .unwrap_or_else(|| berry_protocol::LOCAL_MODEL_GATEWAY_URL.to_string())
+        }
         Some(bind)
             if bind.starts_with("127.")
                 || bind.starts_with("localhost:")
@@ -47,7 +83,9 @@ pub fn local_gateway_base() -> String {
         {
             format!("http://{bind}")
         }
-        _ => berry_protocol::LOCAL_MODEL_GATEWAY_URL.to_string(),
+        _ => read_port()
+            .map(|addr| format!("http://{addr}"))
+            .unwrap_or_else(|| berry_protocol::LOCAL_MODEL_GATEWAY_URL.to_string()),
     }
 }
 

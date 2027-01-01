@@ -17,6 +17,8 @@ pub use adapters::pi;
 pub use adapters::pi::extension as pi_extension;
 
 pub use kit::adapter;
+pub mod ab;
+pub mod ab_commands;
 pub mod agent_sessions;
 pub(crate) mod agent_sessions_extra;
 pub mod attachments;

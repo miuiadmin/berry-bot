@@ -155,6 +155,9 @@ mod tests {
             relay_zstd: false,
             build_sha256: None,
             steering_agents: None,
+            slot: None,
+            generation: None,
+            role: "active".to_string(),
         }
     }
 

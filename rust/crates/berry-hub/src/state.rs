@@ -94,6 +94,12 @@ pub struct RunnerHandle {
     /// it said: what the machines API shows beside it, resolved against the
     /// builds the hub keeps (`runner_builds::builds_of_connected`).
     pub build_sha256: Option<String>,
+    /// A/B slot this runtime announced (`a` | `b`, `P12`), if any.
+    pub slot: Option<String>,
+    /// A/B generation announced in `runner.hello`, if any.
+    pub generation: Option<u64>,
+    /// `active` | `candidate` | `draining`.
+    pub role: String,
 }
 
 impl RunnerHandle {
@@ -241,6 +247,9 @@ pub struct AppState {
     pub model_catalog_source: String,
     pub model_catalog_updated_at: Option<i64>,
     pub runners: Arc<RwLock<HashMap<String, RunnerHandle>>>,
+    pub candidate_runners: Arc<RwLock<HashMap<String, RunnerHandle>>>,
+    pub draining_runners: Arc<RwLock<HashMap<String, Vec<RunnerHandle>>>>,
+    pub active_generations: Arc<RwLock<HashMap<String, u64>>>,
     pub subscribers: Arc<RwLock<HashMap<String, HashMap<u64, Subscriber>>>>,
     pub commands: Arc<RwLock<HashMap<String, CommandMeta>>>,
     /// Per-session active turn tracking (in-memory; lost on hub restart).
@@ -495,6 +504,9 @@ impl AppState {
             model_catalog_source: catalog.source,
             model_catalog_updated_at: catalog.updated_at,
             runners: Arc::new(RwLock::new(HashMap::new())),
+            candidate_runners: Arc::new(RwLock::new(HashMap::new())),
+            draining_runners: Arc::new(RwLock::new(HashMap::new())),
+            active_generations: Arc::new(RwLock::new(HashMap::new())),
             subscribers: Arc::new(RwLock::new(HashMap::new())),
             commands: Arc::new(RwLock::new(HashMap::new())),
             active_turns: Arc::new(RwLock::new(HashMap::new())),
@@ -683,18 +695,6 @@ impl AppState {
 
     pub fn next_conn_id(&self) -> u64 {
         self.next_conn_id.fetch_add(1, Ordering::Relaxed)
-    }
-
-    /// Whether connection `conn_id` said hello and has not said yet that its
-    /// offline spool is drained: what the runner did while the two were
-    /// apart is still on its way, and the hub has not heard what became of
-    /// the prompts it handed out before. Such a connection is handed no
-    /// prompt until it does.
-    pub fn is_replaying_spool(&self, conn_id: u64) -> bool {
-        self.awaiting_spool_drain
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains_key(&conn_id)
     }
 
     /// Maximum time a `drain` runner upgrade may hold new prompts on a busy

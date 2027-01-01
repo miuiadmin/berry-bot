@@ -592,6 +592,9 @@ pub async fn upgrade(
     watch: impl FnOnce() + Send + 'static,
 ) -> Result<RunnerUpgradeResult, RpcError> {
     let _one_at_a_time = one_at_a_time()?;
+    if crate::ab::enabled() {
+        return upgrade_ab(hub_url, params, &wanted_sha(params)).await;
+    }
     if !CAN_REPLACE {
         return Err(RpcError::new(
             "upgrade_unsupported",
@@ -608,6 +611,8 @@ pub async fn upgrade(
             state: "current".to_string(),
             previous_sha256: None,
             sha256: previous,
+            slot: None,
+            generation: None,
         });
     }
     // A build already beside the executable and whole need not come again:
@@ -649,6 +654,8 @@ pub async fn upgrade(
                     state: "restarting".to_string(),
                     previous_sha256: previous,
                     sha256: Some(wanted),
+                    slot: None,
+                    generation: None,
                 }),
                 Ok(false) => Err(RpcError::new(
                     "upgrade_not_applied",
@@ -663,6 +670,135 @@ pub async fn upgrade(
         state: "staged".to_string(),
         previous_sha256: previous,
         sha256: None,
+        slot: None,
+        generation: None,
+    })
+}
+
+fn wanted_sha(params: &RunnerUpgradeParams) -> String {
+    params.sha256.trim().to_ascii_lowercase()
+}
+
+/// A/B slot upgrade (`P12`): install the build into the inactive slot, write
+/// `slot-state.json` and boot a candidate process; the hub cuts traffic over
+/// on `runner.hello(role="candidate")` and drains this generation afterwards.
+async fn upgrade_ab(
+    hub_url: &str,
+    params: &RunnerUpgradeParams,
+    wanted: &str,
+) -> Result<RunnerUpgradeResult, RpcError> {
+    let store = crate::ab::SlotStore::from_env().map_err(|err| {
+        RpcError::new(
+            "upgrade_unsupported",
+            format!("A/B runtime root unavailable: {err}"),
+        )
+    })?;
+    let current_exe = executable().ok_or_else(|| {
+        RpcError::new(
+            "upgrade_unsupported",
+            "this runner cannot find its own executable",
+        )
+    })?;
+    let mut state = store.ensure_initialized(&current_exe).map_err(|err| {
+        RpcError::new(
+            "upgrade_slot_failed",
+            format!("cannot initialize slot layout: {err}"),
+        )
+    })?;
+    let previous = tokio::task::spawn_blocking(own_sha).await.ok().flatten();
+    if previous.as_deref() == Some(wanted) {
+        return Ok(RunnerUpgradeResult {
+            state: "current".to_string(),
+            previous_sha256: None,
+            sha256: previous,
+            slot: Some(state.active_slot.as_str().to_string()),
+            generation: Some(state.active_generation),
+        });
+    }
+    // Reuse an already installed candidate of the same hash instead of
+    // downloading tens of megabytes again.
+    let mut slot = state.candidate_slot.filter(|slot| {
+        store
+            .read_manifest(*slot)
+            .ok()
+            .and_then(|manifest| manifest.sha256)
+            .is_some_and(|sha| sha.eq_ignore_ascii_case(wanted))
+    });
+    let generation;
+    if let Some(existing) = slot {
+        generation = state
+            .candidate_generation
+            .unwrap_or_else(|| state.active_generation.saturating_add(1));
+        state.phase = "candidate_booting".to_string();
+        state.confirmed = false;
+        state.updated_at_ms = crate::state::now_ms();
+        let _ = store.save_state(&state);
+        tracing::info!(
+            slot = existing.as_str(),
+            generation,
+            "A/B candidate build already installed; booting it again"
+        );
+    } else {
+        let Some(origin) = crate::attachments::hub_origin(hub_url) else {
+            return Err(RpcError::new(
+                "upgrade_unsupported",
+                "the hub has no http origin to fetch the build from",
+            ));
+        };
+        let incoming = store
+            .root()
+            .join(format!(".incoming-{}.bin", &wanted[..wanted.len().min(16)]));
+        let _ = std::fs::remove_file(&incoming);
+        let _ = std::fs::remove_file(beside(&incoming, ".next"));
+        let result = stage_beside(crate::relay_calls::http(), &incoming, &origin, params).await;
+        if let Err(err) = result {
+            let _ = std::fs::remove_file(&incoming);
+            let _ = std::fs::remove_file(beside(&incoming, ".next"));
+            return Err(err);
+        }
+        if let Err(err) = std::fs::rename(beside(&incoming, ".next"), &incoming) {
+            let _ = std::fs::remove_file(&incoming);
+            let _ = std::fs::remove_file(beside(&incoming, ".next"));
+            return Err(RpcError::new(
+                "upgrade_write_failed",
+                format!("could not finalize downloaded build: {err}"),
+            ));
+        }
+        let _ = std::fs::remove_file(beside(&incoming, ".next.sha256"));
+        let installed = store.install_candidate(&incoming, wanted, params.version.as_deref());
+        let _ = std::fs::remove_file(&incoming);
+        let (installed_slot, installed_generation, _state) = installed.map_err(|err| {
+            RpcError::new(
+                "upgrade_slot_failed",
+                format!("cannot install candidate slot: {err}"),
+            )
+        })?;
+        slot = Some(installed_slot);
+        generation = installed_generation;
+    }
+    let slot = slot.expect("slot is set above");
+    if let Err(err) = crate::ab::launch_candidate(slot, generation) {
+        let _ = store.rollback_candidate();
+        return Err(RpcError::new(
+            "upgrade_candidate_failed",
+            format!(
+                "candidate slot {} could not be started: {err}",
+                slot.as_str()
+            ),
+        ));
+    }
+    tracing::info!(
+        slot = slot.as_str(),
+        generation,
+        sha256 = %wanted,
+        "A/B candidate installed and boot requested"
+    );
+    Ok(RunnerUpgradeResult {
+        state: "candidate_booting".to_string(),
+        previous_sha256: previous,
+        sha256: Some(wanted.to_string()),
+        slot: Some(slot.as_str().to_string()),
+        generation: Some(generation),
     })
 }
 
@@ -716,6 +852,9 @@ pub fn watch_for_idle(idle: Idle, shutdown: CancellationToken) {
 /// place now, before anything runs. `Ok(true)` when it was: the caller ends
 /// this process so that what runs the runner starts the new one.
 pub fn apply_staged_at_start() -> Result<bool, String> {
+    if crate::ab::enabled() {
+        return Ok(false);
+    }
     if !CAN_REPLACE {
         return Ok(false);
     }

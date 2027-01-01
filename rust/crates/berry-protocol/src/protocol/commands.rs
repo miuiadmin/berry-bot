@@ -707,6 +707,19 @@ pub struct RunnerHello {
     /// cannot, and ignored by a hub that knows nothing of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relays_model_calls: Option<bool>,
+    /// A/B runtime identity (`P12`): the disk slot this process runs from
+    /// (`a` | `b`). Absent on legacy single-binary runners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    /// Monotonic generation of this runtime slot: a newer generation may only
+    /// supersede an older one, and a draining generation reconnecting after a
+    /// hub restart presents its own (older) generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    /// `active` | `candidate` | `draining` (`P12`). Absent means `active`
+    /// (legacy runners replace the machine connection as before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 /// One turn a runner reports in [`RunnerHello::active_turns`].
@@ -906,6 +919,10 @@ pub struct TerminalExit {
     pub exit_code: Option<i32>,
     #[serde(default)]
     pub signal: Option<String>,
+    /// Why the PTY closed when it was not the process itself (`runtime_upgraded`
+    /// on an A/B cutover); clients reconnect on the new active generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// `terminal.error` notification (hub -> client). `code` is one of
@@ -1063,7 +1080,8 @@ pub struct RunnerUpgradeResult {
     /// `restarting`: the build is in place of the runner's own and the runner
     /// is about to end so that what runs it starts the new one; `staged`: in
     /// place beside it, put to use when nothing is running; `current`: the
-    /// runner already is this build.
+    /// runner already is this build; `candidate_booting` (`P12`): the build is
+    /// installed in the inactive A/B slot and a candidate process is starting.
     pub state: String,
     /// The SHA-256 of the build the runner ran before, hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1071,6 +1089,44 @@ pub struct RunnerUpgradeResult {
     /// The SHA-256 of the build in place now, hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// A/B slot the candidate was installed in (`a` | `b`), when `P12` is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    /// Generation the candidate boots with, when `P12` is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+}
+
+/// `hub.cutover` params (hub -> candidate runner, `P12`): switch the disk
+/// `current` link to this slot and enter the confirmation window.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubCutoverParams {
+    /// The slot the candidate runs from (`a` | `b`).
+    pub slot: String,
+    /// The monotonic generation being promoted.
+    pub generation: u64,
+}
+
+/// `hub.cutover` result (candidate runner -> hub).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubCutoverResponse {
+    pub ok: bool,
+    pub active_slot: String,
+    pub active_generation: u64,
+}
+
+/// `hub.drain` params (hub -> retiring runner notification).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubDrainParams {
+    /// Why this generation is being retired (`runtime_upgraded` by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The generation that took over, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor_generation: Option<u64>,
 }
 
 /// `runner.relay_chunk` notification params (runner -> hub): base64 bytes of

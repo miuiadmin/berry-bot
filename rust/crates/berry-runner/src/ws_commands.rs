@@ -59,6 +59,24 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             let params = frame.params.unwrap_or(Value::Null);
             match serde_json::from_value::<PromptCommandParams>(params) {
                 Ok(params) => {
+                    if shared.is_draining() {
+                        tracing::info!(
+                            command_id = %params.command_id,
+                            session_id = %params.session_id,
+                            "rejecting prompt on a draining A/B generation"
+                        );
+                        send_receipt(
+                            &shared.outbox,
+                            &params.command_id,
+                            "rejected",
+                            Some(RpcError::new(
+                                "runner_draining",
+                                "this runner generation is draining; the prompt must be routed to the active generation",
+                            )),
+                        )
+                        .await;
+                        return;
+                    }
                     tracing::info!(command_id = %params.command_id, session_id = %params.session_id, "hub.command.prompt received");
                     if let Some(cmid) = params
                         .client_message_id
@@ -396,6 +414,13 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                     shared.shutdown.cancel();
                 }
             });
+        }
+        methods::HUB_DRAIN => {
+            crate::ab_commands::handle_drain(frame.params.clone(), shared).await;
+        }
+        methods::HUB_CUTOVER => {
+            crate::ab_commands::handle_cutover(frame.id.clone(), frame.params.clone(), shared)
+                .await;
         }
         methods::HUB_COMMAND_CANCEL => {
             let params = frame.params.unwrap_or(Value::Null);

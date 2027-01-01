@@ -41241,6 +41241,15 @@
           ],
           "default": null
         },
+        "generation": {
+          "description": "Monotonic generation of this runtime slot: a newer generation may only\nsupersede an older one, and a draining generation reconnecting after a\nhub restart presents its own (older) generation.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "machineId": {
           "type": "string"
         },
@@ -41258,8 +41267,22 @@
             "null"
           ]
         },
+        "role": {
+          "description": "`active` | `candidate` | `draining` (`P12`). Absent means `active`\n(legacy runners replace the machine connection as before).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "runnerVersion": {
           "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slot": {
+          "description": "A/B runtime identity (`P12`): the disk slot this process runs from\n(`a` | `b`). Absent on legacy single-binary runners.",
           "type": [
             "string",
             "null"
@@ -48311,6 +48334,13 @@
           "format": "int32",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why the PTY closed when it was not the process itself (`runtime_upgraded`\non an A/B cutover); clients reconnect on the new active generation.",
+          "type": [
+            "string",
             "null"
           ]
         },

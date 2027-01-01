@@ -789,6 +789,8 @@ async fn runner_startup_reaps_live_orphan_child_from_dead_runner() {
         runner_pid: 1_000_000_000,
         started_at: now_ms(),
         start_marker: process_start_marker(pid),
+        owner_slot: None,
+        owner_generation: None,
     };
     atomic_write_json(
         &state_dir.join("children").join(format!("{pid}.json")),

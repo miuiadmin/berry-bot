@@ -181,6 +181,16 @@ pub fn router(state: Arc<GatewayState>) -> Router {
 /// Bind and serve until the process exits. Returns an error only when the
 /// listener cannot be bound (the caller logs it as a warning).
 pub async fn serve(bind: &str, state: Arc<GatewayState>) -> Result<(), String> {
+    serve_with_port_file(bind, state, None).await
+}
+
+/// [`serve`] that also records the actually bound loopback address into
+/// `port_file` (for dynamic `127.0.0.1:0` binds used by A/B slots).
+pub async fn serve_with_port_file(
+    bind: &str,
+    state: Arc<GatewayState>,
+    port_file: Option<std::path::PathBuf>,
+) -> Result<(), String> {
     // A previous engine may still be letting go of the port for a moment
     // (a runner swap while a bridge helped out), so an address-in-use bind
     // is retried instead of giving up for the rest of the process life.
@@ -207,6 +217,14 @@ pub async fn serve(bind: &str, state: Arc<GatewayState>) -> Result<(), String> {
         .local_addr()
         .map(|addr| addr.to_string())
         .unwrap_or_else(|_| bind.to_string());
+    if let Some(path) = port_file.as_ref() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(err) = std::fs::write(path, format!("{addr}\n")) {
+            tracing::warn!(path = %path.display(), error = %err, "could not record model gateway port file");
+        }
+    }
     tracing::info!(
         bind = %addr,
         routes = state.routes_len(),

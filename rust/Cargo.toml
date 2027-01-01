@@ -14,6 +14,7 @@ members = [
     "crates/berry-probe",
     "crates/berry-protocol",
     "crates/berry-runner",
+    "crates/berry-shim",
     "crates/berry-store",
     "crates/berry-testkit",
 ]
@@ -30,6 +31,7 @@ default-members = [
     "crates/berry-probe",
     "crates/berry-protocol",
     "crates/berry-runner",
+    "crates/berry-shim",
     "crates/berry-store",
     "crates/berry-testkit",
 ]

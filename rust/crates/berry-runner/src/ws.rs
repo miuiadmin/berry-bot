@@ -26,7 +26,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -119,6 +119,9 @@ pub(crate) struct Shared {
     /// settles and flushes before returning so the supervisor starts the new
     /// build only after this one is done cleanly.
     pub(crate) shutdown: CancellationToken,
+    /// A/B drain switch (`P12`): the hub cut this generation out of new
+    /// traffic; finish turns already in flight and then exit.
+    pub(crate) draining: AtomicBool,
 }
 
 /// The turn this runner has in flight for a session: the token that cancels
@@ -206,6 +209,7 @@ impl Shared {
                     .unwrap_or_else(crate::prompt_dedup::PromptDedup::in_memory),
             ),
             shutdown,
+            draining: AtomicBool::new(false),
         }))
     }
 
@@ -267,6 +271,36 @@ impl Shared {
             && lock_or_recover(&self.active).is_empty()
             && self.registry.background_sessions().is_empty()
             && self.outbox.is_quiet()
+    }
+
+    pub(crate) fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
+    }
+
+    /// Enter A/B drain: stop accepting new prompts, wait until every in-flight
+    /// turn (and its outbound spool) is settled, then ask the process to exit.
+    /// The shim reaps this retiring child and keeps the new active generation.
+    pub(crate) fn begin_drain(self: &Arc<Self>) {
+        if self.draining.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let shared = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if shared.is_idle() {
+                    // Let the last receipt/event settle before shutting down.
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    if shared.is_idle() {
+                        tracing::info!(
+                            "A/B drain complete: no running turns left; exiting retiring generation"
+                        );
+                        shared.shutdown.cancel();
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        });
     }
 
     /// Stop everything: the turns, the questions, the asks. For a runner that
@@ -814,6 +848,13 @@ async fn run_once_inner(
                 // This machine carries model calls to gateways the hub itself
                 // cannot reach (`hub.relay_open`).
                 relays_model_calls: Some(true),
+                slot: crate::ab::current_slot().map(|slot| slot.as_str().to_string()),
+                generation: crate::ab::current_generation(),
+                role: if shared.is_draining() {
+                    Some("draining".to_string())
+                } else {
+                    crate::ab::enabled().then(|| crate::ab::current_role().as_str().to_string())
+                },
             })
             .map_err(|e| format!("serialize hello: {e}"))?,
         ),

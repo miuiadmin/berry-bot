@@ -43,6 +43,18 @@
 | 消息区 3px 假滚动陷阱根治 | `997629b9` | 全仓 22 处 `overflow-x-hidden` → `overflow-x-clip`、`.zcode-collapse-inner` `overflow: clip`；新增 `noAccidentalOverflowScroll.test.ts` 永久门禁 |
 | 聊天工作折叠与计时模型 | `e69f0890`（+ `053d2430` 等） | `TurnWorkHeader.showClock` 解耦单计时器与工作折叠；`AssistantMessageContent` 分段式 `renderWorkRegion()` |
 
+### 2.3 本次交付：Agent Runtime A/B 切换首切片（`2.2-W2-02` / `2.2-W2-08`，部分）
+
+> 状态按 L-15 记 **部分**：核心双槽/双代际链路已落地并通过本地单测与机械门禁，缺生产部署收据与下列剩余门禁。
+
+| 层 | 已交付内容 | 剩余出门口禁 |
+|---|---|---|
+| 协议 (`berry-protocol`) | `runner.hello` 增 `slot` / `generation` / `role`（旧 Runner 省略即 `active`，向后兼容）；新增 `hub.cutover`（`HubCutoverParams`/`HubCutoverResponse`）与 `hub.drain`（`HubDrainParams`）；`runner.upgrade` 结果增 `state="candidate_booting"` 与 `slot`/`generation`；`terminal.exit` 增可选 `reason`（切流 `runtime_upgraded`）；schema 已重生成 | 运行面联调 |
+| Runner 槽位 (`ab.rs` / `upgrade.rs` / `ab_commands.rs`) | `<runtime_root>/slots/slot-a|b` + `run/gen-N` + `current` symlink + 原子 `slot-state.json`；`install_candidate` 写入非活跃槽（SHA-256 校验、旧槽保留）、`record_cutover`/`confirm_active`/`rollback_candidate`；`runner.upgrade` 在 A/B 开启时返回 `candidate_booting` 并唤起候选；`hub.cutover` 切 `current`、通知 shim、进入 30s 确认窗；`hub.drain` 置 draining、拒绝新 prompt（`runner_draining`）、在途归零后优雅退出；随行模型网关支持 `127.0.0.1:0` 动态端口 + `gateway.port` 文件，`model_launch` 按代际端口/URL 解析；spool 按代际隔离；子进程记录增 `owner_slot`/`owner_generation`（存活 owner 仍由 `reap_orphans` 跳过） | `tar.zst` 双二进制（含 `berry` CLI 同槽原子同版）与 Ed25519 清单签名；`BERRY_TOOL_SOCK`/`permission-rules.json`/`sessions/*.json` 全量代际隔离；`turn.ended` 原生 transcript 落盘栅栏 |
+| 引导壳 (`berry-shim`) | 独立 crate 常驻守护：读 `slot-state.json` 拉起 active 槽、Unix socket 控制面 `stage_ready`/`promoted`/`confirm`/`status`、候选 20s 启动预算、未确认候选崩溃自动回滚 `lastGoodSlot` 并保活/重启 A；`berry-shim install` 初始化 `slot-a`；`build-release.sh` 纳入 `berry-shim`；systemd/launchd 模板切换与生产迁移待运维窗口 | 生产守护切换/旧机迁移脚本；候选崩溃重试次数策略（当前单次回滚）；shim 进一步瘦身（现 741 行含控制面，计划目标 ≤300 行业务零依赖） |
+| Hub 双代际 (`runner_ab.rs` / `ws_runner` / `gateway_dispatch` / `terminal` / `http`) | `candidate_runners` / `draining_runners` 连接表与 `active_generations`；`role=candidate` 只在网关首轮 `hub.gateway.configure` 同步 ACK + `hub.cutover` 接受后切流，旧 active 移入 `draining` 并收 `hub.drain`；`role=draining` 仅在 `generation < active_generation` 时挂回，Hub 重启由 DB `machines.metadata.activeGeneration` 恢复（无新迁移）；旧 active 以过期 generation 重连自动降级 `draining`；`ActiveTurn.conn_id` 亲和路由让既有 turn 的审批/提问/取消/steer/plan/session 配置命中 draining owner；`terminal.exit(reason="runtime_upgraded")` 清 PTY；路由/凭据广播同时覆盖 active/candidate/draining；切流后重放该机无活跃 turn 的排队 prompt | 全链带库 E2E / 双机混沌演练（忙回合升级、坏 B 自动回退、Hub 重启 draining 重连、审批命中 A、0 空路由 503）；`relay`/`model_catalog` 等剩余 18790 假设核对；生产部署收据 |
+| 测试与门禁 | `berry-runner` 387 单测（含 `ab::tests` 6 条槽位安装/切流/确认/回滚/坏哈希/JSON 契约）、`berry-hub` 217 单测、`berry-protocol` 86 单测（含 A/B 协议 round-trip）、`berry-shim` 2 单测；`check-architecture.sh`、`check-env-docs.sh`（182 项）、`schema` 重生成、`wasm` 重建、`cargo fmt` | `check.sh` 全量（含 clippy 与带库测试）与远端 CI |
+
 ---
 
 ## 3. 33 项任务进度台账

@@ -85,6 +85,15 @@ pub mod methods {
     /// hash the hub states, puts it in place of its own, and starts again
     /// when nothing is running.
     pub const RUNNER_UPGRADE: &str = "runner.upgrade";
+    /// hub -> candidate runner request (`HubCutoverParams` →
+    /// `HubCutoverResponse`): the candidate has been picked as the machine's
+    /// new active runtime; switch `current` to its A/B slot, record the new
+    /// active generation and start the health confirmation window.
+    pub const HUB_CUTOVER: &str = "hub.cutover";
+    /// hub -> retiring runner notification (`HubDrainParams`): no new session
+    /// or prompt is routed to this generation any more; keep finishing the
+    /// turns already in flight at your own pace, then exit cleanly.
+    pub const HUB_DRAIN: &str = "hub.drain";
     pub const HUB_PING: &str = "hub.ping";
 
     // client -> hub
@@ -1296,6 +1305,53 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn ab_hello_and_control_dtos_roundtrip() {
+        let hello: RunnerHello = serde_json::from_value(json!({
+            "machineId": "m-1",
+            "slot": "b",
+            "generation": 2,
+            "role": "candidate"
+        }))
+        .unwrap();
+        assert_eq!(hello.slot.as_deref(), Some("b"));
+        assert_eq!(hello.generation, Some(2));
+        assert_eq!(hello.role.as_deref(), Some("candidate"));
+        let legacy: RunnerHello = serde_json::from_value(json!({"machineId": "m-1"})).unwrap();
+        assert!(legacy.slot.is_none());
+        assert!(legacy.generation.is_none());
+        assert!(legacy.role.is_none());
+
+        let cutover = HubCutoverParams {
+            slot: "b".to_string(),
+            generation: 2,
+        };
+        let v = serde_json::to_value(&cutover).unwrap();
+        assert_eq!(v["slot"], "b");
+        assert_eq!(v["generation"], 2);
+        let back: HubCutoverParams = serde_json::from_value(v).unwrap();
+        assert_eq!(back, cutover);
+        let response = HubCutoverResponse {
+            ok: true,
+            active_slot: "b".to_string(),
+            active_generation: 2,
+        };
+        assert_eq!(
+            serde_json::to_value(&response).unwrap()["activeGeneration"],
+            2
+        );
+        let drain = HubDrainParams {
+            reason: Some("runtime_upgraded".to_string()),
+            successor_generation: Some(2),
+        };
+        assert_eq!(
+            serde_json::to_value(&drain).unwrap()["successorGeneration"],
+            2
+        );
+        assert_eq!(methods::HUB_CUTOVER, "hub.cutover");
+        assert_eq!(methods::HUB_DRAIN, "hub.drain");
+    }
+
+    #[test]
     fn usage_summary_dtos_roundtrip_and_use_camel_case() {
         let by_model = vec![ModelUsageSummary {
             model: "glm-5.4".into(),
@@ -1661,6 +1717,7 @@ mod tests {
             terminal_id: "term_1".into(),
             exit_code: Some(0),
             signal: None,
+            reason: Some("runtime_upgraded".into()),
         };
         let v = serde_json::to_value(&exit).unwrap();
         assert_eq!(v["terminalId"], "term_1");

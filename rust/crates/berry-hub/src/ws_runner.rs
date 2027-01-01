@@ -22,7 +22,7 @@ use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
 
 use crate::auth::{bearer_from_headers, token_matches};
 use crate::error::ApiError;
-use crate::state::{AppState, CONNECTION_BUFFER, RunnerHandle, broadcast_event, now_ms};
+use crate::state::{AppState, CONNECTION_BUFFER, broadcast_event, now_ms};
 use crate::ws_runner_state::{
     handle_command_receipt, handle_session_state, hub_welcome, project_event,
 };
@@ -411,6 +411,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     if let Some(mid) = machine_id {
         let _ = state
             .advance_runner_handshake(&mid, berry_domain::HandshakeEvent::Disconnected { conn_id });
+        // Candidate / draining generations are not machine registrations:
+        // removing them never marks the machine offline or ends its turns.
+        crate::runner_ab::remove_secondary_conn(&state, &mid, conn_id).await;
         // Whether this connection is still its machine's registration, and
         // (from its own hello, never a newer connection's) whether it keeps
         // its turns across a reconnect.
@@ -824,6 +827,20 @@ async fn handle_hello(
     if !keep {
         return false;
     }
+    if let Some(accepted) = crate::runner_ab::handle_secondary_hello(
+        state,
+        conn_id,
+        &hello,
+        &hello_namespace,
+        &machine_id,
+        out_tx,
+        relay_tx,
+        shutdown,
+    )
+    .await
+    {
+        return accepted;
+    }
     // What the runner says it still runs, and whether it will say when its
     // offline spool is drained — both read before the runner can be handed
     // anything, because the second decides whether it is handed anything
@@ -875,36 +892,24 @@ async fn handle_hello(
     // commands dispatched by concurrent HTTP requests must queue behind the
     // handshake response, otherwise the runner (which ignores notifications
     // while waiting for hello-1) would drop the first prompt.
-    let handle = RunnerHandle {
+    let handle = crate::runner_ab::runner_handle_from_hello(
         conn_id,
-        connected_at_ms: crate::state::now_ms(),
-        tx: out_tx.clone(),
-        relay_tx: relay_tx.clone(),
-        shutdown: shutdown.clone(),
-        namespace: hello_namespace.clone(),
-        agents: crate::availability::advertised_agents(hello.capabilities.as_ref()),
-        keeps_turns: hello.active_turns.is_some(),
-        relays: hello.relays_model_calls.unwrap_or(false),
-        gateway_routes: hello
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.gateway_routes),
-        local: crate::availability::advertised_local(hello.capabilities.as_ref()),
-        steers: crate::availability::advertised_steer(hello.capabilities.as_ref()),
-        awaits_prompt_receipt: crate::availability::advertised_prompt_receipt(
-            hello.capabilities.as_ref(),
-        ),
-        max_concurrent_turns: hello
-            .capabilities
-            .as_ref()
-            .and_then(|capabilities| capabilities.max_concurrent_turns)
-            .filter(|limit| *limit > 0),
-        steering_agents: crate::availability::advertised_steering_agents(
-            hello.capabilities.as_ref(),
-        ),
-        relay_zstd: crate::availability::advertised_relay_zstd(hello.capabilities.as_ref()),
-        build_sha256: crate::availability::advertised_build_sha256(hello.capabilities.as_ref()),
-    };
+        &hello,
+        &hello_namespace,
+        out_tx,
+        relay_tx,
+        shutdown,
+        "active",
+    );
+    // An active connection never also occupies candidate/draining slots.
+    crate::runner_ab::remove_secondary_conn(state, &machine_id, conn_id).await;
+    if let Some(generation) = hello.generation {
+        state
+            .active_generations
+            .write()
+            .await
+            .insert(machine_id.clone(), generation);
+    }
     // A newly connected runner clears any pending `drain-then-upgrade` hold on
     // this machine and advances the pure `berry-domain` handshake state machine.
     state.set_machine_draining(&machine_id, false);

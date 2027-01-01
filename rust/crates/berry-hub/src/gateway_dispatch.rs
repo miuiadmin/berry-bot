@@ -209,27 +209,52 @@ pub fn push_runtime_in_background(state: &AppState, runtime_id: &str) {
     let state = state.clone();
     let runtime_id = runtime_id.to_string();
     tokio::spawn(async move {
-        let handle = { state.runners.read().await.get(&runtime_id).cloned() };
-        let Some(handle) = handle else {
-            return;
-        };
-        if !handle.gateway_routes {
-            return;
-        }
-        match configure_runtime(&state, &handle, &runtime_id).await {
-            Ok(answer) => tracing::debug!(
-                runtime_id = %runtime_id,
-                revision = answer.revision,
-                routes = answer.applied,
-                "gateway routes dispatched"
-            ),
-            Err(message) => tracing::warn!(
-                runtime_id = %runtime_id,
-                error = %message,
-                "gateway routes could not be dispatched"
-            ),
+        for handle in handles_for_runtime(&state, &runtime_id).await {
+            if !handle.gateway_routes {
+                continue;
+            }
+            match configure_runtime(&state, &handle, &runtime_id).await {
+                Ok(answer) => tracing::debug!(
+                    runtime_id = %runtime_id,
+                    conn_id = handle.conn_id,
+                    role = %handle.role,
+                    revision = answer.revision,
+                    routes = answer.applied,
+                    "gateway routes dispatched"
+                ),
+                Err(message) => tracing::warn!(
+                    runtime_id = %runtime_id,
+                    conn_id = handle.conn_id,
+                    role = %handle.role,
+                    error = %message,
+                    "gateway routes could not be dispatched"
+                ),
+            }
         }
     });
+}
+
+/// Active, candidate and draining connections of one runtime (`P12` key
+/// rotation must reach a draining generation too, so revoked keys are not
+/// kept alive by in-flight turns).
+async fn handles_for_runtime(state: &AppState, runtime_id: &str) -> Vec<RunnerHandle> {
+    let mut handles = Vec::new();
+    if let Some(handle) = state.runners.read().await.get(runtime_id).cloned() {
+        handles.push(handle);
+    }
+    if let Some(handle) = state
+        .candidate_runners
+        .read()
+        .await
+        .get(runtime_id)
+        .cloned()
+    {
+        handles.push(handle);
+    }
+    if let Some(list) = state.draining_runners.read().await.get(runtime_id) {
+        handles.extend(list.iter().cloned());
+    }
+    handles
 }
 
 /// Push fresh routes to every connected runtime that takes them (after a
@@ -238,14 +263,24 @@ pub fn push_runtime_in_background(state: &AppState, runtime_id: &str) {
 pub fn refresh_in_background(state: &AppState) {
     let state = state.clone();
     tokio::spawn(async move {
-        let handles: Vec<(String, RunnerHandle)> = {
-            let guard = state.runners.read().await;
-            guard
-                .iter()
-                .filter(|(_, handle)| handle.gateway_routes)
-                .map(|(id, handle)| (id.clone(), handle.clone()))
-                .collect()
-        };
+        let mut handles: Vec<(String, RunnerHandle)> = Vec::new();
+        for (id, handle) in state.runners.read().await.iter() {
+            if handle.gateway_routes {
+                handles.push((id.clone(), handle.clone()));
+            }
+        }
+        for (id, handle) in state.candidate_runners.read().await.iter() {
+            if handle.gateway_routes {
+                handles.push((id.clone(), handle.clone()));
+            }
+        }
+        for (id, list) in state.draining_runners.read().await.iter() {
+            for handle in list {
+                if handle.gateway_routes {
+                    handles.push((id.clone(), handle.clone()));
+                }
+            }
+        }
         for (runtime_id, handle) in handles {
             if let Err(message) = configure_runtime(&state, &handle, &runtime_id).await {
                 tracing::warn!(

@@ -694,11 +694,38 @@ async fn send_to_runner(
     frame: String,
 ) -> Result<(), (&'static str, String)> {
     let sender = {
-        let guard = state.runners.read().await;
-        guard
+        let active = state
+            .runners
+            .read()
+            .await
             .get(machine_id)
             .filter(|h| h.conn_id == runner_conn_id)
-            .map(|h| h.tx.clone())
+            .map(|h| h.tx.clone());
+        if active.is_some() {
+            active
+        } else {
+            let draining = state
+                .draining_runners
+                .read()
+                .await
+                .get(machine_id)
+                .and_then(|list| {
+                    list.iter()
+                        .find(|h| h.conn_id == runner_conn_id)
+                        .map(|h| h.tx.clone())
+                });
+            if draining.is_some() {
+                draining
+            } else {
+                state
+                    .candidate_runners
+                    .read()
+                    .await
+                    .get(machine_id)
+                    .filter(|h| h.conn_id == runner_conn_id)
+                    .map(|h| h.tx.clone())
+            }
+        }
     };
     let Some(sender) = sender else {
         return Err(("runner_unavailable", "runner connection is offline".into()));
@@ -961,6 +988,7 @@ async fn handle_close(
             terminal_id: p.terminal_id.clone(),
             exit_code: None,
             signal: None,
+            reason: None,
         },
     ) {
         closed.fan_out(&text);
@@ -969,6 +997,7 @@ async fn handle_close(
         terminal_id: p.terminal_id.clone(),
         exit_code: None,
         signal: None,
+        reason: None,
     };
     if !send_notification(out_tx, methods::TERMINAL_EXIT, exit).await {
         return false;
@@ -1105,6 +1134,7 @@ pub async fn handle_runner_terminal_exit(
             terminal_id: p.terminal_id.clone(),
             exit_code: p.exit_code,
             signal: p.signal,
+            reason: None,
         };
         if let Some(text) = serialize_notification(methods::TERMINAL_EXIT, exit) {
             handle.fan_out(&text);
@@ -1144,6 +1174,20 @@ pub async fn handle_runner_terminal_error(
 /// Remove all terminals opened on the given runner connection and synthesize
 /// `terminal.exit` (no exit code) for each client.
 pub fn cleanup_runner_terminals(state: &AppState, runner_conn_id: u64) {
+    cleanup_runner_terminals_with_reason(state, runner_conn_id, None);
+}
+
+/// Clean up PTYs on an A/B cutover: clients get `terminal.exit` with
+/// `reason="runtime_upgraded"` and reattach to the new active generation.
+pub fn cleanup_runner_terminals_for_upgrade(state: &AppState, runner_conn_id: u64) {
+    cleanup_runner_terminals_with_reason(state, runner_conn_id, Some("runtime_upgraded"));
+}
+
+fn cleanup_runner_terminals_with_reason(
+    state: &AppState,
+    runner_conn_id: u64,
+    reason: Option<&str>,
+) {
     let removed: Vec<(String, TerminalHandle)> = {
         let mut map = lock_terminals(state);
         let ids: Vec<String> = map
@@ -1160,6 +1204,7 @@ pub fn cleanup_runner_terminals(state: &AppState, runner_conn_id: u64) {
             terminal_id,
             exit_code: None,
             signal: None,
+            reason: reason.map(str::to_string),
         };
         if let Some(text) = serialize_notification(methods::TERMINAL_EXIT, exit) {
             handle.fan_out(&text);
@@ -1248,6 +1293,7 @@ pub async fn sweep_idle_terminals(state: &AppState) -> usize {
             terminal_id: terminal_id.clone(),
             exit_code: None,
             signal: None,
+            reason: None,
         };
         if let Some(text) = serialize_notification(methods::TERMINAL_EXIT, exit) {
             handle.fan_out(&text);

@@ -860,6 +860,23 @@ pub(crate) async fn runner_for_session(
         .ok_or_else(|| {
             ApiError::conflict("runner_unavailable", "session has no machine assigned")
         })?;
+    // P12 in-flight affinity: a session still running a turn on a draining
+    // generation (or a connection that reported it in hello) must receive
+    // its control frames (approve/answer/cancel/steer/plan/session config)
+    // on that same connection until the turn ends.
+    let owner_conn = state
+        .active_turns
+        .read()
+        .await
+        .get(&session.id)
+        .and_then(|turn| turn.conn_id);
+    if let Some(conn_id) = owner_conn
+        && let Some(handle) = state.runner_by_conn_id(conn_id).await
+        && handle.namespace == session.namespace
+        && handle.supports_agent(session.agent.as_deref())
+    {
+        return Ok((machine_id, handle));
+    }
     // A runner becomes visible as online in the machines table slightly before
     // its routing handle is inserted (hello sends the welcome response first so
     // queued commands cannot overtake it). Wait briefly for that handle so a
