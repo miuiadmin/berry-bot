@@ -132,8 +132,18 @@ impl KeyCipher {
             .map(|(key, _)| key)
     }
 
-    /// `v1 || kid (8 ASCII hex) || nonce (24 bytes) || ciphertext || tag (16 bytes)`.
+    /// Seal using the active secret, honoring `BERRY_KEYRING_WRITE_V1`.
     pub fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, KeyError> {
+        self.seal_inner(plain, self.write_v1)
+    }
+
+    /// Force the `v1 || kid` format regardless of the rollout write flag
+    /// (`POST /api/v1/model-catalog/keys/rotate` re-seals stored keys).
+    pub fn seal_v1(&self, plain: &[u8]) -> Result<Vec<u8>, KeyError> {
+        self.seal_inner(plain, true)
+    }
+
+    fn seal_inner(&self, plain: &[u8], write_v1: bool) -> Result<Vec<u8>, KeyError> {
         let key = self.key.as_ref().ok_or(KeyError::NotConfigured)?;
         let kid = self.kid.as_deref().ok_or(KeyError::NotConfigured)?;
         let cipher = XChaCha20Poly1305::new(key.into());
@@ -143,7 +153,7 @@ impl KeyCipher {
             .encrypt(&nonce, plain)
             .map_err(|err| KeyError::Seal(err.to_string()))
             .map(|sealed| {
-                if self.write_v1 {
+                if write_v1 {
                     let mut out = Vec::with_capacity(V1_HEADER_LEN + sealed.len());
                     out.extend_from_slice(KEY_FORMAT_V1);
                     out.extend_from_slice(kid.as_bytes());
@@ -272,6 +282,16 @@ mod tests {
         assert_eq!(legacy.open(&legacy_sealed).unwrap(), b"legacy");
         let v1 = KeyCipher::from_secret(Some("s")).with_write_v1(true);
         assert!(v1.seal(b"x").unwrap().starts_with(KEY_FORMAT_V1));
+        assert!(
+            legacy
+                .seal_v1(b"forced")
+                .unwrap()
+                .starts_with(KEY_FORMAT_V1)
+        );
+        assert_eq!(
+            legacy.open(&legacy.seal_v1(b"forced").unwrap()).unwrap(),
+            b"forced"
+        );
         assert_eq!(legacy.open(&v1.seal(b"x").unwrap()).unwrap(), b"x");
     }
 

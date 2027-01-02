@@ -59,6 +59,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::put(set_source_key).delete(clear_source_key),
         )
         .route(
+            "/api/v1/model-catalog/keys/rotate",
+            axum::routing::post(rotate_keys),
+        )
+        .route(
             "/api/v1/model-catalog/models",
             axum::routing::post(add_model),
         )
@@ -373,6 +377,32 @@ async fn set_source_key(
     crate::gateway_dispatch::refresh_in_background(&state);
     tracing::info!(source_id = %id, replaced = had_key, "a gateway's key was handed to the hub");
     key_response(id, had_key, true).await
+}
+
+/// `POST /api/v1/model-catalog/keys/rotate`: re-seal every stored gateway
+/// key under the active key (`v1 || kid`) after a `BERRY_SECRET_KEY` /
+/// `BERRY_SECRET_KEY_PREVIOUS` rotation. Owner only; all-or-nothing.
+async fn rotate_keys(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    match state.model_catalog.rotate_key_encryption().await {
+        Ok(report) => {
+            tracing::info!(
+                rotated = report
+                    .get("rotated")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+                total = report
+                    .get("total")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+                "model catalog gateway keys re-sealed"
+            );
+            Json(report).into_response()
+        }
+        Err(err) => catalog_error(err).into_response(),
+    }
 }
 
 /// `DELETE /api/v1/model-catalog/sources/{id}/key`: forget the key the hub

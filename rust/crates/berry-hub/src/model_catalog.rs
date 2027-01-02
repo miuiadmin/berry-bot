@@ -332,6 +332,74 @@ impl ModelCatalog {
         &self.cipher
     }
 
+    /// Re-seal every stored gateway key under the active key in the
+    /// `v1 || kid` format (`POST /api/v1/model-catalog/keys/rotate`, W1-04).
+    /// Every key is opened first; if any fails nothing is written.
+    pub async fn rotate_key_encryption(&self) -> Result<serde_json::Value, CatalogError> {
+        if !self.cipher.is_configured() {
+            return Err(CatalogError::Unavailable(
+                "no BERRY_SECRET_KEY configured; gateway keys cannot be re-sealed".into(),
+            ));
+        }
+        let data = self.store.load_catalog().await?;
+        let total = data.sources.len();
+        let with_key = data
+            .sources
+            .iter()
+            .filter(|row| row.api_key_enc.is_some())
+            .count();
+        let mut updates: Vec<(String, Vec<u8>)> = Vec::new();
+        for row in &data.sources {
+            let Some(old) = row.api_key_enc.as_deref() else {
+                continue;
+            };
+            let plain = self.cipher.open(old).map_err(|err| {
+                CatalogError::Unavailable(format!(
+                    "gateway {} key cannot be opened: {err}",
+                    row.source.id
+                ))
+            })?;
+            let sealed = self.cipher.seal_v1(&plain).map_err(|err| {
+                CatalogError::Unavailable(format!(
+                    "gateway {} key cannot be re-sealed: {err}",
+                    row.source.id
+                ))
+            })?;
+            if sealed.as_slice() != old {
+                updates.push((row.source.id.clone(), sealed));
+            }
+        }
+        for (id, sealed) in &updates {
+            self.store
+                .set_catalog_source_key(id, Some(sealed.as_slice()))
+                .await?;
+        }
+        if !updates.is_empty() {
+            let mut guard = self.inner.write().await;
+            let mut snapshot = (**guard).clone();
+            for (id, sealed) in &updates {
+                if let Some(entry) = snapshot
+                    .sources
+                    .iter_mut()
+                    .find(|entry| entry.source.id == *id)
+                {
+                    entry.sealed_key = Some(Arc::new(sealed.clone()));
+                }
+            }
+            snapshot.updated_at = now_ms();
+            *guard = Arc::new(snapshot);
+        }
+        let rotated = updates.len();
+        Ok(serde_json::json!({
+            "ok": true,
+            "total": total,
+            "withKey": with_key,
+            "rotated": rotated,
+            "unchanged": with_key.saturating_sub(rotated),
+            "activeKid": self.cipher.active_kid(),
+        }))
+    }
+
     /// Set the relay token idle lifetime (`BERRY_RELAY_TOKEN_IDLE_MS`).
     pub fn with_token_idle_ms(mut self, ms: u64) -> Self {
         self.token_idle_ms = i64::try_from(ms.clamp(60_000, 86_400_000)).unwrap_or(43_200_000);
