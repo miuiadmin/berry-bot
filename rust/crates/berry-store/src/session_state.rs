@@ -88,6 +88,7 @@ async fn rehydrate_spilled_facets(
 ) -> Result<()> {
     if !projection.diffs.is_empty()
         && !projection.images.is_empty()
+        && !projection.files.is_empty()
         && !projection.subagents.is_empty()
         && !projection.background.is_empty()
         && !projection.compactions.is_empty()
@@ -97,12 +98,13 @@ async fn rehydrate_spilled_facets(
     }
     let rows = sqlx::query(
         "SELECT facet, payload_json FROM session_state_blobs \
-         WHERE session_id = ? AND item_key = ? AND facet IN (?, ?, ?, ?, ?, ?)",
+         WHERE session_id = ? AND item_key = ? AND facet IN (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(session_id)
     .bind(BLOB_KEY_ALL)
     .bind(BLOB_FACET_DIFFS)
     .bind(BLOB_FACET_IMAGES)
+    .bind(BLOB_FACET_FILES)
     .bind(BLOB_FACET_SUBAGENTS)
     .bind(BLOB_FACET_BACKGROUND)
     .bind(BLOB_FACET_COMPACTIONS)
@@ -236,6 +238,29 @@ pub(crate) async fn load_projection_in_tx(
             // Reconcile only after rehydration: subagents/background/etc. may
             // live in session_state_blobs, so reopening before this point saw
             // an empty list and left stale running records in place.
+            projection.reconcile_open_threads();
+            Ok(Some(projection))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Read a session's projection inside a transaction without locking it (fork
+/// clones the source state at its tail instead of refolding every event).
+pub(crate) async fn load_projection_snapshot_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+) -> Result<Option<SessionStateProjection>> {
+    let sql = format!("SELECT {STATE_COLUMNS} FROM session_state WHERE session_id = ?");
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(session_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    match row {
+        Some(row) => {
+            let mut projection = row_to_projection(&row)?;
+            projection.tools = tool_records(&mut *tx, session_id).await?;
+            rehydrate_spilled_facets(tx, session_id, &mut projection).await?;
             projection.reconcile_open_threads();
             Ok(Some(projection))
         }
@@ -544,19 +569,6 @@ fn tool_status_name(status: ToolStatus) -> String {
         .unwrap_or_default()
 }
 
-/// Delete a session's projection row (used by rewind: the new epoch starts
-/// empty).
-pub(crate) async fn delete_projection_in_tx(
-    tx: &mut Transaction<'_, MySql>,
-    session_id: &str,
-) -> Result<()> {
-    sqlx::query("DELETE FROM session_state WHERE session_id = ?")
-        .bind(session_id)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
 /// Atomic point-in-time snapshot of a session read inside a single InnoDB
 /// `REPEATABLE READ` transaction (A-14): `session`, `cursor`, `recent_events`,
 /// `state` (with `tools`), and `active_streams` are guaranteed to reflect the
@@ -567,7 +579,7 @@ pub struct ConsistentSessionSnapshot {
     pub cursor: berry_protocol::EventCursor,
     pub recent_events: Vec<berry_protocol::BerryEvent>,
     pub state: SessionStateProjection,
-    pub active_streams: Vec<crate::events::ActiveStream>,
+    pub active_streams: Vec<crate::lineage_events::ActiveStream>,
 }
 
 impl Store {
@@ -595,24 +607,40 @@ impl Store {
         } else {
             let clamped = limit.clamp(1, 500);
             let start_seq = (session.last_seq - clamped).max(0);
-            let rows = sqlx::query(
-                "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
-                        source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
-                        correlation_id, payload \
-                 FROM session_events \
-                 WHERE session_id = ? AND epoch = ? AND seq > ? \
-                 ORDER BY seq ASC LIMIT ?",
+            let lineage_events = crate::lineage_tx::list_events_between_in_conn(
+                &mut tx,
+                session_id,
+                session.epoch,
+                session.last_seq,
+                start_seq,
+                clamped,
+                true,
             )
-            .bind(session_id)
-            .bind(session.epoch)
-            .bind(start_seq)
-            .bind(clamped)
-            .fetch_all(&mut *tx)
             .await?;
-            let mut events = Vec::with_capacity(rows.len());
-            for row in &rows {
-                events.push(crate::events::row_to_event(row)?);
-            }
+            let events = match lineage_events {
+                Some(events) => events,
+                None => {
+                    let rows = sqlx::query(
+                        "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
+                                source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
+                                correlation_id, payload \
+                         FROM session_events \
+                         WHERE session_id = ? AND epoch = ? AND seq > ? \
+                         ORDER BY seq ASC LIMIT ?",
+                    )
+                    .bind(session_id)
+                    .bind(session.epoch)
+                    .bind(start_seq)
+                    .bind(clamped)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                    let mut events = Vec::with_capacity(rows.len());
+                    for row in &rows {
+                        events.push(crate::events::row_to_event(row)?);
+                    }
+                    events
+                }
+            };
             let cursor = events
                 .last()
                 .and_then(|event| match (event.epoch, event.seq) {
@@ -642,7 +670,7 @@ impl Store {
         };
 
         let active_streams =
-            crate::events::active_streams_in_tx(&mut tx, session_id, session.epoch).await?;
+            crate::lineage_events::active_streams_in_tx(&mut tx, session_id, session.epoch).await?;
         tx.commit().await?;
 
         Ok(Some(ConsistentSessionSnapshot {
@@ -707,7 +735,7 @@ impl Store {
         const REBUILD_BATCH_LIMIT: i64 = 500;
         let mut tx = self.pool.begin().await?;
         let session = sqlx::query(
-            "SELECT epoch, permission_mode, interaction_mode FROM sessions WHERE id = ?",
+            "SELECT epoch, last_seq, permission_mode, interaction_mode FROM sessions WHERE id = ?",
         )
         .bind(session_id)
         .fetch_optional(&mut *tx)
@@ -716,6 +744,7 @@ impl Store {
             return Err(StoreError::SessionNotFound(session_id.to_string()));
         };
         let epoch: i64 = session.try_get("epoch")?;
+        let session_last_seq: i64 = session.try_get("last_seq")?;
         let permission_mode: Option<String> = session.try_get("permission_mode")?;
         let interaction_mode: Option<String> = session.try_get("interaction_mode")?;
 
@@ -747,28 +776,47 @@ impl Store {
                 }
             };
         loop {
-            let rows = sqlx::query(
-                "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, \
-                 source_json, channel, origin, parent_event_id, correlation_id, payload \
-                 FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+            let lineage_batch = crate::lineage_tx::list_events_between_in_conn(
+                &mut tx,
+                session_id,
+                epoch,
+                session_last_seq,
+                last_seq,
+                REBUILD_BATCH_LIMIT,
+                true,
             )
-            .bind(session_id)
-            .bind(epoch)
-            .bind(last_seq)
-            .bind(REBUILD_BATCH_LIMIT)
-            .fetch_all(&mut *tx)
             .await?;
-            let batch_len = rows.len() as i64;
+            let events = match lineage_batch {
+                Some(events) => events,
+                None => {
+                    let rows = sqlx::query(
+                        "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, \
+                         source_json, channel, origin, parent_event_id, correlation_id, payload \
+                         FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+                    )
+                    .bind(session_id)
+                    .bind(epoch)
+                    .bind(last_seq)
+                    .bind(REBUILD_BATCH_LIMIT)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                    let mut events = Vec::with_capacity(rows.len());
+                    for row in &rows {
+                        events.push(crate::events::row_to_event(row)?);
+                    }
+                    events
+                }
+            };
+            let batch_len = events.len() as i64;
             if batch_len == 0 {
                 break;
             }
-            for row in &rows {
-                let event = crate::events::row_to_event(row)?;
+            for event in &events {
                 if let Some(seq) = event.seq {
                     last_seq = last_seq.max(seq);
                 }
-                projection.apply(&event);
-                cp.apply(&event);
+                projection.apply(event);
+                cp.apply(event);
             }
             if batch_len < REBUILD_BATCH_LIMIT {
                 break;

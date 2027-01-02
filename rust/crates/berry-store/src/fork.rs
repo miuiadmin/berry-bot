@@ -1,24 +1,31 @@
-//! Session fork and rewind (M3 B5).
+//! Session fork and rewind (M3 B5 / Berry 2.2 `W1-03` zero-copy).
 //!
-//! Fork clones a source session row, its current-epoch event log up to an
-//! optional boundary `seq` (`upto_seq`) and its projected messages (plus the
-//! `message_search` index) into a fresh session in the same namespace — or
-//! up to a message: what came before it. All of it happens in one
-//! transaction under a `SELECT ... FOR UPDATE` lock on the source session.
+//! Fork clones a source session row and its projected messages (plus the
+//! `message_search` index) into a fresh session in the same namespace — or up
+//! to a message: what came before it — and records one logical lineage cut in
+//! `session_epoch_cuts` for the source current-epoch event prefix up to the
+//! boundary `seq` (`upto_seq`). No historical `session_events` rows are
+//! copied; readers stitch the ancestor prefix through [`crate::lineage`].
+//! Everything happens in one transaction under `SELECT ... FOR UPDATE` on
+//! the source session.
 //!
-//! Rewind takes the session back to an event: it advances to a new epoch that
-//! holds the events up to that one again (as history, under ids of their own —
-//! an event id is unique per session), and the live log continues from there.
-//! Nothing is deleted: the old epoch keeps every event for audit, and
-//! `list_events` only ever reads the current epoch. Clients holding a cursor
-//! from the old epoch get `snapshot_required(epoch_changed)`.
+//! Rewind takes the session back to an event: it advances to a new epoch whose
+//! `session_epoch_cuts` pointer inherits the old epoch's prefix up to
+//! `to_seq` (same field semantics, with event ids re-keyed for the new epoch
+//! on read), and the live log continues from there. Nothing is deleted: the
+//! old epoch keeps every event for audit, and `list_events` only ever reads
+//! the logical current epoch. Clients holding a cursor from the old epoch get
+//! `snapshot_required(epoch_changed)`. Old physically-copied rows plus a cut
+//! pointer remain readable through the same resolver.
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{MySqlConnection, Row};
 
-use berry_protocol::{BerryEvent, BerryEventPayload, Channel, EventSource, Origin};
-
+use crate::lineage::load_lineage_segments;
+use crate::lineage_tx::{
+    count_events_upto_in_conn, max_content_seq_upto_in_conn, timestamp_upto_in_conn,
+};
 use crate::messages::{extract_searchable_text, write_search_row};
 use crate::models::SessionRow;
 use crate::projection::SessionStateProjection;
@@ -74,6 +81,99 @@ fn fork_message_id(new_session_id: &str, old_message_id: &str) -> String {
     format!("{base}_f{suffix}")
 }
 
+/// Fold the logical events of `(target_sid, target_epoch)` up to `cap` into a
+/// fresh projection starting from the session mode columns. The target cut row
+/// must already be recorded so lineage resolution sees the target epoch.
+async fn fold_projection_in_conn(
+    conn: &mut MySqlConnection,
+    permission_mode: Option<&str>,
+    interaction_mode: Option<&str>,
+    target_sid: &str,
+    target_epoch: i64,
+    cap: i64,
+) -> Result<SessionStateProjection> {
+    const BATCH: i64 = 500;
+    // `projection_affected` no-ops: timeline-only payloads are skipped at the
+    // SQL level so a 50K streaming-delta fork/rewind does not deserialize
+    // thousands of events just to ignore them.
+    const IGNORED_TYPES: &str = "'session.title.changed','message.snapshot','message.delta',\
+        'message.settled','thinking.snapshot','thinking.delta','thinking.settled',\
+        'session.tasks.changed','unknown'";
+    let mut projection = SessionStateProjection::default();
+    {
+        let mode = projection.mode.get_or_insert_default();
+        mode.permission_mode = permission_mode.map(str::to_string);
+        mode.interaction_mode = interaction_mode.map(str::to_string);
+    }
+    if cap <= 0 {
+        return Ok(projection);
+    }
+    let segments = load_lineage_segments(&mut *conn, target_sid, target_epoch, cap).await?;
+    // Fast path: no projection-affecting event in the cut at all (a pure
+    // streaming-delta session) — skip scanning the log for the fold.
+    let affects_sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM session_events \
+         FORCE INDEX (idx_session_events_session_epoch_type_seq) \
+         WHERE session_id = ? AND epoch = ? AND seq > ? AND seq <= ? \
+           AND event_type NOT IN ({IGNORED_TYPES}) LIMIT 1)"
+    );
+    let mut any_affecting = false;
+    for segment in &segments {
+        let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(affects_sql.clone()))
+            .bind(&segment.session_id)
+            .bind(segment.epoch)
+            .bind(segment.low_exclusive)
+            .bind(segment.high_inclusive)
+            .fetch_one(&mut *conn)
+            .await?;
+        if found != 0 {
+            any_affecting = true;
+            break;
+        }
+    }
+    if !any_affecting {
+        return Ok(projection);
+    }
+    let mut after = 0i64;
+    for segment in &segments {
+        let mut lower = after.max(segment.low_exclusive);
+        while lower < segment.high_inclusive {
+            let sql = format!(
+                "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
+                        source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
+                        correlation_id, payload \
+                 FROM session_events \
+                 WHERE session_id = ? AND epoch = ? AND seq > ? AND seq <= ? \
+                   AND event_type NOT IN ({IGNORED_TYPES}) \
+                 ORDER BY seq ASC LIMIT {BATCH}"
+            );
+            let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(&segment.session_id)
+                .bind(segment.epoch)
+                .bind(lower)
+                .bind(segment.high_inclusive)
+                .fetch_all(&mut *conn)
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            let len = rows.len() as i64;
+            for row in &rows {
+                let event = segment.map_event(row, target_sid, target_epoch)?;
+                if let Some(seq) = event.seq {
+                    lower = lower.max(seq);
+                }
+                projection.apply(&event);
+            }
+            if len < BATCH {
+                break;
+            }
+        }
+        after = after.max(segment.high_inclusive);
+    }
+    Ok(projection)
+}
+
 impl Store {
     /// Fork a session.
     ///
@@ -85,11 +185,13 @@ impl Store {
     ///   (`StoreError::InvalidEvent` otherwise).
     /// - `tag`: overrides the copied source tag when `Some`.
     ///
-    /// Copied events keep their original `event_id`, `seq`, `timestamp`,
-    /// `turn_id`, `channel`, `source_seq`, `source_json`, `parent_event_id`,
-    /// `correlation_id` and `payload`; they are written under epoch `0` with
-    /// `origin = "replay"` and `ingested_at = now` (the fork time), because
-    /// they are historical rows replayed into the new session. The new
+    /// The forked epoch reads its historical prefix through a zero-copy
+    /// `session_epoch_cuts` pointer (`child epoch 0 -> source epoch,
+    /// cutoff_seq = upto_seq`): no event rows are copied. Reads present the
+    /// inherited events under the child session/epoch with their original
+    /// `event_id`, `seq`, `timestamp`, `turn_id`, `channel`, `source_seq`,
+    /// `source_json`, `parent_event_id`, `correlation_id` and `payload`,
+    /// `origin = "replay"` and `ingested_at = now` (the fork time). The new
     /// `session_event_heads` row records `last_seq = upto_seq`.
     ///
     /// Message projection copy: only when `upto_seq > 0` and at least one
@@ -104,10 +206,11 @@ impl Store {
     /// The new session row copies the source's namespace, machine, agent,
     /// model, cwd, title (+ lock), modes; `status = active`, `epoch = 0`,
     /// `last_seq = upto_seq`; metadata is [`fork_metadata`]. The forked
-    /// session's `session_state` projection is rebuilt by folding the copied
-    /// events (origin = replay). No queue rows, read state or tombstones are
-    /// copied. Not the agent's own session id: the fork begins a native
-    /// session of its own, as a session with a history it did not run has.
+    /// session's `session_state` projection is cloned from the source state at
+    /// its tail (or folded from the logical cut for a truncated fork). No
+    /// queue rows, read state or tombstones are copied. Not the agent's own
+    /// session id: the fork begins a native session of its own, as a session
+    /// with a history it did not run has.
     pub async fn fork_session(
         &self,
         source_id: &str,
@@ -207,16 +310,32 @@ impl Store {
         epoch: i64,
         prompt: &PromptCut,
     ) -> Result<i64> {
+        let mut conn = self.pool.acquire().await?;
+        let session_cap = crate::lineage::session_epoch_cap(&mut conn, session_id).await?;
+        let cap = crate::lineage::epoch_max_seq(&mut conn, session_id, epoch, session_cap).await?;
+        let segments = load_lineage_segments(&mut conn, session_id, epoch, cap).await?;
         let taken: Option<i64> = match prompt.invoked_at {
-            Some(at) => sqlx::query_scalar(
-                "SELECT MIN(seq) FROM session_events \
-                 WHERE session_id = ? AND epoch = ? AND event_type = 'turn.started' AND `timestamp` = ?",
-            )
-            .bind(session_id)
-            .bind(epoch)
-            .bind(at)
-            .fetch_one(&self.pool)
-            .await?,
+            Some(at) => {
+                let mut min: Option<i64> = None;
+                for segment in &segments {
+                    let row: Option<i64> = sqlx::query_scalar(
+                        "SELECT MIN(seq) FROM session_events \
+                         WHERE session_id = ? AND epoch = ? AND seq > ? AND seq <= ? \
+                           AND event_type = 'turn.started' AND `timestamp` = ?",
+                    )
+                    .bind(&segment.session_id)
+                    .bind(segment.epoch)
+                    .bind(segment.low_exclusive)
+                    .bind(segment.high_inclusive)
+                    .bind(at)
+                    .fetch_one(&mut *conn)
+                    .await?;
+                    if let Some(seq) = row {
+                        min = Some(min.map_or(seq, |cur| cur.min(seq)));
+                    }
+                }
+                min
+            }
             None => None,
         };
         let mut first = match taken {
@@ -225,27 +344,35 @@ impl Store {
                 let until = prompt
                     .invoked_at
                     .map_or(prompt.created_at, |at| at.min(prompt.created_at));
-                let before: i64 = sqlx::query_scalar(
-                    "SELECT COALESCE(MAX(seq), 0) FROM session_events \
-                     WHERE session_id = ? AND epoch = ? AND `timestamp` < ?",
-                )
-                .bind(session_id)
-                .bind(epoch)
-                .bind(until)
-                .fetch_one(&self.pool)
-                .await?;
+                let mut before = 0i64;
+                for segment in &segments {
+                    let v: i64 = sqlx::query_scalar(
+                        "SELECT CAST(COALESCE(MAX(seq), 0) AS SIGNED) FROM session_events \
+                         WHERE session_id = ? AND epoch = ? AND seq > ? AND seq <= ? AND `timestamp` < ?",
+                    )
+                    .bind(&segment.session_id)
+                    .bind(segment.epoch)
+                    .bind(segment.low_exclusive)
+                    .bind(segment.high_inclusive)
+                    .bind(until)
+                    .fetch_one(&mut *conn)
+                    .await?;
+                    before = before.max(v);
+                }
                 let mut first = before + 1;
                 while first > 0 {
-                    let event_type: Option<String> = sqlx::query_scalar(
-                        "SELECT event_type FROM session_events WHERE session_id = ? AND epoch = ? AND seq = ?",
+                    let Some(event) = crate::lineage_tx::event_at_seq_in_conn(
+                        &mut conn,
+                        session_id,
+                        epoch,
+                        cap,
+                        first - 1,
                     )
-                    .bind(session_id)
-                    .bind(epoch)
-                    .bind(first - 1)
-                    .fetch_optional(&self.pool)
                     .await?
-                    .flatten();
-                    if event_type.as_deref() == Some("turn.started") {
+                    else {
+                        break;
+                    };
+                    if event.payload.type_name() == "turn.started" {
                         first -= 1;
                     } else {
                         break;
@@ -256,22 +383,26 @@ impl Store {
         };
         if let Some(local_id) = prompt.local_id.as_deref().filter(|id| !id.is_empty()) {
             while first > 0 {
-                let marker: Option<(String, Option<String>)> = sqlx::query_as(
-                    "SELECT event_type, JSON_UNQUOTE(JSON_EXTRACT(payload, '$.localId')) FROM session_events \
-                     WHERE session_id = ? AND epoch = ? AND seq = ?",
+                let Some(event) = crate::lineage_tx::event_at_seq_in_conn(
+                    &mut conn,
+                    session_id,
+                    epoch,
+                    cap,
+                    first - 1,
                 )
-                .bind(session_id)
-                .bind(epoch)
-                .bind(first - 1)
-                .fetch_optional(&self.pool)
-                .await?;
-                match marker {
-                    Some((event_type, Some(marker_id)))
-                        if event_type == "prompt.consumed" && marker_id == local_id =>
-                    {
-                        first -= 1;
-                    }
-                    _ => break,
+                .await?
+                else {
+                    break;
+                };
+                if event.payload.type_name() != "prompt.consumed" {
+                    break;
+                }
+                let value = serde_json::to_value(&event.payload)?;
+                let marker_id = value.get("localId").and_then(Value::as_str);
+                if marker_id == Some(local_id) {
+                    first -= 1;
+                } else {
+                    break;
                 }
             }
         }
@@ -352,14 +483,7 @@ impl Store {
 
         let now = now_ms();
         if let Some(max_events) = max_events {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM session_events WHERE session_id = ? AND epoch = ? AND seq <= ?",
-            )
-            .bind(source_id)
-            .bind(source.epoch)
-            .bind(upto)
-            .fetch_one(&mut *tx)
-            .await?;
+            let count = count_events_upto_in_conn(&mut tx, source_id, source.epoch, upto).await?;
             if count > max_events as i64 {
                 return Err(StoreError::ForkTooLarge(format!(
                     "fork would copy {count} events (limit {max_events})"
@@ -379,26 +503,47 @@ impl Store {
             None => source.tag.clone(),
         };
 
-        // 1. The current-epoch events at or before the boundary, as history.
-        let mut projection = SessionStateProjection::default();
-        {
-            let mode = projection.mode.get_or_insert_default();
-            mode.permission_mode = source.permission_mode.clone();
-            mode.interaction_mode = source.interaction_mode.clone();
-        }
+        // 1. Zero-copy lineage pointer: the child epoch 0 inherits the source
+        //    current epoch's prefix up to `upto` without copying any events.
+        crate::checkpoints::record_epoch_cut_in_tx(
+            &mut tx,
+            &crate::checkpoints::EpochCutRow {
+                session_id: new_session_id.clone(),
+                epoch: 0,
+                parent_session_id: source.id.clone(),
+                parent_epoch: source.epoch,
+                cutoff_seq: upto,
+                operation: "fork".to_string(),
+                created_at: now,
+            },
+        )
+        .await?;
         let last_event_at = if upto > 0 {
-            replay_events(
-                &mut tx,
-                (source_id, source.epoch),
-                (&new_session_id, 0),
-                upto,
-                None,
-                &mut projection,
-                now,
-            )
-            .await?
+            timestamp_upto_in_conn(&mut tx, source_id, source.epoch, upto).await?
         } else {
             None
+        };
+        // Projection: at the source tail clone the persisted parent state
+        // (O(projection), no event scan); for a truncated fork fold only the
+        // logical child epoch through the cut.
+        let projection = if upto == source.last_seq
+            && let Some(mut cloned) =
+                crate::session_state::load_projection_snapshot_in_tx(&mut tx, source_id).await?
+        {
+            let mode = cloned.mode.get_or_insert_default();
+            mode.permission_mode = source.permission_mode.clone();
+            mode.interaction_mode = source.interaction_mode.clone();
+            cloned
+        } else {
+            fold_projection_in_conn(
+                &mut tx,
+                source.permission_mode.as_deref(),
+                source.interaction_mode.as_deref(),
+                &new_session_id,
+                0,
+                upto,
+            )
+            .await?
         };
 
         // 2. The projected messages of that part of the conversation: before
@@ -472,14 +617,8 @@ impl Store {
         }
 
         // 3. The forked session row + its epoch-0 head row.
-        let transcript_sql = format!(
-            "SELECT COALESCE(MAX(seq), 0) FROM session_events WHERE session_id = ? AND epoch = 0 AND event_type IN ({})",
-            crate::events::content_event_types_sql()
-        );
-        let transcript_seq: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(transcript_sql))
-            .bind(&new_session_id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let transcript_seq =
+            max_content_seq_upto_in_conn(&mut tx, &new_session_id, 0, upto).await?;
         let inserted = sqlx::query(
             "INSERT INTO sessions \
              (id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, permission_mode, interaction_mode, global_pinned, reasoning_effort, native_session_id, native_session_agent, metadata, epoch, last_seq, transcript_seq, last_event_at, last_user_message_at, created_at, updated_at) \
@@ -533,20 +672,6 @@ impl Store {
             &projection.tools,
         )
         .await?;
-        crate::checkpoints::record_epoch_cut_in_tx(
-            &mut tx,
-            &crate::checkpoints::EpochCutRow {
-                session_id: new_session_id.clone(),
-                epoch: 0,
-                parent_session_id: source.id.clone(),
-                parent_epoch: source.epoch,
-                cutoff_seq: upto,
-                operation: "fork".to_string(),
-                created_at: now,
-            },
-        )
-        .await?;
-
         tx.commit().await?;
 
         Ok(SessionRow {
@@ -580,17 +705,18 @@ impl Store {
     }
 
     /// Take a session back to an event: the session moves to its next epoch,
-    /// which holds the current epoch's events up to `to_seq` again — as
-    /// history, with every field but the event id kept, since an event id
-    /// belongs to one session once — and the live log goes on from
+    /// which inherits the old epoch's prefix up to `to_seq` through a
+    /// zero-copy `session_epoch_cuts` pointer (no rows copied; reads re-key
+    /// inherited event ids for the new epoch), and the live log goes on from
     /// `last_seq = to_seq`. The session's state projection is rebuilt from
-    /// those events, so what a snapshot shows agrees with the log.
+    /// those logical events, so what a snapshot shows agrees with the log.
     ///
     /// `to_seq` must satisfy `0 <= to_seq <= last_seq` (current epoch), else
     /// `StoreError::InvalidEvent`. Nothing is deleted: the old epoch's rows
-    /// stay for audit and `list_events` only reads the current one. What the
-    /// session keeps of its projected messages is the caller's to cut. No hub
-    /// event is appended here; callers broadcast `hub.snapshot-required`.
+    /// stay for audit and `list_events` only reads the logical current one.
+    /// What the session keeps of its projected messages is the caller's to
+    /// cut. No hub event is appended here; callers broadcast
+    /// `hub.snapshot-required`.
     pub async fn rewind_session(&self, session_id: &str, to_seq: i64) -> Result<SessionRow> {
         let mut tx = self.pool.begin().await?;
         let select_sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ? FOR UPDATE");
@@ -612,36 +738,50 @@ impl Store {
 
         let now = now_ms();
         let new_epoch = session.epoch + 1;
-        let mut projection = SessionStateProjection::default();
-        {
-            let mode = projection.mode.get_or_insert_default();
-            mode.permission_mode = session.permission_mode.clone();
-            mode.interaction_mode = session.interaction_mode.clone();
-        }
+        // Zero-copy lineage: the new epoch inherits the old epoch's prefix up
+        // to `to_seq`; no events are copied. Record the cut first so projection
+        // folding reads the new logical epoch exactly as later reads will.
+        crate::checkpoints::record_epoch_cut_in_tx(
+            &mut tx,
+            &crate::checkpoints::EpochCutRow {
+                session_id: session_id.to_string(),
+                epoch: new_epoch,
+                parent_session_id: session_id.to_string(),
+                parent_epoch: session.epoch,
+                cutoff_seq: to_seq,
+                operation: "rewind".to_string(),
+                created_at: now,
+            },
+        )
+        .await?;
         let last_event_at = if to_seq > 0 {
-            replay_events(
-                &mut tx,
-                (session_id, session.epoch),
-                (session_id, new_epoch),
-                to_seq,
-                Some(new_epoch),
-                &mut projection,
-                now,
-            )
-            .await?
+            timestamp_upto_in_conn(&mut tx, session_id, session.epoch, to_seq).await?
         } else {
             None
         };
+        let projection = if to_seq > 0
+            && to_seq == session.last_seq
+            && let Some(mut cloned) =
+                crate::session_state::load_projection_snapshot_in_tx(&mut tx, session_id).await?
+        {
+            let mode = cloned.mode.get_or_insert_default();
+            mode.permission_mode = session.permission_mode.clone();
+            mode.interaction_mode = session.interaction_mode.clone();
+            cloned
+        } else {
+            fold_projection_in_conn(
+                &mut tx,
+                session.permission_mode.as_deref(),
+                session.interaction_mode.as_deref(),
+                session_id,
+                new_epoch,
+                to_seq,
+            )
+            .await?
+        };
 
-        let transcript_sql = format!(
-            "SELECT COALESCE(MAX(seq), 0) FROM session_events WHERE session_id = ? AND epoch = ? AND event_type IN ({})",
-            crate::events::content_event_types_sql()
-        );
-        let transcript_seq: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(transcript_sql))
-            .bind(session_id)
-            .bind(new_epoch)
-            .fetch_one(&mut *tx)
-            .await?;
+        let transcript_seq =
+            max_content_seq_upto_in_conn(&mut tx, session_id, new_epoch, to_seq).await?;
         sqlx::query(
             "UPDATE sessions SET epoch = ?, last_seq = ?, transcript_seq = ?, last_event_at = COALESCE(?, last_event_at), updated_at = ? WHERE id = ?",
         )
@@ -677,29 +817,18 @@ impl Store {
         .bind(to_seq)
         .execute(&mut *tx)
         .await?;
-        crate::session_state::delete_projection_in_tx(&mut tx, session_id).await?;
         crate::checkpoints::delete_session_checkpoint_in_tx(&mut tx, session_id).await?;
         crate::session_state::save_projection_in_tx(&mut tx, session_id, &projection, now).await?;
         crate::session_state::replace_tool_records_in_tx(&mut tx, session_id, &projection.tools)
             .await?;
-        crate::checkpoints::record_epoch_cut_in_tx(
-            &mut tx,
-            &crate::checkpoints::EpochCutRow {
-                session_id: session_id.to_string(),
-                epoch: new_epoch,
-                parent_session_id: session_id.to_string(),
-                parent_epoch: session.epoch,
-                cutoff_seq: to_seq,
-                operation: "rewind".to_string(),
-                created_at: now,
-            },
-        )
-        .await?;
         tx.commit().await?;
 
         session.epoch = new_epoch;
         session.last_seq = to_seq;
         session.transcript_seq = transcript_seq;
+        if let Some(last_event_at) = last_event_at {
+            session.last_event_at = Some(last_event_at);
+        }
         session.updated_at = now;
         Ok(session)
     }
@@ -717,17 +846,8 @@ impl Store {
         if to_seq <= 0 {
             return Ok(None);
         }
-        let timestamp: Option<i64> = sqlx::query_scalar(
-            "SELECT `timestamp` FROM session_events \
-             WHERE session_id = ? AND epoch = ? AND seq <= ? \
-             ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(session_id)
-        .bind(epoch)
-        .bind(to_seq)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(timestamp)
+        let mut conn = self.read_pool.acquire().await?;
+        timestamp_upto_in_conn(&mut conn, session_id, epoch, to_seq).await
     }
 }
 
@@ -762,175 +882,4 @@ pub struct MessageCut {
     /// prompt, else the nearest one before it — so that the turn's events
     /// leave with it. `None` when no prompt precedes it.
     pub prompt: Option<PromptCut>,
-}
-
-/// The id a copied event takes when it is replayed into the session it
-/// already belongs to (a rewind): an event id is unique per session, so the
-/// copy carries the epoch it was replayed into, after as much of the original
-/// id as the column has room for.
-fn replayed_id(event_id: &str, epoch: i64) -> String {
-    /// `session_events.event_id` is `VARCHAR(128)`.
-    const EVENT_ID_MAX: usize = 128;
-    let suffix = format!(":r{epoch}");
-    if event_id.len() + suffix.len() <= EVENT_ID_MAX {
-        return format!("{event_id}{suffix}");
-    }
-    // Too long to carry the suffix whole: keep what fits and add a digest of
-    // the whole id, so two long ids that share a prefix stay apart.
-    const DIGEST_CHARS: usize = 12;
-    let keep = char_boundary_at_most(event_id, EVENT_ID_MAX - DIGEST_CHARS - 1);
-    let digest = hex::encode(Sha256::digest(format!("{epoch}:{event_id}").as_bytes()));
-    format!("{}:{}", &event_id[..keep], &digest[..DIGEST_CHARS])
-}
-
-/// The largest char boundary of `text` that is at most `max` bytes.
-fn char_boundary_at_most(text: &str, max: usize) -> usize {
-    let mut end = text.len().min(max);
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
-}
-
-/// Copy the events of `from`'s log at or before `upto_seq` into `to`'s, as
-/// history: same `seq`, `timestamp` and payload, `origin = replay`, written
-/// now. `rekey` is the epoch the copy is written under when source and target
-/// are one session (see [`replayed_id`]). Each copied event is folded into
-/// `projection`, so it matches the log as copied. Answers the timestamp of
-/// the last event copied, `None` when there was none.
-async fn replay_events(
-    conn: &mut MySqlConnection,
-    from: (&str, i64),
-    to: (&str, i64),
-    upto_seq: i64,
-    rekey: Option<i64>,
-    projection: &mut SessionStateProjection,
-    now: i64,
-) -> Result<Option<i64>> {
-    let event_rows = sqlx::query(
-        "SELECT seq, event_id, schema_version, event_type, turn_id, channel, source_seq, `timestamp`, source_json, parent_event_id, correlation_id, payload \
-         FROM session_events WHERE session_id = ? AND epoch = ? AND seq <= ? ORDER BY seq ASC",
-    )
-    .bind(from.0)
-    .bind(from.1)
-    .bind(upto_seq)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    /// An event as it is copied: every column the copy writes.
-    struct Copied {
-        seq: i64,
-        event_id: String,
-        schema_version: u16,
-        event_type: String,
-        turn_id: Option<String>,
-        channel: String,
-        source_seq: Option<i64>,
-        timestamp: i64,
-        source_json: Option<String>,
-        parent_event_id: Option<String>,
-        correlation_id: Option<String>,
-        payload: String,
-    }
-
-    let mut copied: Vec<Copied> = Vec::with_capacity(event_rows.len());
-    for row in &event_rows {
-        let event_id: String = row.try_get("event_id")?;
-        let schema_version: u16 = row.try_get("schema_version")?;
-        copied.push(Copied {
-            seq: row.try_get("seq")?,
-            event_id: match rekey {
-                Some(epoch) => replayed_id(&event_id, epoch),
-                None => event_id,
-            },
-            schema_version,
-            event_type: row.try_get("event_type")?,
-            turn_id: row.try_get("turn_id")?,
-            channel: row.try_get("channel")?,
-            source_seq: row.try_get("source_seq")?,
-            timestamp: row.try_get("timestamp")?,
-            source_json: row.try_get("source_json")?,
-            parent_event_id: row.try_get("parent_event_id")?,
-            correlation_id: row.try_get("correlation_id")?,
-            payload: row.try_get("payload")?,
-        });
-    }
-
-    // The copies go in a few statements, not one each: a long session holds
-    // tens of thousands of events. A statement carries at most so many rows,
-    // and at most so much of them.
-    const INSERT_ROWS: usize = 200;
-    const INSERT_BYTES: usize = 4 * 1024 * 1024;
-    let mut at = 0;
-    while at < copied.len() {
-        let mut end = at;
-        let mut bytes = 0usize;
-        while end < copied.len() && end - at < INSERT_ROWS {
-            bytes += copied[end].payload.len() + 96;
-            end += 1;
-            if bytes > INSERT_BYTES {
-                break;
-            }
-        }
-        let mut insert = sqlx::QueryBuilder::<sqlx::MySql>::new(
-            "INSERT INTO session_events \
-             (session_id, epoch, seq, event_id, schema_version, event_type, turn_id, channel, origin, source_seq, `timestamp`, \
-              ingested_at, source_json, parent_event_id, correlation_id, payload) ",
-        );
-        insert.push_values(&copied[at..end], |mut b, event| {
-            b.push_bind(to.0)
-                .push_bind(to.1)
-                .push_bind(event.seq)
-                .push_bind(&event.event_id)
-                .push_bind(event.schema_version)
-                .push_bind(&event.event_type)
-                .push_bind(&event.turn_id)
-                .push_bind(&event.channel)
-                .push_bind("replay")
-                .push_bind(event.source_seq)
-                .push_bind(event.timestamp)
-                .push_bind(now)
-                .push_bind(&event.source_json)
-                .push_bind(&event.parent_event_id)
-                .push_bind(&event.correlation_id)
-                .push_bind(&event.payload);
-        });
-        insert.build().execute(&mut *conn).await?;
-        at = end;
-    }
-
-    let mut last_event_at = None;
-    for event in &copied {
-        last_event_at = Some(event.timestamp);
-
-        // Fold the copied event into the projection so the state matches the
-        // log as copied (origin = replay).
-        let payload: BerryEventPayload = serde_json::from_str(&event.payload)?;
-        let source_value: EventSource = event
-            .source_json
-            .as_deref()
-            .filter(|raw| !raw.is_empty())
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default();
-        let copied_event = BerryEvent {
-            schema_version: event.schema_version,
-            event_id: event.event_id.clone(),
-            session_id: to.0.to_string(),
-            turn_id: event.turn_id.clone(),
-            epoch: Some(to.1),
-            seq: Some(event.seq),
-            timestamp: event.timestamp,
-            source_seq: event.source_seq,
-            ingested_at: Some(now),
-            source: source_value,
-            parent_event_id: event.parent_event_id.clone(),
-            correlation_id: event.correlation_id.clone(),
-            channel: Channel::Transcript,
-            origin: Some(Origin::Replay),
-            payload,
-        };
-        projection.apply(&copied_event);
-    }
-    Ok(last_event_at)
 }

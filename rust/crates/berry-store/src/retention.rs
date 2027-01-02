@@ -77,9 +77,20 @@ impl Store {
         // 1. Superseded-epoch events older than the cutoff. The current epoch
         //    (`e.epoch = s.epoch`) and pinned sessions (`s.pinned = 1` or
         //    `s.global_pinned = 1`, Berry 2.1 `HB-P1`) are never deleted.
+        // Keep any old-epoch prefix still referenced by a zero-copy lineage
+        // cut (`session_epoch_cuts`, fork/rewind): only rows past the highest
+        // referenced `cutoff_seq` are garbage.
         let events = sqlx::query(
-            "DELETE e FROM session_events e JOIN sessions s ON s.id = e.session_id \
-             WHERE e.epoch < s.epoch AND e.`timestamp` < ? AND s.pinned = 0 AND s.global_pinned = 0",
+            "DELETE e FROM session_events e \
+             JOIN sessions s ON s.id = e.session_id \
+             LEFT JOIN ( \
+               SELECT parent_session_id, parent_epoch, MAX(cutoff_seq) AS max_cut \
+               FROM session_epoch_cuts \
+               GROUP BY parent_session_id, parent_epoch \
+             ) c ON c.parent_session_id = e.session_id AND c.parent_epoch = e.epoch \
+             WHERE e.epoch < s.epoch AND e.`timestamp` < ? \
+               AND s.pinned = 0 AND s.global_pinned = 0 \
+               AND e.seq > COALESCE(c.max_cut, 0)",
         )
         .bind(older_than_ms)
         .execute(&self.pool)

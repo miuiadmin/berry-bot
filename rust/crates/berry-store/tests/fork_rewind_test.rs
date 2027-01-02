@@ -350,7 +350,18 @@ async fn fork_copies_fields_events_messages_and_search() {
         .unwrap();
     assert_eq!(out.event.epoch, Some(0));
     assert_eq!(out.event.seq, Some(4));
-    assert_eq!(store.count_events("fork-1").await.unwrap(), 4);
+    // Zero-copy lineage: only the fork's own live event is physical; its
+    // three historical events live in the source epoch.
+    assert_eq!(store.count_events("fork-1").await.unwrap(), 1);
+    assert_eq!(
+        store
+            .list_events("fork-1", None, 10)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        4
+    );
     assert_eq!(store.count_events("src").await.unwrap(), 3);
 
     db.cleanup().await;
@@ -586,8 +597,9 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
     assert_eq!(stored.epoch, 1);
     assert_eq!(stored.last_seq, 3);
 
-    // Old epoch rows stay for audit; the new epoch holds the replayed three.
-    assert_eq!(store.count_events("rw").await.unwrap(), 6);
+    // Old epoch rows stay for audit; the new zero-copy epoch reads the kept
+    // three through its epoch_cut without physical copies.
+    assert_eq!(store.count_events("rw").await.unwrap(), 3);
     let current = store.list_events("rw", None, 10).await.unwrap();
     assert_eq!(current.kind, EventBatchKind::Events);
     let ids: Vec<&str> = current
@@ -632,7 +644,7 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
     assert_eq!(last.event_id, "rw-new-1");
     assert_eq!(last.epoch, Some(1));
     assert_eq!(last.seq, Some(4));
-    assert_eq!(store.count_events("rw").await.unwrap(), 7);
+    assert_eq!(store.count_events("rw").await.unwrap(), 4);
 
     // Rewind again -> epoch 2 keeps the first event; the epoch-1 cursor is
     // now stale.
@@ -651,7 +663,7 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
         .unwrap();
     assert_eq!(out.event.epoch, Some(2));
     assert_eq!(out.event.seq, Some(2));
-    assert_eq!(store.count_events("rw").await.unwrap(), 9);
+    assert_eq!(store.count_events("rw").await.unwrap(), 5);
 
     // Out-of-range `to_seq` values are rejected and leave the epoch alone.
     for bad in [3, -1] {
@@ -716,8 +728,9 @@ async fn fork_copies_only_current_epoch_after_source_rewind() {
     assert_eq!(page.events[2].epoch, Some(0));
     assert_eq!(page.events[2].seq, Some(3));
     assert_eq!(page.events[2].origin, Some(Origin::Replay));
-    // Nothing of the old epoch, which held one event more.
-    assert_eq!(store.count_events("fork-rw").await.unwrap(), 3);
+    // Nothing of the old epoch, which held one event more; the fork itself
+    // has zero physical event rows (all three come through its cut).
+    assert_eq!(store.count_events("fork-rw").await.unwrap(), 0);
 
     // A boundary past the current epoch's last seq is refused.
     let err = store
@@ -794,8 +807,8 @@ async fn concurrent_forks_are_independent() {
         .await
         .unwrap();
     assert_eq!(out.event.seq, Some(3));
-    assert_eq!(store.count_events("fork-c0").await.unwrap(), 3);
-    assert_eq!(store.count_events("fork-c1").await.unwrap(), 2);
+    assert_eq!(store.count_events("fork-c0").await.unwrap(), 1);
+    assert_eq!(store.count_events("fork-c1").await.unwrap(), 0);
     assert_eq!(store.count_events("src-c").await.unwrap(), 2);
 
     db.cleanup().await;
@@ -842,7 +855,16 @@ async fn fork_with_limit_rejects_oversized_copy_without_writing() {
         .await
         .expect("boundary within limit");
     assert_eq!(forked.last_seq, 2);
-    assert_eq!(store.count_events("fork-lim-ok").await.unwrap(), 2);
+    assert_eq!(store.count_events("fork-lim-ok").await.unwrap(), 0);
+    assert_eq!(
+        store
+            .list_events("fork-lim-ok", None, 10)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        2
+    );
 
     // No limit keeps the original behaviour.
     let unlimited = store

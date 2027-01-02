@@ -6,7 +6,6 @@ use berry_domain::{SessionCheckpoint, TurnLifecycle};
 use berry_protocol::BerryEvent;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
-use std::collections::HashSet;
 
 use crate::projection::SessionStateProjection;
 use crate::{Result, Store};
@@ -263,117 +262,28 @@ impl Store {
         Ok(out)
     }
 
-    /// Zero-copy lineage event read (`HS-04` / `2.1-W1-03`): walks
-    /// `session_epoch_cuts` up to 32 ancestor hops (cycle-protected) and
-    /// stitches ancestor prefix events `(parent_session_id, parent_epoch,
-    /// seq <= cutoff_seq)` ahead of `session_id`'s current-epoch events in
-    /// chronological order without duplicating rows on fork/rewind.
+    /// Zero-copy lineage event read (`HS-04` / `2.2-W1-03`): resolves the
+    /// session's current epoch through [`crate::lineage`] and returns its
+    /// logical events (ancestor prefix + own rows) in ascending seq order,
+    /// mapped to the requesting session/epoch exactly like `list_events`.
     pub async fn list_events_with_lineage(
         &self,
         session_id: &str,
         max_events: i64,
     ) -> Result<Vec<BerryEvent>> {
-        let cap = max_events.clamp(1, 50_000) as usize;
-        // Untimed epoch-only lookup: the enclosing `events.list` timer covers
-        // this read, and nesting `sessions.get`/`events.lineage` timers here
-        // double-counted the same SQL work in Prometheus.
-        let session_epoch: Option<i64> =
-            sqlx::query_scalar("SELECT epoch FROM sessions WHERE id = ?")
-                .bind(session_id)
-                .fetch_optional(&self.read_pool)
-                .await?;
-        let Some(session_epoch) = session_epoch else {
+        let cap = max_events.clamp(1, 50_000);
+        let mut conn = self.read_pool.acquire().await?;
+        let Some((epoch, _)) = crate::lineage::session_epoch_cap(&mut conn, session_id).await?
+        else {
             return Ok(Vec::new());
         };
-        let mut chain: Vec<(String, i64, Option<i64>)> =
-            vec![(session_id.to_string(), session_epoch, None)];
-        let mut visited: HashSet<(String, i64)> = HashSet::new();
-        visited.insert((session_id.to_string(), session_epoch));
-        let mut cur_sid = session_id.to_string();
-        let mut cur_epoch = session_epoch;
-        for _ in 0..32 {
-            let cut_row = sqlx::query(
-                "SELECT parent_session_id, parent_epoch, cutoff_seq \
-                 FROM session_epoch_cuts \
-                 WHERE session_id = ? AND epoch = ? \
-                 LIMIT 1",
-            )
-            .bind(&cur_sid)
-            .bind(cur_epoch)
-            .fetch_optional(&self.read_pool)
-            .await?;
-            let Some(row) = cut_row else {
-                break;
-            };
-            let parent_sid: String = row.try_get("parent_session_id")?;
-            let parent_epoch: i64 = row.try_get("parent_epoch")?;
-            let cutoff_seq: i64 = row.try_get("cutoff_seq")?;
-            // If `(cur_sid, cur_epoch)` already holds physically copied rows at
-            // `seq <= cutoff_seq` (hybrid transition), stop walking to avoid
-            // emitting duplicate events; pure zero-copy cuts start after
-            // `cutoff_seq` and seamlessly stitch ancestor slices.
-            let copied_prefix: i64 = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM session_events \
-                 WHERE session_id = ? AND epoch = ? AND seq <= ? LIMIT 1)",
-            )
-            .bind(&cur_sid)
-            .bind(cur_epoch)
-            .bind(cutoff_seq)
-            .fetch_one(&self.read_pool)
-            .await?;
-            if copied_prefix != 0 {
-                break;
-            }
-            if !visited.insert((parent_sid.clone(), parent_epoch)) {
-                break;
-            }
-            chain.push((parent_sid.clone(), parent_epoch, Some(cutoff_seq)));
-            cur_sid = parent_sid;
-            cur_epoch = parent_epoch;
-        }
-        chain.reverse();
-
-        let mut out = Vec::new();
-        for (sid, epoch, max_seq) in chain {
-            if out.len() >= cap {
-                break;
-            }
-            let remaining = (cap - out.len()) as i64;
-            let rows = if let Some(cutoff) = max_seq {
-                sqlx::query(
-                    "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
-                            source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
-                            correlation_id, payload \
-                     FROM session_events \
-                     WHERE session_id = ? AND epoch = ? AND seq <= ? \
-                     ORDER BY seq ASC LIMIT ?",
-                )
-                .bind(&sid)
-                .bind(epoch)
-                .bind(cutoff)
-                .bind(remaining)
-                .fetch_all(&self.read_pool)
-                .await?
-            } else {
-                sqlx::query(
-                    "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
-                            source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
-                            correlation_id, payload \
-                     FROM session_events \
-                     WHERE session_id = ? AND epoch = ? \
-                     ORDER BY seq ASC LIMIT ?",
-                )
-                .bind(&sid)
-                .bind(epoch)
-                .bind(remaining)
-                .fetch_all(&self.read_pool)
-                .await?
-            };
-            for row in &rows {
-                out.push(crate::events::row_to_event(row)?);
-            }
-        }
-        Ok(out)
+        let last_seq = crate::lineage::epoch_max_seq(&mut conn, session_id, epoch, None).await?;
+        let segments =
+            crate::lineage::load_lineage_segments(&mut conn, session_id, epoch, last_seq).await?;
+        crate::lineage_events::fetch_events_paginated(
+            &mut conn, session_id, epoch, &segments, 0, None, true, cap,
+        )
+        .await
     }
 
     /// Clear the side state a history mutation (delete / rewind / fork) must

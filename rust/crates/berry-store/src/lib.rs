@@ -18,6 +18,9 @@ mod events;
 mod files;
 mod fork;
 pub mod ingest_metrics;
+mod lineage;
+mod lineage_events;
+mod lineage_tx;
 mod machine_tokens;
 mod machines;
 mod maintenance;
@@ -59,11 +62,11 @@ pub use checkpoints::{EpochCutRow, PROJECTION_CHECKPOINT_VERSION, SessionStateBl
 pub use devices::{DeviceRegistration, token_hash};
 pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};
-pub use events::{TranscriptEventRow, TranscriptKinds};
 pub use fork::{MessageCut, PromptCut};
 pub use ingest_metrics::{
     INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots,
 };
+pub use lineage_events::{TranscriptEventRow, TranscriptKinds};
 pub use machine_tokens::MachineTokenRow;
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
 pub use messages::extract_searchable_text;

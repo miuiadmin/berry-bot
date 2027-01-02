@@ -411,40 +411,6 @@ impl Store {
         Ok(out)
     }
 
-    /// `(timestamp, seq)` of the session's timeline-row events in `epoch`
-    /// (tools, thinking/message settled, turn boundaries, prompt queue
-    /// events) sorted by time then seq: where an unmapped message row sits
-    /// on the timeline is the latest of these at or before its timestamp.
-    /// Streaming deltas are left out — they produce no row and would swamp
-    /// a long session's log.
-    pub async fn visible_event_positions(
-        &self,
-        session_id: &str,
-        epoch: i64,
-    ) -> Result<Vec<(i64, i64)>> {
-        let rows = sqlx::query(
-            "SELECT `timestamp`, seq FROM session_events \
-             WHERE session_id = ? AND epoch = ? AND event_type IN ( \
-               'turn.started', 'turn.ended', 'message.settled', \
-               'thinking.settled', 'tool.started', 'tool.updated', \
-               'tool.output', 'tool.diff', 'tool.completed', 'tool.failed', \
-               'tool.cancelled', 'prompt.queued', 'prompt.consumed', \
-               'prompt.steered', 'prompt.cancelled', 'prompt.requeued') \
-             ORDER BY `timestamp` ASC, seq ASC LIMIT 200000",
-        )
-        .bind(session_id)
-        .bind(epoch)
-        .fetch_all(&self.read_pool)
-        .await?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let ts: i64 = row.try_get("timestamp")?;
-            let seq: i64 = row.try_get("seq")?;
-            out.push((ts, seq));
-        }
-        Ok(out)
-    }
-
     /// The newest message row's timeline position (`(created_at, event_seq)`)
     /// in the session's current epoch, if any message is tied to an event.
     pub async fn newest_message_position(&self, session_id: &str) -> Result<Option<(i64, i64)>> {

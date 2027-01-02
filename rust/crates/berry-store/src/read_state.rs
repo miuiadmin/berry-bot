@@ -295,30 +295,10 @@ impl Store {
         &self,
         queries: &[(String, i64, i64)],
     ) -> Result<HashMap<String, i64>> {
-        let mut out = HashMap::with_capacity(queries.len());
         if queries.is_empty() {
-            return Ok(out);
+            return Ok(HashMap::new());
         }
         let _sql_timer = crate::sql_metrics::QueryTimer::start("events.unread_batch");
-        for chunk in queries.chunks(64) {
-            let predicates =
-                vec!["(session_id = ? AND epoch = ? AND seq > ?)"; chunk.len()].join(" OR ");
-            let sql = format!(
-                "SELECT session_id, CAST(COUNT(*) AS SIGNED) AS cnt FROM session_events \
-                 WHERE event_type IN ({}) AND ({predicates}) \
-                 GROUP BY session_id",
-                crate::events::content_event_types_sql()
-            );
-            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
-            for (sid, epoch, after_seq) in chunk {
-                query = query.bind(sid).bind(*epoch).bind(*after_seq);
-            }
-            for row in query.fetch_all(&self.read_pool).await? {
-                let sid: String = row.try_get("session_id")?;
-                let cnt: i64 = row.try_get("cnt")?;
-                out.insert(sid, cnt);
-            }
-        }
-        Ok(out)
+        self.count_content_events_after_lineage_batch(queries).await
     }
 }

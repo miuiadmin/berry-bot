@@ -238,12 +238,74 @@ async fn delete_session_in_tx(
     tx: &mut Transaction<'_, MySql>,
     session_id: &str,
 ) -> Result<ArchivedSessionPurge> {
-    let events = delete_where_in_tx(
-        tx,
-        "DELETE FROM session_events WHERE session_id = ?",
-        session_id,
+    // Reference-counted lineage GC: if a live descendant's `epoch_cuts` points
+    // into this session's epochs, keep the referenced prefix and its own cut
+    // row so the child's history remains readable; everything unreferenced is
+    // deleted as before.
+    let references = sqlx::query(
+        "SELECT parent_epoch, CAST(MAX(cutoff_seq) AS SIGNED) AS max_cut \
+         FROM session_epoch_cuts WHERE parent_session_id = ? GROUP BY parent_epoch",
     )
+    .bind(session_id)
+    .fetch_all(&mut **tx)
     .await?;
+    let mut referenced: std::collections::HashMap<i64, i64> =
+        std::collections::HashMap::with_capacity(references.len());
+    for row in &references {
+        referenced.insert(row.try_get("parent_epoch")?, row.try_get("max_cut")?);
+    }
+    let mut events: u64 = 0;
+    let epoch_rows = sqlx::query(
+        "SELECT DISTINCT epoch FROM session_events WHERE session_id = ? \
+         UNION SELECT DISTINCT epoch FROM session_epoch_cuts WHERE session_id = ?",
+    )
+    .bind(session_id)
+    .bind(session_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in &epoch_rows {
+        let epoch: i64 = row.try_get("epoch")?;
+        let keep = referenced.get(&epoch).copied().unwrap_or(0);
+        if keep > 0 {
+            let res = sqlx::query(
+                "DELETE FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ?",
+            )
+            .bind(session_id)
+            .bind(epoch)
+            .bind(keep)
+            .execute(&mut **tx)
+            .await?;
+            events += res.rows_affected();
+        } else {
+            let res = sqlx::query("DELETE FROM session_events WHERE session_id = ? AND epoch = ?")
+                .bind(session_id)
+                .bind(epoch)
+                .execute(&mut **tx)
+                .await?;
+            events += res.rows_affected();
+            sqlx::query("DELETE FROM session_epoch_cuts WHERE session_id = ? AND epoch = ?")
+                .bind(session_id)
+                .bind(epoch)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+    // Own cut rows whose epoch had no rows still go unless a descendant
+    // references that epoch.
+    let cut_rows = sqlx::query("SELECT epoch FROM session_epoch_cuts WHERE session_id = ?")
+        .bind(session_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    for row in &cut_rows {
+        let epoch: i64 = row.try_get("epoch")?;
+        if referenced.get(&epoch).copied().unwrap_or(0) <= 0 {
+            sqlx::query("DELETE FROM session_epoch_cuts WHERE session_id = ? AND epoch = ?")
+                .bind(session_id)
+                .bind(epoch)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
     let event_heads = delete_where_in_tx(
         tx,
         "DELETE FROM session_event_heads WHERE session_id = ?",
@@ -333,7 +395,6 @@ async fn delete_session_in_tx(
     // deleted sessions never leave orphan rows behind.
     for sql in [
         "DELETE FROM session_checkpoints WHERE session_id = ?",
-        "DELETE FROM session_epoch_cuts WHERE session_id = ?",
         "DELETE FROM session_state_blobs WHERE session_id = ?",
         "DELETE FROM session_turn_counters WHERE session_id = ?",
         "DELETE FROM session_task_runs WHERE session_id = ?",
@@ -357,6 +418,7 @@ async fn delete_session_in_tx(
         .execute(&mut **tx)
         .await?;
     }
+    events += garbage_collect_orphaned_lineage_in_tx(tx).await?;
     Ok(ArchivedSessionPurge {
         sessions,
         events,
@@ -376,4 +438,88 @@ async fn delete_session_in_tx(
         file_uploads,
         observations,
     })
+}
+
+/// Garbage-collect events/cuts of deleted sessions that no live lineage cut
+/// references any more (reference-counted `session_epoch_cuts` GC). Returns
+/// the number of event rows removed.
+async fn garbage_collect_orphaned_lineage_in_tx(tx: &mut Transaction<'_, MySql>) -> Result<u64> {
+    let mut deleted_events = 0u64;
+    for _ in 0..32 {
+        let rows = sqlx::query(
+            "SELECT DISTINCT t.session_id, t.epoch FROM ( \
+               SELECT e.session_id, e.epoch FROM session_events e \
+                 WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = e.session_id) \
+               UNION \
+               SELECT c.session_id, c.epoch FROM session_epoch_cuts c \
+                 WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = c.session_id) \
+             ) t",
+        )
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut progress = false;
+        for row in &rows {
+            let sid: String = row.try_get("session_id")?;
+            let epoch: i64 = row.try_get("epoch")?;
+            let max_cut: Option<i64> = sqlx::query_scalar(
+                "SELECT MAX(cutoff_seq) FROM session_epoch_cuts \
+                 WHERE parent_session_id = ? AND parent_epoch = ?",
+            )
+            .bind(&sid)
+            .bind(epoch)
+            .fetch_one(&mut **tx)
+            .await?;
+            let keep = match max_cut {
+                Some(cut) if cut > 0 => cut,
+                _ => 0,
+            };
+            if keep > 0 {
+                let res = sqlx::query(
+                    "DELETE FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ?",
+                )
+                .bind(&sid)
+                .bind(epoch)
+                .bind(keep)
+                .execute(&mut **tx)
+                .await?;
+                if res.rows_affected() > 0 {
+                    deleted_events += res.rows_affected();
+                    progress = true;
+                }
+                sqlx::query("DELETE FROM session_event_heads WHERE session_id = ? AND epoch = ?")
+                    .bind(&sid)
+                    .bind(epoch)
+                    .execute(&mut **tx)
+                    .await?;
+                continue;
+            }
+            let res = sqlx::query("DELETE FROM session_events WHERE session_id = ? AND epoch = ?")
+                .bind(&sid)
+                .bind(epoch)
+                .execute(&mut **tx)
+                .await?;
+            if res.rows_affected() > 0 {
+                deleted_events += res.rows_affected();
+                progress = true;
+            }
+            let cut_del =
+                sqlx::query("DELETE FROM session_epoch_cuts WHERE session_id = ? AND epoch = ?")
+                    .bind(&sid)
+                    .bind(epoch)
+                    .execute(&mut **tx)
+                    .await?;
+            if cut_del.rows_affected() > 0 {
+                progress = true;
+            }
+            sqlx::query("DELETE FROM session_event_heads WHERE session_id = ? AND epoch = ?")
+                .bind(&sid)
+                .bind(epoch)
+                .execute(&mut **tx)
+                .await?;
+        }
+        if !progress {
+            break;
+        }
+    }
+    Ok(deleted_events)
 }
