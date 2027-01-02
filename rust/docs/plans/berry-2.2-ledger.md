@@ -136,6 +136,15 @@
 
 ---
 
+**第九轮增量（W3-05 rescue 适配 shim + W0-04 异地加密备份 + W0-01 去重模板 + W0-03 ping 队列）**：
+
+- **W3-05 救援适配（`785aa4de`）**：`rescue.sh` 的 `restart-runner` 优先 `launchctl` shim 标签 / `systemctl berry-runner-ab.service`，兜底按 `slot-state.json` 选 `berry-shim run`，并移除 `--cwd`；`runner-status` 追加 shim socket 与 slot-state 快照。
+- **W0-04 异地备份（`81bec513`）**：`backup.sh` 接 `age` 加密 + `rsync` 异地同步 + 滚动保留；`--no-tablespaces` 消除 PROCESS 警告；blob tar 并发竞态处理；`selftest.sh` 32 项通过；生产配置与 restore-drill 实跑待运维执行。
+- **W0-01 去重模板（`bd93d64f`）**：`DedupeSpec::render_key` + domain `dedupe_key` 接线 `notification_state_claim`；protocol/domain 单测与 hub notice_planner 8 测通过。
+- **W0-03 ping 队列（`bd93d64f`）**：`ping_enqueued` 改 `VecDeque`、`try_send` 失败会计并暴露 `berry_hub_runner_ping_send_dropped_total`。
+
+---
+
 ## 3. 33 项任务进度台账
 
 > 图例：`完成` = 全部门禁与收据齐备；`部分` = 已交付部分并列出真实剩余；未列出的任务均为**未开工**（或仅原 2.1 遗留基底）。
@@ -143,9 +152,9 @@
 
 | 任务 | 状态 | 已交付提交 | 剩余出门口禁 |
 |---|---|---|---|
-| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367`/`08b0b0be` outbox claim `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 走 durable Outbox；`08b0b0be` 直接 Notice outbox 与 `append_events` 同事务、5xx 重试、500→200 与 held 租约恢复 E2E；`1b9e5be3` notice 水合不吞同批后续事件 + `DeliverySummary` 按消息判成败；`4b83043d` 启动回收 held 行、直接 Notice 唤醒 worker、`native_push` 全失败判错不抑制 webpush | 其余 P0 告警（permission/question/turn.failed/turn.ended）入 Outbox 并删除 256 槽 mpsc；`DedupeSpec.key_template` 接线；`agent.notify` 真实入口（REST/MCP）仍走 legacy；SIGKILL 生产故障注入与 `/metrics` 列名实查 |
-| `2.2-W0-03` | 部分 | `6b03fc77` `RunnerRelayOpenParams` 携带 `chunkCount+bodySha256`、缺片 502 `relay_chunks_incomplete`、30s TTL/64 MiB 上限、`out_rx` 优先 `relay_rx`；7 MiB E2E；`67a2fd41`/`7843aba4` `hub.ping` 发送等待直方图 + `hub-sla` p95≤50ms 门禁 | 满载中继压力下 `hub.ping` p99 实测留账；`ping_enqueued` 单槽覆盖/`try_send` 失败盲区；独立 `/ws/v1/runner-relay` 归 `W1-04` |
-| `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` + `restore-drill --hub-bin`；`bceee92e` Hub host-alert 兜底；`5643a521`/`e57cba97` 自愈 watchdog、冷却与告警窗口 | AWS `47.130.2.49` `age` 加密 `rsync` 异地备份与滚动保留；`selftest.sh` 加密同步断言；`restore-drill` 生产首次实跑与 `/health 200` 留账；mysqldump `PROCESS` 警告；live blob 备份 tar 竞争（`file changed as we read it`） |
+| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367`/`08b0b0be` outbox claim `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 走 durable Outbox；`08b0b0be` 直接 Notice outbox 与 `append_events` 同事务、5xx 重试、500→200 与 held 租约恢复 E2E；`1b9e5be3` notice 水合不吞同批后续事件 + `DeliverySummary` 按消息判成败；`4b83043d` 启动回收 held 行、直接 Notice 唤醒 worker、`native_push` 全失败判错不抑制 webpush；本切片 `bd93d64f` 新增 `DedupeSpec::render_key` + `notice_policy::dedupe_key`（按 `key_template` 从 links/scope/params/model 渲染，缺字段回退 notice_id），planner 的 `notification_state_claim` 改按模板键（protocol/domain 单测 + hub notice_planner 8 测通过） | 其余 P0 告警（permission/question/turn.failed/turn.ended）入 Outbox 并删除 256 槽 mpsc；`agent.notify` 真实入口（REST/MCP）仍走 legacy；SIGKILL 生产故障注入与 `/metrics` 列名实查 |
+| `2.2-W0-03` | 部分 | `6b03fc77` `RunnerRelayOpenParams` 携带 `chunkCount+bodySha256`、缺片 502 `relay_chunks_incomplete`、30s TTL/64 MiB 上限、`out_rx` 优先 `relay_rx`；7 MiB E2E；`67a2fd41`/`7843aba4` `hub.ping` 发送等待直方图 + `hub-sla` p95≤50ms 门禁；本切片 `bd93d64f` 把 `ping_enqueued` 单槽改为 `VecDeque` 对齐发送顺序、`try_send` 失败记录 `berry_hub_runner_ping_send_dropped_total` 与 warn 日志（rpc_metrics 单测通过） | 满载中继压力下 `hub.ping` p99 实测留账；独立 `/ws/v1/runner-relay` 归 `W1-04` |
+| `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` + `restore-drill --hub-bin`；`bceee92e` Hub host-alert 兜底；`5643a521`/`e57cba97` 自愈 watchdog、冷却与告警窗口；本切片 `81bec513` `backup.sh` 增 `BERRY_OFFSITE_HOST`/`BERRY_OFFSITE_DIR`/`BERRY_AGE_RECIPIENT`/`BERRY_OFFSITE_KEEP`（默认 14）→ tar 流经 `age` 加密 + `rsync --partial` 异地同步 + 远端滚动保留；`mysqldump --no-tablespaces` 消除 PROCESS 警告；blobs tar 采用临时文件并只接受 `file changed as we read it` 等并发竞态 exit 1；`selftest.sh` 32 项通过（假 age/rsync/ssh 验证 AGE1 前缀、无明文 dump、KEEP 窗口命令） | 生产配置 `BERRY_OFFSITE_*` 到 AWS `47.130.2.49` 并实跑首次异地备份；`restore-drill --hub-bin` 生产实跑与 `/health 200` 留账 |
 | `2.2-W0-05` | 部分（约 65–70%） | `b1ac3a46` 斩断 `agentUpdate.ts` → `facade` 静态链、抽无 Zod `agentConfigDescriptors.ts` 使入口 Zod 归零、删 `@elevenlabs/*` 与 `@simplewebauthn/browser` 及 passkey/voice 入口文件；`vendor-voice` `488.4 KB → 0 KB`，`index-*.js` `1,103.7 KB → 754.0 KB` raw（-349.7 KB） | `index-*.js` 现 `754 KB` raw，距门禁 `≤ 550 KB` raw 还差 **204 KB**；`web/src/` 仍残存 28 个 Voice/Dictation/Passkey 生产文件（约 4,849 LOC）未物理清除 |
 | `2.2-W0-06` | 完成（`c461780d` / `f197ead6` / `91a8273a` / `40c86958`） | `berry-client-uniffi` 在 `default-members`；根 `rust-toolchain.toml`=1.97.0 + 双 workflow 钉死；CI nextest/cargo-audit/UniFFI/strict clippy/mysql:8.4；A7 3 段 Action 正则 + 禁 overrides + A7b 工具链守卫；`rust_prod_lines()` 顶层 `#[cfg(test)]` 修复，A3 真计数全仓 0 超限（relay 拆分）；严格 clippy `-D warnings` 全仓 0 告警；31 个协议公共枚举 `#[non_exhaustive]` + 4 处未知值兜底；schema 无差异、wasm 重建新鲜 | 持续保持门禁 0 红；后续新增协议枚举一律 `#[non_exhaustive]` |
 | `2.2-W0-07` | 完成 | `6729224a` | `pkg/` 与 `pkg.source-hash` 移出 git（0 个 tracked wasm），`.gitignore` 忽略；`build-wasm-pkg.sh` 按源码指纹从 `~/.cache/berry/wasm` 内容寻址缓存物化 `pkg/`（`--ensure` 已有指纹跳过、miss 编译后写缓存）；`check.sh`、`rust-check.yml`、`webapp.yml`、`deploy-web.sh` 四条链全部先 `--ensure` 再 fresh/size 门禁；CI 接 `actions/cache` 以源码指纹为 key；`--verify` 保留；本地验证缓存 miss→hit 物化、D10 体积（raw 2,083,261 B / gzip 573,821 B ≤ 570 KiB）与架构门禁全绿 |
@@ -161,7 +170,7 @@
 | `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core（含 `SqliteStorage`、PTY 等）；`1877168b` Android `:core:uniffi` 绑定；`aed743b9` slice 1 | 移回 `default-members`；清零 `berry-client-uniffi/src/helpers.rs` 的 `block_on`/`thread::park`；接 `W1-07` 强类型 `TimelinePatch`；`macos-14` XCFramework CI 与杀进程恢复测试 |
 | `2.2-W2-07`（P11） | 部分（后端主体+磁盘硬帽+206/票据测试完成） | `e8899978`；`52090071`；本切片 `tests/files.rs::download_ticket_range_206_and_cross_namespace_404` | 新增专项集测覆盖：Range 206/`Content-Range`/open-ended/416、跨 namespace bearer 与票据 404、短效票据无 bearer 下载与篡改票据 401；本地无 Docker MySQL 时该带库测试自动跳过，CI MySQL 8.4 执行；剩余：5×200 MiB 并发 RSS `< 30 MiB` 压测实跑、Android/iOS 原生 FileCard 与系统分享（W1-07/W2-05/W3-03）、Phase 3 `file_share_links`/`BlobBackend`（2.4）、生产部署收据 |
 | `2.2-W3-03` | 部分（**compat 已冻结**） | `1877168b`/`aed743b9`/`e5174eaf`/`33e80ef2`；`250f52a9`（`CoreHubStream.kt`）与 `abd8370e`（`CompatSessionRoutes.kt` 等 5,953 LOC）按红队 FIX-02 冻结，只许删不许扩（含 P10 已合入切片） | 待 `W1-07` 落地后 Android/iOS 直消费 6 大 Presenter + 物理删 `android/.../data/compat/` + 抽 `contracts/` |
-| `2.2-W3-05` | 部分（A3 已清零 `c461780d`） | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx；`relay.rs` 2,631→拆分后 `relay.rs` 1,316 + `relay/{limits 336,machine 686,body 315}`，`ws_runner.rs` 1,472、Web `useSSE.ts` 1,499 均 ≤1,500，全仓 Rust 生产文件 0 个超限 | `rescue.sh` 适配 `W2-02` 的 `berry-shim` 守护 + OOB 实机演练留账；`ws_runner`/`useSSE` 贴线文件后续改动前先拆 |
+| `2.2-W3-05` | 部分（A3 已清零 `c461780d`） | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx；`relay.rs` 2,631→拆分后 `relay.rs` 1,316 + `relay/{limits 336,machine 686,body 315}`，`ws_runner.rs` 1,472、Web `useSSE.ts` 1,499 均 ≤1,500，全仓 Rust 生产文件 0 个超限；本切片 `785aa4de` `rescue.sh` 适配 `berry-shim`：macOS/USB 支持 `RESCUE_SHIM_LAUNCHD_LABEL`，Linux 优先 `berry-runner-ab.service`，兜底按 `slot-state.json` 选 `berry-shim run` / `berry-runner run`（无 `--cwd`），`runner-status` 追加 shim socket 与 slot-state 摘要 | OOB 实机演练留账（投递签名命令 → 日志收据）；`ws_runner`/`useSSE` 贴线文件后续改动前先拆 |
 
 ---
 
