@@ -141,7 +141,7 @@
 | `BERRY_RUNNER_SPOOL_DIR` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/spool.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_SPOOL_MAX_BYTES` | `rust/crates/berry-runner/src/spool.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_SPOOL_MAX_EVENTS` | `rust/crates/berry-runner/src/spool.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_STATE_DIR` | `rust/crates/berry-runner/src/state.rs`, `rust/crates/berry-shim/src/main.rs` | runner 状态目录（session 绑定/native session id 等以文件保存；设置后跨进程恢复，rewind/clear 必须清对应缓存，见 §3.17）。 |
+| `BERRY_RUNNER_STATE_DIR` | `rust/crates/berry-runner/src/platform.rs`, `rust/crates/berry-runner/src/state.rs`, `rust/crates/berry-shim/src/main.rs` | runner 状态目录（session 绑定/native session id 等以文件保存；设置后跨进程恢复，rewind/clear 必须清对应缓存，见 §3.17）。 |
 | `BERRY_RUNNER_STATE_TTL_MS` | `rust/crates/berry-runner/src/state.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_STREAM_HOLD_MS` | `rust/crates/berry-runner/src/config.rs` | 流式 delta 合并窗口（`0` 关闭，见 §3.18）。 |
 | `BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` | `rust/crates/berry-runner/src/util.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
@@ -157,12 +157,12 @@
 | `BERRY_RUNTIME_MODEL_GATEWAY_BIND` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_MODEL_GATEWAY_PORT_FILE` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_ROLE` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNTIME_ROOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_ROOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/platform.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_RUN_DIR` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_SHIM_SOCK` | `rust/crates/berry-runner/src/tool_transport.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_SLOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_SPOOL_DIR` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNTIME_STATE_DIR` | `rust/crates/berry-shim/src/main.rs` | 数据根：会话状态、auth、spool、A/B runtime 根（`<state_dir>/runtime`）。旧名 `BERRY_RUNNER_STATE_DIR` 在 2.2-W0-12 迁移窗内作别名（`berry-protocol::env_compat` 启动时双向映射）。 |
+| `BERRY_RUNTIME_STATE_DIR` | `rust/crates/berry-runner/src/platform.rs`, `rust/crates/berry-shim/src/main.rs` | 数据根：会话状态、auth、spool、A/B runtime 根（`<state_dir>/runtime`）。旧名 `BERRY_RUNNER_STATE_DIR` 在 2.2-W0-12 迁移窗内作别名（`berry-protocol::env_compat` 启动时双向映射）。 |
 | `BERRY_RUNTIME_TOKEN` | `rust/crates/berry-runner/src/tool_transport.rs` | 机器接入 hub 的 runtime token；旧名 `BERRY_RUNNER_TOKEN` 迁移期别名。 |
 | `BERRY_SECRET_KEY` | `rust/crates/berry-hub/src/config.rs` | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
 | `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/config.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。开启 `BERRY_KEYRING_WRITE_V1=1` 后新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
@@ -197,6 +197,7 @@
 | `BERRY_VAPID_PRIVATE_KEY` | `rust/crates/berry-hub/src/config.rs` | Web Push 的签名私钥（32 字节，base64url 无填充；公钥由它导出）。未设：中枢不发 Web Push，`GET /api/v1/push/key` 答 404 `push_not_configured`。 |
 | `BERRY_VAPID_SUBJECT` | `rust/crates/berry-hub/src/config.rs` | Web Push 签名里的联系地址。 |
 | `BERRY_WATCHDOG_FAIL_LIMIT` | `rust/crates/berry-hub/src/watchdog.rs` | 进程内活性看门狗连续双池探活失败阈值（范围 `2..=60`，每 10s 一次）；仅在检测到进程内连接池卡死（`size>0 && idle==0`）达阈值时主动 `exit(75)` 触发 systemd 重启自愈，MySQL 自身离线时不触发重启动荡。 |
+| `BERRY_WINDOWS_AUTHENTICODE` | `rust/crates/berry-runner/src/platform.rs` | Windows PE 升级包的 Authenticode 验签策略（`2.2-W2-06`）：`off` 跳过、`warn` 校验失败只记日志仍安装（默认）、`require` 未签名/无效一律拒装；Ed25519 `X-Berry-Ota-Manifest` 校验始终独立生效。 |
 | `BERRY_WORKSPACE_ROOTS` | `rust/crates/berry-runner/src/ws.rs` | 逗号/分号分隔的 Runner 工作区根目录列表；经 `runner.hello` 的 `capabilities.workspaceRoots` 上报 Hub 供前端工作区浏览（`2.1-W1-06`/`RC-M8`）。 |
 | `BERRY_WORKTREE_BASE_PATH` | `rust/crates/berry-runner/src/worktree.rs` | 工作树会话的子 Agent 环境变量：仓库根目录（`WorktreeInfo.basePath`；`worktree::apply_worktree_env`，`RC-M7`）。 |
 | `BERRY_WORKTREE_BRANCH` | `rust/crates/berry-runner/src/worktree.rs` | 工作树会话的子 Agent 环境变量：工作分支名。 |

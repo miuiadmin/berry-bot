@@ -43,6 +43,8 @@ case "$(uname -s)/$(uname -m)" in
   Darwin/arm64)  PLATFORM=darwin-arm64 ;;
   Linux/x86_64)  PLATFORM=linux-x64 ;;
   Linux/aarch64) PLATFORM=linux-arm64 ;;
+  MINGW*/x86_64|MSYS*/x86_64|CYGWIN*/x86_64)
+    die "Windows: use the PowerShell installer rust/deploy/windows/install-runtime-ab.ps1 (see rust/deploy/windows/README.md)" ;;
   *) die "unsupported platform: $(uname -s) $(uname -m)" ;;
 esac
 

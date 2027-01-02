@@ -129,7 +129,22 @@ pub fn own_sha() -> Option<String> {
 }
 
 /// Whether an executable on this platform can be replaced while it runs.
-const CAN_REPLACE: bool = cfg!(unix);
+/// Unix replaces in place; Windows uses the rename-aside / deferred replace
+/// path in [`crate::platform`] (`2.2-W2-06`).
+const CAN_REPLACE: bool = cfg!(any(unix, windows));
+
+/// Directory holding markers for executable swaps deferred because the target
+/// stayed locked across the rename-aside attempt (`2.2-W2-06`).
+fn pending_replace_dir(executable: &Path) -> PathBuf {
+    crate::ab::runtime_root()
+        .unwrap_or_else(|| {
+            executable
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf()
+        })
+        .join(crate::platform::DEFERRED_REPLACE_DIR)
+}
 
 /// Percent-encode a path piece.
 fn urlencode(raw: &str) -> String {
@@ -513,7 +528,7 @@ async fn stage_beside(
     }
     let staged = beside(target, ".next");
     let stamp = beside(target, ".next.sha256");
-    if let Err(err) = crate::ota_verify::verify_darwin_codesign(&partial) {
+    if let Err(err) = crate::ota_verify::verify_platform_codesign(&partial) {
         let _ = tokio::fs::remove_file(&partial).await;
         return Err(RpcError::new("upgrade_codesign_failed", err));
     }
@@ -620,8 +635,22 @@ pub fn rollback_target(target: &Path) -> Result<PathBuf, String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&back, std::fs::Permissions::from_mode(0o755));
     }
-    std::fs::rename(&back, target)
-        .map_err(|err| format!("failed to replace executable during rollback: {err}"))?;
+    let stamp = format!("rollback-{}-{}", std::process::id(), crate::state::now_ms());
+    let outcome = crate::platform::replace_staged_with(
+        target,
+        &back,
+        &pending_replace_dir(target),
+        &stamp,
+        |from, to| std::fs::rename(from, to),
+    )
+    .map_err(|err| format!("failed to replace executable during rollback: {err}"))?;
+    if let crate::platform::ReplaceOutcome::Deferred { marker } = outcome {
+        let _ = std::fs::remove_file(beside(target, ".back"));
+        return Err(format!(
+            "the executable is locked; rollback deferred until next start ({})",
+            marker.display()
+        ));
+    }
     let _ = std::fs::remove_file(upgrade_mark(target));
     Ok(previous)
 }
@@ -657,13 +686,40 @@ fn apply_staged_at(target: &Path) -> Result<bool, String> {
             // The staged build was verified when it arrived; verify again at
             // swap time (covers binaries placed beside the executable by an
             // older process) and require the stable macOS certificate identity
-            // (`2.2-W0-12`).
-            crate::ota_verify::verify_darwin_codesign(&staged)?;
+            // (`2.2-W0-12`) or the configured Windows Authenticode policy
+            // (`2.2-W2-06`).
+            crate::ota_verify::verify_platform_codesign(&staged)?;
             std::fs::copy(target, beside(target, ".prev"))
                 .map_err(|err| format!("the executable as it is could not be kept: {err}"))?;
-            std::fs::rename(&staged, target).map_err(|err| {
+            let stamp = format!("{}-{}", std::process::id(), crate::state::now_ms());
+            let outcome = crate::platform::replace_staged_with(
+                target,
+                &staged,
+                &pending_replace_dir(target),
+                &stamp,
+                |from, to| std::fs::rename(from, to),
+            )
+            .map_err(|err| {
                 format!("the build beside the executable could not be put in its place: {err}")
             })?;
+            match outcome {
+                crate::platform::ReplaceOutcome::Replaced => {}
+                crate::platform::ReplaceOutcome::RenamedAside { backup } => {
+                    tracing::info!(
+                        backup = %backup.display(),
+                        "running executable was renamed aside before the swap (Windows lock handling)"
+                    );
+                }
+                crate::platform::ReplaceOutcome::Deferred { marker } => {
+                    // The staged copy now lives under `pending-replace/`; the
+                    // next startup drains it before anything else runs.
+                    let _ = std::fs::remove_file(&staged);
+                    tracing::warn!(
+                        marker = %marker.display(),
+                        "executable is still locked; swap deferred to next startup"
+                    );
+                }
+            }
             mark_upgraded(target);
             let _ = std::fs::remove_file(beside(target, ".next.sha256"));
             tracing::info!(
@@ -1037,6 +1093,18 @@ pub fn apply_staged_at_start() -> Result<bool, String> {
     let Some(executable) = executable() else {
         return Err("this runner cannot find its own executable".to_string());
     };
+    // Finish any executable swap deferred on a previous start (Windows
+    // running-.exe lock handling, `2.2-W2-06`). Restart once so the process
+    // actually executes the new build.
+    let drained = crate::platform::drain_deferred_replaces(&pending_replace_dir(&executable));
+    if drained.iter().any(|path| {
+        path == &executable
+            || (path.canonicalize().ok().is_some()
+                && path.canonicalize().ok() == executable.canonicalize().ok())
+    }) {
+        mark_upgraded(&executable);
+        return Ok(true);
+    }
     if apply_staged_at(&executable)? {
         return Ok(true);
     }

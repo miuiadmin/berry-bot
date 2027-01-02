@@ -120,21 +120,11 @@ impl Role {
     }
 }
 
-/// Add the relative `berry` -> `berry-bot` symlink so agent children that
-/// invoke `berry` through the slot directory reach the same executable.
+/// Add the `berry` -> `berry-bot` alias (symlink on Unix, `.exe` hard
+/// link/copy on Windows) so agent children that invoke `berry` through the
+/// slot directory reach the same executable.
 fn link_cli_in_slot(slot_dir: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        let link = slot_dir.join(CLI_BIN);
-        let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(BOT_BIN, &link)
-            .map_err(|err| format!("symlink {} -> {BOT_BIN}: {err}", link.display()))?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = slot_dir;
-    }
-    Ok(())
+    crate::platform::link_cli_alias(slot_dir, cfg!(windows))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -219,17 +209,10 @@ fn env_truthy(name: &str) -> Option<bool> {
 
 /// Runtime root for this process, if one can be resolved.
 pub fn runtime_root() -> Option<PathBuf> {
-    if let Some(root) = env_nonempty(ROOT_ENV) {
-        return Some(PathBuf::from(root));
-    }
-    if let Some(state_dir) = env_nonempty(crate::state::STATE_DIR_ENV) {
-        return Some(PathBuf::from(state_dir).join(DEFAULT_RUNTIME_ROOT_DIR));
-    }
-    env_nonempty("HOME").map(|home| {
-        PathBuf::from(home)
-            .join(crate::state::DEFAULT_STATE_DIR_NAME)
-            .join(DEFAULT_RUNTIME_ROOT_DIR)
-    })
+    // `BERRY_RUNTIME_ROOT` > `BERRY_RUNTIME_STATE_DIR` / `BERRY_RUNNER_STATE_DIR`
+    // > platform default state dir (`$HOME/.berry` on Unix,
+    // `%LOCALAPPDATA%\Berry` on Windows, `2.2-W2-06`) + `/runtime`.
+    crate::platform::runtime_root_from_env(&|name| std::env::var(name).ok())
 }
 
 /// Whether A/B slot switching is enabled for this process.
@@ -389,12 +372,13 @@ impl SlotStore {
 
     /// Canonical slot executable (`berry-bot`).
     pub fn slot_bin(&self, slot: Slot) -> PathBuf {
-        self.slot_dir(slot).join(BOT_BIN)
+        self.slot_dir(slot).join(crate::platform::exe_name(BOT_BIN))
     }
 
     /// Legacy slot executable from a pre-2.2-W0-12 layout, if present.
     pub fn legacy_slot_bin(&self, slot: Slot) -> PathBuf {
-        self.slot_dir(slot).join(LEGACY_RUNNER_BIN)
+        self.slot_dir(slot)
+            .join(crate::platform::exe_name(LEGACY_RUNNER_BIN))
     }
 
     /// The executable to launch for `slot`, returning whether it is the new
@@ -414,7 +398,7 @@ impl SlotStore {
 
     /// Compatibility symlink `berry` -> `berry-bot` in the slot directory.
     pub fn slot_cli(&self, slot: Slot) -> PathBuf {
-        self.slot_dir(slot).join(CLI_BIN)
+        self.slot_dir(slot).join(crate::platform::exe_name(CLI_BIN))
     }
 
     pub fn manifest_path(&self, slot: Slot) -> PathBuf {
@@ -442,7 +426,7 @@ impl SlotStore {
     }
 
     pub fn shim_socket(&self) -> PathBuf {
-        self.root.join(SHIM_SOCK_FILE)
+        crate::platform::shim_control_endpoint(&self.root)
     }
 
     pub fn ensure_dirs(&self) -> Result<(), String> {
@@ -542,10 +526,14 @@ impl SlotStore {
         }
         #[cfg(not(unix))]
         {
-            // Windows has no symlink privilege guarantee here; the state file
-            // remains the source of truth and shim decides the slot to launch.
-            let _ = (target, tmp);
-            let _ = std::fs::write(&link, slot.as_str());
+            // Windows has no symlink privilege guarantee here; atomically
+            // write a pointer file (`slots/slot-a`) instead. The state file
+            // remains the source of truth and the shim decides which slot to
+            // launch (`2.2-W2-06`). A directory junction may point at the
+            // same `slots/slot-*` target for external PATH tooling.
+            let _ = target;
+            let stamp = format!("{}-{}", std::process::id(), now_ms());
+            crate::platform::write_current_pointer(&link, slot.as_str(), &stamp)?;
         }
         Ok(())
     }
@@ -763,7 +751,53 @@ pub fn shim_notify(command: serde_json::Value) -> Result<Option<String>, String>
         let _ = reader.read_line(&mut reply);
         Ok((!reply.trim().is_empty()).then_some(reply))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Windows named pipe `\\.\pipe\berry-shim-<hash>`: open as a duplex
+        // file and exchange one JSON line. Retry briefly because the shim
+        // recreates its pipe instance after each client.
+        use std::io::{BufRead, BufReader, Write};
+        let mut line = serde_json::to_string(&command).map_err(|err| err.to_string())?;
+        line.push('\n');
+        let mut last_err = None;
+        let mut stream = None;
+        for _ in 0..10 {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&sock_path)
+            {
+                Ok(opened) => {
+                    stream = Some(opened);
+                    break;
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+        }
+        let Some(mut stream) = stream else {
+            return Err(format!(
+                "connect shim pipe {}: {}",
+                sock_path.display(),
+                last_err
+                    .map(|err| err.to_string())
+                    .unwrap_or_else(|| "unknown error".to_string())
+            ));
+        };
+        stream
+            .write_all(line.as_bytes())
+            .map_err(|err| format!("write shim pipe: {err}"))?;
+        stream
+            .flush()
+            .map_err(|err| format!("flush shim pipe: {err}"))?;
+        let mut reader = BufReader::new(stream);
+        let mut reply = String::new();
+        let _ = reader.read_line(&mut reply);
+        Ok((!reply.trim().is_empty()).then_some(reply))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = sock_path;
         Ok(None)
@@ -841,6 +875,15 @@ pub fn launch_candidate(slot: Slot, generation: u64) -> Result<(), String> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NEW_PROCESS_GROUP: allows the candidate tree to be signalled
+        // separately from the supervising shim (Job Object wiring tracks this
+        // in the Windows runtime roadmap).
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit());
@@ -911,6 +954,21 @@ mod tests {
         std::fs::write(path, bytes).unwrap();
     }
 
+    /// `current` target as text: symlink on Unix, pointer file on Windows.
+    fn current_target(store: &SlotStore) -> String {
+        #[cfg(unix)]
+        let target = std::fs::read_link(store.current_link())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        #[cfg(not(unix))]
+        let target = std::fs::read_to_string(store.current_link())
+            .unwrap()
+            .trim()
+            .to_string();
+        target
+    }
+
     #[test]
     fn slot_name_round_trips_and_flips() {
         assert_eq!(Slot::parse("a"), Some(Slot::A));
@@ -937,8 +995,7 @@ mod tests {
             std::fs::read(store.slot_bin(Slot::A)).unwrap(),
             b"runner-v1"
         );
-        let link = std::fs::read_link(store.current_link()).unwrap();
-        assert_eq!(link, PathBuf::from("slots/slot-a"));
+        assert_eq!(current_target(&store), "slots/slot-a");
         let manifest = store.read_manifest(Slot::A).unwrap();
         assert_eq!(manifest.slot, Slot::A);
         assert_eq!(
@@ -978,8 +1035,8 @@ mod tests {
             b"runner-v1"
         );
         assert_eq!(
-            std::fs::read_link(store.current_link()).unwrap(),
-            PathBuf::from("slots/slot-a"),
+            current_target(&store),
+            "slots/slot-a",
             "current must stay on the old slot until cutover"
         );
 
@@ -990,10 +1047,7 @@ mod tests {
         assert_eq!(cutover.last_good_generation, 1);
         assert_eq!(cutover.phase, "cutover_confirming");
         assert!(!cutover.confirmed);
-        assert_eq!(
-            std::fs::read_link(store.current_link()).unwrap(),
-            PathBuf::from("slots/slot-b")
-        );
+        assert_eq!(current_target(&store), "slots/slot-b");
 
         let confirmed = store.confirm_active(Slot::B, 2).unwrap();
         assert!(confirmed.confirmed);
@@ -1026,10 +1080,7 @@ mod tests {
             Some("rollback_candidate")
         );
         assert_eq!(rolled.rollback_from_generation, Some(2));
-        assert_eq!(
-            std::fs::read_link(store.current_link()).unwrap(),
-            PathBuf::from("slots/slot-a")
-        );
+        assert_eq!(current_target(&store), "slots/slot-a");
         let _ = std::fs::remove_dir_all(&root);
     }
 

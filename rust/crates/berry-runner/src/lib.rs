@@ -51,6 +51,7 @@ pub mod ota_package;
 pub mod ota_verify;
 pub mod permission;
 pub mod permission_rules;
+pub mod platform;
 pub mod probe;
 pub mod process;
 pub mod prompt_dedup;

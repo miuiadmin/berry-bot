@@ -48,27 +48,17 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// `$HOME/.berry` (used by `auth` and `doctor` defaults). Falls back to the
-/// legacy `$HOME/.berry-runner` when only that directory exists.
+/// Default data root used by `auth` and `doctor`: `$HOME/.berry` on Unix
+/// (legacy `$HOME/.berry-runner` when only that directory exists) and
+/// `%LOCALAPPDATA%\Berry` (fallbacks `%APPDATA%\Berry`,
+/// `%USERPROFILE%\.berry`) on Windows (`2.2-W2-06`).
 pub fn home_default_state_dir() -> Option<PathBuf> {
     home_default_state_dir_in(&process_env)
 }
 
 /// [`home_default_state_dir`] as `env` says.
 fn home_default_state_dir_in(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let home = env("HOME")
-        .map(|home| home.trim().to_string())
-        .filter(|home| !home.is_empty())?;
-    let home = PathBuf::from(home);
-    let canonical = home.join(DEFAULT_STATE_DIR_NAME);
-    if canonical.exists() {
-        return Some(canonical);
-    }
-    let legacy = home.join(LEGACY_STATE_DIR_NAME);
-    if legacy.exists() {
-        return Some(legacy);
-    }
-    Some(canonical)
+    crate::platform::state_dir_from_env(env)
 }
 
 /// Resolve the state directory: explicit CLI value > `BERRY_RUNNER_STATE_DIR`

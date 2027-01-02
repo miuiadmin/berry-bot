@@ -66,11 +66,15 @@ fn runtime_args(rest: &[String]) -> Vec<String> {
 /// Legacy entry points that may be symlinked/hardlinked to `berry-bot` (or
 /// replaced in place by OTA under their old filename) during migration.
 fn legacy_alias(argv0: &str) -> Option<&'static str> {
-    let name = std::path::Path::new(argv0)
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or(argv0);
-    match name {
+    // Split both `/` and `\` so Windows-style paths also resolve when this
+    // helper is unit-tested on non-Windows hosts.
+    let name = argv0.rsplit(['/', '\\']).next().unwrap_or(argv0);
+    // Windows aliases carry the `.exe` suffix (`berry-runner.exe`); strip it
+    // case-insensitively so argv0 routing behaves the same on both platforms
+    // (`2.2-W2-06`).
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    match stem {
         "berry-runner" => Some("runtime"),
         "berry-hub" => Some("hub"),
         "berry-importer" => Some("import"),
@@ -159,6 +163,14 @@ mod tests {
         assert_eq!(legacy_alias("berry-importer"), Some("import"));
         assert_eq!(legacy_alias("/opt/homebrew/bin/berry"), Some("cli"));
         assert_eq!(legacy_alias("/usr/local/bin/berry-bot"), None);
+        assert_eq!(
+            legacy_alias(r"C:\Users\u\AppData\Local\Berry\runtime\slots\slot-a\berry-bot.exe"),
+            None
+        );
+        assert_eq!(legacy_alias("berry-runner.exe"), Some("runtime"));
+        assert_eq!(legacy_alias(r"C:\berry\berry-runner.EXE"), Some("runtime"));
+        assert_eq!(legacy_alias("berry-hub.exe"), Some("hub"));
+        assert_eq!(legacy_alias("berry.exe"), Some("cli"));
     }
 
     #[test]

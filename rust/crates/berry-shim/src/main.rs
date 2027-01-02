@@ -17,7 +17,8 @@
 //! on-disk `slot-state.json` + `current` link back to `lastGoodSlot` and
 //! restarts it if the old active child has already drained away.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -46,8 +47,111 @@ const SOCKET_ENV: &str = "BERRY_RUNTIME_SHIM_SOCK";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+#[cfg(unix)]
 extern "C" fn on_signal(_sig: i32) {
     STOP.store(true, Ordering::SeqCst);
+}
+
+#[cfg(unix)]
+fn install_signal_handlers() {
+    // SAFETY: `on_signal` only stores to an atomic and is valid for the
+    // process lifetime.
+    unsafe {
+        libc::signal(libc::SIGTERM, on_signal as *const () as usize);
+        libc::signal(libc::SIGINT, on_signal as *const () as usize);
+    }
+}
+
+#[cfg(windows)]
+fn install_signal_handlers() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+    // SAFETY: stores only to the process-wide STOP flag.
+    unsafe extern "system" fn on_ctrl(_ctrl_type: u32) -> i32 {
+        STOP.store(true, Ordering::SeqCst);
+        1
+    }
+    // SAFETY: `on_ctrl` is valid for the process lifetime.
+    unsafe {
+        SetConsoleCtrlHandler(Some(on_ctrl), 1);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn install_signal_handlers() {}
+
+/// Platform executable file name for a base name (`berry-bot.exe` on Windows).
+fn exe_name_for(base: &str, windows: bool) -> String {
+    if windows {
+        format!("{base}.exe")
+    } else {
+        base.to_string()
+    }
+}
+
+fn exe_name(base: &str) -> String {
+    exe_name_for(base, cfg!(windows))
+}
+
+/// FNV-1a 64-bit hash, used to derive the Windows named-pipe name (or the
+/// short Unix socket path for very long runtime roots). Must stay identical
+/// to `berry-runner::platform::fnv1a64` (`2.2-W2-06`).
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Control endpoint: Unix domain socket file, or Windows named pipe
+/// `\\.\pipe\berry-shim-<hash>`.
+fn shim_endpoint_for(root: &Path, windows: bool) -> PathBuf {
+    if windows {
+        let hash = fnv1a64(root.as_os_str().to_string_lossy().as_bytes());
+        return PathBuf::from(format!(r"\\.\pipe\berry-shim-{hash:016x}"));
+    }
+    let primary = root.join(SHIM_SOCK_FILE);
+    if primary.as_os_str().len() > 90 {
+        let hash = fnv1a64(root.as_os_str().to_string_lossy().as_bytes());
+        return PathBuf::from(format!("/tmp/berry-shim-{hash:016x}.sock"));
+    }
+    primary
+}
+
+/// Default runtime root from platform environment variables: Windows uses
+/// `%LOCALAPPDATA%\Berry\runtime` (fallbacks `%APPDATA%\Berry\runtime`,
+/// `%USERPROFILE%\.berry\runtime`); Unix keeps `$HOME/.berry/runtime` with
+/// legacy `$HOME/.berry-runner/runtime` fallback.
+fn default_root_from_env(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Option<PathBuf> {
+    let nonempty = |name: &str| {
+        env(name)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    if windows {
+        if let Some(local) = nonempty("LOCALAPPDATA") {
+            return Some(PathBuf::from(local).join("Berry").join("runtime"));
+        }
+        if let Some(roaming) = nonempty("APPDATA") {
+            return Some(PathBuf::from(roaming).join("Berry").join("runtime"));
+        }
+    }
+    let home = PathBuf::from(nonempty("HOME").or_else(|| nonempty("USERPROFILE"))?);
+    let canonical = home.join(".berry");
+    let legacy = home.join(".berry-runner");
+    let state_dir = if canonical.exists() || !legacy.exists() {
+        canonical
+    } else {
+        legacy
+    };
+    Some(state_dir.join("runtime"))
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -134,10 +238,10 @@ impl Layout {
         self.slots_dir().join(format!("slot-{}", slot.as_str()))
     }
     fn slot_bin(&self, slot: Slot) -> PathBuf {
-        self.slot_dir(slot).join(BOT_BIN)
+        self.slot_dir(slot).join(exe_name(BOT_BIN))
     }
     fn legacy_slot_bin(&self, slot: Slot) -> PathBuf {
-        self.slot_dir(slot).join(LEGACY_RUNNER_BIN)
+        self.slot_dir(slot).join(exe_name(LEGACY_RUNNER_BIN))
     }
     /// `(executable, is_unified_berry_bot)` for the slot.
     fn launch_target(&self, slot: Slot) -> Option<(PathBuf, bool)> {
@@ -161,20 +265,10 @@ impl Layout {
         self.root.join(RUN_DIR).join(format!("gen-{generation}"))
     }
     fn socket_path(&self) -> PathBuf {
-        let primary = self.root.join(SHIM_SOCK_FILE);
-        #[cfg(unix)]
-        {
-            // macOS (104) and Linux (108) sockaddr_un path limits: a long
-            // runtime root would otherwise make bind fail and orphan the
-            // active child. Use a short stable hash under /tmp instead.
-            if primary.as_os_str().len() > 90 {
-                use std::hash::{Hash, Hasher};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                self.root.as_os_str().hash(&mut hasher);
-                return PathBuf::from(format!("/tmp/berry-shim-{:016x}.sock", hasher.finish()));
-            }
-        }
-        primary
+        // macOS (104) and Linux (108) sockaddr_un path limits: a long runtime
+        // root falls back to a short stable hash under /tmp. On Windows this
+        // is a named pipe `\\.\pipe\berry-shim-<hash>` (`2.2-W2-06`).
+        shim_endpoint_for(&self.root, cfg!(windows))
     }
     fn load_state(&self) -> Result<SlotState, String> {
         let raw = std::fs::read_to_string(self.state_path())
@@ -195,14 +289,37 @@ impl Layout {
         Ok(())
     }
     fn switch_current(&self, slot: Slot) -> Result<(), String> {
-        let target = PathBuf::from(SLOTS_DIR).join(format!("slot-{}", slot.as_str()));
         let tmp = self
             .root
             .join(format!(".current.tmp-{}-{}", std::process::id(), now_ms()));
-        let _ = std::fs::remove_file(&tmp);
-        std::os::unix::fs::symlink(&target, &tmp).map_err(|err| format!("symlink: {err}"))?;
-        std::fs::rename(&tmp, self.current_link())
-            .map_err(|err| format!("rename current link: {err}"))?;
+        #[cfg(unix)]
+        {
+            let target = PathBuf::from(SLOTS_DIR).join(format!("slot-{}", slot.as_str()));
+            let _ = std::fs::remove_file(&tmp);
+            std::os::unix::fs::symlink(&target, &tmp).map_err(|err| format!("symlink: {err}"))?;
+            std::fs::rename(&tmp, self.current_link())
+                .map_err(|err| format!("rename current link: {err}"))?;
+        }
+        #[cfg(not(unix))]
+        {
+            // Windows: atomically replace a pointer file (`slots/slot-a`)
+            // instead of a symlink; a directory junction may point at the
+            // same target for external PATH tooling.
+            let _ = tmp;
+            let link = self.current_link();
+            let payload = current_pointer_payload(slot);
+            let tmp_path =
+                self.root
+                    .join(format!(".current.tmp-{}-{}", std::process::id(), now_ms()));
+            let _ = std::fs::remove_file(&tmp_path);
+            std::fs::write(&tmp_path, payload)
+                .map_err(|err| format!("write current pointer: {err}"))?;
+            if link.is_file() {
+                let _ = std::fs::remove_file(&link);
+            }
+            std::fs::rename(&tmp_path, &link)
+                .map_err(|err| format!("rename current pointer: {err}"))?;
+        }
         Ok(())
     }
     fn install_initial(&self, source: &Path) -> Result<SlotState, String> {
@@ -215,10 +332,7 @@ impl Layout {
                 .map_err(|err| format!("copy {} to {}: {err}", source.display(), bin.display()))?;
         }
         chmod_exec(&bin);
-        let cli_link = slot_dir.join(CLI_BIN);
-        let _ = std::fs::remove_file(&cli_link);
-        std::os::unix::fs::symlink(BOT_BIN, &cli_link)
-            .map_err(|err| format!("symlink {} -> {BOT_BIN}: {err}", cli_link.display()))?;
+        link_cli_alias(&slot_dir, cfg!(windows))?;
         let manifest = serde_json::json!({
             "slot": "a",
             "installedAtMs": now_ms(),
@@ -249,8 +363,49 @@ impl Layout {
 }
 
 fn chmod_exec(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// Payload of the Windows `current` pointer file.
+#[allow(dead_code)]
+fn current_pointer_payload(slot: Slot) -> String {
+    format!("slots/slot-{}\n", slot.as_str())
+}
+
+/// Create the slot CLI alias: relative symlink on Unix, hard link (falling
+/// back to a copy) for `berry.exe` on Windows.
+fn link_cli_alias(slot_dir: &Path, windows: bool) -> Result<(), String> {
+    let target_name = exe_name_for(BOT_BIN, windows);
+    let link_name = exe_name_for(CLI_BIN, windows);
+    let target = slot_dir.join(&target_name);
+    let link = slot_dir.join(&link_name);
+    let _ = std::fs::remove_file(&link);
+    if windows {
+        if std::fs::hard_link(&target, &link).is_ok() {
+            return Ok(());
+        }
+        return std::fs::copy(&target, &link)
+            .map(|_| ())
+            .map_err(|err| format!("copy {} -> {}: {err}", target.display(), link.display()));
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&target_name, &link)
+            .map_err(|err| format!("symlink {} -> {target_name}: {err}", link.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, link);
+        Err("Unix symlink alias requested on a non-Unix host".to_string())
+    }
 }
 
 struct RunningChild {
@@ -269,40 +424,68 @@ impl RunningChild {
     }
 }
 
-/// A tiny queue of control messages read from the shim socket.
+/// A tiny queue of control messages read from the shim control endpoint.
 fn spawn_socket_listener(
     socket_path: PathBuf,
     tx: std::sync::mpsc::Sender<Value>,
     stop: &'static AtomicBool,
 ) -> Result<(), String> {
-    let _ = std::fs::remove_file(&socket_path);
-    let listener = UnixListener::bind(&socket_path)
-        .map_err(|err| format!("bind shim socket {}: {err}", socket_path.display()))?;
-    let _ = std::fs::set_permissions(
-        &socket_path,
-        std::os::unix::fs::PermissionsExt::from_mode(0o600),
-    );
-    std::thread::spawn(move || {
-        let _ = listener.set_nonblocking(true);
-        while !stop.load(Ordering::SeqCst) {
-            match listener.accept() {
-                Ok((stream, _)) => handle_client(stream, &tx),
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(50));
+    #[cfg(unix)]
+    {
+        let _ = std::fs::remove_file(&socket_path);
+        let listener = UnixListener::bind(&socket_path)
+            .map_err(|err| format!("bind shim socket {}: {err}", socket_path.display()))?;
+        let _ = std::fs::set_permissions(
+            &socket_path,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        );
+        std::thread::spawn(move || {
+            let _ = listener.set_nonblocking(true);
+            while !stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => handle_client(stream, &tx),
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(_) => break,
                 }
-                Err(_) => break,
             }
-        }
-    });
-    Ok(())
+        });
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        // Windows named pipe `\\.\pipe\berry-shim-<hash>`.
+        std::thread::spawn(move || {
+            win_pipe::serve(&socket_path, stop, tx);
+        });
+        Ok(())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (socket_path, tx, stop);
+        Err("no shim control channel implementation for this platform".to_string())
+    }
 }
 
+#[cfg(unix)]
 fn handle_client(stream: UnixStream, tx: &std::sync::mpsc::Sender<Value>) {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let mut reader = BufReader::new(&stream);
+    handle_stream(stream, tx);
+}
+
+/// One JSON-line request/response exchange over a Unix socket or Windows
+/// named pipe handle.
+fn handle_stream<S: std::io::Read + std::io::Write>(
+    mut stream: S,
+    tx: &std::sync::mpsc::Sender<Value>,
+) {
     let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
+    {
+        let mut reader = BufReader::new(&mut stream);
+        if reader.read_line(&mut line).is_err() {
+            return;
+        }
     }
     let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
         return;
@@ -311,8 +494,100 @@ fn handle_client(stream: UnixStream, tx: &std::sync::mpsc::Sender<Value>) {
         Ok(()) => serde_json::json!({"ok": true}),
         Err(_) => serde_json::json!({"ok": false, "error": "shim stopping"}),
     };
-    let mut stream = stream;
     let _ = stream.write_all(format!("{}\n", reply).as_bytes());
+    let _ = stream.flush();
+}
+
+#[cfg(windows)]
+mod win_pipe {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{FromRawHandle, RawHandle};
+    use std::path::Path;
+    use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use serde_json::Value;
+
+    type Handle = *mut c_void;
+    const INVALID_HANDLE_VALUE: Handle = usize::MAX as Handle;
+    const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+    const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+    const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
+    const PIPE_WAIT: u32 = 0x0000_0000;
+    const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+    const ERROR_PIPE_CONNECTED: u32 = 535;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateNamedPipeW(
+            pipe_name: *const u16,
+            open_mode: u32,
+            pipe_mode: u32,
+            max_instances: u32,
+            out_buffer_size: u32,
+            in_buffer_size: u32,
+            default_timeout: u32,
+            security_attributes: *mut c_void,
+        ) -> Handle;
+        fn ConnectNamedPipe(handle: Handle, overlapped: *mut c_void) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    /// Serve JSON-line shim commands on a Windows named pipe, one client at a
+    /// time (same contract as the Unix socket).
+    pub fn serve(pipe_path: &Path, stop: &'static AtomicBool, tx: std::sync::mpsc::Sender<Value>) {
+        let name: Vec<u16> = pipe_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        while !stop.load(Ordering::SeqCst) {
+            // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives
+            // the call; null security attributes selects the default DACL.
+            let handle = unsafe {
+                CreateNamedPipeW(
+                    name.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                    PIPE_UNLIMITED_INSTANCES,
+                    4096,
+                    4096,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                break;
+            }
+            // SAFETY: blocking ConnectNamedPipe on a valid handle; a client
+            // that connected between create and connect yields
+            // ERROR_PIPE_CONNECTED.
+            let connected = unsafe { ConnectNamedPipe(handle, ptr::null_mut()) } != 0
+                || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+            if connected {
+                // SAFETY: `File` takes ownership of the pipe handle and closes
+                // it when dropped after the request/response exchange.
+                let file = unsafe { File::from_raw_handle(handle as RawHandle) };
+                super::handle_stream(file, &tx);
+            } else {
+                // SAFETY: closing the handle created above on failed connect.
+                unsafe {
+                    CloseHandle(handle);
+                }
+            }
+        }
+    }
+}
+
+fn cleanup_control_endpoint(path: &Path) {
+    #[cfg(unix)]
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    #[cfg(not(unix))]
+    {
+        // Named pipes disappear when their last handle closes.
+        let _ = path;
+    }
 }
 
 fn find_root(args: &[String]) -> Result<(PathBuf, Vec<String>), String> {
@@ -347,16 +622,7 @@ fn find_root(args: &[String]) -> Result<(PathBuf, Vec<String>), String> {
             .map(|v| PathBuf::from(v).join("runtime"));
     }
     if root.is_none() {
-        root = std::env::var("HOME").ok().map(|h| {
-            let home = PathBuf::from(h);
-            let canonical = home.join(".berry");
-            let legacy = home.join(".berry-runner");
-            if canonical.exists() || !legacy.exists() {
-                canonical.join("runtime")
-            } else {
-                legacy.join("runtime")
-            }
-        });
+        root = default_root_from_env(&|name| std::env::var(name).ok(), cfg!(windows));
     }
     let root = root.ok_or_else(|| "cannot determine runtime root".to_string())?;
     Ok((root, pass))
@@ -422,9 +688,21 @@ fn spawn_slot(
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    use std::os::unix::process::CommandExt;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NEW_PROCESS_GROUP isolates the slot child from the shim's
+        // console group (Job Object child-tree tracking is the follow-up
+        // Windows runtime item in `2.2-W2-06`).
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
     let child = command
-        .process_group(0)
         .spawn()
         .map_err(|err| format!("spawn slot {}: {err}", bin.display()))?;
     Ok(RunningChild {
@@ -439,10 +717,7 @@ fn spawn_slot(
 }
 
 fn main() {
-    unsafe {
-        libc::signal(libc::SIGTERM, on_signal as *const () as usize);
-        libc::signal(libc::SIGINT, on_signal as *const () as usize);
-    }
+    install_signal_handlers();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "install") {
         if let Err(err) = install_command(&args[1..]) {
@@ -543,7 +818,7 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
     ) {
         Ok(initial) => initial,
         Err(err) => {
-            let _ = std::fs::remove_file(layout.socket_path());
+            cleanup_control_endpoint(&layout.socket_path());
             return Err(err);
         }
     };
@@ -786,7 +1061,7 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
     for child in &mut children {
         let _ = child.child.wait();
     }
-    let _ = std::fs::remove_file(layout.socket_path());
+    cleanup_control_endpoint(&layout.socket_path());
     Ok(())
 }
 
@@ -912,14 +1187,26 @@ mod tests {
         assert_eq!(state.active_generation, 1);
         assert!(state.confirmed);
         assert_eq!(std::fs::read(layout.slot_bin(Slot::A)).unwrap(), b"bot-v1");
-        assert_eq!(
-            std::fs::read_link(layout.slot_dir(Slot::A).join(CLI_BIN)).unwrap(),
-            PathBuf::from(BOT_BIN)
-        );
-        assert_eq!(
-            std::fs::read_link(layout.current_link()).unwrap(),
-            PathBuf::from("slots/slot-a")
-        );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                std::fs::read_link(layout.slot_dir(Slot::A).join(CLI_BIN)).unwrap(),
+                PathBuf::from(BOT_BIN)
+            );
+            assert_eq!(
+                std::fs::read_link(layout.current_link()).unwrap(),
+                PathBuf::from("slots/slot-a")
+            );
+        }
+        #[cfg(not(unix))]
+        {
+            let cli = layout.slot_dir(Slot::A).join(exe_name(CLI_BIN));
+            assert_eq!(std::fs::read(cli).unwrap(), b"bot-v1");
+            assert_eq!(
+                std::fs::read_to_string(layout.current_link()).unwrap(),
+                "slots/slot-a\n"
+            );
+        }
         let reloaded = layout.load_state().unwrap();
         assert_eq!(reloaded.active_slot, Slot::A);
         let _ = std::fs::remove_dir_all(&root);
@@ -953,5 +1240,73 @@ mod tests {
         assert_eq!(state.active_slot, Slot::A);
         assert_eq!(state.rollback_from_generation, None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn windows_naming_endpoint_and_env_defaults() {
+        assert_eq!(exe_name_for(BOT_BIN, true), "berry-bot.exe");
+        assert_eq!(exe_name_for(CLI_BIN, true), "berry.exe");
+        assert_eq!(exe_name_for(BOT_BIN, false), "berry-bot");
+        let root = PathBuf::from(r"C:\Users\u\AppData\Local\Berry\runtime");
+        let endpoint = shim_endpoint_for(&root, true);
+        let text = endpoint.to_string_lossy();
+        assert!(text.starts_with(r"\\.\pipe\berry-shim-"), "{text}");
+        assert_eq!(current_pointer_payload(Slot::B), "slots/slot-b\n");
+        let env = |pairs: &[(&str, &str)]| {
+            let map: std::collections::HashMap<String, String> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            move |name: &str| map.get(name).cloned()
+        };
+        let local = env(&[("LOCALAPPDATA", r"C:\Users\u\AppData\Local")]);
+        assert_eq!(
+            default_root_from_env(&local, true).unwrap(),
+            PathBuf::from(r"C:\Users\u\AppData\Local")
+                .join("Berry")
+                .join("runtime")
+        );
+        let roaming = env(&[("APPDATA", r"C:\Users\u\AppData\Roaming")]);
+        assert_eq!(
+            default_root_from_env(&roaming, true).unwrap(),
+            PathBuf::from(r"C:\Users\u\AppData\Roaming")
+                .join("Berry")
+                .join("runtime")
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "berry-shim-root-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let home_env = env(&[("HOME", dir.to_str().unwrap())]);
+        assert_eq!(
+            default_root_from_env(&home_env, false).unwrap(),
+            dir.join(".berry").join("runtime")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn link_cli_alias_hardlinks_exe_names_for_windows_layout() {
+        let dir = std::env::temp_dir().join(format!(
+            "berry-shim-alias-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("berry-bot.exe"), b"bot").unwrap();
+        link_cli_alias(&dir, true).unwrap();
+        assert_eq!(std::fs::read(dir.join("berry.exe")).unwrap(), b"bot");
+        std::fs::write(dir.join("berry-bot"), b"bot-unix").unwrap();
+        link_cli_alias(&dir, false).unwrap();
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::read_link(dir.join("berry")).unwrap(),
+            PathBuf::from("berry-bot")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

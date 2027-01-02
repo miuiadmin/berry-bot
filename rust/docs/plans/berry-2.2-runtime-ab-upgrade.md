@@ -54,6 +54,15 @@
         └── gen-42/             # B 进程专属运行目录：物理隔离，杜绝双活期间任何文件/端口互踩
 ```
 
+- **Windows 路径布局（`2.2-W2-06` 已落地切片）**：
+  - 数据根 `%LOCALAPPDATA%\Berry`（回退 `%APPDATA%\Berry` → `%USERPROFILE%\.berry`；explicit `BERRY_RUNTIME_ROOT` / `BERRY_RUNTIME_STATE_DIR` / `BERRY_RUNNER_STATE_DIR` 优先），runtime 根 `<state_dir>\runtime`；
+  - 槽内可执行文件为 `berry-bot.exe` + `berry.exe`（同卷硬链接，失败回退副本；argv0 别名大小写不敏感剥离 `.exe`），`manifest.json` 记录 sha256/version/buildLabel；
+  - `current` 在 NTFS 上用原子替换的指针文件（内容 `slots/slot-a` 或 `slots/slot-b`；外部 PATH 工具需要时可另建同目标目录 junction），真相源仍是 `slot-state.json`；
+  - shim 控制端点 = 命名管道 `\\.\pipe\berry-shim-<fnv64(runtime_root)>`（Unix 为 `<runtime_root>/shim.sock`，长路径回退 `/tmp/berry-shim-<hash>.sock`），经 `BERRY_RUNTIME_SHIM_SOCK` 注入子进程；
+  - 运行中 `.exe` 锁：A/B 只写非活跃槽（`slots/slot-b\berry-bot.exe`）天然零覆盖；非 A/B 单槽原地路径先 `rename-aside`（运行中 `.exe` 允许改名 `*.old-<stamp>`）再把新构建重命名到位，仍失败则写入 `runtime\pending-replace\*.replace` 延迟标记，下次启动先 drain 再重启，Windows 上额外回退 `MoveFileExW(..., MOVEFILE_DELAY_UNTIL_REBOOT)`；
+  - 验签：Ed25519 `X-Berry-Ota-Manifest` + sha256 始终校验；Windows PE 另按 `BERRY_WINDOWS_AUTHENTICODE=off|warn|require`（默认 `warn`）用 PowerShell `Get-AuthenticodeSignature` 校验 Authenticode，`require` 时未签名/无效一律拒装；macOS 的稳定 `codesign` requirement 只在 macOS 调用（`verify_platform_codesign`）；
+  - 服务/自启：`deploy/windows/install-runtime-ab.ps1` 种子 `slot-a` 并可选 `sc.exe create BerryBotRuntime` 注册 Windows Service（`berry-shim.exe run --root <runtime>`，失败重启 3s、`runtime.env` 载入服务注册表 `Environment`）；无管理员权限时用启动文件夹/Task Scheduler 调 `run-runtime.ps1`；`sign-windows.ps1` 负责 Authenticode 签名/跳过策略，说明见 `deploy/windows/README.md`。
+
 - **`slot-state.json` 最小契约**：
   ```json
   {
@@ -114,7 +123,7 @@
    - **PTY 终端**：不计入 A 的排水阻塞计数；Cutover 时 Hub 向该机器的终端会话发 `terminal.exit(reason="runtime_upgraded")`，Web/移动端终端按既有 `reattachKey` 语义自动向 B 重建（带一次明确提示），不拖死 A 退场也不留下孤 PPTY。
    - **原生 transcript 栅栏**：A 在发 `turn.ended` 前必须同步 flush `native_session_id` 并确认 Agent 子进程已把原生 transcript（Claude/Codex JSONL、DSH `session.v4.jsonl.zstd`）落盘且释放文件锁；Hub 收到 `turn.ended` 后若该会话马上派下一轮给 B（排队/scheduled/bot），必须先经此确认，避免 B 立刻 `--resume` 读到半截文件或分叉孤儿会话。
    - **macOS**：不同槽位路径（`slot-a` vs `slot-b`）若用临时 ad-hoc 签名，系统会视为新应用触发 TCC「文稿/完全磁盘访问」授权弹窗导致后台卡死。必须保证两槽二进制使用**同一固定证书与统一 signing identifier `berry-bot`**（`sign-macos.sh`，requirement = `identifier "berry-bot" and certificate leaf/TeamID`，绝不 ad-hoc cdhash），确保跨更新、切槽 **0 TCC 弹窗**。
-   - **Windows（与 `W2-06` 协同，排 Berry 2.4）**：Windows 禁止覆盖运行中的 `.exe`，而 A/B 双槽天然写入非活跃槽目录（`slot-a` ↔ `slot-b`）+ junction/指针文件切换，**反而天然消灭了 Windows 覆盖运行中二进制的锁文件难题**，且命名管道按 `\\.\pipe\berry-tool-gen-<N>` 隔离。
+   - **Windows（`2.2-W2-06` 切片已落地）**：Windows 禁止覆盖运行中的 `.exe`，而 A/B 双槽天然写入非活跃槽目录（`slot-a` ↔ `slot-b`）+ `current` 指针文件切换，**反而天然消灭了 Windows 覆盖运行中二进制的锁文件难题**；shim 控制通道改为 `\\.\pipe\berry-shim-<fnv64(root)>`，工具传输命名管道仍按 `\\.\pipe\berry-tool-gen-<N>` 隔离（`ToolTransport` 的 Windows 分支与 Job Object 子进程树强杀为后续剩余项）。非 A/B 原地升级沿用同一平台模块的 rename-aside + `pending-replace` 延迟替换与 Authenticode 策略（`BERRY_WINDOWS_AUTHENTICODE`）。
 
 ---
 

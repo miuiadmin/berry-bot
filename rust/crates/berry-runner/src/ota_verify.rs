@@ -492,11 +492,140 @@ pub fn verify_darwin_codesign(_path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Windows Authenticode verification policy env (`2.2-W2-06`):
+/// `off` skips, `warn` (default) logs but installs, `require` fails closed.
+pub const WINDOWS_AUTHENTICODE_ENV: &str = crate::platform::WINDOWS_AUTHENTICODE_ENV;
+
+/// Verify a Windows PE executable's Authenticode signature according to
+/// `BERRY_WINDOWS_AUTHENTICODE`. Non-PE fixtures (plain test bytes) are
+/// skipped, mirroring the macOS Mach-O check above. The Ed25519 OTA manifest
+/// is always verified independently in `upgrade.rs`; this adds an optional
+/// Authenticode gate for releases signed with a Windows code-signing cert.
+#[cfg(target_os = "windows")]
+pub fn verify_windows_authenticode(path: &std::path::Path) -> Result<(), String> {
+    // Only real PE binaries (`MZ`) are checked so synthetic unit fixtures
+    // remain portable.
+    if let Ok(mut file) = std::fs::File::open(path) {
+        use std::io::Read as _;
+        let mut magic = [0u8; 2];
+        if file.read_exact(&mut magic).is_ok() && &magic != b"MZ" {
+            return Ok(());
+        }
+    }
+    let policy = crate::platform::authenticode_policy();
+    if policy == crate::platform::AuthenticodePolicy::Off {
+        return Ok(());
+    }
+    // Pass the path via a non-BERRY environment variable to avoid quoting
+    // issues with spaces/unicode in PowerShell.
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$s = Get-AuthenticodeSignature -LiteralPath $env:AUTHENTICODE_TARGET_PATH; \
+             if ($null -eq $s) { 'Missing|' } else { \"$($s.Status)|$($s.SignerCertificate.Subject)\" }",
+        ])
+        .env("AUTHENTICODE_TARGET_PATH", path)
+        .output();
+    let (status, subject) = match output {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let line = text.lines().next().unwrap_or("").trim().to_string();
+            let (status, subject) = line.split_once('|').unwrap_or((&line, ""));
+            (status.to_string(), subject.to_string())
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let message = format!(
+                "could not read Windows Authenticode signature: {}",
+                stderr.trim()
+            );
+            return match policy {
+                crate::platform::AuthenticodePolicy::Require => Err(message),
+                _ => {
+                    tracing::warn!(path = %path.display(), "{message}");
+                    Ok(())
+                }
+            };
+        }
+        Err(err) => {
+            let message = format!("could not invoke powershell for Authenticode check: {err}");
+            return match policy {
+                crate::platform::AuthenticodePolicy::Require => Err(message),
+                _ => {
+                    tracing::warn!(path = %path.display(), "{message}");
+                    Ok(())
+                }
+            };
+        }
+    };
+    if status.eq_ignore_ascii_case("Valid") {
+        tracing::info!(
+            path = %path.display(),
+            subject = %subject,
+            "Windows Authenticode signature verified"
+        );
+        return Ok(());
+    }
+    let message = format!(
+        "windows binary is not Authenticode-valid (status: {status}); \
+         sign with sign-windows.ps1 or set BERRY_WINDOWS_AUTHENTICODE=off for local dev"
+    );
+    match policy {
+        crate::platform::AuthenticodePolicy::Require => Err(message),
+        crate::platform::AuthenticodePolicy::Warn => {
+            tracing::warn!(path = %path.display(), "{message}");
+            Ok(())
+        }
+        crate::platform::AuthenticodePolicy::Off => Ok(()),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn verify_windows_authenticode(_path: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// Platform code-signature gate before an OTA build is accepted: macOS checks
+/// the stable `codesign` requirement, Windows checks Authenticode per
+/// `BERRY_WINDOWS_AUTHENTICODE` (`2.2-W2-06`), other hosts skip.
+#[cfg(target_os = "macos")]
+pub fn verify_platform_codesign(path: &std::path::Path) -> Result<(), String> {
+    verify_darwin_codesign(path)
+}
+
+#[cfg(target_os = "windows")]
+pub fn verify_platform_codesign(path: &std::path::Path) -> Result<(), String> {
+    verify_windows_authenticode(path)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn verify_platform_codesign(path: &std::path::Path) -> Result<(), String> {
+    let _ = path;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ring::rand::SystemRandom;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn windows_authenticode_policy_defaults_to_warn_and_reads_env_values() {
+        use crate::platform::AuthenticodePolicy;
+        assert_eq!(AuthenticodePolicy::parse(None), AuthenticodePolicy::Warn);
+        assert_eq!(
+            AuthenticodePolicy::parse(Some("off")),
+            AuthenticodePolicy::Off
+        );
+        assert_eq!(
+            AuthenticodePolicy::parse(Some("require")),
+            AuthenticodePolicy::Require
+        );
+        assert_eq!(WINDOWS_AUTHENTICODE_ENV, "BERRY_WINDOWS_AUTHENTICODE");
+    }
 
     #[test]
     fn embedded_ota_public_pem_parses_to_32_byte_ed25519_key() {

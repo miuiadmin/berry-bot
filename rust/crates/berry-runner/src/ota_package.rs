@@ -142,7 +142,7 @@ fn unpack_inner(
     if !seen.contains(BOT_ENTRY) {
         return Err(format!("package missing required entry `{BOT_ENTRY}`"));
     }
-    crate::ota_verify::verify_darwin_codesign(&dest.join(BOT_ENTRY))?;
+    crate::ota_verify::verify_platform_codesign(&dest.join(BOT_ENTRY))?;
     Ok(UnpackedPackage {
         bot: dest.join(BOT_ENTRY),
         root: dest.to_path_buf(),
