@@ -3,7 +3,7 @@ import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
 export const TELEGRAM_AUTH_DISABLED_MESSAGE = 'Telegram authentication is disabled. Configure TELEGRAM_BOT_TOKEN.'
 export type AuthConnectionFailure = { status?: number; diagnostic?: string }
 
-/** Error code the core bridge throws for auth methods the Rust hub does not implement (passkey/Telegram). */
+/** Error code the core bridge throws for auth methods the Rust hub does not implement (Telegram). */
 export const CORE_AUTH_UNSUPPORTED_CODE = 'core_auth_unsupported'
 
 export function isAuthRejectionStatus(status: number): boolean {
@@ -11,7 +11,7 @@ export function isAuthRejectionStatus(status: number): boolean {
 }
 
 /**
- * A Rust-hub auth refusal that no retry can mend (passkey / Telegram initData).
+ * A Rust-hub auth refusal that no retry can mend (Telegram initData).
  * The old `useAuth` classifies HTTP 501 as transient, which would put a
  * Telegram Mini App user into an endless reconnect loop; callers check this
  * first and treat it as a rejected credential.

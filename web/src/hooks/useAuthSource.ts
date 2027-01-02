@@ -1,4 +1,4 @@
-import { ACCESS_TOKEN_PREFIX, PASSKEY_SESSION_PREFIX } from '@/lib/storageKeys'
+import { ACCESS_TOKEN_PREFIX } from '@/lib/storageKeys'
 import { clearCoreAuthStorage, readCoreStoredAccessToken } from '@/lib/authConnection'
 import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -33,10 +33,6 @@ function getAccessTokenKey(baseUrl: string): string {
     return `${ACCESS_TOKEN_PREFIX}${baseUrl}`
 }
 
-function getPasskeySessionKey(baseUrl: string): string {
-    return `${PASSKEY_SESSION_PREFIX}${baseUrl}`
-}
-
 function getStoredAccessToken(key: string): string | null {
     try {
         return localStorage.getItem(key)
@@ -66,7 +62,6 @@ export function useAuthSource(baseUrl: string): {
     isLoading: boolean
     isTelegram: boolean
     setAccessToken: (token: string) => void
-    setPasskeySession: (session: string) => void
     clearAuth: () => void
 } {
     const [authSource, setAuthSource] = useState<AuthSource | null>(null)
@@ -75,7 +70,6 @@ export function useAuthSource(baseUrl: string): {
     const retryCountRef = useRef(0)
     const ignoreLaunchCredentialsRef = useRef(false)
     const accessTokenKey = useMemo(() => getAccessTokenKey(baseUrl), [baseUrl])
-    const passkeySessionKey = useMemo(() => getPasskeySessionKey(baseUrl), [baseUrl])
 
     // Initialize auth source on mount, with retry for delayed Telegram initData
     useEffect(() => {
@@ -129,14 +123,6 @@ export function useAuthSource(baseUrl: string): {
             }
         }
 
-        // Then a previous passkey sign-in (stores no CLI token in the browser)
-        const storedPasskeySession = getStoredAccessToken(passkeySessionKey)
-        if (storedPasskeySession) {
-            setAuthSource({ type: 'passkey', session: storedPasskeySession })
-            setIsLoading(false)
-            return
-        }
-
         // Check if we're in a Telegram environment before polling
         if (ignoreLaunchCredentialsRef.current || !isTelegramEnvironment()) {
             // Plain browser - show login prompt immediately
@@ -169,32 +155,21 @@ export function useAuthSource(baseUrl: string): {
         return () => {
             clearInterval(interval)
         }
-    }, [accessTokenKey, passkeySessionKey])
+    }, [accessTokenKey])
 
     const setAccessToken = useCallback((token: string) => {
         storeAccessToken(accessTokenKey, token)
-        clearStoredAccessToken(passkeySessionKey)
         // A different identity: drop any core-mode token/identity left from
         // the previous one; CoreAuth persists the new pair after the probe.
         if (isCoreModeEnabled()) clearCoreAuthStorage(resolveCoreConfig().hubOrigin)
         setAuthSource({ type: 'accessToken', token })
-    }, [accessTokenKey, passkeySessionKey])
-
-    const setPasskeySession = useCallback((session: string) => {
-        // A stored access token would take precedence on the next load; drop it
-        // so a stale/rotated token cannot shadow the passkey session.
-        clearStoredAccessToken(accessTokenKey)
-        if (isCoreModeEnabled()) clearCoreAuthStorage(resolveCoreConfig().hubOrigin)
-        storeAccessToken(passkeySessionKey, session)
-        setAuthSource({ type: 'passkey', session })
-    }, [accessTokenKey, passkeySessionKey])
+    }, [accessTokenKey])
 
     const clearAuth = useCallback(() => {
         // An explicit sign-out must not replay a launch credential on a new hub.
         ignoreLaunchCredentialsRef.current = true
         setIsLoading(false)
         clearStoredAccessToken(accessTokenKey)
-        clearStoredAccessToken(passkeySessionKey)
         // Sign-out drops the core-mode copies too and closes the facade's WS
         // bridge; leaving either behind would resurrect the old identity on
         // the next load or keep a reconnecting socket under the old token.
@@ -206,14 +181,13 @@ export function useAuthSource(baseUrl: string): {
                 .catch(() => { /* bridge chunk unavailable: nothing to close */ })
         }
         setAuthSource(null)
-    }, [accessTokenKey, passkeySessionKey])
+    }, [accessTokenKey])
 
     return {
         authSource,
         isLoading,
         isTelegram,
         setAccessToken,
-        setPasskeySession,
         clearAuth
     }
 }

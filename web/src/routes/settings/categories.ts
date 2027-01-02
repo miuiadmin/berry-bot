@@ -3,7 +3,6 @@ export const settingsCategories = [
     { id: 'display', path: '/settings/display', titleKey: 'settings.display.title' },
     { id: 'chat', path: '/settings/chat', titleKey: 'settings.chat.title' },
     { id: 'shortcuts', path: '/settings/shortcuts', titleKey: 'settings.shortcuts.title' },
-    { id: 'voice', path: '/settings/voice', titleKey: 'settings.voice.title' },
     { id: 'machines', path: '/settings/machines', titleKey: 'settings.machines.title' },
     { id: 'models', path: '/settings/models', titleKey: 'settings.models.title' },
     { id: 'storage', path: '/settings/storage', titleKey: 'settings.storage.title' },

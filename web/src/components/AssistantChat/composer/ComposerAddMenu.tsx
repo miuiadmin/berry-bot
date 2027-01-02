@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
-import type { ConversationStatus } from '@/realtime/types'
 import { PlusIcon, ScheduleIcon } from '@/components/icons'
 import { TerminalIcon } from '@/components/ToolCard/icons'
 import { useTranslation } from '@/lib/use-translation'
@@ -7,7 +6,6 @@ import type { Suggestion } from '@/hooks/useActiveSuggestions'
 import { ComposerPopover } from './ComposerPopover'
 import {
     ExpandIcon,
-    MicIcon,
     NotepadTextIcon,
     PaperclipIcon,
     StickyNoteIcon,
@@ -46,12 +44,6 @@ export function ComposerAddMenu(props: {
     showTerminal?: boolean
     terminalDisabled?: boolean
     onTerminal?: () => void
-    voiceEnabled: boolean
-    voiceStatus?: ConversationStatus
-    onVoiceToggle?: () => void
-    voiceMicMuted?: boolean
-    onVoiceMicToggle?: () => void
-    dictationEnabled: boolean
     expanded: boolean
     onExpandedToggle: () => void
     onRequestPrefix: (prefix: '@' | '/' | '$') => void
@@ -70,7 +62,6 @@ export function ComposerAddMenu(props: {
     const listRef = useRef<HTMLDivElement>(null)
     const attachDisabled = props.controlsDisabled || props.hasSchedule || !props.attachmentsEnabled
     const scheduleDisabled = props.controlsDisabled || (props.hasAttachments === true && !props.hasSchedule)
-    const voiceConnected = props.voiceStatus === 'connected' || props.voiceStatus === 'connecting'
     const close = () => {
         setShowAttachmentSources(false)
         props.onOpenChange(false)
@@ -253,32 +244,6 @@ export function ComposerAddMenu(props: {
                         >
                             <TerminalIcon className="h-4 w-4 shrink-0" />
                             <span className="min-w-0 flex-1 truncate font-medium">{t('composer.terminal')}</span>
-                        </button>
-                    ) : null}
-                    {props.voiceEnabled || props.onVoiceMicToggle ? (
-                        <button
-                            type="button"
-                            role="menuitem"
-                            data-testid="composer-add-voice"
-                            disabled={props.controlsDisabled}
-                            onClick={() => {
-                                if (props.voiceMicMuted !== undefined && props.onVoiceMicToggle && voiceConnected) {
-                                    props.onVoiceMicToggle()
-                                } else {
-                                    props.onVoiceToggle?.()
-                                }
-                                close()
-                            }}
-                            className={rowClass}
-                        >
-                            <MicIcon className="h-4 w-4 shrink-0" />
-                            <span className="min-w-0 flex-1 truncate font-medium">
-                                {voiceConnected && props.voiceMicMuted !== undefined && props.onVoiceMicToggle
-                                    ? (props.voiceMicMuted ? t('voice.unmute') : t('voice.mute'))
-                                    : props.dictationEnabled
-                                        ? t('composer.dictate')
-                                        : t('composer.voice')}
-                            </span>
                         </button>
                     ) : null}
                     <button

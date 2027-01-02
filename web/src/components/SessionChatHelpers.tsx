@@ -1,6 +1,6 @@
 import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
-import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
@@ -38,7 +38,6 @@ import { useRenderTiming } from '@/hooks/useRenderTiming'
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
-import { sendVoiceMessage } from '@/lib/dictationSend'
 import { inactiveSessionBannerKey, inactiveSessionCanResume, isResumeInFlight } from '@/lib/sessionResume'
 import { noteStopped, useParked } from '@/lib/parked-messages'
 import { useStopSession } from '@/hooks/useStopSession'
@@ -50,10 +49,6 @@ import {
 } from '@/lib/codexModelCapabilities'
 import { createSerialAsyncQueue } from '@/lib/serialAsyncQueue'
 import { HappyComposer, type ComposerSendError } from '@/components/AssistantChat/HappyComposer'
-import {
-    isDictateHotkeyBlockedTarget,
-    isDictateToggleHotkey,
-} from '@/lib/composerDictateShortcut'
 import { codexModelAdvertisesFastTier, getEffectiveCodexServiceTier } from '@/components/AssistantChat/codexFastMode'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import { resolvePendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
@@ -165,23 +160,15 @@ import { useGrokReasoningEffortOptions } from '@/hooks/queries/useGrokReasoningE
 import { usePiModels } from '@/hooks/queries/usePiModels'
 import { useOpencodeReasoningEffortOptions } from '@/hooks/queries/useOpencodeReasoningEffortOptions'
 import { queryKeys } from '@/lib/query-keys'
-import { useVoiceOptional } from '@/lib/voice-context'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ForkPreviewDialog } from '@/components/AssistantChat/ForkPreviewDialog'
 import { useForkFlow } from '@/hooks/useForkFlow'
-import { registerSessionStore } from '@/realtime/realtimeClientTools'
-import { registerVoiceHooksStore, voiceHooks } from '@/realtime/hooks/voiceHooks'
 import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
 import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 
-// Code splitting: the agent terminal (xterm vendor ~417KB raw) and the voice
-// backend chain (ElevenLabs/Gemini/Qwen SDKs) only load when actually used.
-// Both render nothing until activated, so a null Suspense fallback keeps the
-// chat layout untouched while the chunk streams in.
-
-export const VoiceBackendSession = lazy(() =>
-    import('@/realtime/VoiceBackendSession').then((m) => ({ default: m.VoiceBackendSession }))
-)
+// Code splitting: the agent terminal (xterm vendor ~417KB raw) only loads
+// when actually used, renders nothing until activated, so a null Suspense
+// fallback keeps the chat layout untouched while the chunk streams in.
 
 export type SessionModelSelection = { provider: string; modelId: string } | string | null
 
@@ -740,10 +727,6 @@ export type SessionChatProps = {
     ) => Promise<SendMessageAcceptance | false>
     resolveSessionIdForUpload?: (sessionId: string) => Promise<string>
     onUploadSessionResolved?: (sessionId: string) => void
-    /** Inactive-session resume for voice dictation direct-sends; see HappyComposer. */
-    resolveSessionIdForVoice?: (sessionId: string) => Promise<{ sessionId: string; resumed: boolean }>
-    /** Navigate/seed after a voice direct-send resumed an inactive session. */
-    onVoiceSessionResolved?: (sessionId: string) => void
     onViewModeChange: (mode: 'tail' | 'history') => void
     onJumpToTail: () => void
     onRetryMessage?: (localId: string) => void

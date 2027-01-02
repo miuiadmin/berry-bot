@@ -75,7 +75,7 @@ registerRoute(
     }),
 )
 
-// On-demand lazy JS chunks (Mermaid, Cytoscape, Wardley, html2canvas, Voice,
+// On-demand lazy JS chunks (Mermaid, Cytoscape, Wardley, html2canvas,
 // Terminal, non-core locales, etc.) excluded from initial precache to keep SW
 // installation lightweight on slow networks. Hashed filenames are immutable.
 registerRoute(

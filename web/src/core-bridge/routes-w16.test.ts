@@ -141,12 +141,11 @@ describe('W1.6 feature degradation (features / bootstrap)', () => {
         expect(res.json.toolSemantics).toBeUndefined()
     })
 
-    it('bootstrap carries the projected features, voiceBackend empty, and never clientCapabilities', async () => {
+    it('bootstrap carries the projected features and never clientCapabilities', async () => {
         const h = createHarness(basicHub())
         const res = await call(h, 'GET', '/api/bootstrap?jobStates=true')
         expect(res.status).toBe(200)
         expect(res.json.clientCapabilities).toBeUndefined()
-        expect(res.json.voiceBackend).toEqual({ backend: null, backends: [] })
         expect(res.json.features).toMatchObject({ telemetry: false, telemetryLevel: 0, inputTranslation: { available: false } })
         expect(Array.isArray(res.json.sessions)).toBe(true)
         expect(Array.isArray(res.json.machines)).toBe(true)
@@ -760,37 +759,9 @@ describe('bots (G-05) are the hub\'s', () => {
     })
 })
 
-describe('W1.6 degraded empty states (voice, passkeys)', () => {
-    it('returns the legacy empty/default shapes without touching the hub', async () => {
+describe('W1.6 degraded auth ceremonies', () => {
+    it('Telegram bind fails clearly without touching the hub', async () => {
         const h = createHarness(basicHub())
-        const expectations: Array<[string, string, Record<string, unknown> | null, number?]> = [
-            ['GET', '/api/voice/voices', { voices: [] }],
-            ['GET', '/api/voice/transcription/providers', { providers: [] }],
-            ['POST', '/api/voice/telemetry', { ok: true }],
-            ['GET', '/api/passkeys', { passkeys: [] }]
-        ]
-        for (const [method, path, expected, status] of expectations) {
-            const res = await call(h, method, path)
-            expect(res.status, `${method} ${path}`).toBe(status ?? 200)
-            if (expected) {
-                for (const [key, value] of Object.entries(expected)) {
-                    expect(res.json[key], `${method} ${path} → ${key}`).toEqual(value)
-                }
-            }
-        }
-        const creds = await call(h, 'GET', '/api/voice/transcription/credentials')
-        expect(creds.status).toBe(200)
-        expect(creds.json).toMatchObject({
-            openai: { configured: false, source: 'none', hint: null, editable: true },
-            voiceBackends: { elevenlabs: { configured: false }, geminiLive: { configured: false }, qwenRealtime: { configured: false } }
-        })
-        const token = await call(h, 'POST', '/api/voice/token', { body: {} })
-        expect(token.json).toEqual({ allowed: false, error: 'Voice is not available in core mode' })
-
-        // Passkey / Telegram ceremonies fail clearly instead of 501 core_route_unmapped.
-        const passkey = await call(h, 'POST', '/api/passkey/browser/login/start', { body: {} })
-        expect(passkey.status).toBe(501)
-        expect(passkey.json.code).toBe('core_auth_unsupported')
         const bind = await call(h, 'POST', '/api/bind', { body: {} })
         expect(bind.status).toBe(501)
         expect(bind.json.code).toBe('core_auth_unsupported')

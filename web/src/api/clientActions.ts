@@ -164,10 +164,8 @@ import { randomId } from '@/lib/randomId'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
 import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
 import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest, AgentFlavor, MessageDeliveryMode } from '@berry/protocol'
-import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserStartResponse, PasskeyBrowserExchangeResponse } from '@berry/protocol'
 
 import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
-import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@berry/protocol/voice'
 import { deadlinePassed } from '@berry/protocol/wait'
 
 import { ApiError, ApiTimeoutError, MODEL_SWITCH_TIMEOUT_MS, SESSION_EXPIRED_MESSAGE, SESSION_RESTART_REQUEST_TIMEOUT_MS, WRITE_REQUEST_TIMEOUT_MS, beginWait, expiredSessionRestartRun, explicitCode, staleJobMetersOf } from './clientTypes'

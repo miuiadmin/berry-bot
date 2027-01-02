@@ -31,7 +31,6 @@ const AUTH_REQUEST_TIMEOUT_MS = 15_000
 export type AuthSource =
     | { type: 'telegram'; initData: string }
     | { type: 'accessToken'; token: string }
-    | { type: 'passkey'; session: string }
 
 function decodeJwtExpMs(token: string): number | null {
     return decodeJwtClaims(token).expMs
@@ -69,12 +68,9 @@ function persistAuthHint(baseUrl: string, source: AuthSource, auth: AuthResponse
 
 function getAuthPayload(
     source: AuthSource
-): { initData: string } | { accessToken: string } | { passkeySession: string } {
+): { initData: string } | { accessToken: string } {
     if (source.type === 'telegram') {
         return { initData: source.initData }
-    }
-    if (source.type === 'passkey') {
-        return { passkeySession: source.session }
     }
     return { accessToken: source.token }
 }
@@ -92,7 +88,7 @@ function disposeCoreBridgeSoon(): void {
 function classifyAuthError(error: unknown): AuthErrorKind {
     if (error instanceof ApiError) {
         if (isCoreAuthUnsupportedError(error)) {
-            // Passkey / Telegram initData are not implemented by the Rust hub;
+            // Telegram initData is not implemented by the Rust hub;
             // retrying (the transient branch) would loop forever.
             return 'rejected'
         }
@@ -377,8 +373,8 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
     // Keep the ApiClient referentially stable across token *refreshes*: the client always reads
     // the live token via getToken (tokenRef), so it never needs rebuilding when the token value
     // changes — only when auth presence toggles (login/logout). Rebuilding on every refresh churns
-    // `api`'s identity, which remounts everything keyed on it (VoiceBackendSession `[props.api]`,
-    // GeneratedImageCard `[ctx.api, ...]`) and drives the remount/refetch storm. Issue #927.
+    // `api`'s identity, which remounts everything keyed on it (`GeneratedImageCard` `[ctx.api, ...]`)
+    // and drives the remount/refetch storm. Issue #927.
     const hasToken = token !== null
     const api = useMemo(() => {
         if (!hasToken) {

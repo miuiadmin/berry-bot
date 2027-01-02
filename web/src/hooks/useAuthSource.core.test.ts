@@ -5,7 +5,6 @@ import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
 
 const ORIGIN = window.location.origin
 const OLD_KEY = `berry_access_token::${ORIGIN}`
-const PASSKEY_KEY = `berry_passkey_session::${ORIGIN}`
 const CORE_TOKEN_KEY = `${CORE_STORAGE_KEYS.tokenPrefix}${ORIGIN}`
 const CORE_KIND_KEY = `${CORE_STORAGE_KEYS.authKindPrefix}${ORIGIN}`
 const CORE_USER_KEY = CORE_STORAGE_KEYS.userKey
@@ -59,7 +58,7 @@ describe('useAuthSource core-mode storage', () => {
         expect(localStorage.getItem(CORE_USER_KEY)).toBeNull()
     })
 
-    it('setAccessToken / setPasskeySession / clearAuth keep both stores in step', () => {
+    it('setAccessToken / clearAuth keep both stores in step', () => {
         window.history.replaceState(null, '', '/?core=rust')
         setCoreIdentity('tok-old', 'work')
         const { result } = renderHook(() => useAuthSource(ORIGIN))
@@ -71,19 +70,10 @@ describe('useAuthSource core-mode storage', () => {
         expect(localStorage.getItem(CORE_KIND_KEY)).toBeNull()
         expect(localStorage.getItem(CORE_USER_KEY)).toBeNull()
 
-        setCoreIdentity('tok-refreshed', 'team')
-        act(() => result.current.setPasskeySession('pk-session'))
-        expect(result.current.authSource).toEqual({ type: 'passkey', session: 'pk-session' })
-        expect(localStorage.getItem(OLD_KEY)).toBeNull()
-        expect(localStorage.getItem(PASSKEY_KEY)).toBe('pk-session')
-        expect(localStorage.getItem(CORE_TOKEN_KEY)).toBeNull()
-        expect(localStorage.getItem(CORE_USER_KEY)).toBeNull()
-
         setCoreIdentity('tok-before-signout', 'default')
         act(() => result.current.clearAuth())
         expect(result.current.authSource).toBeNull()
         expect(localStorage.getItem(OLD_KEY)).toBeNull()
-        expect(localStorage.getItem(PASSKEY_KEY)).toBeNull()
         expect(localStorage.getItem(CORE_TOKEN_KEY)).toBeNull()
         expect(localStorage.getItem(CORE_KIND_KEY)).toBeNull()
         expect(localStorage.getItem(CORE_USER_KEY)).toBeNull()

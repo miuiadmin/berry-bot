@@ -8,7 +8,6 @@ export const DEFAULT_CHAT_SHORTCUTS = {
     effort: null,
     effortDecrease: null,
     effortIncrease: null,
-    dictation: 'mod+shift+d',
     scratchlist: 'mod+shift+s',
 } satisfies Record<string, string | null>
 

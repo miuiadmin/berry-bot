@@ -3,7 +3,7 @@
  *
  * The five strips/cards used to be six `fixed` layers that knew each other's pixel offsets: `ReconnectingBanner`
  * reported its own height, `PwaUpdateBanner` guessed `top-[calc(env(safe-area-inset-top)+3rem)]` from whether a strip
- * *might* be up, `RunnerVersionSkewBanner` guessed `top-2` / `top-10`, and `Syncing` / `Offline` / `VoiceError` guessed
+ * *might* be up, `RunnerVersionSkewBanner` guessed `top-2` / `top-10`, and `Syncing` / `Offline` guessed
  * nothing at all and simply sat on top of whatever was underneath (2026-12-11 audit, W2). Every combination of two of
  * them overlapped, and the only measured one was the connection strip.
  *
@@ -17,11 +17,10 @@
  * 2. `syncing`      — the line is back and catching up: the same strip, one step later.
  * 3. `offline`      — no network at all. Below the two above because they already say it when they are up (the strip
  *                     and the offline one are mutually exclusive, see `OfflineBanner`).
- * 4. `voice-error`  — one feature failed; short-lived, and it is information, not a call to act.
- * 5. `runner-skew`  — a machine needs a restart: an action card, but about one machine, not the whole app.
- * 6. `pwa-update`   — the whole shell is stale and the reader has to reload. Second to last, because it is the tallest
+ * 4. `runner-skew`  — a machine needs a restart: an action card, but about one machine, not the whole app.
+ * 5. `pwa-update`   — the whole shell is stale and the reader has to reload. Second to last, because it is the tallest
  *                     card and the least urgent of the banners; the reader decides when.
- * 7. `toast`        — a notice about something that just happened, which takes itself down. Below everything else, at
+ * 6. `toast`        — a notice about something that just happened, which takes itself down. Below everything else, at
  *                     the edge of the page: the blocks above it are the ones staying up, and a block that comes and
  *                     goes must not move them (2026-12-11 audit, B — it used to be `fixed` and covered this column).
  *
@@ -34,7 +33,6 @@ export type StatusSlotKind =
     | 'reconnecting'
     | 'syncing'
     | 'offline'
-    | 'voice-error'
     | 'runner-skew'
     | 'pwa-update'
     | 'toast'
@@ -44,7 +42,6 @@ export const STATUS_STACK_ORDER: readonly StatusSlotKind[] = [
     'reconnecting',
     'syncing',
     'offline',
-    'voice-error',
     'runner-skew',
     'pwa-update',
     'toast'

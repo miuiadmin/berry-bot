@@ -164,10 +164,8 @@ import { randomId } from '@/lib/randomId'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
 import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
 import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest, AgentFlavor, MessageDeliveryMode } from '@berry/protocol'
-import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserStartResponse, PasskeyBrowserExchangeResponse } from '@berry/protocol'
 
 import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
-import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@berry/protocol/voice'
 import { deadlinePassed } from '@berry/protocol/wait'
 
 import { ApiError, ApiTimeoutError, FIRST_PAINT_MIN_CONVERSATION, GENERATED_IMAGE_TIMEOUT_MS, MAX_WARM_PAGES, MAX_WARM_PAGE_BYTES, PAGE_TIME_EWMA_ALPHA, PREFETCHED_PAGE_TTL_MAX_MS, PREFETCHED_PAGE_TTL_MS, PREFETCHED_PAGE_TTL_PAGE_TIMES, READ_REQUEST_TIMEOUT_MS, SupersededRequestError, TIMELINE_BASE_TTL_MS, TIMELINE_PROJECTION, WARM_PAGE_BUDGET, WARM_PAGE_TTL_MS, beginWait, isTimelineUnavailableAnswer, matchesTimelineBaseline, parseErrorCode, timelineRangeIntent } from './clientTypes'

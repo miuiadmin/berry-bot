@@ -217,10 +217,9 @@ describe('CoreAuth.loginWithPassword / logout', () => {
 })
 
 describe('CoreAuth — unsupported auth methods and legacy migration', () => {
-    it('initData / passkeySession fail with 501 core_auth_unsupported and no network', async () => {
+    it('initData fails with 501 core_auth_unsupported and no network', async () => {
         const { auth, requests } = setup(() => ({ status: 500, body: {} }))
         await expect(auth.authenticate({ initData: 'tg-init' })).rejects.toMatchObject({ status: 501, code: 'core_auth_unsupported' })
-        await expect(auth.authenticate({ passkeySession: 'pk' })).rejects.toMatchObject({ status: 501, code: 'core_auth_unsupported' })
         expect(requests).toHaveLength(0)
     })
 

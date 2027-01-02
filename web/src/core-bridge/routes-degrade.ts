@@ -1,7 +1,7 @@
 /**
  * W1.6 legacy routes answered with safe empty/default shapes (degradations).
  *
- * The old Web has no `/api/features` switches for bots, voice, tasks or
+ * The old Web has no `/api/features` switches for bots, tasks or
  * workspace files — its shell always asks for them. In core mode every such
  * call must come back with the legacy shape it expects (`200`, empty arrays /
  * safe defaults) instead of `501`, so pages render instead of turning red.
@@ -29,32 +29,8 @@ import type { HandlerResult, RouteContext, RouteDef } from './routes-helpers'
 const ID = '([^/]+)'
 
 // ---------------------------------------------------------------------------
-// Bots / voice / skills / slash commands / tasks / jobs
+// Bots / skills / slash commands / tasks / jobs
 // ---------------------------------------------------------------------------
-
-function emptyVoiceCredentials(): Record<string, unknown> {
-    const masked = () => ({ configured: false, source: 'none', hint: null, editable: true })
-    return {
-        openai: masked(),
-        elevenlabs: masked(),
-        deepgram: masked(),
-        groq: masked(),
-        openaiCompatible: {
-            configured: false,
-            source: 'none',
-            baseUrl: null,
-            model: null,
-            baseUrlEditable: true,
-            modelEditable: true,
-            apiKey: masked()
-        },
-        voiceBackends: {
-            elevenlabs: masked(),
-            geminiLive: masked(),
-            qwenRealtime: masked()
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Uploads (legacy single upload ↔ hub POST /api/v1/files; chunked → 404 fallback)
@@ -98,44 +74,6 @@ async function handleUploadDelete(ctx: RouteContext): Promise<HandlerResult> {
 
 export const degradeRoutes: RouteDef[] = [
     // Bots live on the Rust hub (`routes-bots.ts`).
-
-    // Voice: the hub has no voice backend; every read answers the disabled shape.
-    {
-        method: 'GET',
-        pattern: /^\/api\/voice\/voices$/,
-        name: 'fetchVoices',
-        handler: async () => ({ body: { voices: [] } })
-    },
-    {
-        method: 'GET',
-        pattern: /^\/api\/voice\/transcription\/providers$/,
-        name: 'fetchTranscriptionProviders',
-        handler: async () => ({ body: { providers: [] } })
-    },
-    {
-        method: 'GET',
-        pattern: /^\/api\/voice\/transcription\/credentials$/,
-        name: 'fetchTranscriptionCredentials',
-        handler: async () => ({ body: emptyVoiceCredentials() })
-    },
-    {
-        method: 'PUT',
-        pattern: /^\/api\/voice\/transcription\/credentials$/,
-        name: 'updateTranscriptionCredentials',
-        handler: async () => ({ body: emptyVoiceCredentials() })
-    },
-    {
-        method: 'POST',
-        pattern: /^\/api\/voice\/telemetry$/,
-        name: 'sendVoiceTelemetry',
-        handler: async () => ({ body: { ok: true } })
-    },
-    {
-        method: 'POST',
-        pattern: /^\/api\/voice\/(?:token|qwen-token|gemini-token)$/,
-        name: 'fetchVoiceToken',
-        handler: async () => ({ body: { allowed: false, error: 'Voice is not available in core mode' } })
-    },
 
     // Session tasks live on the Rust hub (`routes-tasks.ts`).
 
@@ -188,39 +126,10 @@ export const degradeRoutes: RouteDef[] = [
         }
     },
 
-    // Passkey / Telegram bind: the Rust hub has no passkey routes and no
-    // Telegram initData binding. Direct login calls are intercepted in
-    // client.ts and come here; the list endpoint answers empty so a passkey
-    // settings surface renders, and the login ceremonies fail with a clear
-    // `core_auth_unsupported` instead of reaching the old hub.
-    {
-        method: 'GET',
-        pattern: /^\/api\/passkeys$/,
-        name: 'listPasskeys',
-        handler: async () => ({ body: { passkeys: [] } })
-    },
-    {
-        method: 'DELETE',
-        pattern: new RegExp(`^/api/passkeys/${ID}$`),
-        name: 'deletePasskey',
-        handler: async () => ({ body: { ok: true } })
-    },
-    {
-        method: 'POST',
-        pattern: /^\/api\/passkey\/browser\/(?:login|register)\/start$/,
-        name: 'startPasskeyBrowser',
-        handler: () => {
-            throw bridgeHttpError(501, 'core_auth_unsupported', 'Passkey login is not supported by the Rust hub yet')
-        }
-    },
-    {
-        method: 'POST',
-        pattern: /^\/api\/passkey\/browser\/exchange$/,
-        name: 'exchangePasskeyCode',
-        handler: () => {
-            throw bridgeHttpError(501, 'core_auth_unsupported', 'Passkey login is not supported by the Rust hub yet')
-        }
-    },
+    // Telegram bind: the Rust hub has no Telegram initData binding. Direct
+    // login calls are intercepted in client.ts and come here; the bind
+    // ceremony fails with a clear `core_auth_unsupported` instead of
+    // reaching the old hub.
     {
         method: 'POST',
         pattern: /^\/api\/bind$/,

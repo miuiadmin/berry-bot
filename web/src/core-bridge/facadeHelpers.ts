@@ -215,7 +215,7 @@ function featureEnabled(raw: unknown, name: string): boolean {
  *   - `inputTranslation.available` → per-session input translation (false),
  *   - `toolSemantics` → tool-card labels (undefined → built-in catalog),
  * plus `telemetry` / `telemetryLevel` consumed by the old telemetry SDK.
- * bots / voice / files / git / terminal / agent-terminal / passkey / usage /
+ * bots / files / git / terminal / agent-terminal / usage /
  * search / tasks / skills / attachments / export / scratchlist have no entry
  * in this payload; they are degraded by the route table instead.
  */

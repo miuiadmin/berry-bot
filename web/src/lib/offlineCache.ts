@@ -62,7 +62,7 @@ export function decodeJwtClaims(token: string): { expMs: number | null; ns: stri
 }
 
 export function inferAuthSourceNamespace(
-    source: { type: 'telegram' | 'accessToken' | 'passkey'; token?: string } | null
+    source: { type: 'telegram' | 'accessToken'; token?: string } | null
 ): string | null {
     if (!source || source.type !== 'accessToken' || typeof source.token !== 'string') return null
     const s = source.token.trim()

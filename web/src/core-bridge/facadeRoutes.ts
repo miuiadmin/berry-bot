@@ -112,7 +112,6 @@ export const routes: RouteDef[] = [
                     sessions,
                     machines,
                     features,
-                    voiceBackend: { backend: null, backends: [] }
                 }
             }
         }
@@ -669,12 +668,6 @@ export const routes: RouteDef[] = [
         pattern: new RegExp(`^/api/sessions/${SESSION_ID}/effort$`),
         name: 'setSessionEffort',
         handler: async (ctx) => setSessionEffort(ctx, ctx.params[0] ?? '')
-    },
-    {
-        method: 'GET',
-        pattern: /^\/api\/voice\/backend$/,
-        name: 'getVoiceBackend',
-        handler: async () => ({ body: { backend: null, backends: [] } })
     },
     {
         method: 'GET',

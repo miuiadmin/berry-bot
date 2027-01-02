@@ -1,7 +1,7 @@
 import { QueuedActionsBridge } from './SessionChatHelpers'
 import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
-import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
@@ -41,7 +41,6 @@ import { summarizeFileChanges } from '@/components/ToolCard/zcodeToolPresentatio
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
-import { sendVoiceMessage } from '@/lib/dictationSend'
 import { inactiveSessionBannerKey, inactiveSessionCanResume, isResumeInFlight } from '@/lib/sessionResume'
 import { noteStopped, useParked } from '@/lib/parked-messages'
 import { useStopSession } from '@/hooks/useStopSession'
@@ -53,10 +52,6 @@ import {
 } from '@/lib/codexModelCapabilities'
 import { createSerialAsyncQueue } from '@/lib/serialAsyncQueue'
 import { HappyComposer, type ComposerSendError } from '@/components/AssistantChat/HappyComposer'
-import {
-    isDictateHotkeyBlockedTarget,
-    isDictateToggleHotkey,
-} from '@/lib/composerDictateShortcut'
 import { codexModelAdvertisesFastTier, getEffectiveCodexServiceTier } from '@/components/AssistantChat/codexFastMode'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import { resolvePendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
@@ -172,21 +167,16 @@ import { useGrokReasoningEffortOptions } from '@/hooks/queries/useGrokReasoningE
 import { usePiModels } from '@/hooks/queries/usePiModels'
 import { useOpencodeReasoningEffortOptions } from '@/hooks/queries/useOpencodeReasoningEffortOptions'
 import { queryKeys } from '@/lib/query-keys'
-import { useVoiceOptional } from '@/lib/voice-context'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ForkPreviewDialog } from '@/components/AssistantChat/ForkPreviewDialog'
 import { useForkFlow } from '@/hooks/useForkFlow'
-import { registerSessionStore } from '@/realtime/realtimeClientTools'
-import { registerVoiceHooksStore, voiceHooks } from '@/realtime/hooks/voiceHooks'
 import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
 import { FloatingComposerLayer } from './AssistantChat/composer/FloatingComposerLayer'
 import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 
-// Code splitting: the agent terminal (xterm vendor ~417KB raw) and the voice
-// backend chain (ElevenLabs/Gemini/Qwen SDKs) only load when actually used.
-// Both render nothing until activated, so a null Suspense fallback keeps the
-// chat layout untouched while the chunk streams in.
-import { AbortRestoreConsumer, ScratchlistDrawerHost, VoiceBackendSession, applyModelChangeWithReasoningRollback, mergeStagedAttachmentsInOrder, resolveEffortForModelChange, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type SessionModelSelection } from './SessionChatHelpers'
+// Code splitting: the agent terminal (xterm vendor ~417KB raw) only loads
+// when actually used and renders nothing until activated.
+import { AbortRestoreConsumer, ScratchlistDrawerHost, applyModelChangeWithReasoningRollback, mergeStagedAttachmentsInOrder, resolveEffortForModelChange, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type SessionModelSelection } from './SessionChatHelpers'
 
 export function useSessionChatView(ctx: any) {
     const {
@@ -198,13 +188,13 @@ export function useSessionChatView(ctx: any) {
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
         copilotEffortOptions, copilotModelOptions, currentModelError, cursorCatalogPending,
         cursorModelEffortOptions, cursorModelsState, cursorPicker, cursorSelectedBase,
-        cursorSelectedBaseValue, cursorVariantSelectValue, dictateHotkeyRef,
+        cursorSelectedBaseValue, cursorVariantSelectValue,
         dismissMessagePendingRequestTarget, dshForkMachine, dshModelOptions, dshModelsState,
         dshReasoningEffortOptions, effectiveCodexServiceTier, enqueueCursorModelApply,
         focusComposerRef, forceScrollToken, forkFlow, grokEffortState, grokModelOptions,
         grokModelsState, handleAcknowledgeModelError, handleBranchConversation,
         handleBridgeModelError, handleContinuePlan, handleScratchlistToggle,
-        handleToggleInputTranslation, handleVoiceMicToggle, handleVoiceToggle, haptic,
+        handleToggleInputTranslation, haptic,
         hermesModelOptions, hermesReasoningEffortOptions, historyActionPending, homeBot,
         inactiveBanner, inactiveCanResume, inputTranslation, isBridgingModelError,
         isLatestCompletedBoundary, isScratchlistParking, kimiEffortOptions, kimiModelOptions,
@@ -221,10 +211,10 @@ export function useSessionChatView(ctx: any) {
         setEffort, setForceScrollToken, setHistoryActionPending, setIsScratchlistParking,
         setLedgerOpen, setModel, setModelCatalogDialogOpen, setModelReasoningEffort, setOutlineOpen,
         setPendingBridgeEventId, setPendingOpen, setPermissionMode, setRewindForkFallback,
-        setScratchlistMode, setServiceTier, setVoiceBackendReady, stop,
+        setScratchlistMode, setServiceTier, stop,
         supportsModelReasoningEffort, switchSession, t, terminalSupported,
         threadMetadata, unseenCount, uploadDraftSnapshotRef, visibleBlocks,
-        visibleMessages, voice, voiceBackendReady, zcodeModelOptions
+        visibleMessages, zcodeModelOptions
     } = ctx
 
     const chatFlowRef = useRef<HTMLDivElement>(null)
@@ -1156,8 +1146,6 @@ export function useSessionChatView(ctx: any) {
                         active={props.session.active}
                         resuming={restoring}
                         allowSendWhenInactive
-                        resolveSessionIdForVoice={props.resolveSessionIdForVoice}
-                        onVoiceSessionResolved={props.onVoiceSessionResolved}
                         onResumeStoredDraft={() => handleSend('', undefined, null)}
                         thinking={props.session.thinking}
                         hasMessages={visibleMessages.length > 0 || normalizedMessages.length > 0}
@@ -1285,17 +1273,11 @@ export function useSessionChatView(ctx: any) {
                         terminalUnsupported={props.session.active && !terminalSupported}
                         autocompleteSuggestions={props.autocompleteSuggestions}
                         availableSlashCommands={props.availableSlashCommands}
-                        voiceStatus={voice?.status}
-                        voiceMicMuted={voice?.micMuted}
-                        onVoiceToggle={voice && voiceBackendReady ? handleVoiceToggle : undefined}
-                        onVoiceMicToggle={voice && voiceBackendReady ? handleVoiceMicToggle : undefined}
-                        voiceTranscriptionApi={props.api}
                         scratchlistMode={scratchlistMode}
                         scratchlistCount={scratchlist.entries.length}
                         onScratchlistToggle={handleScratchlistToggle}
                         onParkScratchlist={onParkScratchlist}
                         onScratchlistParkingChange={setIsScratchlistParking}
-                        dictateHotkeyRef={dictateHotkeyRef}
                         sendError={props.sendError ?? null}
                         onClearSendError={handleClearSendError}
                         onSuppressSendErrorRestore={props.onSuppressSendErrorRestore}
@@ -1311,18 +1293,6 @@ export function useSessionChatView(ctx: any) {
             </AssistantRuntimeProvider>
             </ToolSemanticsProvider>
             </div>
-
-            {/* Voice session component - renders nothing but initializes voice backend */}
-            {voice && (
-                <Suspense fallback={null}>
-                    <VoiceBackendSession
-                        api={props.api}
-                        micMuted={voice.micMuted}
-                        onStatusChange={voice.setStatus}
-                        onReadyChange={setVoiceBackendReady}
-                    />
-                </Suspense>
-            )}
 
             <ConfirmDialog
                 isOpen={rewindForkFallback !== null}

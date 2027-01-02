@@ -164,15 +164,13 @@ import { randomId } from '@/lib/randomId'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
 import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
 import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest, AgentFlavor, MessageDeliveryMode } from '@berry/protocol'
-import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserStartResponse, PasskeyBrowserExchangeResponse } from '@berry/protocol'
 
 import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
-import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@berry/protocol/voice'
 import { deadlinePassed } from '@berry/protocol/wait'
 
 export * from './clientTypes'
 import { ApiError, ApiTimeoutError, READ_REQUEST_TIMEOUT_MS, beginWait, directoryPaths, explicitCode } from './clientTypes'
-import type { AgentDirectoryRequest, ApiRequestInit, DirectoryOptions, RequestSignalOptions, SessionJobObservation, TranscriptionCredentialStatus, TranscriptionCredentialsUpdate, TransferProgress } from './clientTypes'
+import type { AgentDirectoryRequest, ApiRequestInit, DirectoryOptions, RequestSignalOptions, SessionJobObservation, TransferProgress } from './clientTypes'
 import { ApiClientActions } from './clientActions'
 
 export class ApiClient extends ApiClientActions {
@@ -844,7 +842,6 @@ export class ApiClient extends ApiClientActions {
             githubPrAwareness: { enabled: boolean; source: 'env' | 'file' | 'default' }
             prChipDisplay: import('@berry/protocol').PrChipDisplayProfile
         }
-        voiceBackend: { backend: string | null; backends: string[] }
         /** Hub clock, present when the seed asked for job verdicts. */
         serverTime?: number
     }> {
@@ -1234,95 +1231,6 @@ export class ApiClient extends ApiClientActions {
         )
     }
 
-    async fetchVoiceToken(options?: { customAgentId?: string; customApiKey?: string; voiceId?: string }): Promise<{
-        allowed: boolean
-        token?: string
-        agentId?: string
-        error?: string
-    }> {
-        return await this.request('/api/voice/token', {
-            method: 'POST',
-            body: JSON.stringify(options || {})
-        })
-    }
-
-    async fetchVoices(): Promise<{ voices: Array<{ id: string; name: string; previewUrl: string; category: string }> }> {
-        return await this.request('/api/voice/voices')
-    }
-
-    async sendVoiceTelemetry(event: {
-        stage: string
-        message: string
-        sessionId?: string
-        voiceId?: string
-        language?: string
-        details?: Record<string, unknown>
-    }): Promise<void> {
-        await this.request('/api/voice/telemetry', {
-            method: 'POST',
-            body: JSON.stringify(event)
-        })
-    }
-
-    async fetchVoiceBackend(): Promise<{ backend: string | null; backends: string[] }> {
-        return await this.request('/api/voice/backend')
-    }
-
-    async fetchTranscriptionProviders(): Promise<{ providers: TranscriptionProviderInfo[] }> {
-        return await this.request('/api/voice/transcription/providers')
-    }
-
-    async fetchTranscriptionCredentials(): Promise<TranscriptionCredentialStatus> {
-        return await this.request('/api/voice/transcription/credentials')
-    }
-
-    async updateTranscriptionCredentials(
-        update: TranscriptionCredentialsUpdate
-    ): Promise<TranscriptionCredentialStatus> {
-        return await this.request('/api/voice/transcription/credentials', {
-            method: 'PUT',
-            body: JSON.stringify(update),
-        })
-    }
-
-    async transcribeVoice(options: {
-        file: File
-        provider: TranscriptionProvider
-        mode: TranscriptionMode
-        language?: string
-    }): Promise<{ text: string; language?: string }> {
-        const form = new FormData()
-        form.set('file', options.file)
-        form.set('provider', options.provider)
-        form.set('mode', options.mode)
-        if (options.language) form.set('language', options.language)
-        // No wait of the page's for the recording on its way up; the hub then gives the provider 120s.
-        return await this.request('/api/voice/transcription', { method: 'POST', body: form, timeoutMs: null })
-    }
-
-    async fetchRealtimeTranscriptionToken(
-        provider: 'openai' | 'elevenlabs' | 'deepgram',
-        language?: string,
-        signal?: AbortSignal
-    ): Promise<{ token: string }> {
-        return await this.request('/api/voice/transcription/realtime-token', {
-            method: 'POST',
-            signal,
-            body: JSON.stringify({ provider, language })
-        })
-    }
-
-    async fetchQwenToken(): Promise<{
-        allowed: boolean
-        wsUrl?: string
-        error?: string
-    }> {
-        return await this.request('/api/voice/qwen-token', {
-            method: 'POST',
-            body: JSON.stringify({})
-        })
-    }
-
     async ackNotice(noticeId: string): Promise<{ ok: boolean; noticeId: string; ackedAt: number }> {
         return await this.request(`/api/notices/${encodeURIComponent(noticeId)}/ack`, {
             method: 'POST',
@@ -1330,16 +1238,4 @@ export class ApiClient extends ApiClientActions {
         })
     }
 
-    async fetchGeminiToken(): Promise<{
-        allowed: boolean
-        apiKey?: string
-        wsUrl?: string
-        baseUrl?: string
-        error?: string
-    }> {
-        return await this.request('/api/voice/gemini-token', {
-            method: 'POST',
-            body: JSON.stringify({})
-        })
-    }
 }

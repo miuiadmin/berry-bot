@@ -8,7 +8,7 @@ import { orderStatusSlots, type StatusStackSlots } from '@/lib/statusStack'
  * whether the top of the screen is the status column or a route's own header. Before this, the shell padded itself by
  * the number a `fixed` banner reported and set `--route-safe-area-top: 0px` from that same number, so the CSS variable
  * had two owners (the shell and every route's `env(safe-area-inset-top)` fallback) and a banner that did not report a
- * height — `Syncing`, `Offline`, `VoiceError`, `RunnerVersionSkew` — silently covered the route header it sat on.
+ * height — `Syncing`, `Offline`, `RunnerVersionSkew` — silently covered the route header it sat on.
  *
  * Everything the column can show is a block of it (`StatusStrip`, the two cards). Nothing in it may be a separately
  * positioned layer: a positioned layer cannot reserve its space, and this whole change exists because the last set of

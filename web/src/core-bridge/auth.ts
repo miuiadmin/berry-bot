@@ -8,7 +8,7 @@
  *   - account login (`POST /api/v1/auth/login`) is available for direct
  *     callers/tests; the old LoginPrompt is untouched and still shows its
  *     token box (W2 adds an account form).
- *   - `{ initData }` / `{ passkeySession }` are unsupported on the Rust hub
+ *   - `{ initData }` is unsupported on the Rust hub
  *     and fail with 501 `core_auth_unsupported` (never fall back to the legacy
  *     hub; W3 decides whether to implement them).
  *
@@ -273,14 +273,11 @@ export class CoreAuth {
      * then the raw value when it differs (future tokens containing a colon).
      */
     async authenticate(
-        payload: { accessToken: string } | { initData: string } | { passkeySession: string },
+        payload: { accessToken: string } | { initData: string },
         options: { signal?: AbortSignal; keepalive?: boolean } = {}
     ): Promise<AuthResponse> {
         if (isRecord(payload) && typeof (payload as { initData?: unknown }).initData === 'string') {
             throw unsupportedAuthError('Telegram login is not supported by the Rust hub yet')
-        }
-        if (isRecord(payload) && typeof (payload as { passkeySession?: unknown }).passkeySession === 'string') {
-            throw unsupportedAuthError('Passkey login is not supported by the Rust hub yet')
         }
         const raw = isRecord(payload) && typeof (payload as { accessToken?: unknown }).accessToken === 'string'
             ? (payload as { accessToken: string }).accessToken

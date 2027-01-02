@@ -120,7 +120,7 @@ function ThemeColorControls() {
                     <span className="block text-sm font-medium">{t('settings.display.themeColors.title')}</span>
                     <span className="mt-0.5 block text-xs text-[var(--app-hint)]">{t('settings.display.themeColors.description')}</span>
                 </span>
-                <span className="ml-3 text-sm text-[var(--app-hint)]">{hasAnyCustom ? t('settings.voice.advanced.customizedBadge') : t('settings.display.themeColors.expand')}</span>
+                <span className="ml-3 text-sm text-[var(--app-hint)]">{hasAnyCustom ? t('settings.display.themeColors.customizedBadge') : t('settings.display.themeColors.expand')}</span>
             </summary>
             <div className="border-t border-[var(--app-divider)] px-3 py-3">
                 {hasAnyCustom ? <div className="mb-3 text-right"><button type="button" onClick={resetAll} className="text-sm text-[var(--app-link)] hover:underline">{t('settings.display.themeColors.resetAll')}</button></div> : null}

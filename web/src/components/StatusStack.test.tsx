@@ -9,7 +9,6 @@ import { StatusStack } from '@/components/StatusStack'
 import { SyncingBanner } from '@/components/SyncingBanner'
 import { ReconnectingBanner } from '@/components/ReconnectingBanner'
 import { OfflineBanner } from '@/components/OfflineBanner'
-import { VoiceErrorBanner } from '@/components/VoiceErrorBanner'
 import { RunnerVersionSkewBanner } from '@/components/RunnerVersionSkewBanner'
 import { PwaUpdateBanner } from '@/components/PwaUpdateBanner'
 import { STATUS_STACK_ORDER, orderStatusSlots } from '@/lib/statusStack'
@@ -21,13 +20,12 @@ function render(tree: ReactElement) {
 }
 
 
-// Every source is made to be up at once: the stack's job is to lay six sources out in one column without any of them
+// Every source is made to be up at once: the stack's job is to lay five sources out in one column without any of them
 // positioning itself. The sources' own visibility rules are tested beside each banner; here they are all on so the
 // column can be inspected whole.
 const state = vi.hoisted(() => ({
     online: false,
     pwaUpdate: true,
-    voiceError: 'Microphone unavailable',
     skewed: true,
 }))
 
@@ -37,14 +35,6 @@ vi.mock('@/hooks/useOnlineStatus', () => ({
 
 vi.mock('@/lib/pwa-update-context', () => ({
     usePwaUpdateContext: () => ({ needRefresh: state.pwaUpdate, reload: () => {} }),
-}))
-
-vi.mock('@/lib/voice-context', () => ({
-    useVoiceOptional: () => ({
-        status: state.voiceError ? 'error' : 'disconnected',
-        errorMessage: state.voiceError,
-        setStatus: () => {},
-    }),
 }))
 
 vi.mock('@/lib/app-context', () => ({
@@ -81,7 +71,6 @@ function allSlots() {
         // Deliberately not in priority order: the stack orders, not the caller.
         'pwa-update': <PwaUpdateBanner />,
         'runner-skew': <RunnerVersionSkewBanner />,
-        'voice-error': <VoiceErrorBanner />,
         offline: <OfflineBanner isHubConnected={false} isReconnecting={false} />,
         syncing: <SyncingBanner isSyncing />,
         reconnecting: <ReconnectingBanner isReconnecting reason="transport-error" />,
@@ -93,7 +82,6 @@ const EXPECTED_KIND_ORDER = [
     'reconnecting',
     'syncing',
     'offline',
-    'voice-error',
     'runner-skew',
     'pwa-update',
     // 2026-12-11 audit (B): the toasts, the column's last block instead of a `fixed` layer over it.
@@ -105,7 +93,6 @@ const EXPECTED_TESTIDS = [
     'reconnecting-banner',
     'syncing-banner',
     'offline-banner',
-    'voice-error-banner',
     'runner-version-skew-banner',
     'pwa-update-banner',
 ]
@@ -118,7 +105,6 @@ describe('StatusStack', () => {
     beforeEach(() => {
         state.online = false
         state.pwaUpdate = true
-        state.voiceError = 'Microphone unavailable'
         state.skewed = true
         resetRunnerSkewBannerMemoryForTests()
     })
@@ -152,8 +138,8 @@ describe('StatusStack', () => {
     })
 
     it('shows the real sources in that same order', () => {
-        // Reconnecting outranks the offline strip (which stands down while it is up), the voice failure outranks the
-        // two action cards, and the update card comes last.
+        // Reconnecting outranks the offline strip (which stands down while it is up), the skew card comes before the
+        // update card, and the update card comes last.
         render(
             <I18nProvider>
                 <StatusStack slots={allSlots()}>
@@ -182,8 +168,7 @@ describe('StatusStack', () => {
         expect(stackChildren().map((child) => child.dataset.testid)).toEqual([
             'reconnecting-banner',
             'offline-banner',
-            'voice-error-banner',
-            'runner-version-skew-banner',
+                    'runner-version-skew-banner',
             'pwa-update-banner',
             'toast-block',
         ])
@@ -193,7 +178,6 @@ describe('StatusStack', () => {
 
     it('drops the slots that are switched off, leaving no block behind', () => {
         state.pwaUpdate = false
-        state.voiceError = ''
         state.skewed = false
         state.online = true
 
@@ -203,8 +187,7 @@ describe('StatusStack', () => {
                     slots={{
                         syncing: <SyncingBanner isSyncing />,
                         'pwa-update': <PwaUpdateBanner />,
-                        'voice-error': <VoiceErrorBanner />,
-                        'runner-skew': <RunnerVersionSkewBanner />,
+                                        'runner-skew': <RunnerVersionSkewBanner />,
                         offline: <OfflineBanner isHubConnected isReconnecting={false} />,
                         reconnecting: null,
                     }}
@@ -349,7 +332,6 @@ describe('orderStatusSlots', () => {
             reconnecting: null,
             syncing: undefined,
             offline: false,
-            'voice-error': '',
         })).toEqual([])
     })
 })
@@ -382,7 +364,6 @@ describe('status sources are mounted once', () => {
             'SyncingBanner',
             'ReconnectingBanner',
             'OfflineBanner',
-            'VoiceErrorBanner',
             'RunnerVersionSkewBanner',
             'PwaUpdateBanner',
         ]

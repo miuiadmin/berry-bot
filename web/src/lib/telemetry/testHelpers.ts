@@ -7,7 +7,7 @@ import { state } from './state'
  *
  * `resetTelemetryForTest` restores the pristine module machine between vitest
  * cases (module-level state would otherwise leak across tests — the
- * voice-providers TTL lesson); `forceEnableTelemetryForTest` bypasses the
+ * provider TTL lesson); `forceEnableTelemetryForTest` bypasses the
  * import.meta.env.DEV kill switch (vitest runs with DEV=true).
  *
  * `stubTelemetryFetch` replaces global fetch with a URL router that speaks

@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
+import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import type { MessageDeliveryMode } from '@berry/protocol'
 import { lazyWithRetry } from '@/lib/lazyWithRetry'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
@@ -31,7 +31,6 @@ import { transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer
 import { getDraftAttachments } from '@/lib/composer-attachment-drafts'
 import { refreshSessionDetailPreservingActive } from '@/lib/session-detail-optimistic'
 import { inactiveSessionCanResume, resolveCursorReopenGate, resumeFailure } from '@/lib/sessionResume'
-import { isOnSessionPage, resolveVoiceSession } from '@/lib/dictationSend'
 import { getSessionLastSeenAt } from '@/lib/sessionLastSeen'
 import { useSessionVisitTelemetry } from '@/hooks/useSessionVisitTelemetry'
 import { clearCodexImportedSession } from '@/lib/codexImportedSessions'
@@ -466,33 +465,6 @@ export default function SessionPage() {
         }
     }, [api, navigate, queryClient, session])
 
-    const resolveVoiceSessionId = useCallback(async (currentSessionId: string) => {
-        if (!api) throw new Error('API unavailable')
-        try {
-            return await resolveVoiceSession(api, currentSessionId)
-        } catch (error) {
-            // The dictation shows the error under its own button: what kept the resume from happening, in the page's words.
-            const words = resumeFailure(error, t)
-            throw new ApiError(words.message, error instanceof ApiError ? error.status : 0, words.code)
-        }
-    }, [api, t])
-
-    // Voice dictation direct-sends finish asynchronously after transcription
-    // and may complete long after the operator navigated away (stopAndSend is
-    // designed to survive unmount, #1435). Only navigate to the resumed
-    // session when the operator is still on the source session's page;
-    // otherwise the completed background send would yank them away from where
-    // they moved. The router instance is stable and its state is read live at
-    // callback time — a render-time pathname would be stale once the source
-    // SessionPage unmounts.
-    const router = useRouter()
-    const handleVoiceSessionResolved = useCallback((resolvedSessionId: string) => {
-        // The chat stays mounted beside the side pane on every viewport now.
-        const chatBesideFiles = true
-        if (!isOnSessionPage(router.state.location.pathname, sessionId, { chatBesideFiles })) return
-        handleSessionResolved(resolvedSessionId)
-    }, [handleSessionResolved, router, sessionId])
-
     // A send that could not be made, before anything went out for it. The composer refuses one while
     // the page carries as many unsent sends as it keeps, and keeps the message (told of by
     // `tellRefused`, which says so); the sender refuses some others before they start.
@@ -817,8 +789,6 @@ export default function SessionPage() {
                 onSend={sendMessage}
                 resolveSessionIdForUpload={resolveSessionIdForUpload}
                 onUploadSessionResolved={handleSessionResolved}
-                resolveSessionIdForVoice={resolveVoiceSessionId}
-                onVoiceSessionResolved={handleVoiceSessionResolved}
                 onViewModeChange={setViewMode}
                 onJumpToTail={jumpToTail}
                 onRetryMessage={retryMessage}

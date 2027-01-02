@@ -11,7 +11,7 @@ describe('settings categories', () => {
     it('lists the model settings once, and keeps the order', () => {
         const ids = settingsCategories.map((category) => category.id)
         expect(ids).toEqual([
-            'general', 'display', 'chat', 'shortcuts', 'voice', 'machines', 'models', 'storage', 'usage', 'about',
+            'general', 'display', 'chat', 'shortcuts', 'machines', 'models', 'storage', 'usage', 'about',
         ])
     })
 })

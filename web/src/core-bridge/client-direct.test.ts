@@ -1,8 +1,7 @@
 /**
  * W1.6 tests: legacy direct fetch points under `?core=rust` — generated
  * images / attachment previews map to Rust hub `GET /api/v1/files/{id}/content`,
- * and passkey / bind ceremonies go through the core facade instead of the old
- * hub.
+ * and bind ceremonies go through the core facade instead of the old hub.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiClient, ApiError, type LegacyTransport } from '@/api/client'
@@ -85,21 +84,6 @@ describe('core-mode direct auth ceremonies route through the legacy transport', 
             }
         }
     }
-
-    it('passkey login start goes through handleLegacy and surfaces core_auth_unsupported', async () => {
-        coreUrl()
-        const fetchMock = vi.fn()
-        vi.stubGlobal('fetch', fetchMock)
-        const transport = stubTransport({ code: 'core_auth_unsupported', error: 'Passkey login is not supported by the Rust hub yet', message: 'Passkey login is not supported by the Rust hub yet' })
-        const api = new ApiClient('', { baseUrl: OLD, legacyTransport: transport })
-        const err = await api.startPasskeyBrowser('login', { state: 's', codeChallenge: 'c', callbackOrigin: OLD })
-            .then(() => null, (e: unknown) => e as ApiError)
-        expect(err).toBeInstanceOf(ApiError)
-        expect(err!.status).toBe(501)
-        expect(err!.code).toBe('core_auth_unsupported')
-        expect(transport.calls[0]).toMatchObject({ method: 'POST', path: '/api/passkey/browser/login/start' })
-        expect(fetchMock).not.toHaveBeenCalled()
-    })
 
     it('bind goes through handleLegacy instead of posting to the old hub', async () => {
         coreUrl()

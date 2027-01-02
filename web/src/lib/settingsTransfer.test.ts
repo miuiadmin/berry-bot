@@ -12,7 +12,6 @@ import { exportSettings, importSettings, SETTINGS_STORAGE_KEYS } from './setting
 const NOT_SETTINGS_KEYS = new Set([
     // Credentials, hub, device-bound state
     'berry_access_token::',
-    'berry_passkey_session::',
     // Rust Core bridge (v0.4): mode selection, hub URL, credentials and cached user identity are device-bound, not settings
     'berry_core_',
     'berry_core_mode',
@@ -85,7 +84,14 @@ const NOT_SETTINGS_KEYS = new Set([
     // Onboarding and dismissals
     'berry.fue.v1.',
     'berry.fue.v1.scratchlist-toggle',
+    // Legacy voice protocol keys: the web client no longer reads or writes them, but the shared protocol module still names them.
+    'berry-voice-personality',
     'berry-voice-context-notice',
+    'berry-voice-elevenlabs',
+    'berry-voice-gemini',
+    'berry-voice-qwen',
+    'berry-voice-id',
+    'berry-voice-backend',
     'berry.scratchlist.v2.banner-dismissed.',
     'berry.scratchlist.v2.migrated.',
     // Event names, not storage keys: each is dispatched and listened to inside this app only
@@ -96,10 +102,7 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry.push.subscriptionChanged',
     'berry-session-preview-limit-changed',
     'berry-tool-card-display-mode-change',
-    'berry-transcription-providers-refresh',
     'berry-user-message-bg-change',
-    'berry-voice-backends-refresh',
-    'berry-voice-input-change',
     'berry.sessionReadState.changed',
     'berry:codex-imported-sessions-updated',
     // Not storage keys: a real host name, and the export file format tags (the legacy one still imports)
@@ -151,7 +154,6 @@ describe('settings export/import', () => {
         localStorage.setItem('berry-appearance', 'dark')
         localStorage.setItem('berry-machine-labels', '{"m1":"Laptop"}')
         localStorage.setItem('berry_access_token::https://hub', 'secret')
-        localStorage.setItem('berry_passkey_session::https://hub', 'secret')
         const file = exportSettings()
         expect(file.settings).toEqual({ 'berry-appearance': 'dark', 'berry-machine-labels': '{"m1":"Laptop"}' })
 

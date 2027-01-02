@@ -124,9 +124,8 @@ describe('useAuth — api identity stability across token refresh (issue #927)',
         expect(api1.options?.getToken?.()).toBe(result.current.token)
 
         // DESIRED: `api` stays referentially stable across a refresh, so effects keyed on
-        // `api` (VoiceBackendSession `[props.api]`, GeneratedImageCard `[ctx.api, ...]`) do
-        // NOT re-run / remount. On current code `api` is rebuilt because `token` is a useMemo
-        // dep, which drives the Voice-remount spam + per-image refetch storm. This fails today.
+        // `api` (GeneratedImageCard `[ctx.api, ...]`) do NOT re-run / remount. On current
+        // code `api` would be rebuilt because `token` is a useMemo dep, driving a refetch storm.
         expect(result.current.api).toBe(api1 as unknown as typeof result.current.api)
     })
 })
@@ -539,11 +538,11 @@ describe('useAuth — weak-network and JWT expiry resilience', () => {
 })
 
 describe('useAuth core-mode auth classification', () => {
-    it('treats a 501 core_auth_unsupported (passkey / Telegram) as a rejected credential, not a retry loop', async () => {
+    it('treats a 501 core_auth_unsupported (Telegram) as a rejected credential, not a retry loop', async () => {
         h.setAuthenticateImpl(async () => {
             throw new h.MockApiError('Auth failed: HTTP 501 Not Implemented', 501, 'core_auth_unsupported')
         })
-        const source = { type: 'passkey' as const, session: 'pk-fixture-session' }
+        const source = { type: 'telegram' as const, initData: 'tg-fixture' }
         const { result } = renderHook(() => useAuth(source, 'https://hub.test'))
         await waitFor(() => expect(result.current.isLoading).toBe(false))
         expect(result.current.token).toBeNull()

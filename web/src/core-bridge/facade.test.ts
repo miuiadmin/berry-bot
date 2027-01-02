@@ -302,7 +302,6 @@ describe('legacy route table — read routes', () => {
         const res = await call(h.facade, 'GET', '/api/bootstrap?jobStates=true')
         expect(res.status).toBe(200)
         expect(res.json.clientCapabilities).toBeUndefined()
-        expect(res.json.voiceBackend).toEqual({ backend: null, backends: [] })
         const sessions = res.json.sessions as Array<Record<string, unknown>>
         expect(sessions.map((s) => s.id)).toEqual(['s1', 's2']) // pinned s1 first, then unpinned s2
         expect((res.json.features as Record<string, unknown>).prChipDisplay).toBeTruthy()
@@ -964,7 +963,7 @@ describe('legacy route table — writes and permissions', () => {
         subscription.dispose()
     })
 
-    it('the effort menu reaches the hub beside the session; voice/backend answers a safe no-op', async () => {
+    it('the effort menu reaches the hub beside the session', async () => {
         const h = createHarness(sessionHandler())
         const effort = await call(h.facade, 'POST', '/api/sessions/s1/effort', { body: { effort: 'high' } })
         expect(effort.status).toBe(200)
@@ -973,9 +972,6 @@ describe('legacy route table — writes and permissions', () => {
         const sent = h.requests.find((r) => r.path === '/api/v1/sessions/s1/model')!
         expect(sent.method).toBe('POST')
         expect(sent.body).toEqual({ effort: 'high' })
-        const voice = await call(h.facade, 'GET', '/api/voice/backend')
-        expect(voice.status).toBe(200)
-        expect(voice.json).toEqual({ backend: null, backends: [] })
     })
 
     it('cancel/steer use the queue; abort/force-stop/resume map to cancel/no-op', async () => {
@@ -1328,7 +1324,6 @@ describe('unmapped routes, error shapes and legacy transport contract', () => {
         expect(h.requests[0]!.headers.authorization).toBe('Bearer tok')
         expect(h.requests[0]!.query.namespace).toBe('work')
 
-        await expect(h.facade.authenticate({ passkeySession: 'pk' })).rejects.toMatchObject({ status: 501, code: 'core_auth_unsupported' })
     })
 })
 

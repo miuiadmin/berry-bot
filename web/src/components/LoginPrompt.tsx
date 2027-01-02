@@ -6,8 +6,6 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/use-translation'
-import { isPasskeyCancelled, isPasskeySupported, signInWithPasskey } from '@/lib/passkey'
-import { isCoreModeEnabled } from '@/core-bridge/config'
 import type { ServerUrlResult } from '@/hooks/useServerUrl'
 
 type LoginPromptProps = {
@@ -16,7 +14,6 @@ type LoginPromptProps = {
     onChooseHub?: () => void
     onLogin?: (token: string) => void
     onBind?: (token: string) => Promise<void>
-    onPasskeyLogin?: (passkeySession: string) => void
     baseUrl: string
     serverUrl: string | null
     setServerUrl: (input: string) => ServerUrlResult
@@ -39,35 +36,6 @@ export function LoginPrompt(props: LoginPromptProps) {
     const [isServerDialogOpen, setIsServerDialogOpen] = useState(false)
     const [serverInput, setServerInput] = useState(props.serverUrl ?? '')
     const [serverError, setServerError] = useState<string | null>(null)
-    const [isPasskeyLoading, setIsPasskeyLoading] = useState(false)
-    // Berry 2.1 (`W4-5` / `CB-06`): hide the retired legacy Passkey button in Rust core mode.
-    const canUsePasskey = !isCoreModeEnabled() && !isBindMode && Boolean(props.onPasskeyLogin) && isPasskeySupported()
-
-    const handlePasskeyLogin = useCallback(async () => {
-        if (!props.onPasskeyLogin) return
-        if (props.requireServerUrl && !props.serverUrl) {
-            setServerError(t('login.server.required'))
-            setIsServerDialogOpen(true)
-            return
-        }
-        setIsPasskeyLoading(true)
-        setError(null)
-        try {
-            const session = await signInWithPasskey(props.baseUrl)
-            props.onPasskeyLogin(session)
-        } catch (e) {
-            if (isPasskeyCancelled(e)) return
-            const code = e instanceof ApiError ? e.code : undefined
-            setError(code === 'passkey_popup_blocked'
-                ? t('login.passkey.popupBlocked')
-                : code === 'passkey_revoked'
-                    ? t('login.passkey.revoked')
-                    : t('login.passkey.failed'))
-        } finally {
-            setIsPasskeyLoading(false)
-        }
-    }, [props, t])
-
     const handleSubmit = useCallback(async (e: React.FormEvent) => {
         e.preventDefault()
 
@@ -310,7 +278,7 @@ export function LoginPrompt(props: LoginPromptProps) {
                     <button
                         type="submit"
                         disabled={
-                            isLoading || isPasskeyLoading || (
+                            isLoading || (
                                 authTab === 'token' || isBindMode
                                     ? !accessToken.trim()
                                     : (!username.trim() || !password)
@@ -329,26 +297,6 @@ export function LoginPrompt(props: LoginPromptProps) {
                         )}
                     </button>
 
-                    {canUsePasskey && (
-                        <>
-                            <div className="flex items-center gap-3 text-xs text-[var(--app-hint)]">
-                                <div className="h-px flex-1 bg-[var(--app-border)]" />
-                                {t('login.passkey.or')}
-                                <div className="h-px flex-1 bg-[var(--app-border)]" />
-                            </div>
-                            <Button
-                                type="button"
-                                variant="secondary"
-                                className="w-full"
-                                disabled={isLoading || isPasskeyLoading}
-                                aria-busy={isPasskeyLoading}
-                                onClick={() => void handlePasskeyLogin()}
-                            >
-                                {isPasskeyLoading && <Spinner size="sm" label={null} />}
-                                {t('login.passkey.submit')}
-                            </Button>
-                        </>
-                    )}
                 </form>}
 
                 {/* Help links */}

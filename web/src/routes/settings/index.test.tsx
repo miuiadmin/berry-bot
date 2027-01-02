@@ -9,12 +9,9 @@ import SettingsDisplayPage from './display'
 import SettingsChatPage from './chat'
 import SettingsShortcutsPage from './shortcuts'
 import SettingsAboutPage from './about'
-import SettingsVoicePage from './voice'
-import SettingsVoiceVoicesPage from './voice-voices'
-import SettingsVoiceAdvancedPage from './voice-advanced'
 import SettingsUsagePage from './usage'
 
-const { context, navigate, setAppearance, setColorTheme, setFontScale, setTerminalFontSize, setComposerEnterBehavior, setCodexExplorationCollapsed, setVoice, setAppBadgeEnabled } = vi.hoisted(() => ({
+const { context, navigate, setAppearance, setColorTheme, setFontScale, setTerminalFontSize, setComposerEnterBehavior, setCodexExplorationCollapsed, setAppBadgeEnabled } = vi.hoisted(() => ({
     context: { token: '' },
     navigate: vi.fn(),
     setAppearance: vi.fn(),
@@ -23,7 +20,6 @@ const { context, navigate, setAppearance, setColorTheme, setFontScale, setTermin
     setTerminalFontSize: vi.fn(),
     setComposerEnterBehavior: vi.fn(),
     setCodexExplorationCollapsed: vi.fn(),
-    setVoice: vi.fn(),
     setAppBadgeEnabled: vi.fn(),
 }))
 
@@ -271,10 +267,6 @@ vi.mock('@/lib/app-context', () => ({
             getUsageSummary,
             getUsageQuotas,
             getSessions: vi.fn().mockResolvedValue({ sessions: [] }),
-            listPasskeys: vi.fn().mockResolvedValue({
-                passkeys: [{ id: 'pk1', name: 'Chrome on macOS', rpId: 'hub.example.com', createdAt: 1, lastUsedAt: null, valid: false }]
-            }),
-            deletePasskey: vi.fn()
         },
         baseUrl: 'http://127.0.0.1:3006',
         token: context.token,
@@ -303,39 +295,6 @@ vi.mock('@/components/settings/CompanionPairing', () => ({
     CompanionPairing: () => <div>Companion pairing</div>,
 }))
 
-vi.mock('@/components/settings/VoiceAdvancedControls', () => ({
-    VoiceRespondsControls: () => <div>Response length controls</div>,
-    VoiceSoundsControls: () => <div>Sound controls</div>,
-    VoicePersonaControls: () => <div>Persona controls</div>,
-    VoiceDiagnosticsControls: () => <div>Diagnostics controls</div>,
-}))
-
-vi.mock('./useVoiceSettings', () => ({
-    useVoiceSettings: () => ({
-        voiceMode: 'assistant',
-        setVoiceMode: vi.fn(),
-        providers: [],
-        provider: null,
-        setProvider: vi.fn(),
-        transcriptionMode: 'standard',
-        setTranscriptionMode: vi.fn(),
-        modes: ['standard'],
-        configuredBackends: ['elevenlabs'],
-        backend: 'elevenlabs',
-        setBackend: vi.fn(),
-        voiceId: null,
-        setVoice,
-        voices: [
-            { id: 'voice-1', name: 'Jessica', description: 'Warm', previewUrl: 'https://example.test/voice.mp3', category: 'premade' },
-        ],
-        voiceLanguage: null,
-        setVoiceLanguage: vi.fn(),
-        voiceLanguages: [{ code: null, name: 'Auto-detect' }, { code: 'en', name: 'English' }],
-        playingVoiceId: null,
-        previewVoice: vi.fn(),
-    }),
-}))
-
 function renderPage(page: React.ReactElement) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return render(
@@ -361,7 +320,6 @@ describe('responsive settings pages', () => {
         renderPage(<SettingsHubPage />)
         expect(screen.getByText('General')).toBeInTheDocument()
         expect(screen.getAllByText('Display').length).toBeGreaterThan(0)
-        expect(screen.getByText('Voice, language, and behavior')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
         expect(screen.getByText(`v${__APP_VERSION__}`)).toBeInTheDocument()
     })
@@ -707,27 +665,6 @@ describe('responsive settings pages', () => {
         fireEvent.change(input, { target: { files: [new File(['{}'], 'other.json', { type: 'application/json' })] } })
         expect(await screen.findByRole('alert')).toHaveTextContent('not a Berry Bot settings export')
         expect(localStorage.getItem('berry-appearance')).toBe('dark')
-    })
-
-    it('links common voice settings to full-page voices and advanced pages', () => {
-        renderPage(<SettingsVoicePage />)
-        fireEvent.click(screen.getByRole('button', { name: /Voice/ }))
-        expect(navigate).toHaveBeenCalledWith({ to: '/settings/voice/voices' })
-        fireEvent.click(screen.getByRole('button', { name: /Advanced voice settings/ }))
-        expect(navigate).toHaveBeenCalledWith({ to: '/settings/voice/advanced' })
-    })
-
-    it('selects a voice from the full-page picker', () => {
-        renderPage(<SettingsVoiceVoicesPage />)
-        fireEvent.click(screen.getByRole('radio', { name: /Jessica/ }))
-        expect(setVoice).toHaveBeenCalledWith('voice-1')
-    })
-
-    it('keeps persona, tuning, and diagnostics on the advanced route page', () => {
-        renderPage(<SettingsVoiceAdvancedPage />)
-        expect(screen.getByText('Persona controls')).toBeInTheDocument()
-        expect(screen.getByText('Sound controls')).toBeInTheDocument()
-        expect(screen.getByText('Diagnostics controls')).toBeInTheDocument()
     })
 
     it('renders CLI account quotas and supports manual quota refresh on the usage page', async () => {

@@ -6,7 +6,6 @@ import {type FocusEvent as ReactFocusEvent, type FormEvent as ReactFormEvent, us
 
 import {useNarrowViewport} from '@/hooks/useNarrowViewport'
 
-import {isDictateHotkeyBlockedTarget, shouldInvokeComposerDictateShortcut} from '@/lib/composerDictateShortcut'
 
 import {formatChatShortcut, isChatShortcutEvent, isGlobalChatShortcutInScope, matchesChatShortcut} from '@/lib/chatShortcuts'
 
@@ -60,6 +59,15 @@ import {highestEffortLevel} from '@berry/protocol'
 
 import {getNextEffortOption, resolveVisibleModelEffortSelectedValue} from './HappyComposerHelpers'
 
+function isGlobalShortcutBlockedTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false
+    if (target.closest('[role="dialog"]') !== null) return true
+    if (target instanceof HTMLInputElement) return true
+    if (target instanceof HTMLSelectElement) return true
+    if (target.isContentEditable === true) return true
+    return target.getAttribute('contenteditable') === 'true'
+}
+
 export function useHappyComposerView(ctx: any) {
     const {
         abortDisabled, active, agentFlavor, agentState, api, attachmentOrderRef, attachments, availableSlashCommands, activeWord, hasMessages, contextInputTokens, contextCacheCreation,
@@ -70,9 +78,9 @@ export function useHappyComposerView(ctx: any) {
         contextModel, contextSize, contextWindow, controlsDisabled, copilotAgentMode,
         copilotAgentModeOptions, currentModelGateway, cursorDrillDownBase,
         cursorDrillDownDefaultVariant, cursorVariantDrillDownActive, defaultModelReasoningEffort,
-        dictation, dictationActive, dictationCanDirectSend, disabled, dismissRichComposerFue,
-        dismissSettings, dismissSettingsWithFocus, displayedServiceTier, effectiveVoiceStatus,
-        effectiveVoiceToggle, effort, effortExplicit, effortValueButtonRef, engageRichComposerFue,
+        disabled, dismissRichComposerFue,
+        dismissSettings, dismissSettingsWithFocus, displayedServiceTier,
+        effort, effortExplicit, effortValueButtonRef, engageRichComposerFue,
         filteringModels, foldGatewaysByDefault, gatewaysClosed, gatewaysOpened, handleAbort,
         autocompleteSuggestions, handleUserEdit, handleApplySuggestion, inputState, setInputState,
         handleAttachmentReorder, handleAttachmentRetry, handleChange, handleExpandedToggle,
@@ -83,8 +91,8 @@ export function useHappyComposerView(ctx: any) {
         modelOptions, modelReasoningEffort, modelValueButtonRef, onCollaborationModeChange,
         onCopilotAgentModeChange, onEffortChange, onModelChange, onModelEffortChange,
         onModelReasoningEffortChange, onPendingRequestClick, onPermissionModeChange,
-        onServiceTierChange, onShowMoreModels, onTerminal, onUserClearSchedule, onVoiceMicToggle,
-        onVoiceToggle, orderedAttachmentIds, pendingSchedule, permissionMode, permissionModeOptions,
+        onServiceTierChange, onShowMoreModels, onTerminal, onUserClearSchedule,
+        orderedAttachmentIds, pendingSchedule, permissionMode, permissionModeOptions,
         permissionModes, piModelGroups, piModels, piSelectedModel, props,
         resolveModelVariantsForBase, resolveSessionMentionTooltip, resuming,
         retryingAttachmentIdsRef, richComposerFueAnchorRef, richComposerFueStatus, richInputRef,
@@ -96,8 +104,7 @@ export function useHappyComposerView(ctx: any) {
         showSettings, showSwitchButton, showTerminalButton, shownModelOptions, suggestions,
         suggestionStatus, suggestionError, suggestionSections: suggestionSectionsRaw, dismissSuggestions,
         switchDisabled, t, terminalDisabled, terminalLabel, textareaRef, thinking, toggleGateway,
-        unfoldedModelGroups, unreachableGroups, visibleModelEffortOptions, voiceLabel,
-        voiceMicMuted, voiceStatus
+        unfoldedModelGroups, unreachableGroups, visibleModelEffortOptions
     } = ctx
 
     const handleSettingsToggle = useCallback((section: 'model' | 'effort' | null = null) => {
@@ -293,39 +300,6 @@ export function useHappyComposerView(ctx: any) {
         || showEffortSettings
         || showFastModeSettings
     )
-    const showAbortButton = true
-    const voiceEnabled = Boolean(effectiveVoiceToggle)
-    const routesToScratchlist = (props.scratchlistMode ?? false) && pendingSchedule == null
-    const invokeDictateHotkey = useCallback(() => {
-        if (!shouldInvokeComposerDictateShortcut({
-            controlsDisabled,
-            voiceEnabled,
-            dictationActive,
-            voiceStatus: effectiveVoiceStatus,
-            canSend,
-            routesToScratchlist,
-        })) {
-            return
-        }
-        effectiveVoiceToggle?.()
-    }, [
-        controlsDisabled,
-        voiceEnabled,
-        dictationActive,
-        effectiveVoiceStatus,
-        canSend,
-        routesToScratchlist,
-        effectiveVoiceToggle,
-    ])
-
-    useEffect(() => {
-        const ref = props.dictateHotkeyRef
-        if (!ref) return
-        ref.current = invokeDictateHotkey
-        return () => {
-            ref.current = null
-        }
-    }, [props.dictateHotkeyRef, invokeDictateHotkey])
 
     // Generic model/effort value buttons. The current value label doubles as
     // the button caption; clicking opens the settings sheet. Hidden on narrow
@@ -342,7 +316,7 @@ export function useHappyComposerView(ctx: any) {
     useEffect(() => {
         const handleGlobalKeyDown = (event: KeyboardEvent) => {
             if (!isChatShortcutEvent(event) || !isGlobalChatShortcutInScope(event)
-                || isDictateHotkeyBlockedTarget(event.target)) return
+                || isGlobalShortcutBlockedTarget(event.target)) return
 
             if (matchesChatShortcut(event, shortcuts.planMode)) {
                 if (controlsDisabled) return
@@ -929,30 +903,12 @@ export function useHappyComposerView(ctx: any) {
                         </div>
                     ) : null}
 
-                    {dictationActive && dictation.partialTranscript ? (
-                        <div
-                            role="status"
-                            aria-live="polite"
-                            className="berry-hide-scrollbar mb-2 max-h-20 overflow-y-auto rounded-md bg-[var(--app-subtle-bg)] px-3 py-2 text-sm text-[var(--app-fg)]"
-                        >
-                            {dictation.partialTranscript}
-                        </div>
-                    ) : null}
-
-                    {dictationActive && dictation.error ? (
-                        <div role="alert" className="mb-2 rounded-md bg-[var(--app-subtle-bg)] px-3 py-2 text-sm text-red-600">
-                            {dictation.error}
-                        </div>
-                    ) : null}
-
-                    {resuming || effectiveVoiceStatus === 'connecting' ? (
+                    {resuming ? (
                         <div
                             data-testid="composer-activity"
                             className="mb-1 flex min-w-0 items-center gap-2 px-2 text-xs text-[var(--app-hint)]"
                         >
-                            {effectiveVoiceStatus === 'connecting'
-                                ? t('voice.connecting')
-                                : t('misc.resuming')}
+                            {t('misc.resuming')}
                         </div>
                     ) : null}
 
@@ -1161,12 +1117,6 @@ export function useHappyComposerView(ctx: any) {
                                     showTerminal={showTerminalButton}
                                     terminalDisabled={terminalDisabled}
                                     onTerminal={onTerminal}
-                                    voiceEnabled={voiceEnabled}
-                                    voiceStatus={effectiveVoiceStatus}
-                                    onVoiceToggle={effectiveVoiceToggle}
-                                    voiceMicMuted={dictationActive ? false : voiceMicMuted}
-                                    onVoiceMicToggle={dictationActive ? undefined : onVoiceMicToggle}
-                                    dictationEnabled={dictationActive}
                                     expanded={isExpanded}
                                     onExpandedToggle={handleExpandedToggle}
                                     onRequestPrefix={insertTriggerPrefix}
@@ -1266,15 +1216,10 @@ export function useHappyComposerView(ctx: any) {
                                         controlsDisabled={controlsDisabled}
                                         isAborting={isAborting}
                                         abortDisabled={abortDisabled}
-                                        voiceStatus={effectiveVoiceStatus}
-                                        voiceEnabled={voiceEnabled}
                                         scratchlistMode={props.scratchlistMode}
                                         pendingSchedule={pendingSchedule != null}
-                                        dictationActive={dictationActive}
-                                        dictationCanDirectSend={dictationCanDirectSend}
                                         onSend={handleSend}
                                         onAbort={handleAbort}
-                                        onVoiceToggle={effectiveVoiceToggle}
                                     />
                                 </div>
                             </div>

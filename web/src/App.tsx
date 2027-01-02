@@ -31,7 +31,6 @@ import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { useSessionTailFallback } from '@/hooks/useSessionTailFallback'
 import { useTranslation } from '@/lib/use-translation'
 import { translateIncomingToast } from '@/lib/incoming-toast'
-import { VoiceProvider } from '@/lib/voice-context'
 import { requireHubUrlForLogin } from '@/lib/runtime-config'
 import { getAppGlobalSseSubscription, getAppSessionSseSubscription } from '@/lib/appSseSubscriptions'
 import { canUseAppBadging, useAppBadge } from '@/hooks/useAppBadge'
@@ -44,7 +43,6 @@ import { PwaUpdateBanner } from '@/components/PwaUpdateBanner'
 import { StatusStack } from '@/components/StatusStack'
 import { SyncingBanner } from '@/components/SyncingBanner'
 import { ReconnectingBanner } from '@/components/ReconnectingBanner'
-import { VoiceErrorBanner } from '@/components/VoiceErrorBanner'
 import { RunnerVersionSkewBanner } from '@/components/RunnerVersionSkewBanner'
 import { AbortedSendReconciler } from '@/components/AbortedSendReconciler'
 import { LoadingState } from '@/components/LoadingState'
@@ -106,7 +104,7 @@ export function App() {
 function AppInner() {
     const { t } = useTranslation()
     const { serverUrl, baseUrl, activeTransportOrigin, endpointPool, setServerUrl, clearServerUrl } = useServerUrl()
-    const { authSource, isLoading: isAuthSourceLoading, setAccessToken, setPasskeySession, clearAuth } = useAuthSource(baseUrl)
+    const { authSource, isLoading: isAuthSourceLoading, setAccessToken, clearAuth } = useAuthSource(baseUrl)
     const { token, api, isLoading: isAuthLoading, error: authError, needsBinding, connectionError, retryConnection, cancelRecovery, bind, handleSseClosed } = useAuth(authSource, baseUrl)
     const isOnline = useOnlineStatus()
     const connectionMessage = connectionError ? authConnectionMessage(connectionError, isOnline, t) : null
@@ -773,7 +771,6 @@ function AppInner() {
         return withPwaBanner(
             <LoginPrompt
                 onLogin={setAccessToken}
-                onPasskeyLogin={setPasskeySession}
                 baseUrl={baseUrl}
                 serverUrl={serverUrl}
                 setServerUrl={setServerUrl}
@@ -825,13 +822,12 @@ function AppInner() {
 
     // Auth error
     if (authError || !token || !api) {
-        // If using an access token or passkey and auth failed, show login again
-        if (authSource.type === 'accessToken' || authSource.type === 'passkey') {
+        // If using an access token and auth failed, show login again
+        if (authSource.type === 'accessToken') {
             return withPwaBanner(
                 <LoginPrompt
                     onLogin={setAccessToken}
-                    onPasskeyLogin={setPasskeySession}
-                    baseUrl={baseUrl}
+                        baseUrl={baseUrl}
                     serverUrl={serverUrl}
                     setServerUrl={setServerUrl}
                     clearServerUrl={clearServerUrl}
@@ -857,7 +853,6 @@ function AppInner() {
 
     return (
         <AppContextProvider value={{ api, token, baseUrl, transportOrigin: activeTransportOrigin, titleSuggestionAvailable, onAuthError: handleSseClosed }}>
-            <VoiceProvider>
                 {/* Every status source of the app, in one column of the page (`StatusStack`): strips and cards are
                     blocks of it, in priority order, and nothing floats over the routes any more. Each source keeps its
                     own visibility rule, so a source that is off leaves no block behind. */}
@@ -891,7 +886,6 @@ function AppInner() {
                                 isReconnecting={showReconnectingBanner}
                             />
                         ),
-                        'voice-error': <VoiceErrorBanner />,
                         'runner-skew': <RunnerVersionSkewBanner />,
                         'pwa-update': <PwaUpdateBanner />,
                         // 2026-12-11 audit (B): the last block of the column, not a `fixed` layer over it.
@@ -904,7 +898,6 @@ function AppInner() {
                 <InstallPrompt />
                 {/* Settles cancelled sends of every session, also of a chat the user has left. */}
                 <AbortedSendReconciler api={api} />
-            </VoiceProvider>
         </AppContextProvider>
     )
 }

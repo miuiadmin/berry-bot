@@ -101,7 +101,7 @@ export interface LegacyTransportResponse {
 export interface LegacyTransport {
     handleLegacy(request: LegacyTransportRequest): Promise<LegacyTransportResponse>
     authenticate(
-        payload: { accessToken: string } | { initData: string } | { passkeySession: string },
+        payload: { accessToken: string } | { initData: string },
         options?: { signal?: AbortSignal; keepalive?: boolean }
     ): Promise<AuthResponse>
 }
@@ -394,7 +394,7 @@ export class CoreFacade implements LegacyTransport {
     }
 
     async authenticate(
-        payload: { accessToken: string } | { initData: string } | { passkeySession: string },
+        payload: { accessToken: string } | { initData: string },
         options?: { signal?: AbortSignal; keepalive?: boolean }
     ): Promise<AuthResponse> {
         const auth = await this.auth.authenticate(payload, options)

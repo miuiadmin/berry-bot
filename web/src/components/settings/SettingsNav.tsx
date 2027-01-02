@@ -10,8 +10,8 @@ import { settingsCategories } from '@/routes/settings/categories'
 import { ChevronRightIcon } from './SettingsPrimitives'
 
 const OWNER_ONLY_CATEGORIES = new Set(['models', 'storage', 'usage'])
-// Berry 2.1 (`W4-5` / `CB-06`): hide retired legacy Voice & SQLite Storage tabs in Rust core mode.
-const CORE_RETIRED_CATEGORIES = new Set(['voice', 'storage'])
+// Berry 2.1 (`W4-5` / `CB-06`): hide the retired legacy SQLite Storage tab in Rust core mode.
+const CORE_RETIRED_CATEGORIES = new Set(['storage'])
 
 /**
  * The caller's namespace for owner-only settings entries (`'default'` = hub
@@ -35,7 +35,6 @@ export function SettingsNav(props: { activeId?: string; mobile?: boolean }) {
         general: locale === 'zh-CN' ? '简体中文' : locale === 'ru' ? 'Русский' : locale === 'ja' ? '日本語' : 'English',
         display: `${t(`settings.display.appearance.${appearance}`)} · ${Math.round(fontScale * 100)}%`,
         chat: t(`settings.chat.enterBehavior.${composerEnterBehavior}`),
-        voice: t('settings.hub.voice.summary'),
         machines: t('settings.hub.machines.summary'),
         health: t('settings.hub.health.summary'),
         models: t('settings.models.summary'),

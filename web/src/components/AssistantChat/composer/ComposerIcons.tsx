@@ -32,8 +32,7 @@ function VoiceAssistantIcon(props: { size?: number }) {
 
 /**
  * Primary composer control fills the collapsed card height (Quest / touch).
- * Empty → giant voice/dictate; draft → giant Send. Draft voice stays a
- * compact toolbar circle (no width stolen from the text column).
+ * Empty → giant placeholder sizing; draft → giant Send.
  * Expanded editor: stay compact — fill-height would become a full-shell strip.
  */
 

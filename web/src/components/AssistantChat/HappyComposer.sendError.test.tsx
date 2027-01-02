@@ -41,8 +41,6 @@ const runtime = vi.hoisted(() => ({
     cancelRun: () => {},
     composerEnterBehavior: 'send' as 'send' | 'newline',
     pendingHydration: null as Promise<void> | null,
-    dictationEnabled: false,
-    dictation: { status: 'connected', supported: true, partialTranscript: '', error: null, toggle: vi.fn(), stopAndSend: vi.fn() },
 }))
 
 vi.mock('@assistant-ui/react', async () => {
@@ -115,10 +113,6 @@ vi.mock('@/hooks/useComposerDraft', () => ({
         useEffect(() => { void runtime.pendingHydration?.then(() => setComplete(true)) }, [])
         return { sessionId, complete, restoredAny: false, hasStoredAttachments: false }
     },
-}))
-vi.mock('@/hooks/useDictation', () => ({ useDictation: () => runtime.dictation }))
-vi.mock('@/hooks/useVoiceInputPreferences', () => ({
-    useVoiceInputPreferences: () => ({ voiceMode: runtime.dictationEnabled ? 'dictation' : 'conversation', provider: 'openai', transcriptionMode: 'standard' }),
 }))
 vi.mock('@/hooks/useComposerEnterBehavior', () => ({
     useComposerEnterBehavior: () => ({ composerEnterBehavior: runtime.composerEnterBehavior }),
@@ -892,32 +886,4 @@ describe('HappyComposer Abort request settlement', () => {
         await act(async () => { expect(await settled).toBeNull() })
         client.clear()
     })
-})
-
-it('refreshes voice Send after empty attachment hydration completes', async () => {
-    let hydrate: (() => void) | undefined
-    runtime.pendingHydration = new Promise<void>(resolve => { hydrate = resolve })
-    runtime.dictationEnabled = true
-    runtime.dictation.stopAndSend.mockClear()
-    runtime.dictation.toggle.mockClear()
-    const resolveSessionIdForVoice = vi.fn(async () => ({ sessionId: 'voice-resumed', resumed: true }))
-    try {
-        runtime.snapshot = { composer: { text: '', attachments: [] }, thread: { isRunning: false, isDisabled: false } }
-        runtime.setSnapshot = vi.fn()
-        render(<I18nProvider><HappyComposer sessionId="voice-inactive" active={false} resolveSessionIdForVoice={resolveSessionIdForVoice} /></I18nProvider>)
-        expect(screen.getByTestId('composer-unified-button')).toHaveAttribute('data-direct-send', 'false')
-        await act(async () => { hydrate?.() })
-        expect(screen.getByTestId('composer-unified-button')).toHaveAttribute('data-direct-send', 'true')
-        send()
-        await waitFor(() => expect(runtime.dictation.stopAndSend).toHaveBeenCalledWith('voice-inactive', '', 'queue', {
-            resolveSessionId: resolveSessionIdForVoice,
-            onSessionResolved: undefined,
-        }))
-        expect(runtime.dictation.toggle).not.toHaveBeenCalled()
-    } finally {
-        cleanup()
-        runtime.pendingHydration = null
-        runtime.dictationEnabled = false
-        runtime.setSnapshot = null
-    }
 })

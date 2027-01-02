@@ -18,12 +18,7 @@ export default function SettingsLayout() {
     const navigate = useNavigate()
     const pathname = useLocation({ select: (location) => location.pathname })
     const category = getSettingsCategory(pathname)
-    const mobileTitleKey = pathname === '/settings/voice/voices'
-        ? 'settings.voice.voice'
-        : pathname === '/settings/voice/advanced'
-            ? 'settings.voice.advanced.title'
-            : category?.titleKey ?? 'settings.title'
-    const mobileTitle = t(mobileTitleKey)
+    const mobileTitle = t(category?.titleKey ?? 'settings.title')
 
     return (
         <div className="flex h-full min-h-0 flex-col bg-[var(--app-bg)]">

@@ -76,9 +76,6 @@ const SettingsGeneralPage = lazyWithRetry(() => import('@/routes/settings/genera
 const SettingsDisplayPage = lazyWithRetry(() => import('@/routes/settings/display'))
 const SettingsChatPage = lazyWithRetry(() => import('@/routes/settings/chat'))
 const SettingsShortcutsPage = lazyWithRetry(() => import('@/routes/settings/shortcuts'))
-const SettingsVoicePage = lazyWithRetry(() => import('@/routes/settings/voice'))
-const SettingsVoiceVoicesPage = lazyWithRetry(() => import('@/routes/settings/voice-voices'))
-const SettingsVoiceAdvancedPage = lazyWithRetry(() => import('@/routes/settings/voice-advanced'))
 const SettingsMachinesPage = lazyWithRetry(() => import('@/routes/settings/machines'))
 const SettingsModelsPage = lazyWithRetry(() => import('@/routes/settings/models'))
 const SettingsAboutPage = lazyWithRetry(() => import('@/routes/settings/about'))
@@ -990,24 +987,6 @@ const settingsShortcutsRoute = createRoute({
     component: lazyRoute(SettingsShortcutsPage),
 })
 
-const settingsVoiceRoute = createRoute({
-    getParentRoute: () => settingsRoute,
-    path: 'voice',
-    component: lazyRoute(SettingsVoicePage),
-})
-
-const settingsVoiceVoicesRoute = createRoute({
-    getParentRoute: () => settingsRoute,
-    path: 'voice/voices',
-    component: lazyRoute(SettingsVoiceVoicesPage),
-})
-
-const settingsVoiceAdvancedRoute = createRoute({
-    getParentRoute: () => settingsRoute,
-    path: 'voice/advanced',
-    component: lazyRoute(SettingsVoiceAdvancedPage),
-})
-
 const settingsMachinesRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: 'machines',
@@ -1078,9 +1057,6 @@ export const routeTree = rootRoute.addChildren([
         settingsDisplayRoute,
         settingsChatRoute,
         settingsShortcutsRoute,
-        settingsVoiceRoute,
-        settingsVoiceVoicesRoute,
-        settingsVoiceAdvancedRoute,
         settingsMachinesRoute,
         settingsModelsRoute,
         settingsModelsAdvancedRoute,

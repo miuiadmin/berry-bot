@@ -1,5 +1,3 @@
-import { VOICE_PERSONALITY_STORAGE_KEY } from '@berry/protocol/voice-personality'
-import { LEGACY_ELEVENLABS_VOICE_STORAGE_KEY, VOICE_BACKEND_PREFERENCE_STORAGE_KEY, VOICE_PICKER_STORAGE_KEYS } from '@berry/protocol/voicePickerCatalog'
 import { CHAT_SHORTCUTS_STORAGE_KEY } from './chatShortcuts'
 
 /**
@@ -62,16 +60,6 @@ export const SETTINGS_STORAGE_KEYS: readonly string[] = [
     'berry-machine-labels',
     'berry-directory-sort',
     'berry:workspaceBrowserShowHidden',
-    // Voice
-    'berry-voice-mode',
-    'berry-voice-lang',
-    'berry-voice-proactive',
-    'berry-transcription-provider',
-    'berry-transcription-mode',
-    VOICE_BACKEND_PREFERENCE_STORAGE_KEY,
-    ...Object.values(VOICE_PICKER_STORAGE_KEYS),
-    LEGACY_ELEVENLABS_VOICE_STORAGE_KEY,
-    VOICE_PERSONALITY_STORAGE_KEY,
 ]
 
 const FORMAT = 'berry-web-settings'

@@ -38,7 +38,6 @@ import { useRenderTiming } from '@/hooks/useRenderTiming'
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
-import { sendVoiceMessage } from '@/lib/dictationSend'
 import { inactiveSessionBannerKey, inactiveSessionCanResume, isResumeInFlight } from '@/lib/sessionResume'
 import { noteStopped, useParked } from '@/lib/parked-messages'
 import { useStopSession } from '@/hooks/useStopSession'
@@ -50,10 +49,6 @@ import {
 } from '@/lib/codexModelCapabilities'
 import { createSerialAsyncQueue } from '@/lib/serialAsyncQueue'
 import { HappyComposer, type ComposerSendError } from '@/components/AssistantChat/HappyComposer'
-import {
-    isDictateHotkeyBlockedTarget,
-    isDictateToggleHotkey,
-} from '@/lib/composerDictateShortcut'
 import { codexModelAdvertisesFastTier, getEffectiveCodexServiceTier } from '@/components/AssistantChat/codexFastMode'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import { resolvePendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
@@ -165,21 +160,17 @@ import { useGrokReasoningEffortOptions } from '@/hooks/queries/useGrokReasoningE
 import { usePiModels } from '@/hooks/queries/usePiModels'
 import { useOpencodeReasoningEffortOptions } from '@/hooks/queries/useOpencodeReasoningEffortOptions'
 import { queryKeys } from '@/lib/query-keys'
-import { useVoiceOptional } from '@/lib/voice-context'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ForkPreviewDialog } from '@/components/AssistantChat/ForkPreviewDialog'
 import { useForkFlow } from '@/hooks/useForkFlow'
-import { registerSessionStore } from '@/realtime/realtimeClientTools'
-import { registerVoiceHooksStore, voiceHooks } from '@/realtime/hooks/voiceHooks'
 import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
 import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 
-// Code splitting: the agent terminal (xterm vendor ~417KB raw) and the voice
-// backend chain (ElevenLabs/Gemini/Qwen SDKs) only load when actually used.
-// Both render nothing until activated, so a null Suspense fallback keeps the
-// chat layout untouched while the chunk streams in.
+// Code splitting: the agent terminal (xterm vendor ~417KB raw) only loads
+// when actually used, renders nothing until activated, so a null Suspense
+// fallback keeps the chat layout untouched while the chunk streams in.
 import { useSessionChatView } from './SessionChatView'
-import { AbortRestoreConsumer, ScratchlistDrawerHost, VoiceBackendSession, applyGlobalSelectAll, applyModelChangeWithReasoningRollback, buildAgyComposerModelOptions, buildGoalStateMessages, isScratchlistHotkeyBlockedTarget, isScratchlistToggleHotkey, isUninvokedScheduledMessage, mergeStagedAttachmentsInOrder, opencodeEffortOptionsInvalidationKey, resolveEffortForModelChange, resolveLatestCompletedBoundaryIdForView, resolvePiContextWindow, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type BoundaryProjection, type CompletedBoundaryMemory, type PendingRequestNavigation, type PendingRequestTarget, type SessionChatProps, type SessionModelSelection } from './SessionChatHelpers'
+import { AbortRestoreConsumer, ScratchlistDrawerHost, applyGlobalSelectAll, applyModelChangeWithReasoningRollback, buildAgyComposerModelOptions, buildGoalStateMessages, isScratchlistHotkeyBlockedTarget, isScratchlistToggleHotkey, isUninvokedScheduledMessage, mergeStagedAttachmentsInOrder, opencodeEffortOptionsInvalidationKey, resolveEffortForModelChange, resolveLatestCompletedBoundaryIdForView, resolvePiContextWindow, shouldAutoClearPendingSchedule, shouldClearReasoningEffortForModelChange, shouldRouteToScratchlist, type BoundaryProjection, type CompletedBoundaryMemory, type PendingRequestNavigation, type PendingRequestTarget, type SessionChatProps, type SessionModelSelection } from './SessionChatHelpers'
 
 export function useSessionChatEffects(ctx: any) {
     const {
@@ -188,7 +179,7 @@ export function useSessionChatEffects(ctx: any) {
         codexModelOptions, codexModelsState, codexReasoningEffortOptions, conciseChatMode,
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
         copilotEffortOptions, copilotModelOptions, cursorModelsState, cursorSelectedBase,
-        dictateHotkeyRef, dismissMessagePendingRequestTarget, dshForkMachine,
+        dismissMessagePendingRequestTarget, dshForkMachine,
         effectiveCodexServiceTier, enqueueCursorModelApply, focusComposerRef, forceScrollToken,
         forkFlow, grokEffortState, grokModelOptions, grokModelsState, handleBranchConversation,
         handleContinuePlan, handleScratchlistToggle, haptic, historyActionPending, homeBot,
@@ -606,120 +597,6 @@ export function useSessionChatEffects(ctx: any) {
         props.onRefresh
     ])
 
-    // Voice assistant integration
-    const voice = useVoiceOptional()
-    const [voiceBackendReady, setVoiceBackendReady] = useState(false)
-
-    // Register session store for voice client tools
-    useEffect(() => {
-        registerSessionStore({
-            getSession: async (sessionId: string) => {
-                if (sessionId === props.session.id) {
-                    return props.session as unknown as { agentState?: { requests?: Record<string, unknown> } }
-                }
-                try {
-                    const res = await props.api.getSession(sessionId)
-                    return res.session as unknown as { agentState?: { requests?: Record<string, unknown> } }
-                } catch {
-                    return null
-                }
-            },
-            sendMessage: async (sessionId: string, message: string) => {
-                if (sessionId === props.session.id) {
-                    const accepted = await props.onSend(message)
-                    if (!accepted) {
-                        throw new Error('Message was not accepted')
-                    }
-                } else {
-                    await sendVoiceMessage(props.api, sessionId, message)
-                }
-            },
-            approvePermission: async (sessionId: string, requestId: string) => {
-                await props.api.approvePermission(sessionId, requestId)
-                if (sessionId === props.session.id) {
-                    props.onRefresh()
-                }
-            },
-            denyPermission: async (sessionId: string, requestId: string) => {
-                await props.api.denyPermission(sessionId, requestId)
-                if (sessionId === props.session.id) {
-                    props.onRefresh()
-                }
-            }
-        })
-    }, [props.session, props.api, props.onSend, props.onRefresh])
-
-    useEffect(() => {
-        registerVoiceHooksStore(
-            (sessionId) => (sessionId === props.session.id ? props.session : null),
-            (sessionId) => (sessionId === props.session.id ? props.messages : [])
-        )
-    }, [props.session, props.messages])
-
-    // Track and report new messages to voice assistant
-    // Note: voiceHooks internally checks isVoiceSessionStarted() so we don't need to check voice.status here
-    const prevMessagesRef = useRef<DecryptedMessage[]>([])
-
-    useEffect(() => {
-        const prevIds = new Set(prevMessagesRef.current.map(m => m.id))
-        const newMessages = props.messages.filter((m: any) => !prevIds.has(m.id))
-
-        if (newMessages.length > 0) {
-            voiceHooks.onMessages(props.session.id, newMessages)
-        }
-
-        prevMessagesRef.current = props.messages
-    }, [props.messages, props.session.id])
-
-    // Report ready event when thinking stops
-    // Note: voiceHooks internally checks isVoiceSessionStarted() so we don't need to check voice.status here
-    const prevThinkingRef = useRef(props.session.thinking)
-
-    useEffect(() => {
-        // Detect transition: thinking → not thinking
-        if (prevThinkingRef.current && !props.session.thinking) {
-            voiceHooks.onReady(props.session.id)
-        }
-
-        prevThinkingRef.current = props.session.thinking
-    }, [props.session.thinking, props.session.id])
-
-    // Report permission requests to voice assistant
-    // Note: voiceHooks internally checks isVoiceSessionStarted() so we don't need to check voice.status here
-    const prevRequestIdsRef = useRef<Set<string>>(new Set())
-
-    useEffect(() => {
-        const requests = props.session.agentState?.requests ?? {}
-        const currentIds = new Set(Object.keys(requests))
-
-        for (const [requestId, request] of Object.entries(requests)) {
-            if (!prevRequestIdsRef.current.has(requestId)) {
-                voiceHooks.onPermissionRequested(
-                    props.session.id,
-                    requestId,
-                    (request as { tool?: string }).tool ?? 'unknown',
-                    (request as { arguments?: unknown }).arguments
-                )
-            }
-        }
-
-        prevRequestIdsRef.current = currentIds
-    }, [props.session.agentState?.requests, props.session.id])
-
-    const handleVoiceToggle = useCallback(async () => {
-        if (!voice) return
-        if (voice.status === 'connected' || voice.status === 'connecting') {
-            await voice.stopVoice()
-        } else {
-            await voice.startVoice(props.session.id)
-        }
-    }, [voice, props.session.id])
-
-    const handleVoiceMicToggle = useCallback(() => {
-        if (!voice) return
-        voice.toggleMic()
-    }, [voice])
-
     // Track session id to clear caches when it changes
     const prevSessionIdRef = useRef<string | null>(null)
 
@@ -1021,13 +898,13 @@ export function useSessionChatEffects(ctx: any) {
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
         copilotEffortOptions, copilotModelOptions, currentModelError, cursorCatalogPending,
         cursorModelEffortOptions, cursorModelsState, cursorPicker, cursorSelectedBase,
-        cursorSelectedBaseValue, cursorVariantSelectValue, dictateHotkeyRef,
+        cursorSelectedBaseValue, cursorVariantSelectValue,
         dismissMessagePendingRequestTarget, dshForkMachine, dshModelOptions, dshModelsState,
         dshReasoningEffortOptions, effectiveCodexServiceTier, enqueueCursorModelApply,
         focusComposerRef, forceScrollToken, forkFlow, grokEffortState, grokModelOptions,
         grokModelsState, handleAcknowledgeModelError, handleBranchConversation,
         handleBridgeModelError, handleContinuePlan, handleScratchlistToggle,
-        handleToggleInputTranslation, handleVoiceMicToggle, handleVoiceToggle, haptic,
+        handleToggleInputTranslation, haptic,
         hermesModelOptions, hermesReasoningEffortOptions, historyActionPending, homeBot,
         inactiveBanner, inactiveCanResume, inputTranslation, isBridgingModelError,
         isLatestCompletedBoundary, isScratchlistParking, kimiEffortOptions, kimiModelOptions,
@@ -1044,9 +921,9 @@ export function useSessionChatEffects(ctx: any) {
         setEffort, setForceScrollToken, setHistoryActionPending, setIsScratchlistParking,
         setLedgerOpen, setModel, setModelCatalogDialogOpen, setModelReasoningEffort, setOutlineOpen,
         setPendingBridgeEventId, setPendingOpen, setPermissionMode, setRewindForkFallback,
-        setScratchlistMode, setServiceTier, setVoiceBackendReady, stop,
+        setScratchlistMode, setServiceTier, stop,
         supportsModelReasoningEffort, switchSession, t, terminalSupported,
         threadMetadata, unseenCount, uploadDraftSnapshotRef, visibleBlocks,
-        visibleMessages, voice, voiceBackendReady, zcodeModelOptions
+        visibleMessages, zcodeModelOptions
     })
 }

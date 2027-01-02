@@ -164,10 +164,8 @@ import { randomId } from '@/lib/randomId'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
 import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
 import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest, AgentFlavor, MessageDeliveryMode } from '@berry/protocol'
-import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserStartResponse, PasskeyBrowserExchangeResponse } from '@berry/protocol'
 
 import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
-import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@berry/protocol/voice'
 import { deadlinePassed } from '@berry/protocol/wait'
 
 import { ApiError, ApiTimeoutError, READ_REQUEST_TIMEOUT_MS, SESSION_EXPIRED_MESSAGE, WRITE_REQUEST_TIMEOUT_MS, authFailureStatusText, beginWait, chunkContentSearchSessionIds, immediateLegacyTransport, loadRustLegacyTransport, mergeContentSearchResponses, parseErrorCode, parseErrorDisplay } from './clientTypes'
@@ -817,7 +815,7 @@ export class ApiClientBase {
     }
 
     async authenticate(
-        auth: { initData: string } | { accessToken: string } | { passkeySession: string },
+        auth: { initData: string } | { accessToken: string },
         options?: { signal?: AbortSignal; keepalive?: boolean }
     ): Promise<AuthResponse> {
         // W1.5 core-mode hook: `POST /api/auth` is bridged to the Rust hub's
@@ -885,51 +883,6 @@ export class ApiClientBase {
         }
 
         return await res.json() as AuthResponse
-    }
-
-    /** Unauthenticated JSON POST used by the passkey login ceremony. */
-    protected async postPublic<T>(path: string, body: unknown, label: string): Promise<T> {
-        const direct = await this.postDirectLegacy<T>(path, body, label)
-        if (direct.routed) return direct.value
-        const requestOrigin = this.getActiveTransportOrigin()
-        let res: Response
-        try {
-            res = await fetchThroughAuthProxy(this.buildUrl(path, requestOrigin), {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify(body)
-            })
-        } catch (error) {
-            this.noteTransportError(requestOrigin, error)
-            throw error
-        }
-        this.noteTransportResponse(requestOrigin, res.status)
-        if (!res.ok) {
-            const text = await res.text().catch(() => '')
-            const code = parseErrorCode(text)
-            const detail = text ? `: ${text}` : ''
-            throw new ApiError(`${label}: HTTP ${res.status} ${res.statusText}${detail}`, res.status, code, text || undefined)
-        }
-        return await res.json() as T
-    }
-
-    async startPasskeyBrowser(operation: 'login' | 'register', body: PasskeyBrowserStartRequest): Promise<PasskeyBrowserStartResponse> {
-        const path = `/api/passkey/browser/${operation}/start`
-        return operation === 'register'
-            ? await this.request(path, { method: 'POST', body: JSON.stringify(body) })
-            : await this.postPublic(path, body, 'Passkey sign-in failed')
-    }
-
-    async exchangePasskeyCode(code: string, verifier: string): Promise<PasskeyBrowserExchangeResponse> {
-        return await this.postPublic('/api/passkey/browser/exchange', { code, verifier }, 'Passkey sign-in failed')
-    }
-
-    async listPasskeys(options?: { signal?: AbortSignal }): Promise<PasskeyListResponse> {
-        return await this.request<PasskeyListResponse>('/api/passkeys', options)
-    }
-
-    async deletePasskey(id: string): Promise<void> {
-        await this.request(`/api/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })
     }
 
     async bind(auth: { initData: string; accessToken: string }): Promise<AuthResponse> {

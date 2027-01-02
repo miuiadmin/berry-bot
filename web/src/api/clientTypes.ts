@@ -165,10 +165,8 @@ import { randomId } from '@/lib/randomId'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
 import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
 import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest, AgentFlavor, MessageDeliveryMode } from '@berry/protocol'
-import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserStartResponse, PasskeyBrowserExchangeResponse } from '@berry/protocol'
 
 import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
-import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@berry/protocol/voice'
 import { deadlinePassed } from '@berry/protocol/wait'
 
 
@@ -176,58 +174,6 @@ export type RetryIndeterminateMessageResponse =
     | { status: 'retried' | 'already-queued' | 'retry-unavailable'; localId: string | null }
     | { status: 'invoked'; message: DecryptedMessage }
     | { status: 'not-found' }
-
-export type ProviderCredentialSource = 'env' | 'settings' | 'none'
-
-export interface MaskedCredentialStatus {
-    configured: boolean
-    source: ProviderCredentialSource
-    hint: string | null
-    editable: boolean
-}
-
-export interface TranscriptionCredentialStatus {
-    openai: MaskedCredentialStatus
-    elevenlabs: MaskedCredentialStatus
-    deepgram: MaskedCredentialStatus
-    groq: MaskedCredentialStatus
-    openaiCompatible: {
-        configured: boolean
-        source: ProviderCredentialSource
-        baseUrl: string | null
-        model: string | null
-        baseUrlEditable: boolean
-        modelEditable: boolean
-        apiKey: MaskedCredentialStatus
-    }
-    voiceBackends: {
-        elevenlabs: MaskedCredentialStatus
-        geminiLive: MaskedCredentialStatus
-        qwenRealtime: MaskedCredentialStatus
-    }
-    /** Optional: older hub versions won't send this. */
-    elevenLabsMaxDurationSeconds?: {
-        value: number
-        source: ProviderCredentialSource
-        editable: boolean
-    }
-}
-
-export interface TranscriptionCredentialsUpdate {
-    openai?: string | null
-    elevenlabs?: string | null
-    deepgram?: string | null
-    groq?: string | null
-    openaiCompatible?: {
-        baseUrl?: string | null
-        model?: string | null
-        apiKey?: string | null
-    }
-    geminiLive?: string | null
-    qwenRealtime?: string | null
-    /** null resets to the hub default (1800s) */
-    elevenLabsMaxDurationSeconds?: number | null
-}
 
 // Keep scoped content-search bodies comfortably below the Hub's 256 KiB
 // request limit. The remaining space covers the query, limit, and JSON body

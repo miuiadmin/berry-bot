@@ -1,6 +1,5 @@
 import type { CopilotAgentMode } from '@berry/protocol'
 import type { ModelOption } from './modelOptions'
-import type { ConversationStatus } from '@/realtime/types'
 import type { MutableRefObject } from 'react'
 import type { SessionMentionResolveResult } from '@/components/AssistantChat/RichComposerInput'
 import type { Suggestion } from '@/hooks/useActiveSuggestions'
@@ -102,29 +101,6 @@ export type HappyComposerProps = {
     autocompletePrefixes?: string[]
     autocompleteSuggestions?: SuggestionHandler
     availableSlashCommands?: readonly SlashCommand[]
-    // Voice assistant props
-    voiceStatus?: ConversationStatus
-    voiceMicMuted?: boolean
-    onVoiceToggle?: () => void
-    onVoiceMicToggle?: () => void
-    voiceTranscriptionApi?: ApiClient
-    /**
-     * Resolves the target session for a voice dictation direct-send (same
-     * contract as `useSendMessage`'s `resolveSessionId`): an inactive
-     * session must be resumed before the message POST, otherwise the hub
-     * rejects it with 409 `session_inactive`. Captured at send time and
-     * applied after transcription completes, so the send survives
-     * navigation while the recording is being processed. When provided,
-     * direct voice sends are allowed on inactive sessions (they resume
-     * first instead of being downgraded to a plain stop).
-     */
-    resolveSessionIdForVoice?: (sessionId: string) => Promise<{ sessionId: string; resumed: boolean }>
-    /**
-     * Called when the voice direct-send resumed an inactive session and
-     * the message was delivered to the resumed session id, so the caller
-     * can navigate/seed the live session (mirrors `onSessionResolved`).
-     */
-    onVoiceSessionResolved?: (sessionId: string) => void
     // Schedule props (lifted from internal state when provided)
     pendingSchedule?: PendingSchedule | null
     onSchedule?: (pending: PendingSchedule) => void
@@ -156,8 +132,6 @@ export type HappyComposerProps = {
     ) => Promise<ScratchlistParkResult>
     /** Parent disables DragDropZone / scratchlist promote while park is in flight. */
     onScratchlistParkingChange?: (parking: boolean) => void
-    /** SessionChat binds Ctrl/Cmd+Shift+D; HappyComposer registers the effective voice toggle. */
-    dictateHotkeyRef?: MutableRefObject<(() => void) | null>
     // Set when the most recent send failed (4xx/5xx/network).  The composer
     // restores the original text once per `sendError.id` and renders an
     // inline error affordance until the user dismisses or starts editing.

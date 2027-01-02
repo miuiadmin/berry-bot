@@ -1,7 +1,3 @@
-// Rename persisted names first: the stores below read their initial value at module load, so a key that still carries
-// the old prefix has to be moved before anything imports them.
-import { completePasskeyCallback } from '@/lib/passkey'
-import { PASSKEY_CALLBACK_PATH } from '@berry/protocol/passkey'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -116,8 +112,4 @@ async function bootstrap() {
     }
 }
 
-if (window.location.pathname === PASSKEY_CALLBACK_PATH) {
-    completePasskeyCallback()
-} else {
-    bootstrap()
-}
+bootstrap()

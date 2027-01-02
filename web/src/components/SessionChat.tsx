@@ -38,7 +38,6 @@ import { useRenderTiming } from '@/hooks/useRenderTiming'
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
-import { sendVoiceMessage } from '@/lib/dictationSend'
 import { inactiveSessionBannerKey, inactiveSessionCanResume, isResumeInFlight } from '@/lib/sessionResume'
 import { noteStopped, useParked } from '@/lib/parked-messages'
 import { useStopSession } from '@/hooks/useStopSession'
@@ -50,10 +49,6 @@ import {
 } from '@/lib/codexModelCapabilities'
 import { createSerialAsyncQueue } from '@/lib/serialAsyncQueue'
 import { HappyComposer, type ComposerSendError } from '@/components/AssistantChat/HappyComposer'
-import {
-    isDictateHotkeyBlockedTarget,
-    isDictateToggleHotkey,
-} from '@/lib/composerDictateShortcut'
 import { codexModelAdvertisesFastTier, getEffectiveCodexServiceTier } from '@/components/AssistantChat/codexFastMode'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import { resolvePendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
@@ -165,24 +160,20 @@ import { useGrokReasoningEffortOptions } from '@/hooks/queries/useGrokReasoningE
 import { usePiModels } from '@/hooks/queries/usePiModels'
 import { useOpencodeReasoningEffortOptions } from '@/hooks/queries/useOpencodeReasoningEffortOptions'
 import { queryKeys } from '@/lib/query-keys'
-import { useVoiceOptional } from '@/lib/voice-context'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ForkPreviewDialog } from '@/components/AssistantChat/ForkPreviewDialog'
 import { useForkFlow } from '@/hooks/useForkFlow'
-import { registerSessionStore } from '@/realtime/realtimeClientTools'
-import { registerVoiceHooksStore, voiceHooks } from '@/realtime/hooks/voiceHooks'
 import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
 import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 
-// Code splitting: the agent terminal (xterm vendor ~417KB raw) and the voice
-// backend chain (ElevenLabs/Gemini/Qwen SDKs) only load when actually used.
-// Both render nothing until activated, so a null Suspense fallback keeps the
-// chat layout untouched while the chunk streams in.
+// Code splitting: the agent terminal (xterm vendor ~417KB raw) only loads
+// when actually used and renders nothing until activated, so a null Suspense
+// fallback keeps the chat layout untouched while the chunk streams in.
 import { useSessionChatView } from './SessionChatView'
 import { useSessionChatEffects } from './SessionChatEffects'
 export * from './SessionChatHelpers'
 import {
-    AbortRestoreConsumer, ScratchlistDrawerHost, VoiceBackendSession,
+    AbortRestoreConsumer, ScratchlistDrawerHost,
     applyGlobalSelectAll, applyModelChangeWithReasoningRollback, buildAgyComposerModelOptions,
     buildGoalStateMessages, isScratchlistHotkeyBlockedTarget, isScratchlistToggleHotkey,
     isUninvokedScheduledMessage, mergeStagedAttachmentsInOrder, opencodeEffortOptionsInvalidationKey,
@@ -495,8 +486,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         if (isScratchlistParking) return
         setScratchlistMode((m) => !m)
     }, [isScratchlistParking])
-    const dictateHotkeyRef = useRef<(() => void) | null>(null)
-    const { scratchlist: scratchlistShortcut, dictation: dictationShortcut } = useChatShortcuts()
+    const { scratchlist: scratchlistShortcut } = useChatShortcuts()
     // Keep the binding active when the drawer is closed and unmounted.
     useEffect(() => {
         const onKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -510,26 +500,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
     }, [isScratchlistParking, scratchlistShortcut])
-    /**
-     * The voice shortcut toggles composer
-     * dictation (Settings → Voice mode: dictation) or voice assistant,
-     * using the same effective toggle as the mic / dictate buttons in
-     * HappyComposer. Skipped for dialog / single-line input targets;
-     * rich composer input is allowed (see isDictateHotkeyBlockedTarget).
-     */
-    useEffect(() => {
-        const onKeyDown = (e: globalThis.KeyboardEvent) => {
-            if (!isChatShortcutEvent(e) || !isDictateToggleHotkey(e, dictationShortcut)) return
-            if (!isGlobalChatShortcutInScope(e)) return
-            if (isDictateHotkeyBlockedTarget(e.target)) return
-            const invoke = dictateHotkeyRef.current
-            if (!invoke) return
-            e.preventDefault()
-            invoke()
-        }
-        window.addEventListener('keydown', onKeyDown)
-        return () => window.removeEventListener('keydown', onKeyDown)
-    }, [dictationShortcut])
     /**
      * Global select-all takeover: see applyGlobalSelectAll. Bound at
      * window scope because the broken case is focus on the page body /
@@ -832,7 +802,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         codexModelOptions, codexModelsState, codexReasoningEffortOptions, conciseChatMode,
         consumeAsyncPendingRequestTarget, consumeMessagePendingRequestTarget, controlledByUser,
         copilotEffortOptions, copilotModelOptions, cursorModelsState, cursorSelectedBase,
-        dictateHotkeyRef, dismissMessagePendingRequestTarget, dshForkMachine,
+        dismissMessagePendingRequestTarget, dshForkMachine,
         effectiveCodexServiceTier, enqueueCursorModelApply, focusComposerRef, forceScrollToken,
         forkFlow, grokEffortState, grokModelOptions, grokModelsState, handleBranchConversation,
         handleContinuePlan, handleScratchlistToggle, haptic, historyActionPending, homeBot,

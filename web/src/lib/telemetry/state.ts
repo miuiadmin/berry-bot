@@ -6,7 +6,7 @@ import type { TelemetryEvent, TelemetryLevel } from '@berry/protocol/telemetry'
  * Every sub-module (queue / negotiate / uplink / httpObserver / installers)
  * reads and writes this one container so `resetTelemetryState()` (test-only)
  * can restore a pristine machine between vitest cases — the module-level
- * cache leak lesson from the voice-providers TTL work applies here too.
+ * cache leak lesson from the provider TTL work applies here too.
  *
  * All mutating helpers are fail-silent by contract: a telemetry bug must
  * never surface as an app bug (design §7.2 risk 2).
