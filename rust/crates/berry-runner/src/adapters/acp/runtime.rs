@@ -432,6 +432,9 @@ impl AgentAdapter for AcpAdapter {
             return AdapterOutcome::failed(message);
         }
         let mut cmd = Command::new(&self.command[0]);
+        for key in crate::child_env::secret_env_keys() {
+            cmd.env_remove(key);
+        }
         cmd.args(&self.command[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

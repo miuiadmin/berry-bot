@@ -306,16 +306,7 @@ impl TerminalManager {
         cmd.env("TERM", "xterm-256color");
         // Berry 2.1 `2.1-W0-01` (`RC-P5`): strip sensitive Hub/Runner/Agent
         // credentials from interactive user PTY shells and mark the shell.
-        for secret_env in [
-            "BERRY_RUNNER_TOKEN",
-            "BERRY_CLIENT_TOKEN",
-            "BERRY_SESSION_TOKEN",
-            "BERRY_HUB_TOKEN",
-            "BERRY_HUB_MYSQL_URL",
-            "BERRY_TOKEN",
-            "BERRY_TOOL_SOCK",
-            "BERRY_PI_MCP_TOKEN_FILE",
-        ] {
+        for secret_env in crate::child_env::secret_env_keys() {
             cmd.env_remove(secret_env);
         }
         cmd.env("BERRY_USER_TERMINAL", "1");

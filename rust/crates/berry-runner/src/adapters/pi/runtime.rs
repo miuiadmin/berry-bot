@@ -497,6 +497,9 @@ impl PiAdapter {
             spawn_args.push(path.to_string_lossy().into_owned());
         }
         let mut cmd = Command::new(&self.command[0]);
+        for key in crate::child_env::secret_env_keys() {
+            cmd.env_remove(key);
+        }
         cmd.args(&spawn_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

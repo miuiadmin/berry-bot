@@ -223,6 +223,9 @@ impl AgentAdapter for CodexAdapter {
             crate::codex_launch::effective_model(codex_relay.as_ref(), ctx.model.as_deref())
                 .map(str::to_string);
         let mut cmd = Command::new(&argv[0]);
+        for key in crate::child_env::secret_env_keys() {
+            cmd.env_remove(key);
+        }
         cmd.args(&argv[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

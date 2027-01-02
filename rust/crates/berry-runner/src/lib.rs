@@ -3,7 +3,8 @@
 //! agent adapter (ACP, Claude CLI or mock) and streams unified `BerryEvent`s
 //! back to the hub.
 
-pub mod adapters;
+mod adapters;
+pub(crate) mod child_env;
 pub mod model_gateway;
 pub use adapters::acp;
 pub use adapters::acp::options as acp_options;

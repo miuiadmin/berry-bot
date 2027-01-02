@@ -11,6 +11,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use berry_protocol::RpcError;
 
+fn scrub(cmd: &mut Command) {
+    for key in crate::child_env::secret_env_keys() {
+        cmd.env_remove(key);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeCreated {
     pub worktree_path: String,
@@ -84,8 +90,9 @@ pub fn sanitize_worktree_name(raw: Option<&str>) -> String {
 }
 
 fn branch_exists(repo_dir: &Path, branch: &str) -> bool {
-    Command::new("git")
-        .env("SUDO_ASKPASS", "/bin/false")
+    let mut cmd = Command::new("git");
+    scrub(&mut cmd);
+    cmd.env("SUDO_ASKPASS", "/bin/false")
         .args([
             "rev-parse",
             "--verify",
@@ -99,7 +106,9 @@ fn branch_exists(repo_dir: &Path, branch: &str) -> bool {
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
-    let output = Command::new("git")
+    let mut git = Command::new("git");
+    scrub(&mut git);
+    let output = git
         .env("SUDO_ASKPASS", "/bin/false")
         .args(args)
         .current_dir(cwd)
@@ -240,6 +249,9 @@ pub fn apply_worktree_env(
     cmd: &mut tokio::process::Command,
     worktree: Option<&berry_protocol::WorktreeInfo>,
 ) {
+    for key in crate::child_env::secret_env_keys() {
+        cmd.env_remove(key);
+    }
     // Agent child processes must never be able to answer an OS sudo prompt.
     cmd.env("SUDO_ASKPASS", "/bin/false");
     let Some(worktree) = worktree else {
@@ -347,6 +359,7 @@ mod tests {
         let env: Vec<(String, Option<String>)> = cmd
             .as_std()
             .get_envs()
+            .filter(|(_, v)| v.is_some())
             .map(|(k, v)| {
                 (
                     k.to_string_lossy().into_owned(),
@@ -382,7 +395,11 @@ mod tests {
 
         let mut bare = tokio::process::Command::new("true");
         apply_worktree_env(&mut bare, None);
-        let bare_env: Vec<_> = bare.as_std().get_envs().collect();
+        let bare_env: Vec<_> = bare
+            .as_std()
+            .get_envs()
+            .filter(|(_, v)| v.is_some())
+            .collect();
         assert_eq!(bare_env.len(), 1);
         assert!(bare_env.iter().any(|(k, _)| *k == "SUDO_ASKPASS"));
     }
