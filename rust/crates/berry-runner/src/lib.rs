@@ -98,16 +98,9 @@ pub async fn run(config: RunnerConfig) -> Result<(), String> {
 
 /// Entry for the runtime CLI (`berry-bot runtime ...` and legacy `berry-runner`).
 ///
-/// `args` are the arguments after the program name (runner subcommand first;
-/// `mcp-bridge` is the hidden stdio bridge entry spawned with `current_exe()`).
+/// `args` are the arguments after the program name (runner subcommand first).
+/// The legacy `mcp-bridge` stdio entry was removed by Berry 2.2 W3-01.
 pub async fn run_entry(args: Vec<String>) -> i32 {
-    if args.first().map(String::as_str) == Some("mcp-bridge") {
-        if let Err(err) = mcp_bridge::run(&args).await {
-            eprintln!("berry mcp-bridge: {err}");
-            return 1;
-        }
-        return 0;
-    }
     // Berry 2.1 (`RC-P4`): apply any staged OTA binary at the earliest point
     // in process startup before heavy initialization or CLI execution.
     if let Ok(true) = upgrade::apply_staged_at_start() {
