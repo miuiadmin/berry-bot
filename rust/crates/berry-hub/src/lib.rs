@@ -18,6 +18,7 @@ pub mod devices_http;
 pub mod directory;
 pub mod drafts;
 pub mod error;
+pub(crate) mod extract;
 pub mod files;
 pub mod fork_http;
 pub mod gateway_dispatch;

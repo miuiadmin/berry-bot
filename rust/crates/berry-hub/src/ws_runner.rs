@@ -6,10 +6,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
+use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
-use axum::http::HeaderMap;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use berry_protocol::{
     AnyFrame, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, RunnerEventBatch,
     RunnerHello, methods,
@@ -20,8 +19,6 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
 
-use crate::auth::{bearer_from_headers, token_matches};
-use crate::error::ApiError;
 use crate::state::{AppState, CONNECTION_BUFFER, broadcast_event, now_ms};
 use crate::ws_runner_state::{
     handle_command_receipt, handle_session_state, hub_welcome, project_event,
@@ -176,22 +173,9 @@ fn validate_runner_event(event: &BerryEvent) -> Result<(), (&'static str, String
 
 pub async fn runner_ws_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
+    _runner: crate::extract::RunnerCaller,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let header_token = bearer_from_headers(&headers);
-    let query_token = query.get("token").cloned().filter(|s| !s.trim().is_empty());
-    if header_token.is_none()
-        && query_token.is_some()
-        && let Err(err) = crate::http_guard::enforce_query_token("runner-ws")
-    {
-        return err.into_response();
-    }
-    let token = header_token.or(query_token);
-    if !token_matches(state.config.runner_token.as_deref(), token.as_deref()) {
-        return ApiError::unauthorized("invalid or missing runner token").into_response();
-    }
     with_runner_ws_limits(ws).on_upgrade(move |socket| handle_runner_socket(state, socket))
 }
 

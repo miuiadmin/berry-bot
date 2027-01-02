@@ -33,10 +33,9 @@ use crate::state::AppState;
 /// `GET /api/v1/bots/{botId}/items` -> `{items}`, oldest first.
 pub(crate) async fn list_items(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    crate::extract::BotToolCaller(caller): crate::extract::BotToolCaller,
     Path(bot_id): Path<String>,
 ) -> Result<Json<BotItemListResponse>, ApiError> {
-    let caller = require_bot_or_human(&state, &headers).await?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let items = state
         .store

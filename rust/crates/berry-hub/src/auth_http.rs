@@ -44,10 +44,9 @@ struct StreamTicketRequest {
 /// Header Bearer auth only; refuses all agent tool tokens.
 async fn mint_stream_ticket(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    crate::extract::HumanCaller(caller): crate::extract::HumanCaller,
     body: Result<Json<StreamTicketRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     let req = parse_json(body)?;
     let raw_path = req.path.trim();
     let (canonical_path, session_id) = match raw_path {
