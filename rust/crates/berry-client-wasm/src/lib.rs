@@ -11,10 +11,14 @@ pub use berry_client_core::{read_state, semantics};
 #[cfg(target_arch = "wasm32")]
 mod client;
 #[cfg(target_arch = "wasm32")]
+mod presenters;
+#[cfg(target_arch = "wasm32")]
 mod storage;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use core::{BerryCore, CoreError};
+#[cfg(target_arch = "wasm32")]
+pub use presenters::TimelinePresenterWasm;
 
 /// Core crate version reported by the binding.
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");

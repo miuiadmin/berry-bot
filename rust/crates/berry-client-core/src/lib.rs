@@ -56,6 +56,7 @@
 pub mod client;
 pub mod error;
 pub mod frame;
+pub mod presenters;
 pub mod read_state;
 pub mod rest;
 pub mod runtime;
@@ -90,6 +91,11 @@ pub use error::ClientError;
 pub use frame::{
     HubFrame, RECONNECT_BACKOFF_FACTOR, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS,
     parse_hub_frame, reconnect_delay, reconnect_delay_ms,
+};
+pub use presenters::{
+    ComposerCapabilityModel, DraftsOutboxPresenter, InteractionPresenter, PromptWaitView,
+    PushDecoder, PushPayload, SidebarViewModel, TimelinePatch, TimelinePatchOp,
+    TimelineRenderModel, TurnView,
 };
 pub use rest::{MachineDto, MachineListResponse, MessageJson, PromptAck, RestClient};
 pub use snapshot_state::{

@@ -27,6 +27,7 @@ futures-util = { workspace = true, features = ["sink"] }
 reqwest = { workspace = true, features = ["query", "stream"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 base64 = "0.22"
+aes-gcm = "0.11"
 
 # wasm32: the same BerryClient (state machine + transport + reconnect +
 # subscriptions + outbox) compiled for the browser. REST goes through
@@ -58,6 +59,7 @@ web-sys = { version = "0.3.108", features = [
 
 [dev-dependencies]
 berry-testkit = { path = "../berry-testkit" }
+aes-gcm = "0.11"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum.workspace = true

@@ -525,6 +525,22 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
+    typealias FfiType = UInt64
+    typealias SwiftType = UInt64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
     typealias FfiType = Int64
     typealias SwiftType = Int64
@@ -3018,6 +3034,167 @@ public func FfiConverterTypeTerminalClientFfi_lift(_ handle: UInt64) throws -> T
 
 
 
+
+
+/**
+ * Stateful incremental timeline presenter for UniFFI consumers: construct
+ * with the session's initial `SessionView` JSON, then call `apply` after each
+ * reducer step to receive a strongly-typed [`TimelinePatchFfi`].
+ */
+public protocol TimelinePresenterFfiProtocol: AnyObject, Sendable {
+    
+    func apply(sessionViewJson: String, changesJson: String) throws  -> TimelinePatchFfi
+    
+    func rowsJson() throws  -> String
+    
+    func snapshotJson() throws  -> String
+    
+}
+/**
+ * Stateful incremental timeline presenter for UniFFI consumers: construct
+ * with the session's initial `SessionView` JSON, then call `apply` after each
+ * reducer step to receive a strongly-typed [`TimelinePatchFfi`].
+ */
+open class TimelinePresenterFfi: TimelinePresenterFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_berry_client_uniffi_fn_clone_timelinepresenterffi(self.handle, $0) }
+    }
+public convenience init(sessionViewJson: String, maxRows: UInt32?)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_constructor_timelinepresenterffi_new(
+        FfiConverterString.lower(sessionViewJson),
+        FfiConverterOptionUInt32.lower(maxRows),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_berry_client_uniffi_fn_free_timelinepresenterffi(handle, $0) }
+    }
+
+    
+
+    
+open func apply(sessionViewJson: String, changesJson: String)throws  -> TimelinePatchFfi  {
+    return try  FfiConverterTypeTimelinePatchFfi_lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_apply(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(sessionViewJson),
+        FfiConverterString.lower(changesJson),uniffiCallStatus
+    )
+})
+}
+    
+open func rowsJson()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_rows_json(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func snapshotJson()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_snapshot_json(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTimelinePresenterFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = TimelinePresenterFfi
+
+    public static func lift(_ handle: UInt64) throws -> TimelinePresenterFfi {
+        return TimelinePresenterFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: TimelinePresenterFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TimelinePresenterFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: TimelinePresenterFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTimelinePresenterFfi_lift(_ handle: UInt64) throws -> TimelinePresenterFfi {
+    return try FfiConverterTypeTimelinePresenterFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTimelinePresenterFfi_lower(_ value: TimelinePresenterFfi) -> UInt64 {
+    return FfiConverterTypeTimelinePresenterFfi.lower(value)
+}
+
+
+
+
 /**
  * Configuration passed from Kotlin/Swift to construct a [`BerryClientFfi`].
  */
@@ -3197,6 +3374,76 @@ public func FfiConverterTypeTerminalConfigFfi_lift(_ buf: RustBuffer) throws -> 
 
 
 /**
+ * Strongly-typed incremental `TimelinePatch` crossing UniFFI (one streaming
+ * delta or one changed card — never the whole tree).
+ */
+public struct TimelinePatchFfi: Equatable, Hashable {
+    public var sessionId: String
+    public var epoch: Int64
+    public var headSeq: Int64
+    public var resync: Bool
+    public var ops: [TimelinePatchOpFfi]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sessionId: String, epoch: Int64, headSeq: Int64, resync: Bool, ops: [TimelinePatchOpFfi]) {
+        self.sessionId = sessionId
+        self.epoch = epoch
+        self.headSeq = headSeq
+        self.resync = resync
+        self.ops = ops
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TimelinePatchFfi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTimelinePatchFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TimelinePatchFfi {
+        return
+            try TimelinePatchFfi(
+                sessionId: FfiConverterString.read(from: &buf), 
+                epoch: FfiConverterInt64.read(from: &buf), 
+                headSeq: FfiConverterInt64.read(from: &buf), 
+                resync: FfiConverterBool.read(from: &buf), 
+                ops: FfiConverterSequenceTypeTimelinePatchOpFfi.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TimelinePatchFfi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.sessionId, into: &buf)
+        FfiConverterInt64.write(value.epoch, into: &buf)
+        FfiConverterInt64.write(value.headSeq, into: &buf)
+        FfiConverterBool.write(value.resync, into: &buf)
+        FfiConverterSequenceTypeTimelinePatchOpFfi.write(value.ops, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTimelinePatchFfi_lift(_ buf: RustBuffer) throws -> TimelinePatchFfi {
+    return try FfiConverterTypeTimelinePatchFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTimelinePatchFfi_lower(_ value: TimelinePatchFfi) -> RustBuffer {
+    return FfiConverterTypeTimelinePatchFfi.lower(value)
+}
+
+
+/**
  * Error type crossing the FFI boundary (`ClientError` flattened to a
  * message string).
  */
@@ -3273,6 +3520,156 @@ public func FfiConverterTypeClientFfiError_lift(_ buf: RustBuffer) throws -> Cli
 @Sendable public func FfiConverterTypeClientFfiError_lower(_ value: ClientFfiError) -> RustBuffer {
     return FfiConverterTypeClientFfiError.lower(value)
 }
+
+
+/**
+ * One strongly-typed incremental timeline operation crossing UniFFI.
+ */
+
+public enum TimelinePatchOpFfi: Equatable, Hashable {
+    
+    case appendText(rowKey: String, delta: String, offset: UInt64, revision: UInt64, rowHash: String
+    )
+    case upsertItem(rowKey: String, rowHash: String, itemJson: String
+    )
+    case removeItem(rowKey: String
+    )
+    case toolInline(rowKey: String, callId: String, rowHash: String, itemJson: String
+    )
+    case streaming(rowKey: String, streamId: String?, rowHash: String, itemJson: String
+    )
+    case usage(usageJson: String?, rateLimitJson: String?, roundSummaryJson: String?
+    )
+    case status(statusJson: String
+    )
+    case reset(epoch: Int64, reason: String?
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TimelinePatchOpFfi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTimelinePatchOpFfi: FfiConverterRustBuffer {
+    typealias SwiftType = TimelinePatchOpFfi
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TimelinePatchOpFfi {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .appendText(rowKey: try FfiConverterString.read(from: &buf), delta: try FfiConverterString.read(from: &buf), offset: try FfiConverterUInt64.read(from: &buf), revision: try FfiConverterUInt64.read(from: &buf), rowHash: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .upsertItem(rowKey: try FfiConverterString.read(from: &buf), rowHash: try FfiConverterString.read(from: &buf), itemJson: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .removeItem(rowKey: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 4: return .toolInline(rowKey: try FfiConverterString.read(from: &buf), callId: try FfiConverterString.read(from: &buf), rowHash: try FfiConverterString.read(from: &buf), itemJson: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 5: return .streaming(rowKey: try FfiConverterString.read(from: &buf), streamId: try FfiConverterOptionString.read(from: &buf), rowHash: try FfiConverterString.read(from: &buf), itemJson: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 6: return .usage(usageJson: try FfiConverterOptionString.read(from: &buf), rateLimitJson: try FfiConverterOptionString.read(from: &buf), roundSummaryJson: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 7: return .status(statusJson: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 8: return .reset(epoch: try FfiConverterInt64.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TimelinePatchOpFfi, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .appendText(rowKey,delta,offset,revision,rowHash):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(rowKey, into: &buf)
+            FfiConverterString.write(delta, into: &buf)
+            FfiConverterUInt64.write(offset, into: &buf)
+            FfiConverterUInt64.write(revision, into: &buf)
+            FfiConverterString.write(rowHash, into: &buf)
+            
+        
+        case let .upsertItem(rowKey,rowHash,itemJson):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(rowKey, into: &buf)
+            FfiConverterString.write(rowHash, into: &buf)
+            FfiConverterString.write(itemJson, into: &buf)
+            
+        
+        case let .removeItem(rowKey):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(rowKey, into: &buf)
+            
+        
+        case let .toolInline(rowKey,callId,rowHash,itemJson):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(rowKey, into: &buf)
+            FfiConverterString.write(callId, into: &buf)
+            FfiConverterString.write(rowHash, into: &buf)
+            FfiConverterString.write(itemJson, into: &buf)
+            
+        
+        case let .streaming(rowKey,streamId,rowHash,itemJson):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(rowKey, into: &buf)
+            FfiConverterOptionString.write(streamId, into: &buf)
+            FfiConverterString.write(rowHash, into: &buf)
+            FfiConverterString.write(itemJson, into: &buf)
+            
+        
+        case let .usage(usageJson,rateLimitJson,roundSummaryJson):
+            writeInt(&buf, Int32(6))
+            FfiConverterOptionString.write(usageJson, into: &buf)
+            FfiConverterOptionString.write(rateLimitJson, into: &buf)
+            FfiConverterOptionString.write(roundSummaryJson, into: &buf)
+            
+        
+        case let .status(statusJson):
+            writeInt(&buf, Int32(7))
+            FfiConverterString.write(statusJson, into: &buf)
+            
+        
+        case let .reset(epoch,reason):
+            writeInt(&buf, Int32(8))
+            FfiConverterInt64.write(epoch, into: &buf)
+            FfiConverterOptionString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTimelinePatchOpFfi_lift(_ buf: RustBuffer) throws -> TimelinePatchOpFfi {
+    return try FfiConverterTypeTimelinePatchOpFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTimelinePatchOpFfi_lower(_ value: TimelinePatchOpFfi) -> RustBuffer {
+    return FfiConverterTypeTimelinePatchOpFfi.lower(value)
+}
+
 
 
 
@@ -3637,6 +4034,31 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         }
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeTimelinePatchOpFfi: FfiConverterRustBuffer {
+    typealias SwiftType = [TimelinePatchOpFfi]
+
+    public static func write(_ value: [TimelinePatchOpFfi], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeTimelinePatchOpFfi.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [TimelinePatchOpFfi] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [TimelinePatchOpFfi]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeTimelinePatchOpFfi.read(from: &buf))
+        }
+        return seq
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -3991,6 +4413,116 @@ public func sortSessionsJson(sessionsJson: String, mode: String, activeFirst: Bo
     )
 })
 }
+/**
+ * `ComposerCapabilityModel` JSON from a `SessionView` + optional models /
+ * capabilities.
+ */
+public func presenterComposerJson(sessionViewJson: String, modelsJson: String?, capabilitiesJson: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_composer_json(
+        FfiConverterString.lower(sessionViewJson),
+        FfiConverterOptionString.lower(modelsJson),
+        FfiConverterOptionString.lower(capabilitiesJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Presenter contract version shared by Web/Android/iOS.
+ */
+public func presenterContractVersion() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_contract_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * `DraftsOutboxPresenter` JSON from a `SessionView` + optional drafts/outbox.
+ */
+public func presenterDraftsOutboxJson(sessionViewJson: String, draftsJson: String?, outboxJson: String?, now: Int64?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_drafts_outbox_json(
+        FfiConverterString.lower(sessionViewJson),
+        FfiConverterOptionString.lower(draftsJson),
+        FfiConverterOptionString.lower(outboxJson),
+        FfiConverterOptionInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+/**
+ * `InteractionPresenter` JSON from a `SessionView`.
+ */
+public func presenterInteractionJson(sessionViewJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_interaction_json(
+        FfiConverterString.lower(sessionViewJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Decode one `berry-push-v1` envelope: `{payload, route}` JSON.
+ */
+public func presenterPushDecodeJson(keyBase64: String, envelopeBase64: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_push_decode_json(
+        FfiConverterString.lower(keyBase64),
+        FfiConverterString.lower(envelopeBase64),uniffiCallStatus
+    )
+})
+}
+/**
+ * Route a DeepLink URL (optional session/request fallbacks).
+ */
+public func presenterPushRouteJson(url: String, sessionId: String?, requestId: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_push_route_json(
+        FfiConverterString.lower(url),
+        FfiConverterOptionString.lower(sessionId),
+        FfiConverterOptionString.lower(requestId),uniffiCallStatus
+    )
+})
+}
+/**
+ * `SidebarViewModel` JSON from `SidebarSessionRow[]` + optional `SidebarParams`.
+ */
+public func presenterSidebarJson(rowsJson: String, paramsJson: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_sidebar_json(
+        FfiConverterString.lower(rowsJson),
+        FfiConverterOptionString.lower(paramsJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Full `TimelineRenderModel` JSON for a `SessionView` JSON.
+ */
+public func presenterTimelineModelJson(sessionViewJson: String, maxRows: UInt32?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_timeline_model_json(
+        FfiConverterString.lower(sessionViewJson),
+        FfiConverterOptionUInt32.lower(maxRows),uniffiCallStatus
+    )
+})
+}
+/**
+ * `TurnView` / `PromptWaitView` JSON from a `SessionView`.
+ */
+public func presenterTurnViewJson(sessionViewJson: String, now: Int64?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeClientFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_berry_client_uniffi_fn_func_presenter_turn_view_json(
+        FfiConverterString.lower(sessionViewJson),
+        FfiConverterOptionInt64.lower(now),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -4080,6 +4612,33 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_func_sort_sessions_json() != 41821) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_composer_json() != 57539) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_contract_version() != 55656) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_drafts_outbox_json() != 22687) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_interaction_json() != 63002) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_push_decode_json() != 65415) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_push_route_json() != 41408) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_sidebar_json() != 50700) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_timeline_model_json() != 5077) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_func_presenter_turn_view_json() != 2938) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json() != 16919) {
@@ -4322,6 +4881,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_terminalclientffi_write() != 58719) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_apply() != 7379) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_rows_json() != 27814) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_snapshot_json() != 37637) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_new() != 3262) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4329,6 +4897,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_constructor_terminalclientffi_new() != 39123) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_berry_client_uniffi_checksum_constructor_timelinepresenterffi_new() != 20912) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_clientlistener_on_notification() != 46319) {

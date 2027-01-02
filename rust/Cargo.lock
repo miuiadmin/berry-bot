@@ -402,6 +402,7 @@ dependencies = [
 name = "berry-client-core"
 version = "0.2.87"
 dependencies = [
+ "aes-gcm",
  "axum",
  "base64 0.22.1",
  "berry-domain",

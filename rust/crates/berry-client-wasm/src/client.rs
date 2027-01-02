@@ -210,6 +210,105 @@ impl BerryClientWasm {
         }
     }
 
+    // -- W1-07 presenters ---------------------------------------------------
+
+    /// Full `TimelineRenderModel` JSON for one session (initial timeline
+    /// snapshot; live streaming updates come from `TimelinePresenterWasm`).
+    #[wasm_bindgen(js_name = timelineModelJson)]
+    pub fn timeline_model_json(
+        &self,
+        session_id: &str,
+        max_rows: Option<u32>,
+    ) -> Result<Option<String>, JsValue> {
+        let Some(view) = self.client.try_session_view(session_id) else {
+            return Ok(None);
+        };
+        let model = berry_client_core::TimelineRenderModel::from_view(
+            &view,
+            max_rows.map(|rows| rows as usize),
+        );
+        Ok(Some(
+            model
+                .snapshot_json()
+                .map_err(|err| JsValue::from_str(&err))?,
+        ))
+    }
+
+    /// `InteractionPresenter` JSON for one session.
+    #[wasm_bindgen(js_name = interactionJson)]
+    pub fn interaction_json(&self, session_id: &str) -> Result<Option<String>, JsValue> {
+        let Some(view) = self.client.try_session_view(session_id) else {
+            return Ok(None);
+        };
+        serde_json::to_string(&berry_client_core::InteractionPresenter::from_view(&view))
+            .map(Some)
+            .map_err(|err| JsValue::from_str(&format!("cannot encode interaction: {err}")))
+    }
+
+    /// `ComposerCapabilityModel` JSON for one session.
+    #[wasm_bindgen(js_name = composerJson)]
+    pub fn composer_json(
+        &self,
+        session_id: &str,
+        models_json: Option<String>,
+        capabilities_json: Option<String>,
+    ) -> Result<Option<String>, JsValue> {
+        let Some(view) = self.client.try_session_view(session_id) else {
+            return Ok(None);
+        };
+        let view_json = serde_json::to_string(&view)
+            .map_err(|err| JsValue::from_str(&format!("cannot encode view: {err}")))?;
+        berry_client_core::presenters::api::composer_view_json(
+            &view_json,
+            models_json.as_deref(),
+            capabilities_json.as_deref(),
+        )
+        .map(Some)
+        .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// `TurnView` / `PromptWaitView` JSON for one session.
+    #[wasm_bindgen(js_name = turnViewJson)]
+    pub fn turn_view_json(
+        &self,
+        session_id: &str,
+        now: Option<f64>,
+    ) -> Result<Option<String>, JsValue> {
+        let Some(view) = self.client.try_session_view(session_id) else {
+            return Ok(None);
+        };
+        serde_json::to_string(&berry_client_core::TurnView::from_view(
+            &view,
+            now.map(|value| value as i64),
+        ))
+        .map(Some)
+        .map_err(|err| JsValue::from_str(&format!("cannot encode turn view: {err}")))
+    }
+
+    /// `DraftsOutboxPresenter` JSON for one session.
+    #[wasm_bindgen(js_name = draftsOutboxJson)]
+    pub fn drafts_outbox_json(
+        &self,
+        session_id: &str,
+        drafts_json: Option<String>,
+        outbox_json: Option<String>,
+        now: Option<f64>,
+    ) -> Result<Option<String>, JsValue> {
+        let Some(view) = self.client.try_session_view(session_id) else {
+            return Ok(None);
+        };
+        let view_json = serde_json::to_string(&view)
+            .map_err(|err| JsValue::from_str(&format!("cannot encode view: {err}")))?;
+        berry_client_core::presenters::api::drafts_outbox_json(
+            &view_json,
+            drafts_json.as_deref(),
+            outbox_json.as_deref(),
+            now.map(|value| value as i64),
+        )
+        .map(Some)
+        .map_err(|err| JsValue::from_str(&err))
+    }
+
     /// Query sessions with filter/cursor options (`SessionListQuery` JSON).
     #[wasm_bindgen(js_name = listSessionsFiltered)]
     pub fn list_sessions_filtered(&self, query_json: &str) -> js_sys::Promise {

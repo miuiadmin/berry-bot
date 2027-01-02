@@ -11,12 +11,15 @@
 //! the JS side (or a later wasm transport backend); this layer only owns the
 //! shared deterministic core logic.
 
+use std::collections::HashMap;
 use std::fmt;
 
+use berry_client_core::presenters::api as presenter_api;
 use berry_client_core::{
     ClientState, ConnectionState, HubFrame, RemoteSnapshot, SessionSnapshot, SnapshotState,
-    StateChange, append_local_user_message_at, apply_event, apply_remote_snapshot, apply_snapshot,
-    apply_snapshot_state, handle_snapshot_required, parse_hub_frame, reset_session_for_resync,
+    StateChange, TimelineRenderModel, append_local_user_message_at, apply_event,
+    apply_remote_snapshot, apply_snapshot, apply_snapshot_state, handle_snapshot_required,
+    parse_hub_frame, reset_session_for_resync,
 };
 use berry_protocol::BerryEvent;
 use serde_json::Value;
@@ -73,6 +76,8 @@ pub struct BerryCore {
     state: ClientState,
     notifier: Option<Notifier>,
     local_message_counter: u64,
+    /// Per-session incremental timeline models (W1-07 `TimelinePatch`).
+    timelines: HashMap<String, TimelineRenderModel>,
 }
 
 impl Default for BerryCore {
@@ -87,6 +92,7 @@ impl BerryCore {
             state: ClientState::default(),
             notifier: None,
             local_message_counter: 0,
+            timelines: HashMap::new(),
         }
     }
 
@@ -303,5 +309,144 @@ impl BerryCore {
     pub fn session_view_json(&self, session_id: &str) -> Option<String> {
         let view = self.state.session_view(session_id)?;
         Some(serde_json::to_string(&view).unwrap_or_else(|_| "null".to_string()))
+    }
+
+    // -- W1-07 presenters ---------------------------------------------------
+
+    /// Full `TimelineRenderModel` JSON for one session, seeding (or replacing)
+    /// the cached incremental model used by [`Self::apply_event_timeline_json`]
+    /// and [`Self::timeline_patch_json`].
+    pub fn timeline_model_json(
+        &mut self,
+        session_id: &str,
+        max_rows: Option<usize>,
+    ) -> Result<Option<String>, CoreError> {
+        let Some(view) = self.state.session_view(session_id) else {
+            return Ok(None);
+        };
+        let model = TimelineRenderModel::from_view(&view, max_rows);
+        let json = model
+            .snapshot_json()
+            .map_err(|err| CoreError::new(format!("timeline encode: {err}")))?;
+        self.timelines.insert(session_id.to_string(), model);
+        Ok(Some(json))
+    }
+
+    /// Apply a `StateChange[]` JSON produced by an earlier `apply_event_json`
+    /// to the cached timeline model and return the incremental `TimelinePatch`
+    /// JSON. The model is seeded from the current view when absent.
+    pub fn timeline_patch_json(
+        &mut self,
+        session_id: &str,
+        changes_json: &str,
+    ) -> Result<String, CoreError> {
+        let changes = presenter_api::parse_changes(changes_json)
+            .map_err(|err| CoreError::new(format!("invalid StateChange[] JSON: {err}")))?;
+        let Some(view) = self.state.session_view(session_id) else {
+            return Err(CoreError::new(format!("unknown session: {session_id}")));
+        };
+        let model = self
+            .timelines
+            .entry(session_id.to_string())
+            .or_insert_with(|| TimelineRenderModel::from_view(&view, None));
+        let patch = model.apply_changes(&view, &changes);
+        serde_json::to_string(&patch)
+            .map_err(|err| CoreError::new(format!("timeline patch encode: {err}")))
+    }
+
+    /// Apply one event, notify `"state_changes"` and `"timeline_patch"`, and
+    /// return the incremental `TimelinePatch` JSON for the event's session.
+    /// The timeline model is auto-seeded from the pre-event view.
+    pub fn apply_event_timeline_json(&mut self, event_json: &str) -> Result<String, CoreError> {
+        let event: BerryEvent = serde_json::from_str(event_json)
+            .map_err(|err| CoreError::new(format!("invalid BerryEvent JSON: {err}")))?;
+        let session_id = event.session_id.clone();
+        if !self.timelines.contains_key(&session_id) {
+            let model = match self.state.session_view(&session_id) {
+                Some(view) => TimelineRenderModel::from_view(&view, None),
+                None => TimelineRenderModel::empty(&session_id, None),
+            };
+            self.timelines.insert(session_id.clone(), model);
+        }
+        let changes = apply_event(&mut self.state, &event);
+        let changes_json = serde_json::to_string(&changes).unwrap_or_else(|_| "[]".to_string());
+        if !changes.is_empty() {
+            self.notify("state_changes", changes_json);
+        }
+        let Some(view) = self.state.session_view(&session_id) else {
+            return Ok(String::new());
+        };
+        let patch = match self.timelines.get_mut(&session_id) {
+            Some(model) => model.apply_changes(&view, &changes),
+            None => return Ok(String::new()),
+        };
+        let patch_json = serde_json::to_string(&patch)
+            .map_err(|err| CoreError::new(format!("timeline patch encode: {err}")))?;
+        if !patch.is_empty() {
+            self.notify("timeline_patch", patch_json.clone());
+        }
+        Ok(patch_json)
+    }
+
+    /// `InteractionPresenter` JSON for one session.
+    pub fn interaction_json(&self, session_id: &str) -> Result<Option<String>, CoreError> {
+        let Some(view) = self.state.session_view(session_id) else {
+            return Ok(None);
+        };
+        let presenter = berry_client_core::InteractionPresenter::from_view(&view);
+        serde_json::to_string(&presenter)
+            .map(Some)
+            .map_err(|err| CoreError::new(format!("interaction encode: {err}")))
+    }
+
+    /// `ComposerCapabilityModel` JSON for one session.
+    pub fn composer_json(
+        &self,
+        session_id: &str,
+        models_json: Option<&str>,
+        capabilities_json: Option<&str>,
+    ) -> Result<Option<String>, CoreError> {
+        let Some(view) = self.state.session_view(session_id) else {
+            return Ok(None);
+        };
+        let view_json = serde_json::to_string(&view)
+            .map_err(|err| CoreError::new(format!("view encode: {err}")))?;
+        presenter_api::composer_view_json(&view_json, models_json, capabilities_json)
+            .map(Some)
+            .map_err(CoreError::new)
+    }
+
+    /// `DraftsOutboxPresenter` JSON for one session.
+    pub fn drafts_outbox_json(
+        &self,
+        session_id: &str,
+        drafts_json: Option<&str>,
+        outbox_json: Option<&str>,
+        now: Option<i64>,
+    ) -> Result<Option<String>, CoreError> {
+        let Some(view) = self.state.session_view(session_id) else {
+            return Ok(None);
+        };
+        let view_json = serde_json::to_string(&view)
+            .map_err(|err| CoreError::new(format!("view encode: {err}")))?;
+        presenter_api::drafts_outbox_json(&view_json, drafts_json, outbox_json, now)
+            .map(Some)
+            .map_err(CoreError::new)
+    }
+
+    /// `TurnView` / `PromptWaitView` JSON for one session.
+    pub fn turn_view_json(
+        &self,
+        session_id: &str,
+        now: Option<i64>,
+    ) -> Result<Option<String>, CoreError> {
+        let Some(view) = self.state.session_view(session_id) else {
+            return Ok(None);
+        };
+        let view_json = serde_json::to_string(&view)
+            .map_err(|err| CoreError::new(format!("view encode: {err}")))?;
+        presenter_api::turn_view_json(&view_json, now)
+            .map(Some)
+            .map_err(CoreError::new)
     }
 }
