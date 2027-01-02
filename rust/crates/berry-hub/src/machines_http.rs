@@ -30,6 +30,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/machines/{id}/recovery",
             axum::routing::get(get_machine_recovery),
         )
+        .route(
+            "/api/v1/machines/{id}/runner-tokens",
+            axum::routing::delete(revoke_runner_tokens),
+        )
         .route("/api/v1/models", axum::routing::get(list_models))
 }
 
@@ -431,6 +435,36 @@ async fn get_machine_recovery(
         })
         .collect();
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+/// `DELETE /api/v1/machines/{id}/runner-tokens` (`2.2-W0-02`): revoke every
+/// active per-machine runner credential of one machine and disconnect its
+/// current runner connection (if any). Admin only.
+async fn revoke_runner_tokens(
+    State(state): State<AppState>,
+    crate::extract::HumanCaller(caller): crate::extract::HumanCaller,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    crate::auth::require_admin(&caller)?;
+    let revoked = state
+        .store
+        .revoke_machine_tokens(&id)
+        .await
+        .map_err(ApiError::from_store)?;
+    let disconnected = match state.runners.write().await.remove(&id) {
+        Some(handle) => {
+            handle.shutdown.notify_one();
+            true
+        }
+        None => false,
+    };
+    tracing::info!(machine_id = %id, revoked, disconnected, "revoked per-machine runner credentials");
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "machineId": id,
+        "revoked": revoked,
+        "disconnected": disconnected,
+    })))
 }
 
 #[cfg(test)]

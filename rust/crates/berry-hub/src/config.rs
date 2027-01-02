@@ -371,6 +371,20 @@ pub enum RunnerAuthMode {
     PerMachine,
 }
 
+impl RunnerAuthMode {
+    /// Parse `BERRY_RUNNER_AUTH_MODE` (`dual` default; `per_machine` opts in).
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("per_machine" | "per-machine") => Self::PerMachine,
+            Some("dual") | None => Self::Dual,
+            Some(other) => {
+                tracing::warn!(value = %other, "unknown BERRY_RUNNER_AUTH_MODE; using dual");
+                Self::Dual
+            }
+        }
+    }
+}
+
 /// Environment-driven hub configuration.
 #[derive(Clone)]
 pub struct Config {
@@ -695,17 +709,8 @@ impl Config {
         let mysql_url = env_non_empty("BERRY_HUB_MYSQL_URL").ok_or(ConfigError::MissingMysqlUrl)?;
         let hub_token = env_non_empty("BERRY_HUB_TOKEN");
         let runner_token = env_non_empty("BERRY_RUNNER_TOKEN").or_else(|| hub_token.clone());
-        let runner_auth_mode = match env_non_empty("BERRY_RUNNER_AUTH_MODE")
-            .map(|v| v.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("per_machine" | "per-machine") => RunnerAuthMode::PerMachine,
-            Some("dual") | None => RunnerAuthMode::Dual,
-            Some(other) => {
-                tracing::warn!(value = %other, "unknown BERRY_RUNNER_AUTH_MODE; using dual");
-                RunnerAuthMode::Dual
-            }
-        };
+        let runner_auth_mode =
+            RunnerAuthMode::parse(env_non_empty("BERRY_RUNNER_AUTH_MODE").as_deref());
         let client_token = env_non_empty("BERRY_CLIENT_TOKEN").or(hub_token);
         let hub_version = env_non_empty("BERRY_HUB_VERSION")
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
@@ -1138,6 +1143,24 @@ mod tests {
             vec!["image/jpeg".to_string()]
         );
         assert_eq!(parse_mime_allowlist(Some(" , ".into())), defaults);
+    }
+
+    #[test]
+    fn runner_auth_mode_parse_defaults_to_dual_and_opts_into_per_machine() {
+        assert_eq!(RunnerAuthMode::parse(None), RunnerAuthMode::Dual);
+        assert_eq!(RunnerAuthMode::parse(Some("dual")), RunnerAuthMode::Dual);
+        assert_eq!(
+            RunnerAuthMode::parse(Some(" PER_MACHINE ")),
+            RunnerAuthMode::PerMachine
+        );
+        assert_eq!(
+            RunnerAuthMode::parse(Some("per-machine")),
+            RunnerAuthMode::PerMachine
+        );
+        assert_eq!(
+            RunnerAuthMode::parse(Some("nonsense")),
+            RunnerAuthMode::Dual
+        );
     }
 
     #[test]
