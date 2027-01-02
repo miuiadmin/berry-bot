@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { SessionSummary } from '@/types/api'
 import { sessionIsUnread } from '@/lib/sessionAttention'
-import { shouldShowSessionInSidebar } from '@/components/SessionList'
+import { shouldShowSessionInSidebar } from '@/lib/sessionListFilter'
 import {
     getSessionLastSeenSnapshot,
     getSessionManualUnreadSnapshot,

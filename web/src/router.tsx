@@ -25,7 +25,12 @@ import { useSessionListView } from '@/hooks/useSessionListView'
 import { isSseDownFor, useSseConnected } from '@/lib/sseHealth'
 import { useEagerSessionPrefetch } from '@/hooks/queries/useEagerSessionPrefetch'
 import { useNetworkProfile } from '@/lib/networkProfile'
-import { SessionList } from '@/components/SessionList'
+import type { SessionListProps } from '@/components/SessionList'
+
+const SessionList = lazyWithRetry<ComponentType<SessionListProps>>(
+    () => import('@/components/SessionList').then((mod) => ({ default: mod.SessionList })),
+    { preloadInTests: true }
+)
 import { isMobileWorkspaceUserAgent } from '@/components/SessionFilesPanel'
 import { SidebarShowButton } from '@/components/SidebarToggle'
 import { LoadingState } from '@/components/LoadingState'
@@ -422,58 +427,60 @@ export function SessionsPage() {
                             <div className="text-sm text-red-600">{error}</div>
                         </div>
                     ) : null}
-                    <SessionList
-                        key={initializedHub === baseUrl ? 'last-seen-ready' : 'last-seen-pending'}
-                        sessions={sessions}
-                        selectedSessionId={selectedSessionId}
-                        lastOpenedSessionId={lastOpenedSessionId}
-                        onSelect={handleSelectSession}
-                        onNewSession={() => navigate({
-                            to: '/sessions/new',
-                            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
-                        })}
-                        onNewSessionInDirectory={handleNewSessionInDirectory}
-                        onBrowse={canBrowse ? () => navigate({ to: '/browse' }) : undefined}
-                        onRefresh={handleRefresh}
-                        isLoading={isLoading}
-                        // Keep ranks: new 4, sort and filter 5, settings 6,
-                        // mark-all 7, browse 8. Higher sheds into More first (#2039).
-                        renderHeader
-                        toolbarExtras={[
-                            ...(canBrowse ? [{
-                                id: 'browse',
-                                keep: 8,
-                                node: (
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate({ to: '/browse' })}
-                                        className="p-1.5 rounded-full text-[var(--app-hint)] hover:text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)] transition-colors"
-                                        title={t('browse.nav')}
-                                    >
-                                        <FolderOpenIcon className="h-5 w-5" />
-                                    </button>
-                                )
-                            }] : []),
-                            {
-                                id: 'settings',
-                                keep: 6,
-                                node: (
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate({ to: '/settings' })}
-                                        className="p-1.5 rounded-full text-[var(--app-hint)] hover:text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)] transition-colors"
-                                        title={t('settings.title')}
-                                    >
-                                        <SettingsIcon className="h-5 w-5" />
-                                    </button>
-                                )
-                            }
-                        ]}
-                        api={api}
-                        titleSuggestionAvailable={titleSuggestionAvailable}
-                        machineLabelsById={machineLabelsById}
-                        machinesById={machinesById}
-                    />
+                    <Suspense fallback={<div className="flex min-h-0 flex-1" />}>
+                        <SessionList
+                            key={initializedHub === baseUrl ? 'last-seen-ready' : 'last-seen-pending'}
+                            sessions={sessions}
+                            selectedSessionId={selectedSessionId}
+                            lastOpenedSessionId={lastOpenedSessionId}
+                            onSelect={handleSelectSession}
+                            onNewSession={() => navigate({
+                                to: '/sessions/new',
+                                ...PRESERVE_SESSION_SIDEBAR_SCROLL,
+                            })}
+                            onNewSessionInDirectory={handleNewSessionInDirectory}
+                            onBrowse={canBrowse ? () => navigate({ to: '/browse' }) : undefined}
+                            onRefresh={handleRefresh}
+                            isLoading={isLoading}
+                            // Keep ranks: new 4, sort and filter 5, settings 6,
+                            // mark-all 7, browse 8. Higher sheds into More first (#2039).
+                            renderHeader
+                            toolbarExtras={[
+                                ...(canBrowse ? [{
+                                    id: 'browse',
+                                    keep: 8,
+                                    node: (
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate({ to: '/browse' })}
+                                            className="p-1.5 rounded-full text-[var(--app-hint)] hover:text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)] transition-colors"
+                                            title={t('browse.nav')}
+                                        >
+                                            <FolderOpenIcon className="h-5 w-5" />
+                                        </button>
+                                    )
+                                }] : []),
+                                {
+                                    id: 'settings',
+                                    keep: 6,
+                                    node: (
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate({ to: '/settings' })}
+                                            className="p-1.5 rounded-full text-[var(--app-hint)] hover:text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)] transition-colors"
+                                            title={t('settings.title')}
+                                        >
+                                            <SettingsIcon className="h-5 w-5" />
+                                        </button>
+                                    )
+                                }
+                            ]}
+                            api={api}
+                            titleSuggestionAvailable={titleSuggestionAvailable}
+                            machineLabelsById={machineLabelsById}
+                            machinesById={machinesById}
+                        />
+                    </Suspense>
                 </div>
             </nav>
 

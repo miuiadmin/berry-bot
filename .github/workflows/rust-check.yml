@@ -134,4 +134,5 @@ jobs:
                   bun run --cwd shared test
                   bun run --cwd web typecheck
                   bun run --cwd web build
+                  bun run --cwd web check:bundle-size
                   bun run --cwd web test

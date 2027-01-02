@@ -1,5 +1,5 @@
 import type { SessionSummary } from '@/types/api'
-import { normalizeSearch, prepareSidebarSessions, sessionMatchesQuery } from '@/components/SessionListHelpers'
+import { normalizeSearch, prepareSidebarSessions, sessionMatchesQuery } from '@/lib/sessionListFilter'
 import { truncateGraphemes } from '@/lib/graphemes'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { SESSION_REFERENCE_STEER_SUFFIX } from '@berry/protocol/sessionCitation'

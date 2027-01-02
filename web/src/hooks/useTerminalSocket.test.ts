@@ -63,7 +63,8 @@ describe('useTerminalSocket (/ws/v1/terminal)', () => {
                 baseUrl: 'https://hub.example',
                 token: 'tok-1',
                 sessionId: 'sess-1',
-                terminalId: 'term-1'
+                terminalId: 'term-1',
+                mintStreamTicket: () => 'tk-test'
             })
         )
 
@@ -110,7 +111,8 @@ describe('useTerminalSocket (/ws/v1/terminal)', () => {
                 baseUrl: 'https://hub.example',
                 token: 'tok-1',
                 sessionId: 'sess-1',
-                terminalId: 'term-1'
+                terminalId: 'term-1',
+                mintStreamTicket: () => 'tk-test'
             })
         )
 
@@ -135,7 +137,8 @@ describe('useTerminalSocket (/ws/v1/terminal)', () => {
                 baseUrl: 'https://hub.example',
                 token: '',
                 sessionId: 'sess-1',
-                terminalId: 'term-1'
+                terminalId: 'term-1',
+                mintStreamTicket: () => 'tk-test'
             })
         )
         act(() => {

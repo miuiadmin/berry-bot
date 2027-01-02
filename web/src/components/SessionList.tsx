@@ -120,7 +120,7 @@ import { CollapsiblePanel, PullRefreshIcon, QuickUnpinFocusContext, SessionItem,
 import type { PullToRefreshState, QuickUnpinFocusTarget } from './SessionListItems'
 
 
-export function SessionList(props: {
+export interface SessionListProps {
     sessions: SessionSummary[]
     onSelect: (sessionId: string, targetMessageId?: string, targetMessageQuery?: string, pendingRequestId?: string) => void
     onNewSession: () => void
@@ -139,7 +139,9 @@ export function SessionList(props: {
     selectedSessionId?: string | null
     /** The session last opened from the list; when none is open its row keeps the pressed highlight. */
     lastOpenedSessionId?: string | null
-}) {
+}
+
+export function SessionList(props: SessionListProps) {
     const { t } = useTranslation()
     const { haptic } = usePlatform()
     const {

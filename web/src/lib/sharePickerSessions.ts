@@ -3,7 +3,7 @@ import { DEFAULT_SESSION_PREVIEW_LIMIT } from '@/hooks/useSessionPreviewLimit'
 import {
     normalizeSearch,
     sessionMatchesQuery,
-} from '@/components/SessionList'
+} from '@/lib/sessionListFilter'
 
 export type SharePickerMachineLabelResolver = (machineId: string | null) => string
 
