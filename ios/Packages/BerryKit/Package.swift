@@ -18,7 +18,7 @@ var dependencies: [Package.Dependency] = []
 var targets: [Target] = [
     // Pure protocol layer: wire models, chat pipeline, window logic.
     // Must stay Foundation-only so it can be verified against
-    // shared/fixtures/** without any UI or transport concerns.
+    // ios/Fixtures/** without any UI or transport concerns.
     .target(name: "BerryProtocol"),
     // Transport layer: APIClient, auth, SSE, stores (lands in M1).
     .target(name: "BerryClient", dependencies: ["BerryProtocol"]),
@@ -28,12 +28,15 @@ var targets: [Target] = [
 ]
 
 #if !os(Linux)
-products.append(.library(name: "BerryUI", targets: ["BerryUI"]))
-// `BerryCore` is an Apple-only target (not yet wired into the app's linked
-// products until the XCFramework is added to the project). Keeping it out of
-// `products` avoids linking the generated UniFFI symbols into targets that
-// have not been given the native library yet; `swift build --target BerryCore`
-// and `ios/scripts/core-ffi-smoke.sh` compile and exercise it.
+products.append(contentsOf: [
+    .library(name: "BerryUI", targets: ["BerryUI"]),
+    // `2.2-W3-04`: BerryCore is a linked product of the Berry app and
+    // BerryTests. The generated UniFFI symbols are supplied by
+    // `BerryClientUniffi.xcframework` (built by
+    // `rust/scripts/build-uniffi-xcframework.sh`; the Xcode project links the
+    // xcframework and a build phase ensures it exists before linking).
+    .library(name: "BerryCore", targets: ["BerryCore"]),
+])
 dependencies += [
     // GFM parsing for the custom SwiftUI markdown renderer (BerryUI).
     // The org moved from `apple` to `swiftlang`; product name is `Markdown`.

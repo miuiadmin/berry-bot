@@ -10,6 +10,10 @@
 		A100000000000000000000C4 /* BerryProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C2 /* BerryProtocol */; };
 		A100000000000000000000C5 /* BerryClient in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C3 /* BerryClient */; };
 		A100000000000000000000C8 /* BerryUI in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C7 /* BerryUI */; };
+		A100000000000000000000CA /* BerryCore in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C9 /* BerryCore */; };
+		A100000000000000000000CB /* BerryClientUniffi.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A400000000000000000000A4 /* BerryClientUniffi.xcframework */; };
+		A300000000000000000000CA /* BerryCore in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C9 /* BerryCore */; };
+		A300000000000000000000CB /* BerryClientUniffi.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A400000000000000000000A4 /* BerryClientUniffi.xcframework */; };
 		A200000000000000000000D4 /* BerryNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A200000000000000000000A4 /* BerryNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A300000000000000000000C4 /* BerryProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C2 /* BerryProtocol */; };
 		A300000000000000000000C5 /* BerryClient in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000C3 /* BerryClient */; };
@@ -51,6 +55,7 @@
 		A100000000000000000000A4 /* Berry.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Berry.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A200000000000000000000A4 /* BerryNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BerryNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A300000000000000000000A4 /* BerryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = BerryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A400000000000000000000A4 /* BerryClientUniffi.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = BerryClientUniffi.xcframework; path = ../rust/target/BerryClientUniffi.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -102,6 +107,8 @@
 				A100000000000000000000C4 /* BerryProtocol in Frameworks */,
 				A100000000000000000000C5 /* BerryClient in Frameworks */,
 				A100000000000000000000C8 /* BerryUI in Frameworks */,
+				A100000000000000000000CA /* BerryCore in Frameworks */,
+				A100000000000000000000CB /* BerryClientUniffi.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,6 +126,8 @@
 				A300000000000000000000C4 /* BerryProtocol in Frameworks */,
 				A300000000000000000000C5 /* BerryClient in Frameworks */,
 				A300000000000000000000C8 /* BerryUI in Frameworks */,
+				A300000000000000000000CA /* BerryCore in Frameworks */,
+				A300000000000000000000CB /* BerryClientUniffi.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -131,6 +140,7 @@
 				A100000000000000000000A2 /* Berry */,
 				A200000000000000000000A2 /* BerryNotificationService */,
 				A300000000000000000000A2 /* BerryTests */,
+				A400000000000000000000A4 /* BerryClientUniffi.xcframework */,
 				A100000000000000000000A3 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -152,6 +162,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = A100000000000000000000B4 /* Build configuration list for PBXNativeTarget "Berry" */;
 			buildPhases = (
+				A100000000000000000000AA /* Build BerryCore UniFFI XCFramework */,
 				A100000000000000000000A7 /* Sources */,
 				A100000000000000000000A8 /* Frameworks */,
 				A100000000000000000000A9 /* Resources */,
@@ -170,6 +181,7 @@
 				A100000000000000000000C2 /* BerryProtocol */,
 				A100000000000000000000C3 /* BerryClient */,
 				A100000000000000000000C7 /* BerryUI */,
+				A100000000000000000000C9 /* BerryCore */,
 			);
 			productName = Berry;
 			productReference = A100000000000000000000A4 /* Berry.app */;
@@ -218,6 +230,7 @@
 				A100000000000000000000C2 /* BerryProtocol */,
 				A100000000000000000000C3 /* BerryClient */,
 				A100000000000000000000C7 /* BerryUI */,
+				A100000000000000000000C9 /* BerryCore */,
 			);
 			productName = BerryTests;
 			productReference = A300000000000000000000A4 /* BerryTests.xctest */;
@@ -291,6 +304,29 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A100000000000000000000AA /* Build BerryCore UniFFI XCFramework */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 0;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build BerryCore UniFFI XCFramework";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/../rust/target/BerryClientUniffi.xcframework/Info.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\nROOT=\"${SRCROOT}/..\"\nOUT=\"${ROOT}/rust/target/BerryClientUniffi.xcframework\"\nif [ ! -f \"$OUT/Info.plist\" ]; then\n  bash \"$ROOT/rust/scripts/build-uniffi-xcframework.sh\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A100000000000000000000A7 /* Sources */ = {
@@ -390,6 +426,7 @@
 		A100000000000000000000B5 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Berry/Berry.entitlements;
@@ -426,6 +463,7 @@
 		A100000000000000000000B6 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Berry/Berry.entitlements;
@@ -613,6 +651,10 @@
 		A100000000000000000000C7 /* BerryUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BerryUI;
+		};
+		A100000000000000000000C9 /* BerryCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BerryCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

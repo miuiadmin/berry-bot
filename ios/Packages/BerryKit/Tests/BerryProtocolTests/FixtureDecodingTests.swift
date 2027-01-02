@@ -23,17 +23,17 @@ struct FixtureDecodingTests {
         let input: Input
     }
 
-    /// Repo-root `shared/fixtures`, resolved from this file's own location:
+    /// Vendored `ios/Fixtures`, resolved from this file's own location:
     /// `ios/Packages/BerryKit/Tests/BerryProtocolTests/FixtureDecodingTests.swift`
     /// → up 3 directories to the package root (`ios/Packages/BerryKit`)
-    /// → `../../../shared/fixtures` (the layout documented in
-    /// `shared/fixtures/README.md` and `ios/README.md`).
+    /// → `../../Fixtures` (the layout documented in
+    /// `ios/README.md`).
     private static func fixturesDirectory() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Tests/BerryProtocolTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // package root: ios/Packages/BerryKit
-            .appendingPathComponent("../../../shared/fixtures")
+            .appendingPathComponent("../../Fixtures")
             .standardizedFileURL
     }
 

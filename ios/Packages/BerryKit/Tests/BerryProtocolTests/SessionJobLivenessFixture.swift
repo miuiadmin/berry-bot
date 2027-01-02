@@ -4,7 +4,7 @@ import Foundation
 import BerryProtocol
 #endif
 
-/// `shared/src/sessionJobs.fixtures.json` — the one conformance file for the
+/// `ios/Fixtures/sessionJobs.fixtures.json` — the one conformance file for the
 /// session-job liveness verdict.
 ///
 /// The verdict has two hand-written implementations: TypeScript
@@ -104,7 +104,7 @@ enum SessionJobLivenessFixture {
     /// Same resolution as `CatalogTests`: this file lives in
     /// `ios/Packages/BerryKit/Tests/BerryProtocolTests/`, so three levels up is the
     /// package root and the repo-root fixture sits at
-    /// `../../../shared/src/sessionJobs.fixtures.json`.
+    /// `../../Fixtures/sessionJobs.fixtures.json`.
     ///
     /// `#filePath` is read in the body, not taken as a default argument: a
     /// default argument's `#filePath` is the *caller's* file, which would
@@ -114,7 +114,7 @@ enum SessionJobLivenessFixture {
             .deletingLastPathComponent() // BerryProtocolTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // ios/Packages/BerryKit
-            .appendingPathComponent("../../../shared/src/sessionJobs.fixtures.json")
+            .appendingPathComponent("../../Fixtures/sessionJobs.fixtures.json")
             .standardizedFileURL
     }
 

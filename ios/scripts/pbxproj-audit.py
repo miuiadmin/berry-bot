@@ -116,6 +116,38 @@ for target_match in re.finditer(
         ):
             problems.append(f"target {uuid}: build phase {phase} has isa {isa_of.get(phase)}")
 
+# `2.2-W3-04`: BerryCore (UniFFI kernel/native) is a linked product of both
+# the app and its test bundle, backed by the generated XCFramework and a build
+# phase that materialises it before linking.
+core_product = re.search(
+    r"([A-F0-9]{24}) /\* BerryCore \*/ = \{\s*isa = XCSwiftPackageProductDependency;\s*productName = BerryCore;",
+    text,
+)
+if not core_product:
+    problems.append("missing XCSwiftPackageProductDependency BerryCore")
+else:
+    core_id = core_product.group(1)
+    for target_name in ("Berry", "BerryTests"):
+        bodies = [
+            block
+            for block in re.findall(
+                r"^\t\t([A-F0-9]{24})[^=\n]*= \{\n\t\t\tisa = PBXNativeTarget;(.*?)^\t\t\};",
+                text,
+                re.M | re.S,
+            )
+            if f"name = {target_name};" in block[1]
+        ]
+        body = bodies[0][1] if bodies else ""
+        deps = re.search(r"packageProductDependencies = \((.*?)\);", body, re.S)
+        if not deps or core_id not in deps.group(1):
+            problems.append(f"target {target_name}: BerryCore product not linked")
+if "fileRef = A400000000000000000000A4" not in text:
+    problems.append("BerryClientUniffi.xcframework not referenced by a build file")
+if "isa = PBXFrameworksBuildPhase" in text and text.count("BerryClientUniffi.xcframework in Frameworks") < 2:
+    problems.append("BerryClientUniffi.xcframework missing from app/test Frameworks phases")
+if "bash \\\"$ROOT/rust/scripts/build-uniffi-xcframework.sh\\\"" not in text:
+    problems.append("missing BerryCore UniFFI XCFramework build phase script")
+
 if problems:
     print("\nPROBLEMS:")
     for problem in problems:

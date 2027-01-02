@@ -27,7 +27,7 @@ struct ChatPipelineTests {
             .deletingLastPathComponent() // Tests/BerryClientTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // package root: ios/Packages/BerryKit
-            .appendingPathComponent("../../../shared/fixtures")
+            .appendingPathComponent("../../Fixtures")
             .standardizedFileURL
     }
 

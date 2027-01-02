@@ -3,7 +3,7 @@ import BerryProtocol
 import Testing
 
 /// Golden conformance suite for the chat pipeline port: every fixture in
-/// `shared/fixtures/chat/` is decoded, run through the ported pipeline
+/// `ios/Fixtures/chat/` is decoded, run through the ported pipeline
 /// (normalize → reduce → group → normative projection), serialized to
 /// canonical JSON and compared byte-for-byte against the stored `expected`.
 ///
@@ -34,16 +34,16 @@ struct ChatFixtureTests {
         let expected: JSONValue
     }
 
-    /// Repo-root `shared/fixtures`, resolved from this file's own location
+    /// Vendored `ios/Fixtures`, resolved from this file's own location
     /// (same scheme as FixtureDecodingTests):
     /// `ios/Packages/BerryKit/Tests/BerryProtocolTests/…` → package root →
-    /// `../../../shared/fixtures`.
+    /// `../../Fixtures`.
     private static func fixturesDirectory() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Tests/BerryProtocolTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // package root: ios/Packages/BerryKit
-            .appendingPathComponent("../../../shared/fixtures")
+            .appendingPathComponent("../../Fixtures")
             .standardizedFileURL
     }
 

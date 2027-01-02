@@ -4,7 +4,8 @@
 
 Native SwiftUI/UIKit client for Berry Bot, independent of `web/` at the code level.
 It shares the [client protocol](../docs/api/client-contract/index.md) and
-web-generated golden fixtures in `shared/fixtures/`.
+web-generated golden fixtures vendored under `ios/Fixtures/` (no runtime or
+test path reaches into `shared/`).
 
 This README covers development builds.
 
@@ -56,6 +57,11 @@ for platform differences, web-only features and everyday use.
   for the custom renderer) and `raspu/Highlightr` (code highlighting, kept
   behind a protocol so it is swappable). `BerryProtocol`/`BerryClient` stay
   dependency-free.
+- Rust `1.97.0` with the five iOS targets (`aarch64-apple-ios`,
+  `aarch64-apple-ios-sim`, `x86_64-apple-ios`, `aarch64-apple-ios-macabi`,
+  `x86_64-apple-ios-macabi`) to build `BerryClientUniffi.xcframework`:
+  `bash rust/scripts/build-uniffi-xcframework.sh` (CI runs this before the
+  simulator/Catalyst app builds).
 - `BerryCore` (Apple platforms only) wraps the generated UniFFI Swift binding
   from `rust/crates/berry-client-uniffi/generated/swift` (`BerryClientFfi`,
   `TerminalClientFfi`, the `W1-07` presenter contract and `TimelinePresenterFfi`)
@@ -66,6 +72,17 @@ for platform differences, web-only features and everyday use.
   enforced in `ios.yml`), and `bash ios/scripts/core-ffi-smoke.sh` runs the
   wrapper against the host `libberry_client_uniffi` dylib when cargo is
   available. `ios-next/` was retired in `2.2-W3-04`.
+- `2.2-W3-04` links `BerryCore` into the `Berry` app and `BerryTests` targets
+  (`Berry.xcodeproj` + shared `Berry` scheme): the app links
+  `rust/target/BerryClientUniffi.xcframework` (iOS device + simulator + Mac
+  Catalyst slices) and a build phase runs
+  `rust/scripts/build-uniffi-xcframework.sh` when the framework is missing.
+  `HubSession` owns a `BerryCoreHub` (SQLite state/outbox, persistent WS with
+  reconnect, namespace subscription, core list/machine reads) and
+  `ChatSession` consumes the core session stream plus `TimelinePresenterFfi`
+  through `BerryCoreTimeline`. The legacy `MessageWindow`/`ChatInteractor`/
+  `ChatModel` presentation pipeline remains until the next slice (see the
+  `2.2-W3-04` ledger row).
 
 ## Build
 
@@ -84,19 +101,22 @@ xcodebuild build -project ios/Berry.xcodeproj -scheme Berry \
 xcodebuild build -project ios/Berry.xcodeproj -scheme Berry \
   -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO
 
+# UniFFI native library for the app (once; then Xcode links it)
+bash rust/scripts/build-uniffi-xcframework.sh
+
 # Package tests (macOS; protocol/client plus UI package tests)
 swift test --package-path ios/Packages/BerryKit
 ```
 
 CI runs package tests, the simulator build, and app-hosted transcript tests
 on the `xcode-27` runner image via `.github/workflows/ios.yml` (triggered by
-changes under `ios/**` and `shared/fixtures/**`).
+changes under `ios/**`).
 
 ### Linux verification (no Mac needed)
 
 `ios/scripts/linux-test.sh` compiles and tests the non-UI targets
 (BerryProtocol + BerryClient and their test suites, including the
-`shared/fixtures` golden suites) in a Swift Linux container:
+`ios/Fixtures` golden suites) in a Swift Linux container:
 
 ```sh
 ios/scripts/linux-test.sh                # full swift test in docker
@@ -123,7 +143,7 @@ a delegate-based SSE transport where `URLSession.bytes` is unavailable).
 ### Protocol conformance fixtures
 
 Run package tests from a full repository checkout. Test paths resolve
-`shared/fixtures/` relative to `#filePath`; copying only the package loses that
+`ios/Fixtures/` relative to `#filePath`; copying only the package loses that
 context. The Linux script stages the package and fixtures at the required depth.
 
 | Suite | Coverage |
@@ -135,7 +155,8 @@ context. The Linux script stages the package and fixtures at the required depth.
 Fixture conformance pins protocol/state semantics, not identical web/native
 presentation. When changing fixture inputs or generation, run
 `bun run gen:fixtures` at the repo root and include generated changes; never
-hand-edit fixtures. See [fixture guidance](../shared/fixtures/README.md) and
+hand-edit fixtures (copy regenerated files into `ios/Fixtures/`). See the shared
+fixture guidance and
 [UI development](#ui-development) for targeted app-hosted checks.
 
 New-session directory regression checks: `ios/scripts/linux-test.sh --filter
@@ -810,8 +831,8 @@ options request and no discovery/confirm step:
 
 1. The app self-issues the challenge
    `{"v":2,"operation":"login","channel":"native","iat":<epoch ms>,"nonce":<32 random bytes, base64url>}`
-   (`PasskeyAssertionRequest.nativeLogin(now:)`, mirroring
-   `createPasskeyNativeLoginChallenge` in `shared/src/passkey.ts`) and asks for
+   (`PasskeyAssertionRequest.nativeLogin(now:)`, mirroring the web
+   `createPasskeyNativeLoginChallenge` contract) and asks for
    a resident credential on RP `auth.hapi.run` with user verification
    required, no allow list, and no extensions.
 2. The selected credential's v2 user handle names the Hub (HTTPS implicit).

@@ -50,6 +50,9 @@ swiftc -O -module-cache-path "$TMP/module-cache" \
   -Xlinker -rpath -Xlinker "$LIB_DIR" \
   "$GEN/berry_client_uniffi.swift" \
   "$PKG/Sources/BerryCore/BerryCoreClient.swift" \
+  "$PKG/Sources/BerryCore/BerryCoreHub.swift" \
+  "$PKG/Sources/BerryCore/BerryCoreNotifications.swift" \
+  "$PKG/Sources/BerryCore/BerryCoreProjection.swift" \
   "$TMP/main.swift" \
   "$BIN_PATH"/BerryProtocol.build/*.o \
   -o "$TMP/smoke"

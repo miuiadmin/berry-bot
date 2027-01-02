@@ -1,69 +1,63 @@
 import Foundation
 import BerryClient
+import BerryCore
 import BerryProtocol
 import Observation
 
-/// Per-open-chat transport wiring (M2f) — the iOS counterpart of the
-/// Android `ChatViewModel`'s lifecycle half:
+/// Per-open-chat wiring (`2.2-W3-04`) over the Rust BerryCore session stream.
 ///
-/// - opens this session's ``MessageWindowController`` through the hub's
-///   registry (snapshot hydration + `activate()`), then kicks a tail sync;
-/// - owns the **session-scope** SSE subscription while the chat is on screen
-///   (dual-subscription model: `HubSession` keeps the global pipe for the
-///   list) and routes its events:
-///     - message-stream family → the window controller's ingest hooks,
-///     - `session-updated`/lifecycle + `machine-updated` + `toast` → the
-///       shared `SyncEventRouter` (detail patching included),
-///     - `session-removed` for this session → clears the window,
-///     - a `gap` handshake verdict → full REST resync + detail refetch +
-///       the window's catch-up tail sync (`ensureAfterCurrent`);
-/// - suspends/resumes with the scene phase (forwarded by `HubSession`) and
-///   on `stop()` hands its SSE resume cursor back to the hub session, so a
-///   reopened chat resumes instead of replaying cold.
+/// The legacy session-scope SSE client is gone: the hub's `BerryCoreHub` owns
+/// one persistent WebSocket/state machine, and this class:
 ///
-/// **Ordering.** The window must observe SSE events in arrival order (the
-/// Android port funnels them through a single-consumer Channel for this).
-/// Here the same guarantee falls out of structure: `SSEClient` yields into
-/// one `AsyncStream`, exactly one task consumes it, and every event is
-/// `await`ed to completion — including the hop into the window controller's
-/// actor — before the next one is pulled. One producer, one consumer, one
-/// awaited hop per event: no interleaving is possible.
+/// - opens the session through the core (`syncFromSnapshotLightJson` +
+///   `openSession` = `client.subscribe`, remembered across reconnects);
+/// - consumes the core's `event` / `state_changes` notifications in arrival
+///   order and feeds the stateful Rust `TimelinePresenterFfi`
+///   (`BerryCoreTimeline`), publishing the strongly-typed `TimelinePatchFfi`
+///   and the updated `RenderItem[]` JSON;
+/// - keeps the legacy `MessageWindowController` (composer/queue/history
+///   paging still owned by `ChatInteractor` in this slice) caught up by
+///   coalescing a tail sync after each core notification.
 @MainActor @Observable
 final class ChatSession {
     let sessionId: String
 
     /// Session-pipe notice, delayed and stable across transport retry phases.
     let reconnectNotice = SSEReconnectNotice()
-    /// From this pipe's latest handshake; needed for `POST /api/visibility`
-    /// (M3b) — new on every reconnect.
+    /// From this pipe's latest handshake; kept for the visibility seam.
     private(set) var subscriptionId: String?
     private(set) var isRemoved = false
     /// Set once `start()` opened the window; the chat model observes its
     /// state stream and calls its `fetchOlder`/`syncTail`.
     private(set) var windowController: MessageWindowController?
+    /// Bumps after every incremental Rust timeline patch (`TimelinePatchFfi`).
+    private(set) var coreTimelineRevision = 0
+    /// Latest `RenderItem[]` JSON from the Rust `TimelinePresenterFfi`.
+    private(set) var coreRowsJson: String?
+    /// Latest typed patch from the Rust presenter (for diagnostics/tests).
+    private(set) var lastCorePatch: TimelinePatchFfi?
 
-    /// Fired (on the main actor) after SSE events that can update stores so
-    /// the chat model can re-run its pipeline over the freshly patched data.
+    /// Fired (on the main actor) after SSE/core events that can update stores
+    /// so the chat model can re-run its pipeline over the freshly patched data.
     @ObservationIgnored var onStoreActivity: (@MainActor () -> Void)?
     @ObservationIgnored var onSessionRemoved: (@MainActor () -> Void)?
 
-    private let baseURL: URL
-    private let authManager: AuthManager
     private let windows: MessageWindowControllers
     private let sessionStore: SessionListStore
-    @ObservationIgnored private let router: SyncEventRouter
-    @ObservationIgnored private let initialCursor: String?
     @ObservationIgnored private let registerActive: @MainActor (ChatSession) -> Void
     @ObservationIgnored private let unregisterActive: @MainActor (ChatSession) -> Void
     @ObservationIgnored private let saveCursor: @MainActor (String?) -> Void
-    /// Fired on every handshake with the fresh subscription id (visibility
-    /// reporting).
     @ObservationIgnored private let onHandshake: @MainActor (String?) -> Void
+    @ObservationIgnored private let coreProvider: @MainActor () -> BerryCoreHub?
 
-    @ObservationIgnored private var sse: SSEClient?
-    @ObservationIgnored private var consumeTask: Task<Void, Never>?
+    @ObservationIgnored private var activeCore: BerryCoreHub?
+    @ObservationIgnored private var coreTimeline: BerryCoreTimeline?
+    @ObservationIgnored private var coreOpenTask: Task<Void, Never>?
+    @ObservationIgnored private var windowSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var windowSyncScheduled = false
     @ObservationIgnored private var started = false
     @ObservationIgnored private var stopped = false
+    @ObservationIgnored private var timelineInvalidated = false
 
     init(
         sessionId: String,
@@ -76,25 +70,23 @@ final class ChatSession {
         registerActive: @escaping @MainActor (ChatSession) -> Void,
         unregisterActive: @escaping @MainActor (ChatSession) -> Void = { _ in },
         saveCursor: @escaping @MainActor (String?) -> Void,
-        onHandshake: @escaping @MainActor (String?) -> Void = { _ in }
+        onHandshake: @escaping @MainActor (String?) -> Void = { _ in },
+        coreProvider: @escaping @MainActor () -> BerryCoreHub? = { nil }
     ) {
         self.sessionId = sessionId
-        self.baseURL = baseURL
-        self.authManager = authManager
         self.windows = windows
         self.sessionStore = sessionStore
-        self.router = SyncEventRouter(sessions: sessionStore, machines: machineStore)
-        self.initialCursor = initialCursor
         self.registerActive = registerActive
         self.unregisterActive = unregisterActive
         self.saveCursor = saveCursor
         self.onHandshake = onHandshake
+        self.coreProvider = coreProvider
     }
 
     // MARK: - Lifecycle
 
-    /// Open the window, then subscribe: every routed message event finds the
-    /// controller already in place (the Android wiring order). Idempotent.
+    /// Open the window, then subscribe through BerryCore: every routed core
+    /// event finds the controller already in place. Idempotent.
     func start(preservingHistory: Bool = false) async {
         guard !started, !stopped else { return }
         started = true
@@ -107,173 +99,164 @@ final class ChatSession {
             await controller.activate()
         }
         // A stop() can land while the opens above were suspended; do not
-        // bring the SSE up for a dead chat.
+        // subscribe a dead chat.
         guard !stopped else { return }
         windowController = controller
-        startSessionSSE()
-        // Explicit catch-up on entry (the snapshot may be stale); the SSE
-        // handshake's own gap handling covers everything missed after this.
+        if let core = coreProvider() {
+            activeCore = core
+            await openCoreSession(core)
+        }
+        // Explicit catch-up on entry (the snapshot may be stale); core
+        // notifications keep the window in sync afterwards.
         if !preservingHistory { Task { await controller.syncTail() } }
     }
 
-    /// Tears the session pipe down; the engine-side resume cursor is saved
-    /// so a reopened chat for this session resumes where it left off.
-    /// Idempotent — both the view's disappear and a hub shutdown call it.
+    /// Tears the session stream down. Idempotent — both the view's disappear
+    /// and a hub shutdown call it.
     func stop() {
         guard !stopped else { return }
         stopped = true
-        // Clears the hub session's open-chat marker (push suppression) —
-        // identity-guarded on the other side against register/stop races.
         unregisterActive(self)
         onStoreActivity = nil
         onSessionRemoved = nil
-        consumeTask?.cancel()
-        consumeTask = nil
+        coreOpenTask?.cancel()
+        coreOpenTask = nil
+        windowSyncTask?.cancel()
+        windowSyncTask = nil
         reconnectNotice.update(.idle)
-        // Nobody observes the detail once the chat closes (mirror of the
-        // Android `sessionStore.releaseDetail`).
         sessionStore.releaseDetail(sessionId)
-        if let sse {
-            self.sse = nil
-            let save = saveCursor
-            Task {
-                let cursor = await sse.lastEventId
-                await sse.stop()
-                save(cursor)
-            }
+        if let core = activeCore {
+            activeCore = nil
+            Task { await core.closeSession(sessionId: sessionId) }
         }
+        activeCore = nil
+        coreTimeline = nil
     }
 
-    /// Scene-phase forwarding (see `HubSession.enterForeground`): resume the
-    /// parked retry loop, with the 45 s staleness distrust for a socket that
-    /// survived suspension.
+    /// Scene-phase forwarding (see `HubSession.enterForeground`): the core
+    /// owns the connection; a foreground return catches the timeline/window up.
     func enterForeground() {
-        guard started, !stopped, let sse else { return }
-        Task { await sse.resume() }
+        guard started, !stopped else { return }
+        if let core = activeCore ?? coreProvider() {
+            activeCore = core
+            coreOpenTask = Task { [weak self] in
+                await self?.openCoreSession(core)
+            }
+        }
     }
 
     func enterBackground() {
-        guard let sse else { return }
-        Task { await sse.suspend() }
+        windowSyncTask?.cancel()
+        windowSyncTask = nil
+        windowSyncScheduled = false
     }
-
-    // MARK: - Session-scope SSE
-
-    @ObservationIgnored private var timelineInvalidated = false
 
     func invalidateTimelineRecovery() {
         timelineInvalidated = true
-        if let sse { Task { await sse.invalidateTimelineRecovery() } }
     }
 
-    private func startSessionSSE() {
-        let auth = authManager
-        var configuration = SSEClientConfiguration(
-            baseUrl: baseURL,
-            tokenProvider: {
-                // Transient failures park the SSE loop in backoff; the
-                // terminal (re-pair required) case is owned by the global
-                // pipe in `HubSession`, which tears this session down too.
-                try? await auth.validToken()
-            },
-            scope: .session(sessionId)
-        )
-        if !timelineInvalidated { configuration.timelineWindows = windows }
-        let client = SSEClient(configuration: configuration, pathObserver: NWPathObserver())
-        sse = client
-        let cursor = initialCursor
-        consumeTask = Task { [weak self] in
-            // Seed before start (the client ignores seeds after the run
-            // loop exists); both calls run sequentially on the client actor.
-            if let cursor { await client.seedCursor(cursor) }
-            let stream = await client.start()
-            for await event in stream {
-                guard let self, !Task.isCancelled else { return }
-                // Sequential handling — see the ordering note on the type.
-                await self.handle(event)
-            }
-        }
-    }
+    // MARK: - Core session stream
 
-    private func handle(_ event: SSEClientEvent) async {
-        switch event {
-        case .stateChanged(let state):
-            reconnectNotice.update(state)
-            // Transport phases do not change the stores or transcript.
+    private func openCoreSession(_ core: BerryCoreHub) async {
+        do {
+            try await core.openSession(sessionId: sessionId)
+        } catch {
+            // The WS may still be connecting; `handleCoreReconnected` retries.
             return
-        case .handshake(let resume, let subscriptionId):
-            self.subscriptionId = subscriptionId
-            onHandshake(subscriptionId)
-            // `.ok` = the replay that follows covers the gap. Anything else
-            // (including the verdict-less first connect) cannot prove
-            // continuity for this filter set.
-            if resume != .ok {
-                recoverFromGap()
-            } else if let controller = windowController {
-                // A complete replay still says nothing about outstanding writes.
-                Task { try? await controller.reconcileQueuedState() }
-            }
-        case .event(let syncEvent):
-            await route(syncEvent)
         }
-        onStoreActivity?()
+        guard !stopped else { return }
+        await rebuildCoreTimeline(core)
+        subscriptionId = "core:\(sessionId)"
+        onHandshake(subscriptionId)
     }
 
-    private func route(_ event: SyncEvent) async {
-        switch event {
-        case .messageReceived, .messagesConsumed, .messageCancelled,
-             .messagesInvalidated, .scheduledMatured:
-            // Message-stream family → the open window (the controller
-            // re-checks the session id defensively).
-            if let controller = windowController {
-                await controller.onMessageEvent(event)
+    private func rebuildCoreTimeline(_ core: BerryCoreHub) async {
+        guard let timeline = try? await core.makeTimeline(sessionId: sessionId) else { return }
+        coreTimeline = timeline
+        coreRowsJson = await timeline.rowsJson()
+        coreTimelineRevision += 1
+    }
+
+    /// A core `event` notification for this session: feed the updated view +
+    /// `StateChange[]` to `TimelinePresenterFfi` and catch the window up.
+    func handleCoreEvent(_ event: BerryCoreLiveEvent) {
+        guard event.sessionId == sessionId else { return }
+        applyCoreChanges(changesJson: event.changesJson)
+    }
+
+    /// A core `state_changes` notification (snapshot/replay paths). Applied
+    /// only when the change list belongs to this session (or carries no
+    /// session id at all).
+    func handleCoreStateChanges(changesJson: String) {
+        guard changesTouchSession(changesJson) else { return }
+        applyCoreChanges(changesJson: changesJson)
+    }
+
+    private func applyCoreChanges(changesJson: String) {
+        guard let core = activeCore ?? coreProvider() else { return }
+        activeCore = core
+        Task { [weak self] in
+            guard let self else { return }
+            let viewJson = await core.sessionViewJson(sessionId: self.sessionId)
+            guard let viewJson, !self.stopped else { return }
+            if self.coreTimeline == nil {
+                self.coreTimeline = try? await core.makeTimeline(sessionId: self.sessionId)
             }
-        case .sessionRemoved(_, let removedId):
-            router.route(event, scope: .session(sessionId))
-            if removedId == sessionId {
-                isRemoved = true
-                invalidateTimelineRecovery()
-                // Web `clearMessageWindow` on session-removed.
-                await windows.clear(sessionId: sessionId)
-                onSessionRemoved?()
+            guard let timeline = self.coreTimeline else { return }
+            if let patch = try? await timeline.apply(sessionViewJson: viewJson, changesJson: changesJson) {
+                self.lastCorePatch = patch
+                self.coreRowsJson = await timeline.rowsJson()
+                self.coreTimelineRevision += 1
             }
-        default:
-            // `session-updated` (detail patch / full session), lifecycle,
-            // `machine-updated`, `toast` — the shared store fan-out.
-            router.route(event, scope: .session(sessionId))
+            self.scheduleWindowSync()
         }
     }
 
-    /// `resume: gap` on the session pipe (Android `requestFullResync` with a
-    /// session key): list + cached details + machines over REST, make sure
-    /// THIS detail exists even if it was never cached, and catch the window
-    /// up past any in-flight sync (web `resyncMessages`). Since M3a the
-    /// catch-up runs through `reconcileQueuedState()` — it begins with the
-    /// same draining tail sync and then verifies optimistic queued rows
-    /// against the hub (web queued-state reconciliation after a gap).
-    private func recoverFromGap() {
-        router.requestFullResync()
-        if sessionStore.detail(for: sessionId) == nil {
-            let store = sessionStore
-            let id = sessionId
-            Task { try? await store.loadSessionDetail(id) }
+    private func changesTouchSession(_ changesJson: String) -> Bool {
+        guard let value = decodeJSON(changesJson), case .array(let changes) = value else {
+            return false
         }
-        if let controller = windowController {
-            // Web fires the window recovery (`recoverWindowAfterGapResume`)
-            // and the queued-state reconciliation as two concurrent post-gap
-            // steps; the queued reconciliation's drain joins the recovery's
-            // run (or replaces it when it started first).
-            Task {
-                await controller.recoverAfterGapResume()
+        if changes.isEmpty { return false }
+        for change in changes {
+            if let sid = change["sessionId"]?.stringValue {
+                if sid == sessionId { return true }
+            } else {
+                // A change without a session id cannot be attributed; apply
+                // it and let the presenter ignore what it does not know.
+                return true
             }
-            Task {
-                do {
-                    try await controller.reconcileQueuedState()
-                } catch {
-                    // The reconcile's REST round trip failed — the tail sync
-                    // inside it already ran/flagged; nothing more to do.
-                }
+        }
+        return false
+    }
+
+    func handleCoreReconnected() {
+        guard !stopped, let core = activeCore ?? coreProvider() else { return }
+        activeCore = core
+        reconnectNotice.update(.connected)
+        coreOpenTask?.cancel()
+        coreOpenTask = Task { [weak self] in
+            await self?.openCoreSession(core)
+            self?.scheduleWindowSync()
+        }
+    }
+
+    func handleCoreDisconnected() {
+        guard !stopped else { return }
+        reconnectNotice.update(.backoff(attempt: 1))
+    }
+
+    /// Coalesced tail sync for the legacy window after core notifications.
+    private func scheduleWindowSync() {
+        guard !stopped, !windowSyncScheduled else { return }
+        windowSyncScheduled = true
+        windowSyncTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            guard let self, !Task.isCancelled else { return }
+            self.windowSyncScheduled = false
+            if let controller = self.windowController {
+                await controller.syncTail(ensureAfterCurrent: true)
             }
+            self.onStoreActivity?()
         }
     }
 }

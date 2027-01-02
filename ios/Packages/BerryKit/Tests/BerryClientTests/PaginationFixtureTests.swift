@@ -4,7 +4,7 @@ import BerryProtocol
 import Testing
 
 /// Pagination conformance suite: replays every op script in
-/// `shared/fixtures/pagination/` against the REAL `MessageWindowController`
+/// `ios/Fixtures/pagination/` against the REAL `MessageWindowController`
 /// (driven by a scripted `MessagesProviding`) and requires
 ///
 ///  - the exact same `GET /messages` requests, in order (`expectedRequests`,
@@ -32,15 +32,15 @@ struct PaginationFixtureTests {
 
     // MARK: - Fixture discovery (same #filePath scheme as ChatFixtureTests)
 
-    /// Repo-root `shared/fixtures`, resolved from this file's own location:
+    /// Vendored `ios/Fixtures`, resolved from this file's own location:
     /// `ios/Packages/BerryKit/Tests/BerryClientTests/…` → package root →
-    /// `../../../shared/fixtures`.
+    /// `../../Fixtures`.
     private static func fixturesDirectory() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Tests/BerryClientTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // package root: ios/Packages/BerryKit
-            .appendingPathComponent("../../../shared/fixtures")
+            .appendingPathComponent("../../Fixtures")
             .standardizedFileURL
     }
 
@@ -286,7 +286,7 @@ struct PaginationFixtureTests {
         }
     }
 
-    // MARK: - Projection (normative, shared/fixtures/README.md "expectedState")
+    // MARK: - Projection (normative, ios/Fixtures "expectedState")
 
     private static func projectOutcome(_ outcome: OlderLoadOutcome, label: String) -> JSONValue {
         switch outcome {

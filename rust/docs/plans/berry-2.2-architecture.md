@@ -252,6 +252,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
   4. **抽离 `contracts/` → 换核 → 物理退役 `shared/`**：将 `toolSemantics.v1.json`、`fixtures/`、`tokens/`、`icons/` 抽至纯静态、无 TS 源码的 `contracts/`，完成 Android/iOS 数据层换核与真机验证后，**物理删除 `shared/`、`android-next/`、`ios-next/`**，达成 **0 遗留旧栈 TS**（仅 `web`/`website`/`docs` 的呈现 UI 可为 TS/React，不含业务逻辑）。
 - **硬指标**：Android 非 UI 逻辑压降至 **`~5–10K LOC`**（消减 `~70–85K LOC`）、iOS 压降至 **`~4–6K LOC`**；杀进程重启后 SQLite 游标与含附件 Outbox 100% 恢复；真机 APNs/FCM + UniFFI `PushDecoder` E2E 送达；全仓 `shared/` + `android-next/` + `ios-next/` = **0 文件 / 0 引用**。
 - **明确非目标**：不重做 Android Compose / iOS SwiftUI 界面，严格坚持「换核不换 UI」。
+- **`2.2-W3-04` iOS 增量（本期）**：`BerryCore` 成为 `BerryKit` 的 Apple-only 产品并由 `Berry.xcodeproj` 的 `Berry` / `BerryTests` 目标链接（`BerryClientUniffi.xcframework` 覆盖 iOS device + simulator + Mac Catalyst，脚本 `build-uniffi-xcframework.sh` 与 `ios.yml`/`rust-check.yml` 同步构建）；`HubSession` 改用 `BerryCoreHub` 拥有状态/存储（SQLite）/WS+SSE 重连/namespace 订阅/会话与机器列表读取，`ChatSession` 改用 core `event`/`state_changes` 通知 + `TimelinePresenterFfi`（`BerryCoreTimeline`）替换会话级 SSE；`ios/` 测试/脚本/文档改读 vendored `ios/Fixtures/`（0 处 `shared/` 路径依赖）。剩余：`ChatModel`/`ChatInteractor`/`MessageWindow` 呈现主链切到 `RenderItem[]` 并物理删除旧 `NormalizeAgent`/`Reducer`。
 
 ### P8 · 机器级常驻 Agent Runtime 与任意目录访问（Owner 2027-01-01 拍板）
 

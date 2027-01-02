@@ -144,6 +144,10 @@ public final class SessionListStore: SessionListStoring {
     /// archive/delete. Optimistic list removal/rollback, filters and failed refreshes
     /// must not dismiss a client's currently selected session.
     @ObservationIgnored public var onListRefreshed: (@MainActor () -> Void)?
+    /// Optional BerryCore refresh (`2.2-W3-04`): when the hub's Rust core is
+    /// running it returns the projected rows; `nil` keeps the legacy REST
+    /// path (offline/tests).
+    @ObservationIgnored public var coreRefresh: (@MainActor () async throws -> [SessionSummary]?)?
     @ObservationIgnored public var onSessionRemoved: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private let api: APIClient
@@ -212,6 +216,12 @@ public final class SessionListStore: SessionListStoring {
     public func refresh() async throws {
         refreshGeneration += 1
         let generation = refreshGeneration
+        if let coreRefresh, let rows = try await coreRefresh() {
+            guard generation > lastAppliedRefresh else { return }
+            lastAppliedRefresh = generation
+            applyCoreSessions(rows)
+            return
+        }
         // Sample order = request start, so a response to an older in-flight
         // request cannot overwrite a newer clock observation.
         let clockOrder = hubClock.beginSample()
@@ -250,6 +260,25 @@ public final class SessionListStore: SessionListStoring {
             // verdict that came with the read is dropped with the projection it
             // no longer describes.
             return SummaryPatching.reconcileAttachedJob(next, cached: cachedRows[row.id])
+        }
+        setSessions(sortSessionSummaries(reconciled))
+        onListRefreshed?()
+    }
+
+    /// Replace the list with rows already fetched/projected by the Rust
+    /// BerryCore client (`2.2-W3-04`). Merges the same cached watermarks as
+    /// ``refresh()`` so a core-driven update cannot regress read state or the
+    /// user-input ordering clock.
+    public func applyCoreSessions(_ rows: [SessionSummary]) {
+        let cachedRows = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
+        let reconciled = rows.map { row -> SessionSummary in
+            var next = row
+            next.contentRevision = [cachedRows[row.id]?.contentRevision, row.contentRevision].compactMap { $0 }.max()
+            next.readState = SessionReadState.merge(cachedRows[row.id]?.readState, row.readState)
+            if let cached = cachedRows[row.id]?.lastUserMessageAt, cached > (row.lastUserMessageAt ?? Int.min) {
+                next.lastUserMessageAt = cached
+            }
+            return next
         }
         setSessions(sortSessionSummaries(reconciled))
         onListRefreshed?()

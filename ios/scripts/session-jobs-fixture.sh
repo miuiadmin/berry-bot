@@ -3,7 +3,7 @@
 # session-jobs-fixture.sh — run the session-job liveness conformance pair on this
 # machine.
 #
-# `shared/src/sessionJobs.fixtures.json` is read by two hand-written
+# `ios/Fixtures/sessionJobs.fixtures.json` is read by two hand-written
 # implementations of the same predicate: TypeScript `shared/src/sessionJobs.ts`
 # (via `bun test`, `shared/src/sessionJobs.fixtures.test.ts`) and Swift
 # `BerryProtocol.AttachedJob` (via `SessionJobLivenessFixtureTests.swift`). This
@@ -44,7 +44,7 @@ readonly HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/lib/swift-module-build.sh"
 
 readonly PKG="$BERRY_PACKAGE_DIR"
-readonly FIXTURE="$PKG/../../../shared/src/sessionJobs.fixtures.json"
+readonly FIXTURE="$PKG/../../Fixtures/sessionJobs.fixtures.json"
 
 if [ ! -f "$FIXTURE" ]; then
     printf 'FAIL  %s  the conformance file is missing: %s\n' "$LABEL" "$FIXTURE"

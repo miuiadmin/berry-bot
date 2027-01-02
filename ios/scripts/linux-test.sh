@@ -16,8 +16,8 @@
 #                      resolved deps survive and re-runs are incremental)
 #
 # How it works: the package is rsynced into $STAGE/ios/Packages/BerryKit and
-# the golden fixtures into $STAGE/shared/fixtures — replicating repo depth so
-# the tests' `#filePath`-relative `../../../shared/fixtures` resolution works
+# the vendored golden fixtures into $STAGE/ios/Fixtures — replicating repo
+# depth so the tests' `#filePath`-relative `../../Fixtures` resolution works
 # inside the container ($STAGE is mounted at /work). Fixes must be applied to
 # the REAL worktree files; every run re-stages, so the loop is:
 # edit real files -> run this script -> repeat.
@@ -25,12 +25,12 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PKG="$REPO_ROOT/ios/Packages/BerryKit"
-FIXTURES="$REPO_ROOT/shared/fixtures"
+FIXTURES="$REPO_ROOT/ios/Fixtures"
 
 IMAGE="${BERRY_SWIFT_IMAGE:-swift:6.1-noble}"
 STAGE="${BERRY_LINUX_STAGE:-${TMPDIR:-/tmp}/berrykit-linux-test-$(printf %s "$REPO_ROOT" | cksum | cut -d' ' -f1)}"
 
-mkdir -p "$STAGE/ios/Packages/BerryKit" "$STAGE/shared/fixtures"
+mkdir -p "$STAGE/ios/Packages/BerryKit" "$STAGE/ios/Fixtures"
 
 # --delete keeps the stage exact but (without --delete-excluded) leaves the
 # excluded .build in place, preserving incremental builds across runs.
@@ -39,7 +39,7 @@ rsync -a --delete \
   --exclude 'Sources/BerryUI' \
   --exclude 'Tests/BerryUITests' \
   "$PKG/" "$STAGE/ios/Packages/BerryKit/"
-rsync -a --delete "$FIXTURES/" "$STAGE/shared/fixtures/"
+rsync -a --delete "$FIXTURES/" "$STAGE/ios/Fixtures/"
 
 exec docker run --rm \
   -v "$STAGE":/work \

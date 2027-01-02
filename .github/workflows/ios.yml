@@ -24,6 +24,11 @@ jobs:
               run: swift test --package-path ios/Packages/BerryKit
             - name: Check synced UniFFI Swift bindings
               run: bash ios/scripts/sync-uniffi-bindings.sh --check
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: 1.97.0
+            - name: Host BerryCore FFI smoke (kernel/native SQLite + presenters)
+              run: bash ios/scripts/core-ffi-smoke.sh
             # The three harnesses. They exist because `swift test` is not the only
             # way a machine can be short of a test framework, and because each pins
             # a rule the package tests assert only through a fixture: the fixture
@@ -58,6 +63,15 @@ jobs:
               run: |
                   python3 ios/scripts/localizations.py --check
                   python3 -m unittest discover -s ios/scripts/tests -p 'test_localizations.py'
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: 1.97.0
+                  targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-ios-macabi,x86_64-apple-ios-macabi
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  workspaces: rust
+            - name: Build BerryClientUniffi.xcframework
+              run: bash rust/scripts/build-uniffi-xcframework.sh
             - name: Build Berry app for iOS Simulator
               run: BERRY_BUILD_GIT_SHA=$(git rev-parse --short=12 HEAD) xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
             - name: Transcript layout regression tests
@@ -93,6 +107,15 @@ jobs:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
             - name: Show toolchain versions
               run: xcodebuild -version
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: 1.97.0
+                  targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-ios-macabi,x86_64-apple-ios-macabi
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  workspaces: rust
+            - name: Build BerryClientUniffi.xcframework
+              run: bash rust/scripts/build-uniffi-xcframework.sh
             - name: Build Berry app for Mac Catalyst
               run: BERRY_BUILD_GIT_SHA=$(git rev-parse --short=12 HEAD) xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO
             # Dynamic Type overrides do not scale Mac-idiom windows, so the

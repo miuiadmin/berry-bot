@@ -132,7 +132,7 @@ jobs:
             - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
               with:
                   toolchain: 1.97.0
-                  targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+                  targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-ios-macabi,x86_64-apple-ios-macabi
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
               with:
                   workspaces: rust
@@ -150,8 +150,10 @@ jobs:
                   test -f "$XCF/Info.plist"
                   test -f "$XCF/ios-arm64/libberry_client_uniffi.a"
                   test -f "$XCF/ios-arm64_x86_64-simulator/libberry_client_uniffi.a"
+                  test -f "$XCF/ios-arm64_x86_64-maccatalyst/libberry_client_uniffi.a"
                   lipo -archs "$XCF/ios-arm64/libberry_client_uniffi.a"
                   lipo -archs "$XCF/ios-arm64_x86_64-simulator/libberry_client_uniffi.a"
+                  lipo -archs "$XCF/ios-arm64_x86_64-maccatalyst/libberry_client_uniffi.a"
             - name: Upload BerryClientUniffi.xcframework
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
               with:

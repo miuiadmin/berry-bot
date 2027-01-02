@@ -1,5 +1,5 @@
 // Runnable harness for the session-job liveness conformance file
-// (`shared/src/sessionJobs.fixtures.json`).
+// (`ios/Fixtures/sessionJobs.fixtures.json`).
 //
 // `swift test` cannot run in this repo: Command Line Tools ships no
 // `swift-testing` module, so the SPM test target (`BerryProtocolTests`) does not
@@ -28,7 +28,7 @@ struct SessionJobLivenessFixtureHarness {
             }
             print(
                 "PASS  session-jobs-fixture  \(document.cases.count) case(s) agree between "
-                    + "AttachedJob and shared/src/sessionJobs.ts, and \(document.noSample.cases.count) "
+                    + "AttachedJob and the vendored sessionJobs fixtures, and \(document.noSample.cases.count) "
                     + "`noSample` case(s) agree between `jobClaim(now:)` and `attachedJobClaim`"
             )
             exit(0)

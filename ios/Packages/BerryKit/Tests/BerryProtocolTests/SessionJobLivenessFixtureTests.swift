@@ -3,7 +3,7 @@ import BerryProtocol
 import Testing
 
 /// The Swift half of the session-job liveness conformance pair
-/// (`shared/src/sessionJobs.fixtures.json`). The TypeScript half is
+/// (`ios/Fixtures/sessionJobs.fixtures.json`). The TypeScript half is
 /// `shared/src/sessionJobs.fixtures.test.ts`; both read the same file, so a
 /// change to one implementation and not the other turns one of them red instead
 /// of letting iOS and the web describe the same row two ways (2026-12-11 audit,

@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Build `BerryClientUniffi.xcframework` for iOS (device arm64 + simulator arm64/x86_64).
+# Build `BerryClientUniffi.xcframework` for iOS (device arm64 + simulator
+# arm64/x86_64 + Mac Catalyst arm64/x86_64).
 #
-# Berry 2.2 `2.2-W2-05`: runs on a macOS host with full Xcode (`xcodebuild`)
-# and the three iOS Rust targets installed:
-#   aarch64-apple-ios      (iOS device, arm64)
-#   aarch64-apple-ios-sim  (iOS simulator, arm64)
-#   x86_64-apple-ios       (iOS simulator, x86_64)
+# Berry 2.2 `2.2-W2-05` / `2.2-W3-04`: runs on a macOS host with full Xcode
+# (`xcodebuild`) and the five iOS Rust targets installed:
+#   aarch64-apple-ios          (iOS device, arm64)
+#   aarch64-apple-ios-sim      (iOS simulator, arm64)
+#   x86_64-apple-ios           (iOS simulator, x86_64)
+#   aarch64-apple-ios-macabi   (Mac Catalyst, arm64)
+#   x86_64-apple-ios-macabi    (Mac Catalyst, x86_64)
 #
 # Usage:
 #   bash rust/scripts/build-uniffi-xcframework.sh
+#   bash rust/scripts/build-uniffi-xcframework.sh --ensure  # skip if already built
 #
 # Environment:
 #   CARGO_TARGET_DIR               cargo target dir (default: rust/target)
@@ -37,8 +41,18 @@ XCFRAMEWORK="BerryClientUniffi.xcframework"
 DEVICE_TARGET="aarch64-apple-ios"
 SIM_ARM_TARGET="aarch64-apple-ios-sim"
 SIM_X86_TARGET="x86_64-apple-ios"
-TARGETS=("$DEVICE_TARGET" "$SIM_ARM_TARGET" "$SIM_X86_TARGET")
+CAT_ARM_TARGET="aarch64-apple-ios-macabi"
+CAT_X86_TARGET="x86_64-apple-ios-macabi"
+TARGETS=("$DEVICE_TARGET" "$SIM_ARM_TARGET" "$SIM_X86_TARGET" "$CAT_ARM_TARGET" "$CAT_X86_TARGET")
 EXPORTED_SYMBOL="uniffi_berry_client_uniffi_fn_constructor_berryclientffi_open"
+ENSURE_ONLY=0
+for arg in "$@"; do
+    case "$arg" in
+        --ensure) ENSURE_ONLY=1 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        *) fail "unknown argument: $arg" ;;
+    esac
+done
 
 HEADER="$ROOT/crates/$CRATE/generated/swift/berry_client_uniffiFFI.h"
 MODULEMAP="$REPO_ROOT/ios/Packages/BerryKit/Sources/berry_client_uniffiFFI/include/module.modulemap"
@@ -50,6 +64,14 @@ fi
 OUT="${BERRY_UNIFFI_XCFRAMEWORK_OUT:-$TARGET_DIR/$XCFRAMEWORK}"
 if [[ "$OUT" != /* ]]; then
     OUT="$ROOT/$OUT"
+fi
+
+if [ "$ENSURE_ONLY" = "1" ] && [ -f "$OUT/Info.plist" ] \
+    && [ -f "$OUT/ios-arm64/$LIB_NAME" ] \
+    && [ -f "$OUT/ios-arm64_x86_64-simulator/$LIB_NAME" ] \
+    && [ -f "$OUT/ios-arm64_x86_64-maccatalyst/$LIB_NAME" ]; then
+    echo "==> up to date: $OUT"
+    exit 0
 fi
 
 [ "$(uname -s)" = "Darwin" ] || fail "macOS (Darwin) host required, got $(uname -s)"
@@ -80,6 +102,8 @@ done
 DEVICE_LIB="$TARGET_DIR/$DEVICE_TARGET/release/$LIB_NAME"
 SIM_ARM_LIB="$TARGET_DIR/$SIM_ARM_TARGET/release/$LIB_NAME"
 SIM_X86_LIB="$TARGET_DIR/$SIM_X86_TARGET/release/$LIB_NAME"
+CAT_ARM_LIB="$TARGET_DIR/$CAT_ARM_TARGET/release/$LIB_NAME"
+CAT_X86_LIB="$TARGET_DIR/$CAT_X86_TARGET/release/$LIB_NAME"
 
 DEVICE_ARCHS="$(lipo -archs "$DEVICE_LIB")"
 case " $DEVICE_ARCHS " in
@@ -92,7 +116,7 @@ esac
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/berry-uniffi-xcframework.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/sim" "$WORK/headers"
+mkdir -p "$WORK/sim" "$WORK/catalyst" "$WORK/headers"
 
 SIM_LIB="$WORK/sim/$LIB_NAME"
 libtool -static -o "$SIM_LIB" "$SIM_ARM_LIB" "$SIM_X86_LIB"
@@ -105,6 +129,17 @@ for arch in arm64 x86_64; do
     esac
 done
 
+CAT_LIB="$WORK/catalyst/$LIB_NAME"
+libtool -static -o "$CAT_LIB" "$CAT_ARM_LIB" "$CAT_X86_LIB"
+[ -s "$CAT_LIB" ] || fail "merged Catalyst staticlib is missing or empty: $CAT_LIB"
+CAT_ARCHS="$(lipo -archs "$CAT_LIB")"
+for arch in arm64 x86_64; do
+    case " $CAT_ARCHS " in
+        *" $arch "*) ;;
+        *) fail "merged Catalyst staticlib must contain $arch, got: '$CAT_ARCHS'" ;;
+    esac
+done
+
 cp "$HEADER" "$WORK/headers/berry_client_uniffiFFI.h"
 cp "$MODULEMAP" "$WORK/headers/module.modulemap"
 
@@ -113,6 +148,7 @@ echo "==> xcodebuild -create-xcframework -> $BUILD_OUT"
 xcodebuild -create-xcframework \
     -library "$DEVICE_LIB" -headers "$WORK/headers" \
     -library "$SIM_LIB" -headers "$WORK/headers" \
+    -library "$CAT_LIB" -headers "$WORK/headers" \
     -output "$BUILD_OUT"
 
 [ -d "$BUILD_OUT" ] || fail "xcodebuild did not create $BUILD_OUT"
@@ -143,6 +179,7 @@ verify_slice() {
 
 verify_slice "ios-arm64" arm64
 verify_slice "ios-arm64_x86_64-simulator" arm64 x86_64
+verify_slice "ios-arm64_x86_64-maccatalyst" arm64 x86_64
 
 mkdir -p "$(dirname "$OUT")"
 rm -rf "$OUT"

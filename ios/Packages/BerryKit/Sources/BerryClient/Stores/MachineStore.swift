@@ -39,6 +39,9 @@ public final class MachineStore: MachineListStoring {
     public private(set) var listRevision = 0
 
     @ObservationIgnored private let api: APIClient
+    /// Optional BerryCore refresh (`2.2-W3-04`); `nil` keeps the legacy REST
+    /// path (offline/tests).
+    @ObservationIgnored public var coreRefresh: (@MainActor () async throws -> [Machine]?)?
     @ObservationIgnored private let snapshot: DiskCache<[Machine]>?
     @ObservationIgnored private let refreshBatch: Duration
     @ObservationIgnored private var refreshQueued = false
@@ -67,10 +70,21 @@ public final class MachineStore: MachineListStoring {
     public func refresh() async throws {
         refreshGeneration += 1
         let generation = refreshGeneration
-        let list = try await api.listMachines()
+        let list: [Machine]
+        if let coreRefresh, let rows = try await coreRefresh() {
+            list = rows
+        } else {
+            list = try await api.listMachines()
+        }
         guard generation > lastAppliedRefresh else { return }
         lastAppliedRefresh = generation
         setMachines(list)
+    }
+
+    /// Replace the machine list with rows projected from the Rust BerryCore
+    /// client (`2.2-W3-04`).
+    public func applyCoreMachines(_ machines: [Machine]) {
+        setMachines(machines)
     }
 
     public func scheduleRefresh() {

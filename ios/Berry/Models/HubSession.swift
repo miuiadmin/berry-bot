@@ -1,5 +1,6 @@
 import Foundation
 import BerryClient
+import BerryCore
 import BerryProtocol
 import Observation
 
@@ -72,9 +73,15 @@ final class HubSession {
     /// back to pairing with a banner.
     @ObservationIgnored var onTerminalAuthFailure: (@MainActor () -> Void)?
 
-    @ObservationIgnored private let router: SyncEventRouter
-    @ObservationIgnored private var sse: SSEClient?
-    @ObservationIgnored private var consumeTask: Task<Void, Never>?
+    /// Rust BerryCore runtime for this hub (`2.2-W3-04`): SQLite-backed
+    /// state/outbox, WS/SSE state machine and list/machine reads. Created on
+    /// the first foreground; the legacy REST stores remain the UI caches it
+    /// feeds.
+    @ObservationIgnored private var core: BerryCoreHub?
+    @ObservationIgnored private var coreTask: Task<Void, Never>?
+    @ObservationIgnored private var coreStarting = false
+    @ObservationIgnored private let coreDBPath: String
+    @ObservationIgnored private let initialToken: String
     @ObservationIgnored private var reportedAuthFailure = false
     @ObservationIgnored private var isShutDown = false
     private(set) var capabilityRevision = 0
@@ -101,8 +108,10 @@ final class HubSession {
         guard let baseURL = URL(string: hubUrl) else { return nil }
         self.hubUrl = hubUrl
         self.baseURL = baseURL
-        let storedJWT = (try? credentialStore.credentials(forHub: hubUrl))?.jwt
+        let storedCredentials = try? credentialStore.credentials(forHub: hubUrl)
+        let storedJWT = storedCredentials?.jwt
         let claims = storedJWT.flatMap { JWT.claims(from: $0) }
+        self.initialToken = storedJWT ?? storedCredentials?.accessToken ?? ""
         let authManager = AuthManager(
             baseURL: baseURL,
             credentialStore: credentialStore,
@@ -121,6 +130,7 @@ final class HubSession {
         self.localScope = "\(hubUrl):\(account)"
         let snapshotDirectory = SnapshotLocations.directory(forHub: hubUrl)
             .appendingPathComponent(account, isDirectory: true)
+        self.coreDBPath = snapshotDirectory.appendingPathComponent("core.sqlite3").path
         self.journal = ContinuityJournal(directory: snapshotDirectory)
         let sessionStore = SessionListStore(api: api, snapshotDirectory: snapshotDirectory)
         let machineStore = MachineStore(api: api, snapshotDirectory: snapshotDirectory)
@@ -148,7 +158,6 @@ final class HubSession {
         self.visibility = VisibilityReporter(setVisibility: { subscriptionId, visibility in
             try await api.setVisibility(subscriptionId: subscriptionId, visibility: visibility)
         })
-        self.router = SyncEventRouter(sessions: sessionStore, machines: machineStore)
         sessionStore.onListRefreshed = { [weak self] in self?.warmRecentWindows() }
         sessionStore.onSessionRemoved = { [weak self] sessionId in
             Task { await api.previews.remove(sessionId) }
@@ -162,6 +171,17 @@ final class HubSession {
             } else {
                 self.sessionRemoval = SessionRemoval(sessionId: sessionId)
             }
+        }
+        // Core-backed refresh (`2.2-W3-04`): when the Rust core is running
+        // the stores read the projected `/api/v1` list through it; before the
+        // first foreground (or in tests) they keep the legacy REST path.
+        sessionStore.coreRefresh = { [weak self] in
+            guard let self, let core = self.core else { return nil }
+            return try await core.refreshSessionSummaries()
+        }
+        machineStore.coreRefresh = { [weak self] in
+            guard let self, let core = self.core else { return nil }
+            return try await core.refreshMachines()
         }
     }
 
@@ -203,7 +223,8 @@ final class HubSession {
                     key: "session:\(sessionId)",
                     subscriptionId: subscriptionId
                 )
-            }
+            },
+            coreProvider: { [weak self] in self?.activeCoreForChat() }
         )
     }
 
@@ -270,8 +291,9 @@ final class HubSession {
         }
     }
 
-    /// First call starts the global SSE subscription; later calls resume a
-    /// suspended one (which distrusts sockets silent for 45 s or more).
+    /// Starts this hub's Rust `BerryCoreHub` (persistent WS/SSE state machine,
+    /// SQLite state/outbox, namespace subscription and visibility), then
+    /// forwards the foreground transition to the active chat.
     func enterForeground() {
         guard !isShutDown, !reportedAuthFailure else { return }
         foreground = true
@@ -284,11 +306,7 @@ final class HubSession {
                 self?.checkDeliveries()
             }
         }
-        if let sse {
-            Task { await sse.resume() }
-        } else {
-            startGlobalSSE()
-        }
+        _ = ensureCoreStarted()
         activeChat?.enterForeground()
         visibility.setForeground(true)
         lastSeenStore.setForeground(true)
@@ -314,15 +332,18 @@ final class HubSession {
         }
     }
 
-    /// Parks the SSE retry loop; a live connection is left to the OS. Also
-    /// forces the debounced store snapshots to disk — background is the last
-    /// reliable moment before a possible process kill.
+    /// Marks the core page hidden (Web Push wakeups) and flushes the core's
+    /// SQLite state plus the legacy debounced store snapshots to disk —
+    /// background is the last reliable moment before a possible process kill.
     func enterBackground() {
         foreground = false
         discovery?.cancel()
         warmTask?.cancel()
-        if let sse {
-            Task { await sse.suspend() }
+        if let core {
+            Task { [core] in
+                try? await core.setVisibility(false)
+                try? await core.savePersistedState()
+            }
         }
         activeChat?.enterBackground()
         visibility.setForeground(false)
@@ -352,73 +373,120 @@ final class HubSession {
         activeChat?.stop()
         activeChat = nil
         openChatSessionId = nil
-        consumeTask?.cancel()
-        consumeTask = nil
-        if let sse {
-            self.sse = nil
-            Task { await sse.stop() }
+        coreTask?.cancel()
+        coreTask = nil
+        if let core {
+            self.core = nil
+            Task { await core.shutdown() }
         }
         connectionState = .idle
     }
 
-    // MARK: - Global SSE
+    // MARK: - BerryCore (2.2-W3-04)
 
-    private func startGlobalSSE() {
-        let auth = authManager
-        let configuration = SSEClientConfiguration(
-            baseUrl: baseURL,
-            tokenProvider: { [weak self] in
-                do {
-                    return try await auth.validToken()
-                } catch AuthError.reauthenticationRequired {
-                    // Terminal: only re-pairing recovers. Surface once on the
-                    // main actor; returning nil parks the SSE loop in backoff
-                    // until AppModel shuts this session down.
-                    let session = self // weak capture, may already be gone
-                    Task { @MainActor in
-                        session?.handleTerminalAuthFailure()
-                    }
-                    return nil
-                } catch {
-                    // Transient (offline, hub restarting): the SSE loop backs
-                    // off and asks again.
-                    return nil
-                }
-            },
-            scope: .global
-        )
-        let client = SSEClient(configuration: configuration, pathObserver: NWPathObserver())
-        sse = client
-        consumeTask = Task { [weak self] in
-            let stream = await client.start()
-            for await event in stream {
-                guard let self, !Task.isCancelled else { return }
-                self.handle(event)
+    /// Opens (once) this hub's Rust BerryCore runtime: SQLite-backed state +
+    /// outbox, persistent WS with reconnect, namespace subscription and
+    /// visibility reporting. All core notifications are consumed on the main
+    /// actor in arrival order.
+    @discardableResult
+    private func ensureCoreStarted() -> BerryCoreHub? {
+        if let core { return core }
+        if coreStarting { return nil }
+        coreStarting = true
+        connectionState = .connecting
+        Task { @MainActor [weak self] in
+            guard let self, !self.isShutDown else { return }
+            let token: String
+            do {
+                token = try await self.authManager.validToken()
+            } catch AuthError.reauthenticationRequired {
+                self.coreStarting = false
+                self.handleTerminalAuthFailure()
+                return
+            } catch {
+                token = self.initialToken
             }
+            guard !self.isShutDown else { self.coreStarting = false; return }
+            let config = BerryCoreConfig(hubUrl: self.hubUrl, token: token)
+            guard let opened = try? BerryCoreHub.open(config: config, dbPath: self.coreDBPath) else {
+                self.coreStarting = false
+                return
+            }
+            self.coreStarting = false
+            self.core = opened
+            self.coreTask = Task { [weak self, opened] in
+                for await notification in opened.notifications {
+                    guard let self, !Task.isCancelled else { return }
+                    self.handleCoreNotification(notification)
+                }
+            }
+            Task { [opened] in
+                _ = try? await opened.loadPersistedState()
+                try? await opened.subscribeNamespace(nil)
+                try? await opened.setVisibility(true)
+                try? await opened.connectPersistent()
+            }
+        }
+        return nil
+    }
+
+    /// Core handle for an opened chat. Only starts the core when the hub is
+    /// actually foregrounded (tests build a `HubSession` without lifecycle).
+    private func activeCoreForChat() -> BerryCoreHub? {
+        if let core { return core }
+        return foreground ? ensureCoreStarted() : nil
+    }
+
+    private func handleCoreNotification(_ notification: BerryCoreNotification) {
+        let decoded = BerryCoreDecodedNotification.decode(
+            kind: notification.kind,
+            payloadJson: notification.payloadJson
+        )
+        switch decoded.payload {
+        case .connected:
+            connectionState = .connected
+            lastResumeVerdict = .ok
+            refreshCoreSessions()
+            refreshCoreMachines()
+            activeChat?.handleCoreReconnected()
+        case .disconnected:
+            connectionState = .backoff(attempt: 1)
+            lastResumeVerdict = .gap
+            activeChat?.handleCoreDisconnected()
+        case .sessionsChanged:
+            refreshCoreSessions()
+        case .machinesChanged:
+            refreshCoreMachines()
+        case .stateChanges(let changesJson):
+            activeChat?.handleCoreStateChanges(changesJson: changesJson)
+        case .event(let event):
+            if activeChat?.sessionId == event.sessionId {
+                activeChat?.handleCoreEvent(event)
+            }
+        case .error, .scopeSubscribed, .botsChanged, .hubFrame, .other:
+            break
+        }
+    }
+
+    private func refreshCoreSessions() {
+        guard let core else { return }
+        Task { @MainActor [weak self] in
+            guard let rows = try? await core.refreshSessionSummaries() else { return }
+            self?.sessionStore.applyCoreSessions(rows)
+        }
+    }
+
+    private func refreshCoreMachines() {
+        guard let core else { return }
+        Task { @MainActor [weak self] in
+            guard let rows = try? await core.refreshMachines() else { return }
+            self?.machineStore.applyCoreMachines(rows)
         }
     }
 
     private func checkDeliveries() {
         guard foreground, !isShutDown, !journal.sends.isEmpty else { return }
         Task { [journal, api, windows] in await journal.reconcile(api: api, windows: windows) }
-    }
-
-    private func handle(_ event: SSEClientEvent) {
-        switch event {
-        case .stateChanged(let state):
-            connectionState = state
-        case .handshake(let resume, let subscriptionId):
-            lastResumeVerdict = resume
-            self.subscriptionId = subscriptionId
-            visibility.onHandshake(key: "global", subscriptionId: subscriptionId)
-            // `.ok` = the replay that follows covers every missed event, so
-            // the REST resync is skipped; `.gap` triggers the full refetch
-            // (session list + cached details + machines).
-            router.handleHandshake(resume: resume)
-            checkDeliveries()
-        case .event(let syncEvent):
-            router.route(syncEvent, scope: .global)
-        }
     }
 
     private func handleTerminalAuthFailure() {

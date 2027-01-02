@@ -3,13 +3,13 @@ import BerryProtocol
 import Testing
 
 /// Checks of the mode/flavor catalogs: exhaustively against the generated
-/// `shared/fixtures/catalogs/modes.json` (track K, from `shared/src/modes.ts`),
+/// `ios/Fixtures/catalogs/modes.json` (track K, from `shared/src/modes.ts`),
 /// plus inline spot checks transcribed from `shared/src/modes.ts`,
 /// `shared/src/flavors.ts`, and `shared/src/copilotModes.ts` for fast
 /// diagnosis when the generated catalog and the port disagree.
 @Suite("Mode and flavor catalogs")
 struct CatalogTests {
-    // MARK: - Generated catalog (shared/fixtures/catalogs/modes.json)
+    // MARK: - Generated catalog (ios/Fixtures/catalogs/modes.json)
 
     private struct GeneratedModesCatalog: Decodable {
         struct PermissionEntry: Decodable {
@@ -29,13 +29,13 @@ struct CatalogTests {
 
     /// Same resolution as FixtureDecodingTests: this file lives in
     /// `ios/Packages/BerryKit/Tests/BerryProtocolTests/`, so the package root is
-    /// three levels up and the repo fixtures sit at `../../../shared/fixtures`.
+    /// three levels up and the repo fixtures sit at `../../Fixtures`.
     private static func generatedCatalogURL() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Tests/BerryProtocolTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // package root: ios/Packages/BerryKit
-            .appendingPathComponent("../../../shared/fixtures/catalogs/modes.json")
+            .appendingPathComponent("../../Fixtures/catalogs/modes.json")
             .standardizedFileURL
     }
 
