@@ -254,13 +254,20 @@ pub(crate) async fn handle_command_receipt(
     // placeholder is still unstarted (older runners). Settle the placeholder
     // so the session is not stuck "starting" and reconciliation does not hand
     // the same prompt out forever.
-    if matches!(receipt.state.as_str(), "duplicate" | "applied")
-        && crate::queue_reconcile::settle_duplicate_prompt(state, &receipt.command_id).await
-    {
-        tracing::info!(
-            command_id = %receipt.command_id,
-            "a duplicate prompt the runner already completed is settled"
-        );
+    if matches!(receipt.state.as_str(), "duplicate" | "applied") {
+        // Close the ledger job first so its terminal error code records the
+        // duplicate cause; the legacy placeholder settlement that follows then
+        // sees an already-terminal job.
+        crate::turn_ledger::on_command_duplicate(state, &receipt.command_id).await;
+        if crate::queue_reconcile::settle_duplicate_prompt(state, &receipt.command_id).await {
+            tracing::info!(
+                command_id = %receipt.command_id,
+                "a duplicate prompt the runner already completed is settled"
+            );
+        }
+    }
+    if receipt.state == "accepted" {
+        crate::turn_ledger::on_command_accepted(state, &receipt.command_id).await;
     }
     // A prompt's `accepted` receipt says the runner received the command: its
     // message moves from `sent` to `dispatched` and the session row stops

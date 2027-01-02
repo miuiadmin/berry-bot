@@ -49342,6 +49342,13 @@
           "$ref": "#/$defs/TurnJobClass",
           "default": "interactive"
         },
+        "commandId": {
+          "description": "The hub command that offered this job to the runner (`hub.command.prompt`\ncommandId), once offered. Lets runner receipts fence the exact job.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "firstLeasedAtMs": {
           "description": "Hub-clock ms of the first lease, immutable once set.",
           "format": "int64",
@@ -49924,6 +49931,13 @@
             "class": {
               "$ref": "#/$defs/TurnJobClass",
               "default": "interactive"
+            },
+            "commandId": {
+              "description": "The hub command that offered this job to the runner (`hub.command.prompt`\ncommandId), once offered. Lets runner receipts fence the exact job.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "firstLeasedAtMs": {
               "description": "Hub-clock ms of the first lease, immutable once set.",

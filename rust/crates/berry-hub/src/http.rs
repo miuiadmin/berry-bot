@@ -1210,7 +1210,7 @@ pub(crate) async fn dispatch_prompt_in(
             Some(cid) if !cid.trim().is_empty() => cid.to_string(),
             _ => state.gen_id("msg"),
         };
-        ledger::offer_direct(state, session_id, &msg_id, &turn_id, now).await;
+        ledger::offer_direct(state, session_id, &msg_id, &command_id, &turn_id, now).await;
         // Remembered past the placeholder: should its connection go and the
         // prompt come back as never accepted, the turn's `turn.started` —
         // heard later, in a replay — still says which prompt it runs.

@@ -19,7 +19,7 @@ use sqlx::mysql::MySqlRow;
 
 use crate::{Result, Store, StoreError};
 
-const TURN_JOB_COLUMNS: &str = "job_id, session_id, prompt_message_id, job_class, turn_id, \
+const TURN_JOB_COLUMNS: &str = "job_id, session_id, prompt_message_id, command_id, job_class, turn_id, \
     attempt, revision, phase, blocked_by, lease_id, conn_id, leased_at_ms, lease_expires_at_ms, \
     accepted_at_ms, started_at_ms, last_progress_at_ms, cancel_requested_at_ms, ended_at_ms, \
     outcome, error_code, queued_at_ms, first_leased_at_ms, created_at_ms, updated_at_ms";
@@ -28,7 +28,7 @@ const TURN_JOB_UPDATE: &str = "UPDATE turn_jobs SET turn_id = ?, attempt = ?, re
     phase = ?, blocked_by = ?, lease_id = ?, conn_id = ?, leased_at_ms = ?, \
     lease_expires_at_ms = ?, accepted_at_ms = ?, started_at_ms = ?, \
     last_progress_at_ms = ?, cancel_requested_at_ms = ?, ended_at_ms = ?, outcome = ?, \
-    error_code = ?, first_leased_at_ms = ?, updated_at_ms = ? \
+    error_code = ?, first_leased_at_ms = ?, command_id = ?, updated_at_ms = ? \
     WHERE job_id = ? AND revision = ? AND attempt = ? AND phase = ? AND (lease_id <=> ?)";
 
 fn enum_token<T: Serialize>(value: &T, field: &str) -> Result<String> {
@@ -68,6 +68,7 @@ fn optional_i64(value: Option<u64>, field: &str) -> Result<Option<i64>> {
 
 struct JobColumns {
     prompt_message_id: Option<String>,
+    command_id: Option<String>,
     job_class: String,
     turn_id: Option<String>,
     attempt: i64,
@@ -91,6 +92,7 @@ struct JobColumns {
 fn job_columns(job: &TurnJob) -> Result<JobColumns> {
     let mut columns = JobColumns {
         prompt_message_id: job.prompt_message_id.clone(),
+        command_id: job.command_id.clone(),
         job_class: enum_token(&job.class, "job_class")?,
         turn_id: job.turn_id.clone(),
         attempt: i64::from(job.attempt),
@@ -179,6 +181,7 @@ fn row_to_job(row: &MySqlRow) -> Result<TurnJob> {
     let job_id: String = row.try_get("job_id")?;
     let session_id: String = row.try_get("session_id")?;
     let prompt_message_id: Option<String> = row.try_get("prompt_message_id")?;
+    let command_id: Option<String> = row.try_get("command_id")?;
     let job_class: String = row.try_get("job_class")?;
     let class: TurnJobClass = parse_token(&job_class, "job_class")?;
     let turn_id: Option<String> = row.try_get("turn_id")?;
@@ -251,6 +254,7 @@ fn row_to_job(row: &MySqlRow) -> Result<TurnJob> {
         job_id,
         session_id,
         prompt_message_id,
+        command_id,
         class,
         turn_id,
         attempt,
@@ -280,16 +284,17 @@ impl Store {
         let columns = job_columns(job)?;
         let res = sqlx::query(
             "INSERT INTO turn_jobs \
-             (job_id, session_id, prompt_message_id, job_class, turn_id, attempt, revision, \
+             (job_id, session_id, prompt_message_id, command_id, job_class, turn_id, attempt, revision, \
               phase, blocked_by, lease_id, conn_id, leased_at_ms, lease_expires_at_ms, \
               accepted_at_ms, started_at_ms, last_progress_at_ms, cancel_requested_at_ms, \
               ended_at_ms, outcome, error_code, queued_at_ms, first_leased_at_ms, \
               created_at_ms, updated_at_ms) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&job.job_id)
         .bind(&job.session_id)
         .bind(&columns.prompt_message_id)
+        .bind(&columns.command_id)
         .bind(&columns.job_class)
         .bind(&columns.turn_id)
         .bind(columns.attempt)
@@ -378,6 +383,28 @@ impl Store {
         row.as_ref().map(row_to_job).transpose()
     }
 
+    /// Attach the offering command id to a queued job that did not have one
+    /// yet (expand-window tolerance); a job already naming a command keeps it.
+    pub async fn attach_turn_job_command(&self, job_id: &str, command_id: &str) -> Result<()> {
+        sqlx::query("UPDATE turn_jobs SET command_id = ? WHERE job_id = ? AND command_id IS NULL")
+            .bind(command_id)
+            .bind(job_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The job offered to the runner under `command_id` (if any), for
+    /// receipt-driven accept/duplicate reconciliation.
+    pub async fn find_turn_job_by_command_id(&self, command_id: &str) -> Result<Option<TurnJob>> {
+        let sql = format!("SELECT {TURN_JOB_COLUMNS} FROM turn_jobs WHERE command_id = ? LIMIT 1");
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(command_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(row_to_job).transpose()
+    }
+
     /// Fetch the job that a prompt message enqueued in a session, for
     /// idempotent enqueue / retry lookups.
     pub async fn find_turn_job_by_prompt(
@@ -404,7 +431,7 @@ impl Store {
         &self,
         machine_id: &str,
     ) -> Result<Vec<TurnJob>> {
-        let sql = "SELECT tj2.job_id, tj2.session_id, tj2.prompt_message_id, tj2.job_class,                    tj2.turn_id, tj2.attempt, tj2.revision, tj2.phase, tj2.blocked_by,                    tj2.lease_id, tj2.conn_id, tj2.leased_at_ms, tj2.lease_expires_at_ms,                    tj2.accepted_at_ms, tj2.started_at_ms, tj2.last_progress_at_ms,                    tj2.cancel_requested_at_ms, tj2.ended_at_ms, tj2.outcome, tj2.error_code,                    tj2.queued_at_ms, tj2.first_leased_at_ms, tj2.created_at_ms, tj2.updated_at_ms             FROM turn_jobs tj2             JOIN sessions s ON s.id = tj2.session_id             WHERE s.machine_id = ?               AND tj2.phase = 'queued'               AND tj2.job_id = (                   SELECT head.job_id FROM turn_jobs head                   WHERE head.session_id = tj2.session_id AND head.phase = 'queued'                   ORDER BY head.queued_at_ms ASC, head.job_id ASC LIMIT 1               )               AND NOT EXISTS (                   SELECT 1 FROM turn_jobs in_flight                   WHERE in_flight.session_id = tj2.session_id                     AND in_flight.phase IN ('leased', 'accepted', 'running', 'cancelling')               )             ORDER BY (CASE WHEN tj2.job_class = 'background' THEN 1 ELSE 0 END),                      tj2.queued_at_ms ASC, tj2.job_id ASC";
+        let sql = "SELECT tj2.job_id, tj2.session_id, tj2.prompt_message_id, tj2.command_id, tj2.job_class,                    tj2.turn_id, tj2.attempt, tj2.revision, tj2.phase, tj2.blocked_by,                    tj2.lease_id, tj2.conn_id, tj2.leased_at_ms, tj2.lease_expires_at_ms,                    tj2.accepted_at_ms, tj2.started_at_ms, tj2.last_progress_at_ms,                    tj2.cancel_requested_at_ms, tj2.ended_at_ms, tj2.outcome, tj2.error_code,                    tj2.queued_at_ms, tj2.first_leased_at_ms, tj2.created_at_ms, tj2.updated_at_ms             FROM turn_jobs tj2             JOIN sessions s ON s.id = tj2.session_id             WHERE s.machine_id = ?               AND tj2.phase = 'queued'               AND tj2.job_id = (                   SELECT head.job_id FROM turn_jobs head                   WHERE head.session_id = tj2.session_id AND head.phase = 'queued'                   ORDER BY head.queued_at_ms ASC, head.job_id ASC LIMIT 1               )               AND NOT EXISTS (                   SELECT 1 FROM turn_jobs in_flight                   WHERE in_flight.session_id = tj2.session_id                     AND in_flight.phase IN ('leased', 'accepted', 'running', 'cancelling')               )             ORDER BY (CASE WHEN tj2.job_class = 'background' THEN 1 ELSE 0 END),                      tj2.queued_at_ms ASC, tj2.job_id ASC";
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(machine_id)
             .fetch_all(&self.pool)
@@ -456,6 +483,7 @@ impl Store {
             .bind(&columns.outcome)
             .bind(&columns.error_code)
             .bind(columns.first_leased_at_ms)
+            .bind(columns.command_id)
             .bind(now_ms)
             .bind(&current.job_id)
             .bind(

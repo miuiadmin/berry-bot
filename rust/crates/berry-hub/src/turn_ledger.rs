@@ -43,17 +43,27 @@ async fn ensure_queued(
     state: &AppState,
     session_id: &str,
     prompt_message_id: &str,
+    command_id: Option<&str>,
     blocked_by: BlockedBy,
     now_ms: i64,
 ) -> Result<Option<TurnJob>, StoreError> {
-    if let Some(existing) = state
+    if let Some(mut existing) = state
         .store
         .find_turn_job_by_prompt(session_id, prompt_message_id)
         .await?
     {
+        if existing.command_id.is_none()
+            && let Some(command_id) = command_id.map(str::trim).filter(|id| !id.is_empty())
+        {
+            state
+                .store
+                .attach_turn_job_command(&existing.job_id, command_id)
+                .await?;
+            existing.command_id = Some(command_id.to_string());
+        }
         return Ok(Some(existing));
     }
-    let job = TurnJob::queued(
+    let mut job = TurnJob::queued(
         state.gen_id("job"),
         session_id,
         Some(prompt_message_id.to_string()),
@@ -61,6 +71,9 @@ async fn ensure_queued(
         now_ms,
         blocked_by,
     );
+    if let Some(command_id) = command_id.map(str::trim).filter(|id| !id.is_empty()) {
+        job = job.with_command_id(command_id);
+    }
     match state.store.insert_turn_job(&job, now_ms).await {
         Ok(inserted) => Ok(Some(inserted)),
         Err(StoreError::Conflict(_)) => Ok(state
@@ -135,10 +148,20 @@ pub(crate) async fn enqueue_prompt_best_effort(
     state: &AppState,
     session_id: &str,
     prompt_message_id: &str,
+    command_id: Option<&str>,
     blocked_by: BlockedBy,
     now_ms: i64,
 ) -> Option<TurnJob> {
-    match ensure_queued(state, session_id, prompt_message_id, blocked_by, now_ms).await {
+    match ensure_queued(
+        state,
+        session_id,
+        prompt_message_id,
+        command_id,
+        blocked_by,
+        now_ms,
+    )
+    .await
+    {
         Ok(job) => job,
         Err(err) => {
             tracing::warn!(error = %err, session_id, prompt_message_id, "turn ledger enqueue failed");
@@ -149,16 +172,39 @@ pub(crate) async fn enqueue_prompt_best_effort(
 
 /// Offer a queued prompt to a runner: Queued -> Leased under a fresh lease,
 /// issuing `SendPrompt`. Returns the persisted job when the offer committed.
-pub(crate) async fn offer_prompt_best_effort(
-    state: &AppState,
-    session_id: &str,
-    prompt_message_id: &str,
-    turn_id: &str,
-    lease_id: &str,
+pub(crate) struct OfferPrompt<'a> {
+    session_id: &'a str,
+    prompt_message_id: &'a str,
+    command_id: &'a str,
+    turn_id: &'a str,
+    lease_id: &'a str,
     blocked_by: BlockedBy,
     now_ms: i64,
+}
+
+pub(crate) async fn offer_prompt_best_effort(
+    state: &AppState,
+    offer: OfferPrompt<'_>,
 ) -> Option<TurnJob> {
-    let job = match ensure_queued(state, session_id, prompt_message_id, blocked_by, now_ms).await {
+    let OfferPrompt {
+        session_id,
+        prompt_message_id,
+        command_id,
+        turn_id,
+        lease_id,
+        blocked_by,
+        now_ms,
+    } = offer;
+    let job = match ensure_queued(
+        state,
+        session_id,
+        prompt_message_id,
+        Some(command_id),
+        blocked_by,
+        now_ms,
+    )
+    .await
+    {
         Ok(Some(job)) => job,
         Ok(None) => return None,
         Err(err) => {
@@ -191,6 +237,7 @@ pub(crate) async fn enqueue_for_session(
     session_id: &str,
     machine_id: Option<&str>,
     prompt_message_id: &str,
+    command_id: &str,
     now_ms: i64,
 ) {
     let blocked_by = if crate::queue::active_turn(state, session_id).await.is_some() {
@@ -208,7 +255,15 @@ pub(crate) async fn enqueue_for_session(
     } else {
         BlockedBy::RunnerOffline
     };
-    enqueue_prompt_best_effort(state, session_id, prompt_message_id, blocked_by, now_ms).await;
+    enqueue_prompt_best_effort(
+        state,
+        session_id,
+        prompt_message_id,
+        Some(command_id),
+        blocked_by,
+        now_ms,
+    )
+    .await;
 }
 
 /// Offer a directly dispatched prompt (generating a lease + using the hub
@@ -217,18 +272,22 @@ pub(crate) async fn offer_direct(
     state: &AppState,
     session_id: &str,
     prompt_message_id: &str,
+    command_id: &str,
     turn_id: &str,
     now_ms: i64,
 ) {
     let lease_id = state.gen_id("lease");
     offer_prompt_best_effort(
         state,
-        session_id,
-        prompt_message_id,
-        turn_id,
-        &lease_id,
-        BlockedBy::PriorityWait,
-        now_ms,
+        OfferPrompt {
+            session_id,
+            prompt_message_id,
+            command_id,
+            turn_id,
+            lease_id: &lease_id,
+            blocked_by: BlockedBy::PriorityWait,
+            now_ms,
+        },
     )
     .await;
 }
@@ -238,17 +297,21 @@ pub(crate) async fn offer_queued(
     state: &AppState,
     session_id: &str,
     prompt_message_id: &str,
+    command_id: &str,
     turn_id: &str,
 ) {
     let lease_id = state.gen_id("lease");
     offer_prompt_best_effort(
         state,
-        session_id,
-        prompt_message_id,
-        turn_id,
-        &lease_id,
-        BlockedBy::PriorityWait,
-        crate::state::now_ms(),
+        OfferPrompt {
+            session_id,
+            prompt_message_id,
+            command_id,
+            turn_id,
+            lease_id: &lease_id,
+            blocked_by: BlockedBy::PriorityWait,
+            now_ms: crate::state::now_ms(),
+        },
     )
     .await;
 }
@@ -364,6 +427,7 @@ pub(crate) async fn on_turn_started_best_effort(
                 state,
                 session_id,
                 prompt_message_id,
+                None,
                 BlockedBy::PriorityWait,
                 now,
             )
@@ -627,6 +691,70 @@ pub(crate) async fn on_prompt_requeued_best_effort(
             blocked_by: BlockedBy::RunnerOffline,
         },
         now_ms,
+    )
+    .await;
+}
+
+/// The runner's `accepted` receipt: the leased job is now `Accepted` under
+/// the same lease. A late/duplicate receipt for a terminal or already
+/// accepted job is ignored by the reducer fence.
+pub(crate) async fn on_command_accepted(state: &AppState, command_id: &str) {
+    let job = match state.store.find_turn_job_by_command_id(command_id).await {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, command_id, "turn ledger lookup by command failed");
+            return;
+        }
+    };
+    if !matches!(job.state, TurnJobState::Leased { .. }) {
+        return;
+    }
+    let lease_id = job.state.lease_id().map(str::to_string);
+    apply_command(
+        state,
+        "command:accepted",
+        &job,
+        lease_id.as_deref(),
+        TurnJobAction::Accept,
+        crate::state::now_ms(),
+    )
+    .await;
+}
+
+/// A runner answered a prompt it had already completed earlier (`duplicate`
+/// receipt or an `applied` receipt on an unstarted placeholder): the ledger
+/// job ends as cancelled with `duplicate_prompt`, freeing the session.
+pub(crate) async fn on_command_duplicate(state: &AppState, command_id: &str) {
+    let job = match state.store.find_turn_job_by_command_id(command_id).await {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, command_id, "turn ledger lookup for duplicate failed");
+            return;
+        }
+    };
+    if job.state.is_terminal() {
+        return;
+    }
+    let lease_id = job.state.lease_id().map(str::to_string);
+    let action = if job.state.is_queued() {
+        TurnJobAction::Cancel {
+            reason: Some("duplicate_prompt".to_string()),
+        }
+    } else {
+        TurnJobAction::End {
+            outcome: TurnJobOutcome::Cancelled,
+            error_code: Some("duplicate_prompt".to_string()),
+        }
+    };
+    apply_command(
+        state,
+        "command:duplicate",
+        &job,
+        lease_id.as_deref(),
+        action,
+        crate::state::now_ms(),
     )
     .await;
 }

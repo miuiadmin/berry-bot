@@ -165,6 +165,10 @@ pub struct TurnJob {
     /// The user message this job projects, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_message_id: Option<String>,
+    /// The hub command that offered this job to the runner (`hub.command.prompt`
+    /// commandId), once offered. Lets runner receipts fence the exact job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_id: Option<String>,
     #[serde(default)]
     pub class: TurnJobClass,
     /// Minted on the first offer; never changes across re-leases.
@@ -199,6 +203,7 @@ impl TurnJob {
             job_id: job_id.into(),
             session_id: session_id.into(),
             prompt_message_id,
+            command_id: None,
             class,
             turn_id: None,
             attempt: 0,
@@ -207,6 +212,12 @@ impl TurnJob {
             first_leased_at_ms: None,
             state: TurnJobState::Queued { blocked_by },
         }
+    }
+
+    /// Attach the hub command id that offered this job (builder style).
+    pub fn with_command_id(mut self, command_id: impl Into<String>) -> Self {
+        self.command_id = Some(command_id.into());
+        self
     }
 
     pub fn started_at_ms(&self) -> Option<i64> {

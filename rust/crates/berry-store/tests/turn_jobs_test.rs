@@ -328,3 +328,68 @@ async fn schedulable_heads_are_machine_scoped_fifo_and_interactive_first() {
     assert_eq!(ids, vec!["job_a1"]);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn command_id_is_stored_and_lookupable() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let job = queued_job("job_cmd", "sess_cmd", "msg_cmd").with_command_id("cmd_1");
+    store.insert_turn_job(&job, 1_000).await.unwrap();
+    let loaded = store
+        .find_turn_job_by_command_id("cmd_1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded, job);
+    assert_eq!(loaded.command_id.as_deref(), Some("cmd_1"));
+
+    let offered = store
+        .apply_turn_job_command("job_cmd", &offer(&job, "lease_cmd", "turn_cmd"), 1_100)
+        .await
+        .unwrap();
+    assert_eq!(offered.job.command_id.as_deref(), Some("cmd_1"));
+    assert_eq!(
+        store
+            .find_turn_job_by_command_id("cmd_1")
+            .await
+            .unwrap()
+            .unwrap(),
+        offered.job
+    );
+
+    // attach works only while the job had no command id.
+    let no_cmd = queued_job("job_nocmd", "sess_nocmd", "msg_nocmd");
+    store.insert_turn_job(&no_cmd, 1_000).await.unwrap();
+    store
+        .attach_turn_job_command("job_nocmd", "cmd_late")
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_turn_job("job_nocmd")
+            .await
+            .unwrap()
+            .unwrap()
+            .command_id
+            .as_deref(),
+        Some("cmd_late")
+    );
+    store
+        .attach_turn_job_command("job_nocmd", "cmd_other")
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_turn_job("job_nocmd")
+            .await
+            .unwrap()
+            .unwrap()
+            .command_id
+            .as_deref(),
+        Some("cmd_late")
+    );
+    db.cleanup().await;
+}

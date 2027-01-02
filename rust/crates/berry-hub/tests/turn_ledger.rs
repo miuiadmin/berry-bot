@@ -164,17 +164,36 @@ async fn direct_and_queued_prompts_mirror_into_turn_jobs() {
     assert_eq!(body["state"], "dispatched", "{body}");
     let cmd = recv_prompt_command(&mut runner).await;
     let turn1 = cmd["turnId"].as_str().expect("turnId").to_string();
+    let command1 = cmd["commandId"].as_str().expect("commandId").to_string();
     let job1 = job_for_prompt(&hub, &session_id, "cm-first").await;
     assert_eq!(job1.turn_id.as_deref(), Some(turn1.as_str()));
     assert_eq!(job1.attempt, 1);
     assert_eq!(job1.revision, 1);
     assert_eq!(job1.prompt_message_id.as_deref(), Some("cm-first"));
+    assert_eq!(job1.command_id.as_deref(), Some(command1.as_str()));
     assert!(
         matches!(job1.state, TurnJobState::Leased { .. }),
         "{:?}",
         job1.state
     );
     assert!(job1.first_leased_at_ms.unwrap_or(0) >= job1.queued_at_ms);
+
+    // The runner's accepted receipt moves Leased -> Accepted under the same lease.
+    send_json(
+        &mut runner,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": command1, "state": "accepted"}
+        }),
+    )
+    .await;
+    let accepted = wait_job_state(&hub, &session_id, "cm-first", |job| {
+        matches!(job.state, TurnJobState::Accepted { .. })
+    })
+    .await;
+    assert_eq!(accepted.revision, 2);
+    assert_eq!(accepted.attempt, 1);
+    assert_eq!(accepted.command_id.as_deref(), Some(command1.as_str()));
 
     runner_send_event(
         &mut runner,
@@ -192,7 +211,7 @@ async fn direct_and_queued_prompts_mirror_into_turn_jobs() {
     })
     .await;
     assert_eq!(job1.started_at_ms(), Some(1_700_000_000_100));
-    assert_eq!(job1.revision, 2);
+    assert_eq!(job1.revision, 3);
 
     // Second prompt queues behind the active turn and is a durable Queued job.
     let body = prompt(&client, &hub, &session_id, "second", "cm-second").await;
@@ -386,5 +405,47 @@ async fn cancelling_queued_and_running_prompts_transitions_the_ledger() {
             error_code: None
         }
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn duplicate_receipt_ends_the_ledger_job_without_a_turn() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m-dup"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m-dup").await;
+
+    let body = prompt(&client, &hub, &session_id, "dup", "cm-dup").await;
+    assert_eq!(body["state"], "dispatched", "{body}");
+    let cmd = recv_prompt_command(&mut runner).await;
+    let command_id = cmd["commandId"].as_str().expect("commandId").to_string();
+    // Runner says it already completed this prompt earlier: no turn events.
+    send_json(
+        &mut runner,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": command_id, "state": "duplicate"}
+        }),
+    )
+    .await;
+    let job = wait_job_state(&hub, &session_id, "cm-dup", |job| job.state.is_terminal()).await;
+    match job.state {
+        TurnJobState::Ended {
+            outcome,
+            started_at_ms,
+            error_code,
+            ..
+        } => {
+            assert_eq!(outcome, TurnJobOutcome::Cancelled);
+            assert_eq!(started_at_ms, None);
+            assert_eq!(error_code.as_deref(), Some("duplicate_prompt"));
+        }
+        other => panic!("duplicate receipt should end the job, got {other:?}"),
+    }
     db.cleanup().await;
 }
