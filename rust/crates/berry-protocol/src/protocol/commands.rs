@@ -727,6 +727,15 @@ pub struct RunnerCapabilities {
     /// `berry-runner` and its matching `berry` CLI into an A/B slot (`P12`).
     #[serde(skip_serializing_if = "is_false")]
     pub ota_tar_zstd: bool,
+    /// Fingerprints (lowercase 64-hex SHA-256 of the SPKI DER public key) of
+    /// every OTA manifest signing key this runner accepts (`2.2-W2-02`):
+    /// the embedded legacy key plus any transition/rotation key it carries.
+    /// Absent on runners that predate dual-key rotation; such a runner only
+    /// verifies the legacy embedded key. Hub uses this declaration to avoid
+    /// sending a build whose signed manifest no signature on the runner can
+    /// verify.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ota_pubkeys: Option<Vec<String>>,
     /// This runner sends an `accepted` receipt when it takes a prompt and
     /// keeps the message `sent` until then.
     #[serde(skip_serializing_if = "is_false")]

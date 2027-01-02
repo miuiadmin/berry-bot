@@ -776,6 +776,11 @@ async fn run_once_inner(
                     // A/B runners under berry-shim can install signed
                     // `tar.zst` packages carrying berry-runner + berry CLI.
                     ota_tar_zstd: crate::ab::enabled(),
+                    // Dual-key rotation (`2.2-W2-02`): fingerprints of the
+                    // embedded legacy key plus any transition key(s) this
+                    // build/runtime trusts, so the hub never sends a build
+                    // this runner cannot verify.
+                    ota_pubkeys: Some(crate::ota_verify::trusted_pubkey_fingerprints()),
                     // This runner answers `hub.local`: what its working
                     // directories hold (skills, files, Git) for the page.
                     local_reads: true,

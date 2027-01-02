@@ -174,6 +174,7 @@ mod tests {
             size: 1,
             package: Some(PACKAGE_TAR_ZSTD.to_string()),
             files,
+            signer_fingerprint: None,
             payload: json!({}),
         }
     }

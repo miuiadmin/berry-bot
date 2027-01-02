@@ -1905,6 +1905,30 @@ mod tests {
                 .is_none(),
             "a runner that does not ask for a separate relay socket stays quiet"
         );
+        // `otaPubkeys` (2.2-W2-02 dual-key rotation): a runner declares the
+        // fingerprints it can verify; an old runner omits it and stays quiet.
+        let fingerprints =
+            vec!["4f88cac75aa94d5b65019643b6583831e5ca8007e981c7c5b1bb1bb2c0938ec4".to_string()];
+        let dual = crate::RunnerCapabilities {
+            ota_pubkeys: Some(fingerprints.clone()),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&dual).unwrap();
+        assert_eq!(value["otaPubkeys"], json!(fingerprints));
+        assert_eq!(
+            serde_json::from_value::<crate::RunnerCapabilities>(value)
+                .unwrap()
+                .ota_pubkeys,
+            Some(fingerprints)
+        );
+        assert!(old_caps.ota_pubkeys.is_none());
+        assert!(
+            serde_json::to_value(&old_caps)
+                .unwrap()
+                .get("otaPubkeys")
+                .is_none(),
+            "a runner without declared OTA keys omits otaPubkeys"
+        );
 
         let head = RunnerRelayHead {
             status: 200,

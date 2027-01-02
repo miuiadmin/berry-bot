@@ -41749,6 +41749,16 @@
               "description": "This runner can have its agent setups and keys read (`hub.collect`).",
               "type": "boolean"
             },
+            "otaPubkeys": {
+              "description": "Fingerprints (lowercase 64-hex SHA-256 of the SPKI DER public key) of\nevery OTA manifest signing key this runner accepts (`2.2-W2-02`):\nthe embedded legacy key plus any transition/rotation key it carries.\nAbsent on runners that predate dual-key rotation; such a runner only\nverifies the legacy embedded key. Hub uses this declaration to avoid\nsending a build whose signed manifest no signature on the runner can\nverify.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "otaTarZstd": {
               "description": "This runner can install a signed `tar.zst` package carrying both\n`berry-runner` and its matching `berry` CLI into an A/B slot (`P12`).",
               "type": "boolean"

@@ -87,6 +87,31 @@ except Exception as e:
 PY
 )"
   MANIFEST_HEADER="$(base64 < "$MANIFEST_FILE" | tr -d '\n')"
+  # 双钥轮换（2.2-W2-02）：清单信封可带 `signature`（主钥/旧钥，旧 Runner 只读它）
+  # 与可选 `signatures`（过渡/新钥），payload 可声明 `otaPubkeys` 指纹列表。
+  # 上传前先做本地结构自检并打印声明，Hub 端再验签/审计并校验各机器的 otaPubkeys 声明。
+  MANIFEST_NOTE="$(python3 - "$MANIFEST_FILE" <<'PY'
+import base64, json, sys
+try:
+    env = json.load(open(sys.argv[1], encoding="utf-8"))
+    payload = json.loads(env["payload"])
+    primary = base64.b64decode(env["signature"], validate=True)
+    assert len(primary) == 64, "primary signature must be 64 bytes"
+    extra = env.get("signatures") or []
+    assert isinstance(extra, list), "signatures must be an array"
+    for item in extra:
+        assert len(base64.b64decode(item, validate=True)) == 64, "additional signature must be 64 bytes"
+    declared = payload.get("otaPubkeys") or []
+    assert isinstance(declared, list), "otaPubkeys must be an array"
+    for fp in declared:
+        assert isinstance(fp, str) and len(fp) == 64 and all(c in "0123456789abcdefABCDEF" for c in fp), \
+            f"bad otaPubkeys fingerprint: {fp!r}"
+    print(f"signatures={1 + len(extra)} otaPubkeys={','.join(declared) if declared else '(undeclared)'}")
+except Exception as e:
+    raise SystemExit(f"bad OTA manifest: {e}")
+PY
+)"
+  echo "== 签名清单预检：$MANIFEST_NOTE"
 fi
 OUT="$(mktemp -t publish-runner-build.XXXXXX)"
 trap 'rm -f "$OUT"' EXIT

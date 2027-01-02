@@ -3,15 +3,36 @@
 //! Uses the embedded release public key (`rust/crates/berry-runner/ota-public.pem`)
 //! and `ring::signature::ED25519` (already present in the workspace dependency
 //! graph via `rustls`, adding zero new crates).
+//!
+//! Dual-key rotation (`2.2-W2-02`): the runner always trusts the embedded
+//! primary key and may also carry transition key(s) — embedded at build time
+//! (`BERRY_OTA_EMBED_TRANSITION_PUBLIC_KEY_FILES` /
+//! `BERRY_OTA_EMBED_TRANSITION_PUBLIC_KEY_PEM`) or injected at runtime
+//! (`BERRY_OTA_TRANSITION_PUBLIC_KEY_FILES`). A manifest may carry the
+//! legacy `signature` plus an optional `signatures` array so one signed
+//! manifest verifies under either the old or the new key while runners roll
+//! over. The fingerprints it accepts are declared to the hub in
+//! `runner.hello`'s `capabilities.otaPubkeys`.
 
 use base64::Engine as _;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 /// Embedded Ed25519 release signing public key (SPKI PEM).
 pub const OTA_PUBLIC_KEY_PEM: &str = include_str!("../ota-public.pem");
+
+/// Transition Ed25519 public key block(s) embedded by `build.rs`; empty unless
+/// a release build provided `BERRY_OTA_EMBED_TRANSITION_PUBLIC_KEY_FILES` or
+/// `BERRY_OTA_EMBED_TRANSITION_PUBLIC_KEY_PEM`.
+const EMBEDDED_TRANSITION_PUBLIC_KEY_PEMS: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/ota_transition_pubkeys.pem"));
+
+/// Runtime override: comma-separated paths to Ed25519 SPKI PEM files trusted
+/// as transition OTA signing keys in addition to the embedded ones.
+pub const OTA_TRANSITION_PUBLIC_KEY_FILES_ENV: &str = "BERRY_OTA_TRANSITION_PUBLIC_KEY_FILES";
 
 /// Maximum accepted OTA manifest size (16 KiB, matching Berry 2.1 contract).
 pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
@@ -24,13 +45,28 @@ const ED25519_SPKI_PREFIX: &[u8] = &[
 #[derive(Debug, Deserialize)]
 struct SignedEnvelope {
     payload: String,
+    /// Legacy primary signature field (old runners only read this one).
     signature: String,
+    /// Extra signatures (e.g. signed by the transition/next key) that a
+    /// dual-key-aware runner also accepts.
+    #[serde(default)]
+    signatures: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OtaFileSpec {
     pub sha256: String,
     pub size: u64,
+}
+
+/// One trusted Ed25519 OTA signing key and its declared fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedOtaKey {
+    pub key: [u8; 32],
+    /// Lowercase 64-hex SHA-256 of the 32-byte key's SPKI DER encoding.
+    pub fingerprint: String,
+    /// `embedded-primary` | `embedded-transition` | `env-transition`.
+    pub source: &'static str,
 }
 
 /// The package format names understood in a signed OTA manifest payload.
@@ -46,6 +82,8 @@ pub struct VerifiedOtaManifest {
     pub package: Option<String>,
     /// Per-file identities inside a `tar.zst` package.
     pub files: BTreeMap<String, OtaFileSpec>,
+    /// Fingerprint of the trusted key whose signature verified the manifest.
+    pub signer_fingerprint: Option<String>,
     pub payload: Value,
 }
 
@@ -77,11 +115,135 @@ pub fn parse_ed25519_spki_pem(pem: &str) -> Result<[u8; 32], String> {
     Ok(raw)
 }
 
-/// Verify a signed OTA manifest envelope (`{ payload, signature }`) against the
-/// embedded release public key (`ota-public.pem`).
+/// Canonical Ed25519 public key fingerprint: lowercase hex SHA-256 of the
+/// 44-byte SubjectPublicKeyInfo DER (`ED25519_SPKI_PREFIX || raw 32-byte key`).
+pub fn ed25519_pubkey_fingerprint(key: &[u8; 32]) -> String {
+    let mut der = [0u8; 44];
+    der[..ED25519_SPKI_PREFIX.len()].copy_from_slice(ED25519_SPKI_PREFIX);
+    der[ED25519_SPKI_PREFIX.len()..].copy_from_slice(key);
+    hex::encode(Sha256::digest(der))
+}
+
+/// Fingerprint of an Ed25519 SPKI PEM public key.
+pub fn pem_fingerprint(pem: &str) -> Result<String, String> {
+    let key = parse_ed25519_spki_pem(pem)?;
+    Ok(ed25519_pubkey_fingerprint(&key))
+}
+
+/// Normalize a declared fingerprint (accepts upper case and an optional
+/// `sha256:` prefix) to the canonical lowercase 64-hex form.
+pub fn normalize_fingerprint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let body = trimmed
+        .strip_prefix("sha256:")
+        .or_else(|| trimmed.strip_prefix("SHA256:"))
+        .unwrap_or(trimmed);
+    (body.len() == 64 && body.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| body.to_ascii_lowercase())
+}
+
+/// Split concatenated PEM text into individual `BEGIN ... END` blocks.
+pub fn split_pem_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("-----BEGIN") {
+            inside = true;
+            current.clear();
+            current.push(line);
+        } else if inside {
+            current.push(line);
+            if trimmed.starts_with("-----END") {
+                blocks.push(current.join("\n"));
+                inside = false;
+                current.clear();
+            }
+        }
+    }
+    blocks
+}
+
+/// Build the ordered, deduplicated trusted key list from explicit PEM text
+/// sources (primary embedded key first, so legacy signatures resolve to it).
+pub fn trusted_keys_from_sources(
+    primary_pem: &str,
+    embedded_transition_pems: &str,
+    env_transition_pems: &[String],
+) -> Vec<TrustedOtaKey> {
+    let mut keys: Vec<TrustedOtaKey> = Vec::new();
+    let mut push = |pem: &str, source: &'static str| {
+        let Ok(key) = parse_ed25519_spki_pem(pem) else {
+            return;
+        };
+        let fingerprint = ed25519_pubkey_fingerprint(&key);
+        if keys
+            .iter()
+            .any(|existing| existing.fingerprint == fingerprint)
+        {
+            return;
+        }
+        keys.push(TrustedOtaKey {
+            key,
+            fingerprint,
+            source,
+        });
+    };
+    push(primary_pem, "embedded-primary");
+    for block in split_pem_blocks(embedded_transition_pems) {
+        push(&block, "embedded-transition");
+    }
+    for text in env_transition_pems {
+        for block in split_pem_blocks(text) {
+            push(&block, "env-transition");
+        }
+    }
+    keys
+}
+
+fn runtime_transition_pems() -> Vec<String> {
+    let Some(raw) = std::env::var(OTA_TRANSITION_PUBLIC_KEY_FILES_ENV).ok() else {
+        return Vec::new();
+    };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(err) => {
+                tracing::warn!(path, error = %err, "could not read OTA transition public key file");
+                None
+            }
+        })
+        .collect()
+}
+
+/// All trusted OTA signing keys for this process: embedded primary, any
+/// transition key embedded at build time, then runtime env-provided keys.
+pub fn trusted_ota_keys() -> Vec<TrustedOtaKey> {
+    trusted_keys_from_sources(
+        OTA_PUBLIC_KEY_PEM,
+        EMBEDDED_TRANSITION_PUBLIC_KEY_PEMS,
+        &runtime_transition_pems(),
+    )
+}
+
+/// Fingerprints this runner accepts, sent to the hub as
+/// `capabilities.otaPubkeys` (`2.2-W2-02`).
+pub fn trusted_pubkey_fingerprints() -> Vec<String> {
+    trusted_ota_keys()
+        .into_iter()
+        .map(|key| key.fingerprint)
+        .collect()
+}
+
+/// Verify a signed OTA manifest envelope (`{ payload, signature[, signatures] }`)
+/// against every trusted key this runner carries (embedded primary first,
+/// then transition keys).
 pub fn verify_signed_manifest(manifest_bytes: &[u8]) -> Result<VerifiedOtaManifest, String> {
-    let key = parse_ed25519_spki_pem(OTA_PUBLIC_KEY_PEM)?;
-    verify_signed_manifest_with_key(manifest_bytes, &key)
+    let keys: Vec<[u8; 32]> = trusted_ota_keys().into_iter().map(|key| key.key).collect();
+    verify_signed_manifest_with_keys(manifest_bytes, &keys)
 }
 
 /// Verify a signed OTA manifest envelope against an explicit 32-byte Ed25519
@@ -89,6 +251,17 @@ pub fn verify_signed_manifest(manifest_bytes: &[u8]) -> Result<VerifiedOtaManife
 pub fn verify_signed_manifest_with_key(
     manifest_bytes: &[u8],
     public_key: &[u8; 32],
+) -> Result<VerifiedOtaManifest, String> {
+    verify_signed_manifest_with_keys(manifest_bytes, std::slice::from_ref(public_key))
+}
+
+/// Verify a signed OTA manifest envelope against an explicit ordered list of
+/// Ed25519 public keys. Any key matching `signature` or any entry of
+/// `signatures` accepts the manifest; the first matching key is recorded in
+/// `signer_fingerprint`.
+pub fn verify_signed_manifest_with_keys(
+    manifest_bytes: &[u8],
+    public_keys: &[[u8; 32]],
 ) -> Result<VerifiedOtaManifest, String> {
     if manifest_bytes.len() > MAX_MANIFEST_BYTES {
         return Err(format!(
@@ -98,14 +271,49 @@ pub fn verify_signed_manifest_with_key(
     }
     let envelope: SignedEnvelope = serde_json::from_slice(manifest_bytes)
         .map_err(|err| format!("invalid OTA manifest JSON envelope: {err}"))?;
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(envelope.signature.trim().as_bytes())
-        .map_err(|err| format!("invalid OTA signature base64: {err}"))?;
-    let verifier = UnparsedPublicKey::new(&ED25519, public_key);
-    verifier
-        .verify(envelope.payload.as_bytes(), &sig_bytes)
-        .map_err(|_| "OTA manifest Ed25519 signature verification failed".to_string())?;
-    let payload: Value = serde_json::from_str(&envelope.payload)
+    if public_keys.is_empty() {
+        return Err("no trusted OTA public key is configured".to_string());
+    }
+    let mut signatures: Vec<Vec<u8>> = Vec::with_capacity(1 + envelope.signatures.len());
+    for (index, raw) in std::iter::once(envelope.signature.as_str())
+        .chain(envelope.signatures.iter().map(String::as_str))
+        .enumerate()
+    {
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(raw.trim().as_bytes())
+            .map_err(|err| format!("invalid OTA signature #{index} base64: {err}"))?;
+        if decoded.len() != 64 {
+            return Err(format!(
+                "OTA signature #{index} must be 64 bytes (got {})",
+                decoded.len()
+            ));
+        }
+        signatures.push(decoded);
+    }
+    let mut signer_fingerprint = None;
+    'keys: for public_key in public_keys {
+        let verifier = UnparsedPublicKey::new(&ED25519, public_key.as_slice());
+        for signature in &signatures {
+            if verifier
+                .verify(envelope.payload.as_bytes(), signature)
+                .is_ok()
+            {
+                signer_fingerprint = Some(ed25519_pubkey_fingerprint(public_key));
+                break 'keys;
+            }
+        }
+    }
+    if signer_fingerprint.is_none() {
+        return Err("OTA manifest Ed25519 signature verification failed".to_string());
+    }
+    parse_signed_payload(&envelope.payload, signer_fingerprint)
+}
+
+fn parse_signed_payload(
+    payload_text: &str,
+    signer_fingerprint: Option<String>,
+) -> Result<VerifiedOtaManifest, String> {
+    let payload: Value = serde_json::from_str(payload_text)
         .map_err(|err| format!("invalid OTA payload JSON: {err}"))?;
     let version = payload
         .get("version")
@@ -175,6 +383,7 @@ pub fn verify_signed_manifest_with_key(
         size,
         package,
         files,
+        signer_fingerprint,
         payload,
     })
 }
@@ -332,6 +541,126 @@ mod tests {
         assert!(verify_signed_manifest_with_key(&huge, &pubkey).is_err());
     }
 
+    fn keypair_fixture() -> (Ed25519KeyPair, [u8; 32], String) {
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keypair");
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("pkcs8");
+        let mut pubkey = [0u8; 32];
+        pubkey.copy_from_slice(pair.public_key().as_ref());
+        let spki = [ED25519_SPKI_PREFIX, pubkey.as_slice()].concat();
+        let pem = format!(
+            "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(spki)
+        );
+        (pair, pubkey, pem)
+    }
+
+    fn sign_envelope(
+        pair: &Ed25519KeyPair,
+        payload: &str,
+        additional_signers: &[&Ed25519KeyPair],
+    ) -> String {
+        let signature = pair.sign(payload.as_bytes());
+        let mut envelope = serde_json::json!({
+            "payload": payload,
+            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        });
+        if !additional_signers.is_empty() {
+            let extra: Vec<String> = additional_signers
+                .iter()
+                .map(|signer| {
+                    base64::engine::general_purpose::STANDARD
+                        .encode(signer.sign(payload.as_bytes()).as_ref())
+                })
+                .collect();
+            envelope["signatures"] = serde_json::json!(extra);
+        }
+        envelope.to_string()
+    }
+
+    #[test]
+    fn dual_key_rotation_accepts_old_or_new_signature_and_keeps_legacy_envelope() {
+        let (old_pair, old_key, old_pem) = keypair_fixture();
+        let (new_pair, new_key, new_pem) = keypair_fixture();
+        let old_fp = ed25519_pubkey_fingerprint(&old_key);
+        let new_fp = ed25519_pubkey_fingerprint(&new_key);
+        assert_eq!(old_fp.len(), 64);
+        assert_ne!(old_fp, new_fp);
+        assert_eq!(pem_fingerprint(&old_pem).unwrap(), old_fp);
+        assert_eq!(
+            normalize_fingerprint(&format!("sha256:{}", new_fp.to_uppercase())).unwrap(),
+            new_fp
+        );
+
+        // Trusted key list: embedded primary old key first, transition new
+        // key appended, deduplicated, with runtime env keys last.
+        let trusted = trusted_keys_from_sources(&old_pem, &new_pem, std::slice::from_ref(&new_pem));
+        assert_eq!(trusted.len(), 2);
+        assert_eq!(trusted[0].fingerprint, old_fp);
+        assert_eq!(trusted[0].source, "embedded-primary");
+        assert_eq!(trusted[1].fingerprint, new_fp);
+        assert_eq!(trusted[1].source, "embedded-transition");
+
+        let payload = serde_json::json!({
+            "version": "20270103-berry-2.2-dual",
+            "sha256": "a".repeat(64),
+            "size": 123,
+            "package": "tar.zst",
+            "files": {
+                "berry-runner": {"sha256": "b".repeat(64), "size": 100},
+                "berry": {"sha256": "c".repeat(64), "size": 20}
+            },
+            "otaPubkeys": [old_fp, new_fp],
+        })
+        .to_string();
+
+        // Dual-signed transition manifest: `signature` is the old key (so old
+        // runners still accept it), `signatures` carries the new key.
+        let dual = sign_envelope(&old_pair, &payload, &[&new_pair]);
+        let verified = verify_signed_manifest_with_keys(dual.as_bytes(), &[old_key, new_key])
+            .expect("old runner key verifies legacy signature");
+        assert_eq!(
+            verified.signer_fingerprint.as_deref(),
+            Some(old_fp.as_str())
+        );
+        assert!(verified.is_tar_zstd());
+        // A runner that only trusts the new key verifies the additional sig.
+        let new_only = verify_signed_manifest_with_keys(dual.as_bytes(), &[new_key])
+            .expect("new key verifies additional signature");
+        assert_eq!(
+            new_only.signer_fingerprint.as_deref(),
+            Some(new_fp.as_str())
+        );
+        // A runner that only trusts the old key keeps working through the
+        // transition because the old signature stays in `signature`.
+        let old_only = verify_signed_manifest_with_keys(dual.as_bytes(), &[old_key])
+            .expect("old key verifies legacy signature");
+        assert_eq!(
+            old_only.signer_fingerprint.as_deref(),
+            Some(old_fp.as_str())
+        );
+        // Unrelated keys reject the manifest outright.
+        let (_, unrelated_key, _) = keypair_fixture();
+        assert!(verify_signed_manifest_with_keys(dual.as_bytes(), &[unrelated_key]).is_err());
+
+        // New-key-only primary signature (`signature` field) also verifies
+        // with the new key, but not with the old one.
+        let new_primary = sign_envelope(&new_pair, &payload, &[]);
+        assert!(verify_signed_manifest_with_keys(new_primary.as_bytes(), &[new_key]).is_ok());
+        assert!(verify_signed_manifest_with_keys(new_primary.as_bytes(), &[old_key]).is_err());
+
+        // Legacy envelope without `signatures` continues to parse.
+        let legacy = sign_envelope(&old_pair, &payload, &[]);
+        assert!(verify_signed_manifest_with_keys(legacy.as_bytes(), &[old_key]).is_ok());
+
+        // Wrong signature length in `signatures` is rejected strictly.
+        let malformed = legacy.replace(
+            "\"signature\":\"",
+            "\"signatures\":[\"AAAA\"],\"signature\":\"",
+        );
+        assert!(verify_signed_manifest_with_keys(malformed.as_bytes(), &[old_key]).is_err());
+    }
+
     #[test]
     fn parses_signed_tar_zst_package_manifest_and_requires_berry_bot() {
         let rng = SystemRandom::new();
@@ -375,6 +704,24 @@ mod tests {
         })
         .to_string();
         assert!(verify_signed_manifest_with_key(envelope.as_bytes(), &pubkey).is_err());
+    }
+
+    #[test]
+    fn embedded_transition_source_is_empty_by_default_and_split_handles_multiple_pems() {
+        let (_, _, pem_a) = keypair_fixture();
+        let (_, _, pem_b) = keypair_fixture();
+        // Default build embeds no transition key unless release env provides it.
+        if EMBEDDED_TRANSITION_PUBLIC_KEY_PEMS.trim().is_empty() {
+            assert!(!trusted_ota_keys().is_empty());
+        }
+        let combined = format!("{pem_a}\n{pem_b}");
+        let blocks = split_pem_blocks(&combined);
+        assert_eq!(blocks.len(), 2);
+        let keys = trusted_keys_from_sources(OTA_PUBLIC_KEY_PEM, &combined, &[]);
+        assert_eq!(keys.len(), 3);
+        assert_eq!(keys[0].source, "embedded-primary");
+        assert_eq!(keys[1].source, "embedded-transition");
+        assert_eq!(keys[2].source, "embedded-transition");
     }
 
     #[test]

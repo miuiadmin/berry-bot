@@ -186,9 +186,13 @@ async fn upload_runner_build(
         headers.get("x-berry-ota-manifest"),
         &version,
     )?;
-    if let Some(manifest) = planned.ota_manifest.as_deref() {
-        crate::runner_packages::verify_manifest_signature(manifest, &state.config.ota_public_keys)?;
-    }
+    let manifest_verification = match planned.ota_manifest.as_deref() {
+        Some(manifest) => Some(crate::runner_packages::verify_manifest_detailed(
+            manifest,
+            &state.config.ota_public_keys,
+        )?),
+        None => None,
+    };
     let put = state.blobs.put_bytes(&bytes).await.map_err(|err| {
         tracing::error!(error = %err, "blob write failed");
         ApiError::internal("failed to store the build")
@@ -215,17 +219,29 @@ async fn upload_runner_build(
         })
         .await
         .map_err(ApiError::from_store)?;
+    let mut audit_detail = json!({
+        "platform": row.platform,
+        "version": row.version,
+        "sha256": row.sha256,
+    });
+    if let Some(format) = &row.package_format {
+        audit_detail["packageFormat"] = json!(format);
+    }
+    if let Some(verification) = &manifest_verification {
+        audit_detail["trustedFingerprints"] = json!(verification.trusted_fingerprints);
+        audit_detail["matchedFingerprints"] = json!(verification.matched_fingerprints);
+        audit_detail["primarySignerFingerprint"] =
+            json!(verification.primary_signature_fingerprint);
+        audit_detail["declaredPubkeys"] = json!(verification.declared_pubkeys);
+        audit_detail["signatureCount"] = json!(verification.signature_count);
+    }
     let _ = state
         .store
         .append_hub_audit(
             crate::bootstrap::actor_label(&caller),
             "runner_build.put",
             &row.id,
-            Some(&json!({
-                "platform": row.platform,
-                "version": row.version,
-                "sha256": row.sha256,
-            })),
+            Some(&audit_detail),
         )
         .await;
     tracing::info!(
@@ -240,7 +256,18 @@ async fn upload_runner_build(
     tokio::spawn(async move {
         bring_runners_to_builds(&hub).await;
     });
-    Ok((StatusCode::CREATED, Json(build_json(&row))))
+    let mut body = build_json(&row);
+    if let Some(verification) = &manifest_verification {
+        body["signerFingerprint"] = json!(
+            verification
+                .primary_signature_fingerprint
+                .clone()
+                .or_else(|| verification.matched_fingerprints.first().cloned())
+        );
+        body["matchedFingerprints"] = json!(verification.matched_fingerprints);
+        body["declaredPubkeys"] = json!(verification.declared_pubkeys);
+    }
+    Ok((StatusCode::CREATED, Json(body)))
 }
 
 /// `GET /api/v1/runner-builds` -> `{builds, latest}`: the builds put on the
@@ -556,6 +583,28 @@ async fn upgrade_due(state: &AppState, machine_id: &str) -> Result<Due, ApiError
             "build_package_unsupported",
             "the newest runner build is a signed tar.zst package, but this runner cannot install it; migrate the machine to berry-shim A/B slots first",
         ));
+    }
+    // Dual-key rotation (`2.2-W2-02`): do not send a build whose signed
+    // manifest the target runner cannot verify. Runners declaring
+    // `otaPubkeys` accept any signature matching a declared key; old runners
+    // omitting it only verify the legacy `signature` field with the first
+    // configured (legacy) key.
+    if let Some(manifest) = build.ota_manifest.as_deref()
+        && let Err(err) = crate::runner_packages::manifest_compatible_with_machine(
+            manifest,
+            &state.config.ota_public_keys,
+            machine.capabilities.as_ref(),
+        )
+    {
+        tracing::warn!(
+            machine_id = %machine_id,
+            build_id = %build.id,
+            version = %build.version,
+            reason = %err.code,
+            message = %err.message,
+            "runner build manifest is not verifiable by this machine's OTA keys"
+        );
+        return Err(err);
     }
     Ok(Due::Upgrade { handle, build })
 }

@@ -36,70 +36,279 @@ pub fn parse_ota_public_key_pem(pem: &str) -> Result<[u8; 32], String> {
     Ok(raw)
 }
 
-/// Verify an uploaded manifest envelope against any configured Ed25519 key.
-/// Empty key list preserves explicit test/opt-out behavior; production configs
-/// default to the embedded release key.
-pub fn verify_manifest_signature(raw: &str, public_keys: &[String]) -> Result<(), ApiError> {
-    if public_keys.is_empty() {
-        return Ok(());
+/// Canonical Ed25519 public key fingerprint: lowercase hex SHA-256 of the
+/// 44-byte SubjectPublicKeyInfo DER. The runner computes the same value for
+/// `RunnerCapabilities.otaPubkeys`.
+pub fn pubkey_fingerprint(key: &[u8; 32]) -> String {
+    let mut der = [0u8; 44];
+    der[..ED25519_SPKI_PREFIX.len()].copy_from_slice(ED25519_SPKI_PREFIX);
+    der[ED25519_SPKI_PREFIX.len()..].copy_from_slice(key);
+    hex::encode(Sha256::digest(der))
+}
+
+/// Fingerprint of an Ed25519 SPKI PEM public key.
+pub fn pem_fingerprint(pem: &str) -> Result<String, String> {
+    let key = parse_ota_public_key_pem(pem)?;
+    Ok(pubkey_fingerprint(&key))
+}
+
+/// Normalize a declared fingerprint (accepts upper case and an optional
+/// `sha256:` prefix) to the canonical lowercase 64-hex form.
+pub fn normalize_ota_fingerprint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let body = trimmed
+        .strip_prefix("sha256:")
+        .or_else(|| trimmed.strip_prefix("SHA256:"))
+        .unwrap_or(trimmed);
+    (body.len() == 64 && body.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| body.to_ascii_lowercase())
+}
+
+/// Fingerprint of the embedded legacy release key (`ota-public.pem`).
+pub fn default_ota_public_key_fingerprint() -> String {
+    parse_ota_public_key_pem(DEFAULT_OTA_PUBLIC_KEY_PEM)
+        .map(|key| pubkey_fingerprint(&key))
+        .unwrap_or_default()
+}
+
+/// Fingerprints of every parseable configured key, in configuration order and
+/// deduplicated. The first entry is the legacy/primary key that runners
+/// omitting `otaPubkeys` are assumed to carry.
+pub fn configured_key_fingerprints(public_keys: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for pem in public_keys {
+        if let Ok(fingerprint) = pem_fingerprint(pem)
+            && !out.contains(&fingerprint)
+        {
+            out.push(fingerprint);
+        }
     }
-    let envelope: Value = serde_json::from_str(raw).map_err(|err| {
+    out
+}
+
+/// Result of checking a stored/uploaded signed manifest against a key set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestVerification {
+    /// Fingerprints of the parseable trusted keys supplied (config order).
+    pub trusted_fingerprints: Vec<String>,
+    /// Trusted keys that verified at least one signature in the envelope.
+    pub matched_fingerprints: Vec<String>,
+    /// Trusted key that verified the legacy `signature` field, if any (old
+    /// runners only read this field).
+    pub primary_signature_fingerprint: Option<String>,
+    /// Fingerprints declared by the manifest payload's `otaPubkeys`, if any.
+    pub declared_pubkeys: Vec<String>,
+    /// Number of signatures in the envelope (legacy `signature` + `signatures`).
+    pub signature_count: usize,
+}
+
+fn parse_declared_pubkeys(payload: &Value) -> Result<Vec<String>, ApiError> {
+    let Some(raw) = payload.get("otaPubkeys") else {
+        return Ok(Vec::new());
+    };
+    if raw.is_null() {
+        return Ok(Vec::new());
+    }
+    let array = raw.as_array().ok_or_else(|| {
         ApiError::bad_request(
             "invalid_ota_manifest",
-            format!("manifest JSON envelope is invalid: {err}"),
+            "manifest payload otaPubkeys must be an array of fingerprints",
         )
     })?;
-    let payload = envelope
-        .get("payload")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            ApiError::bad_request("invalid_ota_manifest", "manifest envelope missing payload")
-        })?;
-    let signature = envelope
-        .get("signature")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            ApiError::bad_request(
-                "invalid_ota_manifest",
-                "manifest envelope missing signature",
-            )
-        })?;
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(signature.trim().as_bytes())
-        .map_err(|err| {
-            ApiError::bad_request(
-                "invalid_ota_manifest",
-                format!("manifest signature base64 decode failed: {err}"),
-            )
-        })?;
-    if signature.len() != 64 {
-        return Err(ApiError::bad_request(
-            "invalid_ota_manifest",
-            "manifest Ed25519 signature must be 64 bytes",
-        ));
+    let mut out = Vec::new();
+    for entry in array {
+        let fingerprint = entry
+            .as_str()
+            .and_then(normalize_ota_fingerprint)
+            .ok_or_else(|| {
+                ApiError::bad_request(
+                    "invalid_ota_manifest",
+                    "manifest payload otaPubkeys entries must be 64-hex key fingerprints",
+                )
+            })?;
+        if !out.contains(&fingerprint) {
+            out.push(fingerprint);
+        }
     }
-    let mut any_parsed = false;
+    Ok(out)
+}
+
+/// Verify a manifest envelope against configured Ed25519 keys and report
+/// which key(s) matched plus any `otaPubkeys` declaration in the payload.
+/// Empty key list preserves explicit test/opt-out verification (the envelope
+/// is still structurally validated and its declaration audited).
+pub fn verify_manifest_detailed(
+    raw: &str,
+    public_keys: &[String],
+) -> Result<ManifestVerification, ApiError> {
+    let envelope = parse_manifest_envelope(raw)?;
+    let declared_pubkeys = parse_declared_pubkeys(&envelope.payload)?;
+    let mut trusted: Vec<([u8; 32], String)> = Vec::new();
     for pem in public_keys {
         let Ok(key) = parse_ota_public_key_pem(pem) else {
             continue;
         };
-        any_parsed = true;
-        let verifier =
-            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key.as_slice());
-        if verifier.verify(payload.as_bytes(), &signature).is_ok() {
-            return Ok(());
+        let fingerprint = pubkey_fingerprint(&key);
+        if !trusted.iter().any(|(_, existing)| existing == &fingerprint) {
+            trusted.push((key, fingerprint));
         }
     }
-    if !any_parsed {
+    let mut verification = ManifestVerification {
+        trusted_fingerprints: trusted.iter().map(|(_, fp)| fp.clone()).collect(),
+        matched_fingerprints: Vec::new(),
+        primary_signature_fingerprint: None,
+        declared_pubkeys,
+        signature_count: envelope.signatures.len(),
+    };
+    if public_keys.is_empty() {
+        return Ok(verification);
+    }
+    if trusted.is_empty() {
         return Err(ApiError::bad_request(
             "invalid_ota_manifest",
             "no valid OTA Ed25519 public key is configured",
         ));
     }
-    Err(ApiError::bad_request(
-        "invalid_ota_manifest",
-        "manifest Ed25519 signature verification failed",
-    ))
+    let payload_bytes = envelope.payload_text.as_bytes();
+    for (key, fingerprint) in &trusted {
+        let verifier =
+            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key.as_slice());
+        let mut matched = false;
+        for (index, signature) in envelope.signatures.iter().enumerate() {
+            if verifier.verify(payload_bytes, signature).is_ok() {
+                matched = true;
+                if index == 0 {
+                    verification.primary_signature_fingerprint = Some(fingerprint.clone());
+                }
+            }
+        }
+        if matched && !verification.matched_fingerprints.contains(fingerprint) {
+            verification.matched_fingerprints.push(fingerprint.clone());
+        }
+    }
+    if verification.matched_fingerprints.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_ota_manifest",
+            "manifest Ed25519 signature verification failed",
+        ));
+    }
+    if !verification.declared_pubkeys.is_empty() {
+        if let Some(primary) = &verification.primary_signature_fingerprint
+            && !verification.declared_pubkeys.contains(primary)
+        {
+            return Err(ApiError::bad_request(
+                "invalid_ota_manifest",
+                "manifest payload otaPubkeys does not include its primary signing key",
+            ));
+        }
+        if !verification
+            .matched_fingerprints
+            .iter()
+            .any(|fingerprint| verification.declared_pubkeys.contains(fingerprint))
+        {
+            return Err(ApiError::bad_request(
+                "invalid_ota_manifest",
+                "manifest payload otaPubkeys declares none of the keys that signed it",
+            ));
+        }
+    }
+    Ok(verification)
+}
+
+/// Verify an uploaded manifest envelope against any configured Ed25519 key.
+/// Empty key list preserves explicit test/opt-out behavior; production configs
+/// default to the embedded release key.
+pub fn verify_manifest_signature(raw: &str, public_keys: &[String]) -> Result<(), ApiError> {
+    verify_manifest_detailed(raw, public_keys).map(|_| ())
+}
+
+/// Machine `runner.hello` declaration of verifiable OTA key fingerprints
+/// (`capabilities.otaPubkeys`). `None` when the runner predates dual-key
+/// rotation (omitted); `Some(list)` when it declared any (possibly empty).
+pub fn declared_ota_pubkeys(capabilities: Option<&Value>) -> Option<Vec<String>> {
+    let raw = capabilities?.get("otaPubkeys")?;
+    let mut out = Vec::new();
+    if let Some(array) = raw.as_array() {
+        for entry in array {
+            if let Some(fingerprint) = entry.as_str().and_then(normalize_ota_fingerprint)
+                && !out.contains(&fingerprint)
+            {
+                out.push(fingerprint);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Check that a machine can verify the signed manifest of a stored build:
+/// - a runner declaring `otaPubkeys` must declare at least one configured key
+///   that verifies the manifest (legacy `signature` or `signatures` extras);
+/// - an old runner omitting `otaPubkeys` only verifies the legacy `signature`
+///   field with the legacy (first configured) key, so the manifest's primary
+///   signature must match that key.
+///
+/// An empty configured key list preserves explicit test/opt-out semantics.
+pub fn manifest_compatible_with_machine(
+    raw: &str,
+    public_keys: &[String],
+    capabilities: Option<&Value>,
+) -> Result<ManifestVerification, ApiError> {
+    if public_keys.is_empty() {
+        return verify_manifest_detailed(raw, public_keys);
+    }
+    let configured: Vec<(String, String)> = public_keys
+        .iter()
+        .filter_map(|pem| pem_fingerprint(pem).ok().map(|fp| (pem.clone(), fp)))
+        .collect();
+    if configured.is_empty() {
+        return Err(ApiError::conflict(
+            "build_signer_unsupported",
+            "the hub has no valid OTA Ed25519 public key configured",
+        ));
+    }
+    match declared_ota_pubkeys(capabilities) {
+        Some(declared) => {
+            let allowed: Vec<String> = configured
+                .iter()
+                .filter(|(_, fp)| declared.contains(fp))
+                .map(|(pem, _)| pem.clone())
+                .collect();
+            if allowed.is_empty() {
+                return Err(ApiError::conflict(
+                    "build_signer_unsupported",
+                    "the build's OTA signing key is not declared by the runner's otaPubkeys",
+                ));
+            }
+            verify_manifest_detailed(raw, &allowed).map_err(|err| {
+                ApiError::conflict(
+                    "build_signer_unsupported",
+                    format!(
+                        "the build manifest does not verify with any key this runner declared in otaPubkeys: {}",
+                        err.message
+                    ),
+                )
+            })
+        }
+        None => {
+            let legacy_pem = vec![configured[0].0.clone()];
+            let verification = verify_manifest_detailed(raw, &legacy_pem).map_err(|err| {
+                ApiError::conflict(
+                    "build_signer_unsupported",
+                    format!(
+                        "this runner predates otaPubkeys and only verifies the legacy key; {}",
+                        err.message
+                    ),
+                )
+            })?;
+            if verification.primary_signature_fingerprint.is_none() {
+                return Err(ApiError::conflict(
+                    "build_signer_unsupported",
+                    "this runner predates otaPubkeys and only verifies the legacy `signature` field, which is not signed by the legacy key",
+                ));
+            }
+            Ok(verification)
+        }
+    }
 }
 
 /// A parsed upload, before it is stored as a `runner_builds` row.
@@ -206,7 +415,10 @@ pub fn plan_upload(
 
 struct DecodedEnvelope {
     raw: String,
+    payload_text: String,
     payload: Value,
+    /// Legacy `signature` first, then any `signatures` array entries.
+    signatures: Vec<Vec<u8>>,
 }
 
 fn decode_manifest(header: &HeaderValue) -> Result<DecodedEnvelope, ApiError> {
@@ -239,7 +451,29 @@ fn decode_manifest(header: &HeaderValue) -> Result<DecodedEnvelope, ApiError> {
     }
     let raw = String::from_utf8(bytes)
         .map_err(|_| ApiError::bad_request("invalid_ota_manifest", "manifest is not UTF-8"))?;
-    let envelope: Value = serde_json::from_str(&raw).map_err(|err| {
+    parse_manifest_envelope(&raw)
+}
+
+fn decode_signature_bytes(raw: &str, label: &str) -> Result<Vec<u8>, ApiError> {
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(raw.trim().as_bytes())
+        .map_err(|err| {
+            ApiError::bad_request(
+                "invalid_ota_manifest",
+                format!("manifest {label} base64 decode failed: {err}"),
+            )
+        })?;
+    if decoded.len() != 64 {
+        return Err(ApiError::bad_request(
+            "invalid_ota_manifest",
+            format!("manifest Ed25519 {label} must be 64 bytes"),
+        ));
+    }
+    Ok(decoded)
+}
+
+fn parse_manifest_envelope(raw: &str) -> Result<DecodedEnvelope, ApiError> {
+    let envelope: Value = serde_json::from_str(raw).map_err(|err| {
         ApiError::bad_request(
             "invalid_ota_manifest",
             format!("manifest JSON envelope is invalid: {err}"),
@@ -250,7 +484,8 @@ fn decode_manifest(header: &HeaderValue) -> Result<DecodedEnvelope, ApiError> {
         .and_then(Value::as_str)
         .ok_or_else(|| {
             ApiError::bad_request("invalid_ota_manifest", "manifest envelope missing payload")
-        })?;
+        })?
+        .to_string();
     let signature = envelope
         .get("signature")
         .and_then(Value::as_str)
@@ -260,27 +495,38 @@ fn decode_manifest(header: &HeaderValue) -> Result<DecodedEnvelope, ApiError> {
                 "manifest envelope missing signature",
             )
         })?;
-    let signature_bytes = base64::engine::general_purpose::STANDARD
-        .decode(signature.trim().as_bytes())
-        .map_err(|err| {
+    let mut signatures = vec![decode_signature_bytes(signature, "signature")?];
+    if let Some(extra) = envelope.get("signatures")
+        && !extra.is_null()
+    {
+        let array = extra.as_array().ok_or_else(|| {
             ApiError::bad_request(
                 "invalid_ota_manifest",
-                format!("manifest signature base64 decode failed: {err}"),
+                "manifest envelope signatures must be an array",
             )
         })?;
-    if signature_bytes.len() != 64 {
-        return Err(ApiError::bad_request(
-            "invalid_ota_manifest",
-            "manifest Ed25519 signature must be 64 bytes",
-        ));
+        for entry in array {
+            let signature = entry.as_str().ok_or_else(|| {
+                ApiError::bad_request(
+                    "invalid_ota_manifest",
+                    "manifest envelope signatures entries must be base64 strings",
+                )
+            })?;
+            signatures.push(decode_signature_bytes(signature, "signature")?);
+        }
     }
-    let payload: Value = serde_json::from_str(payload_text).map_err(|err| {
+    let payload: Value = serde_json::from_str(&payload_text).map_err(|err| {
         ApiError::bad_request(
             "invalid_ota_manifest",
             format!("manifest payload JSON is invalid: {err}"),
         )
     })?;
-    Ok(DecodedEnvelope { raw, payload })
+    Ok(DecodedEnvelope {
+        raw: raw.to_string(),
+        payload_text,
+        payload,
+        signatures,
+    })
 }
 
 fn require_payload_identity(
@@ -526,6 +772,166 @@ mod tests {
             Some(package_sha.as_str())
         );
         assert!(plan_upload(&package_body, "tar.zst", None, "v2").is_err());
+    }
+
+    fn keypair_fixture() -> (ring::signature::Ed25519KeyPair, String, String) {
+        use ring::rand::SystemRandom;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keypair");
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("pkcs8");
+        let mut key = [0u8; 32];
+        key.copy_from_slice(pair.public_key().as_ref());
+        let pem = format!(
+            "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+            base64::engine::general_purpose::STANDARD
+                .encode([ED25519_SPKI_PREFIX, key.as_slice()].concat())
+        );
+        let fingerprint = pubkey_fingerprint(&key);
+        (pair, pem, fingerprint)
+    }
+
+    fn signed_raw(
+        primary: &ring::signature::Ed25519KeyPair,
+        additional: &[&ring::signature::Ed25519KeyPair],
+        payload: &str,
+    ) -> String {
+        let signature = primary.sign(payload.as_bytes());
+        let mut envelope = serde_json::json!({
+            "payload": payload,
+            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        });
+        if !additional.is_empty() {
+            let extra: Vec<String> = additional
+                .iter()
+                .map(|pair| {
+                    base64::engine::general_purpose::STANDARD
+                        .encode(pair.sign(payload.as_bytes()).as_ref())
+                })
+                .collect();
+            envelope["signatures"] = serde_json::json!(extra);
+        }
+        envelope.to_string()
+    }
+
+    #[test]
+    fn dual_key_verification_fingerprints_and_declaration_checks() {
+        let (old_pair, old_pem, old_fp) = keypair_fixture();
+        let (new_pair, new_pem, new_fp) = keypair_fixture();
+        assert_eq!(old_fp.len(), 64);
+        assert_ne!(old_fp, new_fp);
+        assert_eq!(pem_fingerprint(&old_pem).unwrap(), old_fp);
+        assert_eq!(
+            normalize_ota_fingerprint(&format!("sha256:{}", new_fp.to_uppercase())).unwrap(),
+            new_fp
+        );
+        assert_eq!(
+            configured_key_fingerprints(&[old_pem.clone(), new_pem.clone(), old_pem.clone()]),
+            vec![old_fp.clone(), new_fp.clone()]
+        );
+        let default_fp = default_ota_public_key_fingerprint();
+        assert_eq!(default_fp.len(), 64);
+
+        let payload = serde_json::json!({
+            "version": "v2",
+            "sha256": "a".repeat(64),
+            "size": 10,
+            "otaPubkeys": [old_fp, new_fp],
+        })
+        .to_string();
+        // Dual-signed: primary `signature` old key, `signatures` new key.
+        let dual = signed_raw(&old_pair, &[&new_pair], &payload);
+        let keys = vec![old_pem.clone(), new_pem.clone()];
+        let detailed = verify_manifest_detailed(&dual, &keys).expect("dual signed verifies");
+        assert_eq!(detailed.signature_count, 2);
+        assert_eq!(
+            detailed.primary_signature_fingerprint.as_deref(),
+            Some(old_fp.as_str())
+        );
+        assert_eq!(
+            detailed.matched_fingerprints,
+            vec![old_fp.clone(), new_fp.clone()]
+        );
+        assert_eq!(
+            detailed.declared_pubkeys,
+            vec![old_fp.clone(), new_fp.clone()]
+        );
+        // Old runner (no declaration): legacy signature under first key passes.
+        let caps_old = serde_json::json!({"otaTarZstd": true});
+        assert!(manifest_compatible_with_machine(&dual, &keys, Some(&caps_old)).is_ok());
+        // New runner declaring only the new key passes via `signatures`.
+        let caps_new = serde_json::json!({"otaTarZstd": true, "otaPubkeys": [new_fp]});
+        assert!(manifest_compatible_with_machine(&dual, &keys, Some(&caps_new)).is_ok());
+        // Runner declaring neither key is refused.
+        let caps_unknown = serde_json::json!({
+            "otaPubkeys": ["f".repeat(64)]
+        });
+        let refused = manifest_compatible_with_machine(&dual, &keys, Some(&caps_unknown))
+            .expect_err("undeclared key must be refused");
+        assert_eq!(refused.code, "build_signer_unsupported");
+
+        // Manifest signed only by the new key in `signature`: old runner
+        // without otaPubkeys cannot verify it and must be refused; new runner
+        // declaring the new fingerprint accepts it.
+        let new_only_payload = serde_json::json!({
+            "version": "v2",
+            "sha256": "a".repeat(64),
+            "size": 10,
+            "otaPubkeys": [new_fp],
+        })
+        .to_string();
+        let new_only = signed_raw(&new_pair, &[], &new_only_payload);
+        let refused = manifest_compatible_with_machine(&new_only, &keys, Some(&caps_old))
+            .expect_err("old runner cannot verify a new-key-only manifest");
+        assert_eq!(refused.code, "build_signer_unsupported");
+        assert!(manifest_compatible_with_machine(&new_only, &keys, Some(&caps_new)).is_ok());
+
+        // Declaration mismatch: payload declares only the old key yet the
+        // primary signature is by the new key -> rejected.
+        let bad_decl = serde_json::json!({
+            "version": "v2",
+            "sha256": "a".repeat(64),
+            "size": 10,
+            "otaPubkeys": [old_fp],
+        })
+        .to_string();
+        let bad = signed_raw(&new_pair, &[], &bad_decl);
+        assert!(verify_manifest_detailed(&bad, &keys).is_err());
+        // Malformed declaration entry rejected.
+        let bad_fp = serde_json::json!({
+            "version": "v2",
+            "sha256": "a".repeat(64),
+            "size": 10,
+            "otaPubkeys": ["not-a-fingerprint"],
+        })
+        .to_string();
+        let bad = signed_raw(&old_pair, &[], &bad_fp);
+        assert!(verify_manifest_detailed(&bad, &keys).is_err());
+        // Tampered payload fails both keys.
+        let tampered = dual.replace("v2", "v3");
+        assert!(verify_manifest_detailed(&tampered, &keys).is_err());
+
+        // Legacy manifest without any `otaPubkeys` declaration signed by the
+        // old key still verifies for old and new runners alike.
+        let legacy_payload = serde_json::json!({
+            "version": "v2",
+            "sha256": "a".repeat(64),
+            "size": 10,
+        })
+        .to_string();
+        let legacy = signed_raw(&old_pair, &[], &legacy_payload);
+        let legacy_verification =
+            verify_manifest_detailed(&legacy, &keys).expect("legacy manifest");
+        assert!(legacy_verification.declared_pubkeys.is_empty());
+        assert!(
+            manifest_compatible_with_machine(&legacy, &keys, Some(&caps_old)).is_ok(),
+            "old runner accepts legacy signed manifest"
+        );
+        // A runner declaring only the new key cannot verify an old-key-only
+        // legacy manifest and is refused before dispatch.
+        let refused = manifest_compatible_with_machine(&legacy, &keys, Some(&caps_new))
+            .expect_err("new-key-only runner cannot verify old-only manifest");
+        assert_eq!(refused.code, "build_signer_unsupported");
     }
 
     #[test]
