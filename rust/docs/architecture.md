@@ -9,14 +9,15 @@
 
 | 术语 | 代码名 / 路径 | 含义 |
 |---|---|---|
-| **Berry Core**（服务端） | `berry-hub`（crate / bin `berry-hub`） | 中心服务端：REST `/api/v1/*`、WS（client / runner / terminal）、SSE、鉴权与 namespace 隔离、事件日志与投影、命令路由、模型目录、出站通知等。原称 Hub。 |
-| **Berry Agent** | `berry-runner`（crate / bin `berry-runner`） | 每台机器一个的 runner / agent 宿主进程：连接 Berry Core、拉起并管理 AI Agent 子进程、把各家原生事件归一为 `BerryEvent`、执行 prompt / cancel / 权限审批 / 提问 / 终端 PTY、本机心跳与重连。原称 Runner。 |
+| **Berry Bot**（统一产品/二进制） | `berry-bot`（单一可执行文件；`2.2-W0-12` 迁移中） | 整个产品的唯一安装入口：子命令 `hub`（Berry Core 服务端）、`runtime`（本机运行时）、CLI 子命令、`import`、`shim`、`upgrade`/`doctor`；一个 BuildStamp、一套安装/升级/签名身份。 |
+| **Berry Bot Runtime**（原 Runner） | `berry-bot runtime`（crate 计划名 `berry-bot-runtime`） | 每台机器一个的机器级常驻运行时（Owner 2027-01-02 定名，不再使用 “runner”）：一次启动，无运行目录限制；连接 Berry Core、托管 AI Agent 子进程、把原生事件归一为 `BerryEvent`、内置模型网关、工具 socket/终端 PTY、文件访问、本机心跳与升级。旧 `berry-runner` / `BERRY_RUNNER_*` / `runner.*` / `/ws/v1/runner` 仅作 `2.2-W0-12` 迁移期兼容别名，收尾清零。 |
+| **Berry Core**（服务端） | `berry-bot hub`（原 `berry-hub` crate） | 中心服务端：REST `/api/v1/*`、WS（client / runtime / terminal）、SSE、鉴权与 namespace 隔离、事件日志与投影、命令路由、模型目录、出站通知等。 |
 | **Berry Core client core**（客户端核心） | `berry-client-core`（crate） | 三端共享客户端核心：事件状态机、`ClientSnapshot` / `SessionView`、REST / WS / SSE 连接、重连与游标恢复、outbox、存储抽象（native `SqliteStorage`）。经 wasm（旧 `web/` 壳改造接入）或 UniFFI（旧 `android/`、`ios/` 壳后续改造）暴露给前端壳；`web-next/`、`android-next/`、`ios-next/` 仅原型验证用 |
-| **AI Agent** | 被 `berry-runner` 拉起的 agent CLI | Claude Code、Codex、Pi 以及 DSH / Cursor / OpenCode / Kimi / Hermes / Grok / ZCode / Copilot / agy 等 ACP flavor。**一个 Berry Agent 可管理多个 AI Agent**。 |
+| **AI Agent** | 被 `berry-bot runtime` 拉起的 agent CLI | Claude Code、Codex、Pi 以及 DSH / Cursor / OpenCode / Kimi / Hermes / Grok / ZCode / Copilot / agy 等 ACP flavor。**一个 Berry Agent 可管理多个 AI Agent**。 |
 | **Device / Machine** | `machineId` / MySQL `machines` 表 | 注册到 Berry Core 的一台运行 Berry Agent 的机器；代码与协议名固定为 `machine`，产品语义可称设备。 |
 | **客户端（client）** | 协议 client 端点 | **旧前端壳（保留 UI，数据层改造）**：旧 `web/`（React）+ `berry-client-core` via wasm；旧 `android/`、`ios/` 后续接 UniFFI。`web-next/`、`android-next/`、`ios-next/` 仅原型，非产品不部署。走 REST + WS `/ws/v1/client` + SSE。 |
 
-> **命名约定**：产品名统一为 **Berry Core（hub）/ Berry Agent（runner）**；**crate 名、二进制名、协议方法前缀（`hub.*` / `runner.*`）、MySQL 表名不改**，仍用 `berry-hub` / `runner` / `machine`。
+> **命名约定（Owner 2027-01-02 定名，取代 2026-12-29「内部不改名」旧约定）**：产品与唯一可执行文件统一为 **Berry Bot / `berry-bot`**；原 runner 角色正式改名 **Berry Bot Runtime**（命令 `berry-bot runtime`），**不再使用 “runner” 作为产品/二进制/进程/服务名**。更深层的概念/模块用 `runtime` 描述（`runtime.*`、`/ws/v1/runtime`、`BERRY_RUNTIME_*`、crate `berry-bot-runtime`）；`runner.*`、`BERRY_RUNNER_*`、`/ws/v1/runner`、`berry-runner` / `berry-hub` 独立产物只允许在 `2.2-W0-12` 迁移窗内作双名兼容，收尾物理清零。Hub 服务端为 `berry-bot hub`（crate `berry-hub` 可保留内部名），MySQL 表名 `machine` 不改。
 
 ## 2. Workspace crate 地图与依赖方向
 
