@@ -22,6 +22,7 @@ import {
     isRecord,
     type CoreNativeTransport
 } from './coreNative'
+import { parsePermissionDeniedBody } from '@/lib/permissionGuidance'
 
 const enc = encodeURIComponent
 
@@ -38,8 +39,15 @@ function errorCode(error: unknown): string {
     return typeof code === 'string' ? code : 'machine_unavailable'
 }
 
+function permissionOf(error: unknown): Record<string, unknown> {
+    const body = (error as { body?: unknown } | null)?.body
+    if (typeof body !== 'string') return {}
+    const permission = parsePermissionDeniedBody(body)
+    return permission ? { permission } : {}
+}
+
 function refused(error: unknown, extra: Record<string, unknown> = {}): Record<string, unknown> {
-    return { success: false, error: coreNativeErrorMessage(error), code: errorCode(error), ...extra }
+    return { success: false, error: coreNativeErrorMessage(error), code: errorCode(error), ...permissionOf(error), ...extra }
 }
 
 function cannotAsk(error: unknown): boolean {

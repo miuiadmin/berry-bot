@@ -27,6 +27,8 @@ jobs:
                       os: ubuntu-latest
                     - platform: darwin-arm64
                       os: macos-14
+                    - platform: windows-x64
+                      os: windows-latest
         steps:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
             - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -66,7 +68,20 @@ jobs:
                   set -euo pipefail
                   bash rust/deploy/scripts/sign-macos.sh rust/target/release/berry-bot
                   bash rust/deploy/scripts/sign-macos.sh rust/target/release/berry-shim
+            - name: Sign Windows binaries (skip cleanly when no certificate is configured)
+              if: matrix.platform == 'windows-x64'
+              shell: pwsh
+              env:
+                  BERRY_WINDOWS_SIGN_CERT_THUMBPRINT: ${{ secrets.BERRY_WINDOWS_SIGN_CERT_THUMBPRINT }}
+              run: |
+                  if (-not $env:BERRY_WINDOWS_SIGN_CERT_THUMBPRINT) {
+                    Write-Host "No Windows signing certificate configured; packaging unsigned binaries"
+                    exit 0
+                  }
+                  powershell -ExecutionPolicy Bypass -File rust/deploy/windows/sign-windows.ps1 -Binary rust/target/release/berry-bot.exe
+                  powershell -ExecutionPolicy Bypass -File rust/deploy/windows/sign-windows.ps1 -Binary rust/target/release/berry-shim.exe
             - name: Package binaries, SHA256SUMS & SBOM provenance
+              shell: bash
               env:
                   PLATFORM: ${{ matrix.platform }}
                   REF_NAME: ${{ github.ref_name }}
@@ -75,9 +90,16 @@ jobs:
                   set -euo pipefail
                   OUT="dist-${PLATFORM}"
                   mkdir -p "$OUT"
-                  cp rust/target/release/berry-bot "$OUT/berry-bot-${PLATFORM}"
-                  cp rust/target/release/berry-shim "$OUT/berry-shim-${PLATFORM}"
-                  chmod 0755 "$OUT"/berry-*
+                  SUFFIX=""
+                  if [ "${PLATFORM}" = "windows-x64" ]; then
+                    SUFFIX=".exe"
+                  fi
+                  cp "rust/target/release/berry-bot${SUFFIX}" "$OUT/berry-bot-${PLATFORM}${SUFFIX}"
+                  cp "rust/target/release/berry-shim${SUFFIX}" "$OUT/berry-shim-${PLATFORM}${SUFFIX}"
+                  chmod 0755 "$OUT"/berry-* || true
+                  if [ "${PLATFORM}" = "windows-x64" ]; then
+                    cp rust/deploy/windows/*.ps1 rust/deploy/windows/README.md "$OUT/"
+                  fi
                   (
                     cd "$OUT"
                     if command -v sha256sum >/dev/null 2>&1; then
@@ -86,7 +108,11 @@ jobs:
                       shasum -a 256 berry-* > "SHA256SUMS-${PLATFORM}.txt"
                     fi
                   )
-                  python3 - "$OUT/sbom-${PLATFORM}.spdx.json" "$PLATFORM" "$REF_NAME" "$COMMIT_SHA" <<'PYEOF'
+                  PYTHON="${PYTHON:-python3}"
+                  if ! command -v "$PYTHON" >/dev/null 2>&1; then
+                    PYTHON=python
+                  fi
+                  "$PYTHON" - "$OUT/sbom-${PLATFORM}.spdx.json" "$PLATFORM" "$REF_NAME" "$COMMIT_SHA" <<'PYEOF'
                   import datetime, hashlib, json, pathlib, sys, tomllib
                   out_path, platform, ref_name, commit_sha = sys.argv[1:5]
                   lock = tomllib.loads(pathlib.Path("rust/Cargo.lock").read_text(encoding="utf-8"))

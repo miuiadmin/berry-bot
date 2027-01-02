@@ -1,5 +1,6 @@
-//! Berry 2.1 `ToolTransport` — local `0600` short-path Unix socket proxy
-//! (`2.1-W2-01` Pure CLI-First control plane).
+//! Berry 2.1/2.2 `ToolTransport` — local `0600` short-path Unix socket proxy
+//! (`2.1-W2-01` Pure CLI-First control plane), plus the Windows named-pipe
+//! transport (`2.2-W2-06`).
 //!
 //! Why a short-path local Unix socket (`/tmp/br/<8hex>.sock`)?
 //! 1. **Zero bearer token in child env/argv**: the child agent process only
@@ -11,6 +12,11 @@
 //!    `local/skill_list`) execute locally with zero Hub round-trip.
 //! 4. **RAII cleanup**: dropping [`ToolTransportHandle`] aborts the listener
 //!    task and unlinks the socket file cleanly.
+//!
+//! On Windows the same JSON-line protocol runs over a named pipe
+//! `\\.\pipe\berry-tool-gen-<N>-<tag>` exposed as `BERRY_TOOL_SOCK`; the
+//! stream handler is generic over `AsyncRead + AsyncWrite`, so both
+//! platforms share the dispatcher and response framing.
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -19,7 +25,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::task::JoinHandle;
 
 #[derive(Clone)]
@@ -136,7 +142,7 @@ pub fn maybe_spawn_for_turn_with_events_and_turn_id(
     turn_id: Arc<Mutex<String>>,
     agent: &str,
 ) -> Option<ToolTransportHandle> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         let hub_origin = hub_url().filter(|h| !h.is_empty())?;
         let session_token = ctx
@@ -156,19 +162,23 @@ pub fn maybe_spawn_for_turn_with_events_and_turn_id(
             questions: ctx.questions.clone(),
             events,
         };
-        match spawn_unix_tool_transport(cfg) {
+        #[cfg(unix)]
+        let spawned = spawn_unix_tool_transport(cfg);
+        #[cfg(windows)]
+        let spawned = spawn_windows_tool_transport(cfg);
+        match spawned {
             Ok(handle) => Some(handle),
             Err(err) => {
                 tracing::warn!(
                     error = %err,
                     session_id = %ctx.session_id,
-                    "failed to start BERRY_TOOL_SOCK proxy; continuing without socket transport"
+                    "failed to start BERRY_TOOL_SOCK transport; continuing without tool transport"
                 );
                 None
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (ctx, events, turn_id, agent);
         None
@@ -269,7 +279,10 @@ pub fn attach_env(cmd: &mut tokio::process::Command, handle: &Option<ToolTranspo
 impl Drop for ToolTransportHandle {
     fn drop(&mut self) {
         self.task.abort();
+        #[cfg(unix)]
         let _ = std::fs::remove_file(&self.socket_path);
+        #[cfg(not(unix))]
+        let _ = &self.socket_path;
         if let Some(dir) = self.cli_dir.take() {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -278,17 +291,19 @@ impl Drop for ToolTransportHandle {
 
 #[cfg(unix)]
 pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<ToolTransportHandle> {
-    let dir = std::env::var(crate::ab::RUN_DIR_ENV)
+    let run_dir = std::env::var(crate::ab::RUN_DIR_ENV)
         .ok()
         .map(|raw| raw.trim().to_string())
         .filter(|raw| !raw.is_empty())
-        .map(|raw| PathBuf::from(raw).join("tool-sock"))
-        .unwrap_or_else(|| PathBuf::from("/tmp/br"));
-    std::fs::create_dir_all(&dir)?;
-    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        .map(PathBuf::from);
 
-    let tag = short_socket_tag(&cfg.session_id);
-    let socket_path = dir.join(format!("{tag}.sock"));
+    let tag = short_transport_tag(&cfg.session_id);
+    let socket_path =
+        crate::platform::tool_transport_endpoint_for(run_dir.as_deref(), &tag, None, false);
+    if let Some(dir) = socket_path.parent() {
+        std::fs::create_dir_all(dir)?;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
     let _ = std::fs::remove_file(&socket_path);
 
     let listener = tokio::net::UnixListener::bind(&socket_path)?;
@@ -301,16 +316,13 @@ pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<To
     let unified = std::env::var("BERRY_BOT_UNIFIED")
         .map(|value| matches!(value.trim(), "1" | "true" | "yes" | "on"))
         .unwrap_or(false);
-    let cli_dir = socket_path.with_extension("cli");
-    let _ = std::fs::remove_dir_all(&cli_dir);
-    let cli_dir = if unified
-        && let Ok(exe) = std::env::current_exe()
-        && let Ok(()) = std::fs::create_dir_all(&cli_dir)
-        && std::os::unix::fs::symlink(&exe, cli_dir.join("berry")).is_ok()
-    {
-        Some(cli_dir)
+    let cli_dir = if unified {
+        prepare_cli_dir(
+            std::env::current_exe().ok(),
+            &socket_path.with_extension("cli"),
+            false,
+        )
     } else {
-        let _ = std::fs::remove_dir_all(&cli_dir);
         None
     };
 
@@ -335,8 +347,70 @@ pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<To
     })
 }
 
-#[cfg(unix)]
-fn short_socket_tag(session_id: &str) -> String {
+/// Windows named-pipe transport: same JSON-line protocol over
+/// `\\.\pipe\berry-tool-gen-<N>-<tag>` (or `...-<tag>` outside A/B mode).
+#[cfg(windows)]
+pub fn spawn_windows_tool_transport(
+    cfg: ToolTransportConfig,
+) -> std::io::Result<ToolTransportHandle> {
+    let tag = short_transport_tag(&cfg.session_id);
+    let generation = crate::ab::current_generation();
+    let pipe_path = crate::platform::tool_transport_endpoint_for(None, &tag, generation, true);
+    let pipe_name = pipe_path.to_string_lossy().to_string();
+
+    let unified = std::env::var("BERRY_BOT_UNIFIED")
+        .map(|value| matches!(value.trim(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    let cli_dir = if unified {
+        prepare_cli_dir(
+            std::env::current_exe().ok(),
+            &std::env::temp_dir().join(format!("berry-tool-{tag}.cli")),
+            true,
+        )
+    } else {
+        None
+    };
+
+    let session_id = cfg.session_id.clone();
+    let cfg = Arc::new(cfg);
+    let http = reqwest::Client::new();
+    let task = tokio::spawn(async move {
+        let handler_cfg = Arc::clone(&cfg);
+        let handler_http = http.clone();
+        if let Err(err) = crate::win_pipe::serve(&pipe_name, move |stream| {
+            let cfg = Arc::clone(&handler_cfg);
+            let http = handler_http.clone();
+            async move {
+                handle_tool_client_stream(stream, cfg, http).await;
+            }
+        })
+        .await
+        {
+            tracing::warn!(error = %err, pipe = %pipe_name, "Windows tool transport pipe stopped");
+        }
+    });
+
+    Ok(ToolTransportHandle {
+        socket_path: pipe_path,
+        session_id,
+        cli_dir,
+        task,
+    })
+}
+
+fn prepare_cli_dir(exe: Option<PathBuf>, cli_dir: &Path, windows: bool) -> Option<PathBuf> {
+    let _ = std::fs::remove_dir_all(cli_dir);
+    let exe = exe?;
+    match crate::platform::link_exe_as_cli(&exe, cli_dir, windows) {
+        Ok(bin) => bin.parent().map(Path::to_path_buf),
+        Err(_) => {
+            let _ = std::fs::remove_dir_all(cli_dir);
+            None
+        }
+    }
+}
+
+fn short_transport_tag(session_id: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(session_id.as_bytes());
@@ -352,13 +426,16 @@ fn short_socket_tag(session_id: &str) -> String {
     hex[..10].to_string()
 }
 
-#[cfg(unix)]
-async fn handle_unix_client(
-    stream: tokio::net::UnixStream,
+/// One JSON-line request/response exchange over any byte stream (Unix socket
+/// or Windows named pipe). This is the shared wire contract.
+async fn handle_tool_client_stream<S>(
+    stream: S,
     cfg: Arc<ToolTransportConfig>,
     http: reqwest::Client,
-) {
-    let (read_half, mut write_half) = stream.into_split();
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
     if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
@@ -383,6 +460,14 @@ async fn handle_unix_client(
 }
 
 #[cfg(unix)]
+async fn handle_unix_client(
+    stream: tokio::net::UnixStream,
+    cfg: Arc<ToolTransportConfig>,
+    http: reqwest::Client,
+) {
+    handle_tool_client_stream(stream, cfg, http).await;
+}
+
 fn runner_local_catalog_tools() -> Vec<Value> {
     berry_tools::specs_in_order(berry_tools::LOCAL_TRANSPORT_TOOL_ORDER)
         .into_iter()
@@ -403,7 +488,6 @@ fn runner_local_catalog_tools() -> Vec<Value> {
         .collect()
 }
 
-#[cfg(unix)]
 async fn dispatch_request(
     req: SocketRequest,
     cfg: &ToolTransportConfig,
@@ -816,7 +900,6 @@ pub(crate) fn display_image(arguments: &Value, cwd: &Path) -> Value {
 /// Hub files (`inline_media`) so the image is durably addressed by file id,
 /// and emit an `artifact.image` event through the turn's sink (Hub keeps
 /// inline fallbacks as a content-addressed file).
-#[cfg(unix)]
 async fn handle_local_display_image(args: &Value, cfg: &ToolTransportConfig) -> SocketResponse {
     let cwd = cfg
         .cwd
@@ -940,7 +1023,6 @@ async fn handle_local_display_image(args: &Value, cfg: &ToolTransportConfig) -> 
     }
 }
 
-#[cfg(unix)]
 async fn handle_local_ask_user_question(args: &Value, cfg: &ToolTransportConfig) -> SocketResponse {
     let Some(broker) = cfg.questions.as_ref() else {
         return SocketResponse {
@@ -1720,5 +1802,90 @@ mod tests {
         assert_eq!(hits[0]["path"], "hello.rs");
         assert_eq!(hits[0]["line"], 1);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Cross-platform contract tests for the transport stream handler and
+/// Windows endpoint naming (`2.2-W2-06`). They run on every host using an
+/// in-memory duplex stream as a stand-in for the Windows named pipe; the
+/// `cfg(windows)` pipe server/client paths compile to the same handler.
+#[cfg(test)]
+mod transport_contract_tests {
+    use super::*;
+
+    fn contract_cfg() -> Arc<ToolTransportConfig> {
+        Arc::new(ToolTransportConfig {
+            session_id: "sess_contract".into(),
+            hub_origin: "http://127.0.0.1:9".into(),
+            session_token: "tok-secret".into(),
+            cwd: Some(PathBuf::from(".")),
+            agent: "claude".into(),
+            turn_id: Arc::new(Mutex::new(String::new())),
+            questions: None,
+            events: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn generic_stream_handler_serves_local_ping_over_a_simulated_named_pipe() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let cfg = contract_cfg();
+        let http = reqwest::Client::new();
+        let task = tokio::spawn(async move {
+            handle_tool_client_stream(server, cfg, http).await;
+        });
+        let (mut read_half, mut write_half) = tokio::io::split(client);
+        write_half
+            .write_all(b"{\"method\":\"call\",\"tool\":\"local/ping\",\"args\":{}}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(&mut read_half)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(parsed["httpStatus"], 200, "{parsed}");
+        assert_eq!(parsed["body"]["status"], "ok", "{parsed}");
+        assert_eq!(parsed["body"]["site"], "local", "{parsed}");
+        assert_eq!(parsed["body"]["sessionId"], "sess_contract", "{parsed}");
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn generic_stream_handler_reports_invalid_json_as_400() {
+        let (client, server) = tokio::io::duplex(16 * 1024);
+        let cfg = contract_cfg();
+        let http = reqwest::Client::new();
+        let task = tokio::spawn(async move {
+            handle_tool_client_stream(server, cfg, http).await;
+        });
+        let (mut read_half, mut write_half) = tokio::io::split(client);
+        write_half.write_all(b"not-json\n").await.unwrap();
+        let mut line = String::new();
+        BufReader::new(&mut read_half)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(parsed["httpStatus"], 400, "{parsed}");
+        assert_eq!(parsed["body"]["code"], "invalid_request", "{parsed}");
+        task.await.unwrap();
+    }
+
+    #[test]
+    fn windows_tool_pipe_names_are_generation_scoped() {
+        let gen7 = crate::platform::tool_transport_endpoint_for(
+            Some(Path::new("/tmp/run/gen-7")),
+            "0123456789",
+            Some(7),
+            true,
+        );
+        assert_eq!(
+            gen7.to_string_lossy(),
+            r"\\.\pipe\berry-tool-gen-7-0123456789"
+        );
+        let plain = crate::platform::tool_transport_endpoint_for(None, "0123456789", None, true);
+        assert_eq!(plain.to_string_lossy(), r"\\.\pipe\berry-tool-0123456789");
     }
 }

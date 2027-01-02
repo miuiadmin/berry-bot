@@ -9,6 +9,12 @@
 //! children left behind by a runner process that is gone (`SIGTERM`, then
 //! `SIGKILL` after a short grace). Set `BERRY_RUNNER_REAP_ORPHAN_CHILDREN=0`
 //! to disable terminating live orphans (dead records are still cleaned).
+//!
+//! Windows (`2.2-W2-06`): every spawned child is assigned to a Job Object with
+//! `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so [`kill_process_group`] /
+//! [`kill_child_tree`] terminate the whole descendant tree via
+//! `TerminateJobObject`. Liveness uses `OpenProcess`/`GetExitCodeProcess` and
+//! the start marker is the creation FILETIME (`win-<100ns>`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,6 +28,66 @@ pub const CHILDREN_DIR: &str = "children";
 /// Set to `0`/`false` to disable killing live orphan children on startup.
 pub const REAP_ENV: &str = "BERRY_RUNNER_REAP_ORPHAN_CHILDREN";
 
+#[cfg(windows)]
+mod win_jobs {
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::sync::{Mutex, OnceLock};
+
+    use crate::win_api;
+
+    fn jobs() -> &'static Mutex<HashMap<u32, win_api::JobHandle>> {
+        static JOBS: OnceLock<Mutex<HashMap<u32, win_api::JobHandle>>> = OnceLock::new();
+        JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// Assign a freshly spawned child to its own kill-on-close Job Object.
+    pub(super) fn register(pid: u32, process_handle: *mut c_void) {
+        if pid == 0 || process_handle.is_null() {
+            return;
+        }
+        let Some(job) = win_api::create_kill_on_close_job() else {
+            tracing::warn!(pid, "failed to create Job Object for child");
+            return;
+        };
+        if !win_api::assign_process_to_job(&job, process_handle) {
+            tracing::warn!(pid, "failed to assign child to Job Object");
+            return;
+        }
+        if let Ok(mut map) = jobs().lock() {
+            let _ = map.insert(pid, job);
+        }
+    }
+
+    /// Terminate the child's whole Job Object (or just the pid when no job
+    /// was registered, e.g. an orphan recorded by an older build).
+    pub(super) fn terminate(pid: u32) {
+        if pid == 0 {
+            return;
+        }
+        let job = jobs().lock().ok().and_then(|mut map| map.remove(&pid));
+        match job {
+            Some(job) => {
+                if !win_api::terminate_job(&job) {
+                    win_api::terminate_pid(pid);
+                }
+                // Dropping closes the handle; KILL_ON_JOB_CLOSE covers any
+                // process that raced into the job around termination.
+            }
+            None => {
+                win_api::terminate_pid(pid);
+            }
+        }
+    }
+
+    /// Release the job handle after the child has exited or been reaped.
+    pub(super) fn release(pid: u32) {
+        if let Some(job) = jobs().lock().ok().and_then(|mut map| map.remove(&pid)) {
+            drop(job);
+        }
+    }
+}
+
 /// Spawn a child command in its own process group (`process_group(0)` on Unix)
 /// with 5x20ms backoff retry on transient Linux `ETXTBSY` (`ExecutableFileBusy`).
 ///
@@ -34,6 +100,13 @@ pub async fn spawn_in_process_group(
 ) -> std::io::Result<tokio::process::Child> {
     #[cfg(unix)]
     cmd.process_group(0);
+    #[cfg(windows)]
+    {
+        // CREATE_NEW_PROCESS_GROUP isolates console signals; the Job Object
+        // covers the whole descendant tree on cancel.
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
     let mut res = cmd.spawn();
     for _ in 0..5 {
         match &res {
@@ -43,6 +116,12 @@ pub async fn spawn_in_process_group(
             }
             _ => break,
         }
+    }
+    #[cfg(windows)]
+    if let Ok(child) = &res
+        && let (Some(pid), Some(handle)) = (child.id(), child.raw_handle())
+    {
+        win_jobs::register(pid, handle);
     }
     res
 }
@@ -64,7 +143,11 @@ pub fn kill_process_group(pid: Option<u32>) {
             kill(-(pid as i32), 9);
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        win_jobs::terminate(pid);
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = pid;
     }
@@ -77,6 +160,10 @@ pub async fn kill_child_tree(child: &mut tokio::process::Child) {
     kill_process_group(pid);
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+    #[cfg(windows)]
+    if let Some(pid) = pid {
+        win_jobs::release(pid);
+    }
 }
 
 /// Persisted record of one spawned agent child.
@@ -124,7 +211,11 @@ pub fn pid_alive(pid: u32) -> bool {
         // EPERM (1) means the process exists but is owned by someone else.
         std::io::Error::last_os_error().raw_os_error() == Some(1)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        crate::win_api::pid_alive(pid)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = pid;
         false
@@ -132,26 +223,20 @@ pub fn pid_alive(pid: u32) -> bool {
 }
 
 /// Send a signal to `pid` (Unix).
+#[cfg(unix)]
 fn signal_pid(pid: u32, sig: i32) -> bool {
     if pid == 0 {
         return false;
     }
-    #[cfg(unix)]
-    {
-        // SAFETY: plain `kill(2)` invocation; errors are ignored by caller.
-        unsafe extern "C" {
-            fn kill(pid: i32, sig: i32) -> i32;
-        }
-        unsafe { kill(pid as i32, sig) == 0 }
+    // SAFETY: plain `kill(2)` invocation; errors are ignored by caller.
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (pid, sig);
-        false
-    }
+    unsafe { kill(pid as i32, sig) == 0 }
 }
 
 /// Process start marker from `ps -o lstart= -p <pid>` (None when unavailable).
+#[cfg(not(windows))]
 pub fn process_start_marker(pid: u32) -> Option<String> {
     let output = std::process::Command::new("ps")
         .args(["-o", "lstart=", "-p", &pid.to_string()])
@@ -162,6 +247,12 @@ pub fn process_start_marker(pid: u32) -> Option<String> {
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if text.is_empty() { None } else { Some(text) }
+}
+
+/// Process start marker from the creation FILETIME on Windows.
+#[cfg(windows)]
+pub fn process_start_marker(pid: u32) -> Option<String> {
+    crate::win_api::process_start_marker(pid)
 }
 
 /// Records spawned agent children under `<state_dir>/children/`.
@@ -220,6 +311,8 @@ impl ProcessTracker {
     /// Remove the record for a child that has exited.
     pub fn untrack(&self, pid: u32) {
         let _ = std::fs::remove_file(self.record_path(pid));
+        #[cfg(windows)]
+        win_jobs::release(pid);
     }
 
     /// All readable child records.
@@ -255,6 +348,36 @@ pub struct ReapReport {
     pub children_terminated: usize,
 }
 
+/// The OS process primitives [`reap_orphans_with`] relies on. Injected in
+/// tests so the orphan policy (including Windows creation-time markers and
+/// dead-runner cleanup) is verified on every host.
+trait ProcessBackend {
+    fn pid_alive(&self, pid: u32) -> bool;
+    fn start_marker(&self, pid: u32) -> Option<String>;
+    fn terminate(&self, pid: u32);
+    fn self_pid(&self) -> u32;
+}
+
+struct SystemProcesses;
+
+impl ProcessBackend for SystemProcesses {
+    fn pid_alive(&self, pid: u32) -> bool {
+        pid_alive(pid)
+    }
+
+    fn start_marker(&self, pid: u32) -> Option<String> {
+        process_start_marker(pid)
+    }
+
+    fn terminate(&self, pid: u32) {
+        terminate_child(pid);
+    }
+
+    fn self_pid(&self) -> u32 {
+        std::process::id()
+    }
+}
+
 /// Startup orphan cleanup for `<state_dir>/children/`.
 ///
 /// - dead pid → remove record;
@@ -262,6 +385,10 @@ pub struct ReapReport {
 /// - alive pid owned by a dead runner (and marker matches) → terminate child
 ///   (`SIGTERM`, then `SIGKILL` after a short grace) and remove record.
 pub fn reap_orphans(state_dir: &Path) -> ReapReport {
+    reap_orphans_with(state_dir, &SystemProcesses)
+}
+
+fn reap_orphans_with(state_dir: &Path, ops: &dyn ProcessBackend) -> ReapReport {
     let mut report = ReapReport::default();
     let dir = state_dir.join(CHILDREN_DIR);
     let kill_enabled = std::env::var(REAP_ENV)
@@ -271,7 +398,7 @@ pub fn reap_orphans(state_dir: &Path) -> ReapReport {
             !(v == "0" || v == "false" || v == "off")
         })
         .unwrap_or(true);
-    let self_pid = std::process::id();
+    let self_pid = ops.self_pid();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return report;
     };
@@ -299,16 +426,15 @@ pub fn reap_orphans(state_dir: &Path) -> ReapReport {
                 continue;
             }
         };
-        if !pid_alive(record.pid) {
+        if !ops.pid_alive(record.pid) {
             let _ = std::fs::remove_file(&path);
             report.dead_removed += 1;
             continue;
         }
         // Verify the pid still refers to the process we spawned.
-        if let (Some(expected), Some(actual)) = (
-            record.start_marker.as_deref(),
-            process_start_marker(record.pid),
-        ) && expected.trim() != actual.trim()
+        if let (Some(expected), Some(actual)) =
+            (record.start_marker.as_deref(), ops.start_marker(record.pid))
+            && expected.trim() != actual.trim()
         {
             tracing::warn!(
                 pid = record.pid,
@@ -320,7 +446,7 @@ pub fn reap_orphans(state_dir: &Path) -> ReapReport {
         }
         // Live child: only reap when its owning runner is gone and we are the
         // process actually starting up.
-        let owner_alive = record.runner_pid == self_pid || pid_alive(record.runner_pid);
+        let owner_alive = record.runner_pid == self_pid || ops.pid_alive(record.runner_pid);
         if owner_alive {
             continue;
         }
@@ -331,7 +457,7 @@ pub fn reap_orphans(state_dir: &Path) -> ReapReport {
                 agent = ?record.agent,
                 "terminating orphaned agent child left by a dead runner"
             );
-            terminate_child(record.pid);
+            ops.terminate(record.pid);
             report.children_terminated += 1;
         }
         let _ = std::fs::remove_file(&path);
@@ -360,7 +486,17 @@ fn terminate_child(pid: u32) {
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Try the child's Job Object first (whole descendant tree), then the
+        // single pid, then wait briefly for the handle to settle.
+        win_jobs::terminate(pid);
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < deadline && crate::win_api::pid_alive(pid) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = pid;
     }
@@ -375,6 +511,8 @@ pub fn short_hash(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{HashMap, HashSet};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -602,5 +740,67 @@ mod tests {
             !pid_alive(grandchild_pid),
             "kill_child_tree must terminate grandchild {grandchild_pid} in the same process group"
         );
+    }
+
+    struct FakeBackend {
+        alive: HashSet<u32>,
+        markers: HashMap<u32, &'static str>,
+        terminated: Mutex<Vec<u32>>,
+    }
+
+    impl ProcessBackend for FakeBackend {
+        fn pid_alive(&self, pid: u32) -> bool {
+            self.alive.contains(&pid)
+        }
+        fn start_marker(&self, pid: u32) -> Option<String> {
+            self.markers.get(&pid).map(|marker| (*marker).to_string())
+        }
+        fn terminate(&self, pid: u32) {
+            self.terminated.lock().unwrap().push(pid);
+        }
+        fn self_pid(&self) -> u32 {
+            500
+        }
+    }
+
+    fn record(pid: u32, runner_pid: u32, marker: &str) -> ChildRecord {
+        ChildRecord {
+            pid,
+            session_id: Some("sess-fake".into()),
+            agent: Some("mock".into()),
+            turn_id: Some("turn".into()),
+            runner_pid,
+            started_at: now_ms(),
+            start_marker: Some(marker.into()),
+            owner_slot: None,
+            owner_generation: None,
+        }
+    }
+
+    #[test]
+    fn reap_policy_with_fake_backend_handles_windows_markers_and_dead_runners() {
+        let dir = temp_dir("fake-backend");
+        let children = dir.join(CHILDREN_DIR);
+        std::fs::create_dir_all(&children).unwrap();
+        atomic_write_json(&children.join("101.json"), &record(101, 900, "win-101")).unwrap();
+        atomic_write_json(&children.join("102.json"), &record(102, 900, "win-102")).unwrap();
+        atomic_write_json(&children.join("103.json"), &record(103, 500, "win-103")).unwrap();
+        atomic_write_json(&children.join("104.json"), &record(104, 900, "win-104")).unwrap();
+        let backend = FakeBackend {
+            alive: HashSet::from([101, 102, 103]),
+            markers: HashMap::from([(101, "win-101"), (102, "win-reused"), (103, "win-103")]),
+            terminated: Mutex::new(Vec::new()),
+        };
+
+        let report = reap_orphans_with(&dir, &backend);
+        assert_eq!(report.children_terminated, 1, "{report:?}");
+        assert_eq!(report.stale_removed, 2, "{report:?}");
+        assert_eq!(report.dead_removed, 1, "{report:?}");
+        assert_eq!(*backend.terminated.lock().unwrap(), vec![101]);
+        assert!(!children.join("101.json").exists());
+        assert!(!children.join("102.json").exists());
+        assert!(children.join("103.json").exists(), "live owner child kept");
+        assert!(!children.join("104.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -27,6 +27,19 @@ class StorageAuthorizationGuideTest {
         val windows = AuthorizationGuide.forPermissionDenied("win32", "C:\\Secret cannot be listed: Access is denied.")
         assertEquals(AuthorizationGuideKind.WINDOWS_UAC, windows.kind)
         assertEquals("C:\\Secret", windows.path)
+        assertTrue(windows.requiresElevation)
+
+        val guided = AuthorizationGuide.forPermissionDenied(
+            platform = null,
+            message = "C:\\Secret cannot be listed: Access is denied.",
+            path = "C:\\Secret",
+            guidance = "windows_uac",
+            osCode = "ERROR_ACCESS_DENIED",
+            requiresElevation = true,
+        )
+        assertEquals(AuthorizationGuideKind.WINDOWS_UAC, guided.kind)
+        assertEquals("ERROR_ACCESS_DENIED", guided.osCode)
+        assertTrue(guided.requiresElevation)
 
         val unknown = AuthorizationGuide.forPermissionDenied(null, "refused")
         assertEquals(AuthorizationGuideKind.GENERIC_PERMISSION, unknown.kind)
@@ -64,6 +77,14 @@ class StorageAuthorizationGuideTest {
         assertNotNull(v1)
         assertEquals("/srv/a", v1.path)
         assertEquals("EACCES", v1.osCode)
+
+        val win = PermissionDenial.parse(
+            """{"error":{"code":"permission_denied","message":"C:\\Secret cannot be listed: Access is denied.","path":"C:\\Secret","osCode":"ERROR_ACCESS_DENIED","guidance":"windows_uac","requiresElevation":true}}""",
+        )
+        assertNotNull(win)
+        assertEquals("ERROR_ACCESS_DENIED", win.osCode)
+        assertEquals("windows_uac", win.guidance)
+        assertTrue(win.requiresElevation)
 
         assertNull(PermissionDenial.parse("""{"code":"local_not_found","message":"gone"}"""))
         assertNull(PermissionDenial.parse("not json"))

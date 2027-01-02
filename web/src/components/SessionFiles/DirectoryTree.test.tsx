@@ -10,12 +10,21 @@ const mocks = vi.hoisted(() => ({
         { name: 'README.md', type: 'file' as const, size: 12, modified: 1_784_175_060_000 },
         { name: 'src', type: 'directory' as const },
     ] as Array<{ name: string; type: 'file' | 'directory'; size?: number; modified?: number }>,
+    error: null as string | null,
+    permission: null as null | {
+        code: 'permission_denied'
+        path?: string
+        osCode?: string
+        guidance?: 'windows_uac' | 'linux_terminal' | 'macos_full_disk_access' | 'protected_credential_path'
+        requiresElevation?: boolean
+    },
 }))
 
 vi.mock('@/hooks/queries/useSessionDirectory', () => ({
     useSessionDirectory: () => ({
-        entries: mocks.entries,
-        error: null,
+        entries: mocks.error ? [] : mocks.entries,
+        error: mocks.error,
+        permission: mocks.permission,
         isLoading: false,
         refetch: vi.fn(),
     }),
@@ -54,6 +63,8 @@ function fileRow(): HTMLButtonElement {
 beforeEach(() => {
     vi.clearAllMocks()
     window.sessionStorage.clear()
+    mocks.error = null
+    mocks.permission = null
 })
 
 afterEach(() => cleanup())
@@ -85,5 +96,21 @@ describe('DirectoryTree file context menu', () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+
+    it('renders the UAC guidance card for a permission_denied directory error', () => {
+        mocks.error = 'C:\\Secret cannot be listed: Access is denied.'
+        mocks.permission = {
+            code: 'permission_denied',
+            path: 'C:\\Secret',
+            osCode: 'ERROR_ACCESS_DENIED',
+            guidance: 'windows_uac',
+            requiresElevation: true,
+        }
+        renderTree()
+        const card = screen.getByTestId('permission-denied-guide')
+        expect(card.getAttribute('data-guidance-kind')).toBe('windows_uac')
+        expect(card.textContent).toContain('C:\\Secret')
+        expect(card.textContent).toContain('ERROR_ACCESS_DENIED')
     })
 })

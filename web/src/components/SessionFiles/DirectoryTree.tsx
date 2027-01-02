@@ -5,6 +5,7 @@ import { useSessionDirectory } from '@/hooks/queries/useSessionDirectory'
 import { useFileMenuTrigger } from '@/hooks/useFileMenuTrigger'
 import type { AnchoredMenuPoint } from '@/hooks/useAnchoredMenu'
 import { formatDirectoryError } from '@/lib/files-i18n'
+import { describePermissionDenied, type PermissionDeniedInfo } from '@/lib/permissionGuidance'
 import { useTranslation } from '@/lib/use-translation'
 import { useToast } from '@/lib/toast-context'
 import { downloadBase64File } from '@/lib/file-download'
@@ -87,6 +88,40 @@ function DirectoryErrorRow(props: { depth: number; message: string }) {
             style={{ paddingLeft: indent }}
         >
             {props.message}
+        </div>
+    )
+}
+
+function PermissionDeniedRow(props: { depth: number; permission: PermissionDeniedInfo }) {
+    const { t } = useTranslation()
+    const guide = describePermissionDenied(props.permission, null, t)
+    const indent = 12 + props.depth * 14
+    return (
+        <div
+            data-testid="permission-denied-guide"
+            data-guidance-kind={guide.kind}
+            className="mx-2 my-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-[var(--app-fg)]"
+            style={{ marginLeft: indent }}
+        >
+            <div className="font-medium">{guide.title}</div>
+            <div className="mt-1 text-[var(--app-hint)]">{guide.body}</div>
+            {guide.path ? (
+                <div className="mt-1 break-all font-mono text-[11px]">{guide.path}</div>
+            ) : null}
+            {guide.osCode ? (
+                <div className="mt-0.5 text-[11px] text-[var(--app-hint)]">{guide.osCode}</div>
+            ) : null}
+            {guide.requiresElevation ? (
+                <div className="mt-1 text-[11px]">{t('permission.elevationHint')}</div>
+            ) : null}
+            {guide.command ? (
+                <div className="mt-1">
+                    <div className="text-[11px] text-[var(--app-hint)]">{t('permission.command.label')}</div>
+                    <code className="mt-0.5 block break-all rounded bg-[var(--app-subtle-bg)] px-1.5 py-1 font-mono text-[11px]">
+                        {guide.command}
+                    </code>
+                </div>
+            ) : null}
         </div>
     )
 }
@@ -180,7 +215,7 @@ function DirectoryNode(props: {
     const toast = useToast()
     const [downloadingPath, setDownloadingPath] = useState<string | null>(null)
     const isExpanded = props.expanded.has(props.path)
-    const { entries, error, isLoading } = useSessionDirectory(props.api, props.sessionId, props.path, {
+    const { entries, error, permission, isLoading } = useSessionDirectory(props.api, props.sessionId, props.path, {
         enabled: isExpanded
     })
 
@@ -250,7 +285,11 @@ function DirectoryNode(props: {
                 isLoading ? (
                     <DirectorySkeleton depth={childDepth} />
                 ) : error ? (
-                    <DirectoryErrorRow depth={childDepth} message={formatDirectoryError(error, t)} />
+                    permission ? (
+                        <PermissionDeniedRow depth={childDepth} permission={permission} />
+                    ) : (
+                        <DirectoryErrorRow depth={childDepth} message={formatDirectoryError(error, t)} />
+                    )
                 ) : (
                     <div>
                         {visibleDirectories.map((entry) => {
@@ -383,4 +422,3 @@ export function DirectoryTree(props: {
         </div>
     )
 }
-

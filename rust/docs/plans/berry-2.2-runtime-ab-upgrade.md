@@ -123,7 +123,7 @@
    - **PTY 终端**：不计入 A 的排水阻塞计数；Cutover 时 Hub 向该机器的终端会话发 `terminal.exit(reason="runtime_upgraded")`，Web/移动端终端按既有 `reattachKey` 语义自动向 B 重建（带一次明确提示），不拖死 A 退场也不留下孤 PPTY。
    - **原生 transcript 栅栏**：A 在发 `turn.ended` 前必须同步 flush `native_session_id` 并确认 Agent 子进程已把原生 transcript（Claude/Codex JSONL、DSH `session.v4.jsonl.zstd`）落盘且释放文件锁；Hub 收到 `turn.ended` 后若该会话马上派下一轮给 B（排队/scheduled/bot），必须先经此确认，避免 B 立刻 `--resume` 读到半截文件或分叉孤儿会话。
    - **macOS**：不同槽位路径（`slot-a` vs `slot-b`）若用临时 ad-hoc 签名，系统会视为新应用触发 TCC「文稿/完全磁盘访问」授权弹窗导致后台卡死。必须保证两槽二进制使用**同一固定证书与统一 signing identifier `berry-bot`**（`sign-macos.sh`，requirement = `identifier "berry-bot" and certificate leaf/TeamID`，绝不 ad-hoc cdhash），确保跨更新、切槽 **0 TCC 弹窗**。
-   - **Windows（`2.2-W2-06` 切片已落地）**：Windows 禁止覆盖运行中的 `.exe`，而 A/B 双槽天然写入非活跃槽目录（`slot-a` ↔ `slot-b`）+ `current` 指针文件切换，**反而天然消灭了 Windows 覆盖运行中二进制的锁文件难题**；shim 控制通道改为 `\\.\pipe\berry-shim-<fnv64(root)>`，工具传输命名管道仍按 `\\.\pipe\berry-tool-gen-<N>` 隔离（`ToolTransport` 的 Windows 分支与 Job Object 子进程树强杀为后续剩余项）。非 A/B 原地升级沿用同一平台模块的 rename-aside + `pending-replace` 延迟替换与 Authenticode 策略（`BERRY_WINDOWS_AUTHENTICODE`）。
+  - **Windows（`2.2-W2-06`）**：Windows 禁止覆盖运行中的 `.exe`，而 A/B 双槽天然写入非活跃槽目录（`slot-a` ↔ `slot-b`）+ `current` 指针文件切换，**反而天然消灭了 Windows 覆盖运行中二进制的锁文件难题**；shim 控制通道改为 `\\.\pipe\berry-shim-<fnv64(root)>`，工具传输命名管道按 `\\.\pipe\berry-tool-gen-<N>-<tag>` 隔离且与 Unix socket 同 JSON-line 协议（`BERRY_TOOL_SOCK` 携带端点，`berry` CLI 经命名管道连接）；适配器子进程各挂 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）整树强杀，孤儿回收用 `GetProcessTimes` 创建时间标记；`host_health` 采 CPU/RAM/磁盘/uptime/估算 load1；`permission_denied` 携带 `path/osCode/guidance/requiresElevation` UAC 引导字段。非 A/B 原地升级沿用同一平台模块的 rename-aside + `pending-replace` 延迟替换与 Authenticode 策略（`BERRY_WINDOWS_AUTHENTICODE`）。
 
 ---
 

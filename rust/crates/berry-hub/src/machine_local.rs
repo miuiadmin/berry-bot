@@ -101,12 +101,21 @@ fn runner_predates_local() -> ApiError {
 /// of is 400, and anything else it could not do is 409 with its own word for
 /// it (`not_a_repository`, `local_unsupported`, `local_timeout`).
 fn local_error(err: RpcError) -> ApiError {
-    match err.code.as_str() {
+    let detail = if err.code == "permission_denied" {
+        err.detail.clone()
+    } else {
+        None
+    };
+    let mapped = match err.code.as_str() {
         "local_not_found" | "local_not_a_file" => ApiError::not_found(err.code, err.message),
         "local_outside_root" | "permission_denied" => ApiError::forbidden(err.code, err.message),
         "invalid_params" | "symlink_loop" => ApiError::bad_request(err.code, err.message),
         "method_not_found" => ApiError::new(StatusCode::NOT_IMPLEMENTED, err.code, err.message),
         _ => ApiError::conflict(err.code, err.message),
+    };
+    match detail {
+        Some(detail) => mapped.with_details(detail),
+        None => mapped,
     }
 }
 
@@ -1237,4 +1246,40 @@ async fn import_agent_sessions(
         "machineId": id,
         "results": results,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_denied_details_reach_the_rest_error_body() {
+        let err = RpcError {
+            code: "permission_denied".into(),
+            message: "/srv/a cannot be listed: Access is denied.".into(),
+            detail: Some(json!({
+                "path": "/srv/a",
+                "osCode": "ERROR_ACCESS_DENIED",
+                "guidance": "windows_uac",
+                "requiresElevation": true,
+            })),
+            retryable: None,
+        };
+        let mapped = local_error(err);
+        assert_eq!(mapped.status, StatusCode::FORBIDDEN);
+        assert_eq!(mapped.code, "permission_denied");
+        let details = mapped.details.expect("details");
+        assert_eq!(details["path"], json!("/srv/a"));
+        assert_eq!(details["osCode"], json!("ERROR_ACCESS_DENIED"));
+        assert_eq!(details["guidance"], json!("windows_uac"));
+        assert_eq!(details["requiresElevation"], json!(true));
+
+        let other = local_error(RpcError {
+            code: "local_failed".into(),
+            message: "boom".into(),
+            detail: Some(json!({"path": "/x"})),
+            retryable: None,
+        });
+        assert!(other.details.is_none());
+    }
 }

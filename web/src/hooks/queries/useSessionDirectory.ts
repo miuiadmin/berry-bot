@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
 import type { DirectoryEntry } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
+import { parsePermissionDeniedBody, type PermissionDeniedInfo } from '@/lib/permissionGuidance'
 
 export function useSessionDirectory(
     api: ApiClient | null,
@@ -11,6 +12,7 @@ export function useSessionDirectory(
 ): {
     entries: DirectoryEntry[]
     error: string | null
+    permission: PermissionDeniedInfo | null
     isLoading: boolean
     refetch: () => Promise<unknown>
 } {
@@ -24,12 +26,26 @@ export function useSessionDirectory(
                 throw new Error('Session unavailable')
             }
 
-            const response = await api.listSessionDirectory(sessionId, path, { signal })
-            if (!response.success) {
-                return { entries: [], error: response.error ?? 'Failed to list directory' }
+            try {
+                const response = await api.listSessionDirectory(sessionId, path, { signal })
+                if (!response.success) {
+                    const permission = response.permission ?? null
+                    return {
+                        entries: [],
+                        error: permission?.message ?? response.error ?? 'Failed to list directory',
+                        permission,
+                    }
+                }
+                return { entries: response.entries ?? [], error: null, permission: null }
+            } catch (error) {
+                const body = (error as { body?: unknown } | null)?.body
+                const permission = typeof body === 'string' ? parsePermissionDeniedBody(body) : null
+                const message = permission?.message
+                    ?? (error instanceof Error && error.message.trim().length > 0
+                        ? error.message
+                        : 'Failed to list directory')
+                return { entries: [], error: message, permission }
             }
-
-            return { entries: response.entries ?? [], error: null }
         },
         enabled,
     })
@@ -43,6 +59,7 @@ export function useSessionDirectory(
     return {
         entries: query.data?.entries ?? [],
         error: queryError ?? query.data?.error ?? null,
+        permission: query.data?.permission ?? null,
         isLoading: query.isLoading,
         refetch: query.refetch
     }

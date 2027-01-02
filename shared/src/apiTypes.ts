@@ -1425,10 +1425,26 @@ export type DirectoryEntry = {
     modified?: number
 }
 
+/** Structured `permission_denied` detail (OS authorization guide). */
+export type PermissionDeniedInfo = {
+    code: 'permission_denied'
+    message?: string
+    path?: string
+    osCode?: string
+    guidance?:
+        | 'protected_credential_path'
+        | 'macos_full_disk_access'
+        | 'linux_terminal'
+        | 'windows_uac'
+        | 'generic_permission'
+    requiresElevation?: boolean
+}
+
 export type ListDirectoryResponse = {
     success: boolean
     entries?: DirectoryEntry[]
     error?: string
+    permission?: PermissionDeniedInfo
 }
 
 export type RpcListDirectoryResponse = ListDirectoryResponse

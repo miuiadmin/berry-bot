@@ -2610,6 +2610,8 @@
     <string name="auth_guide_body_macos">On this Mac, open System Settings → Privacy &amp; Security → Full Disk Access (or Files and Folders), allow the Berry Runtime, then retry.</string>
     <string name="auth_guide_body_linux">In this Linux machine\'s own terminal, inspect ownership and permissions for the path below (Berry never runs sudo remotely).</string>
     <string name="auth_guide_body_windows">Grant the runtime user access to this folder in Windows file Properties → Security (or confirm the UAC elevation), then retry.</string>
+    <string name="auth_guide_os_code">OS error: %1$s</string>
+    <string name="auth_guide_elevation_hint">This may require administrator (UAC) elevation on the machine.</string>
     <string name="auth_guide_body_generic">The machine\'s operating system refused access to this path. Ask the machine\'s owner to grant permission, then retry.</string>
     <string name="auth_guide_body_credential">Credential locations (SSH keys, .env, cloud credentials) are protected from remote reads by design — pick a non-credential folder.</string>
     <string name="auth_guide_body_android_saf">Choose a destination in the system file picker (Storage Access Framework), check free space and app storage access, then retry the save.</string>

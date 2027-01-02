@@ -365,6 +365,9 @@ class RemoteDirectoryBrowserController(
                         platform = mutableState.value.machine?.metadata?.platform,
                         message = parsed?.message ?: message,
                         path = parsed?.path,
+                        guidance = parsed?.guidance,
+                        osCode = parsed?.osCode,
+                        requiresElevation = parsed?.requiresElevation ?: false,
                     )
                 } else {
                     null

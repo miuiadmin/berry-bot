@@ -190,7 +190,7 @@
 | `BERRY_TITLE_LLM_MODEL` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：自动标题与标题建议使用的模型名（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_URL` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：低成本自动标题 OpenAI 兼容网关基址（如 `https://llm.supertoken.lol/v1`），驱动 `POST /api/v1/sessions/{id}/title-suggestion` 与异步标题精修（`HB-P5`）。 |
 | `BERRY_TOKEN` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
-| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-cli/src/send.rs`, `rust/crates/berry-runner/src/child_env.rs` 等 4 处 | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
+| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-cli/src/send.rs`, `rust/crates/berry-runner/src/child_env.rs` 等 4 处 | 会话内 `ToolTransport` 端点：Unix 为短路径 `0600` 本地 Unix Socket（`<run_dir>/tool-sock/<tag>.sock` 或 `/tmp/br/<tag>.sock`），Windows 为命名管道 `\\.\pipe\berry-tool-gen-<N>-<tag>`（`2.2-W2-06`，同一 JSON-line 协议）；`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
 | `BERRY_UPLOAD_CHUNK_BYTES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_UPLOAD_MIME_ALLOWLIST` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_USER_TERMINAL` | `rust/crates/berry-runner/src/terminal.rs` | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |

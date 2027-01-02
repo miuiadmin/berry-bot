@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use berry_protocol::{LocalDirectoryEntry, LocalFile, RpcError};
+use serde_json::json;
 
 pub(crate) const MAX_FILE_BYTES: usize = 1024 * 1024;
 const LIST_BUDGET: Duration = Duration::from_secs(5);
@@ -47,13 +48,7 @@ pub(crate) fn list_directory(
     // omitted — the blacklist applies to what a machine reads, both name and
     // bytes.
     if credential_sensitive(&canonical_dir.clone().unwrap_or_else(|| path.to_path_buf())) {
-        return Err(RpcError::new(
-            "permission_denied",
-            format!(
-                "{} is in a protected credential/sensitive location",
-                path_text(path)
-            ),
-        ));
+        return Err(credential_denied(path));
     }
     let mut out = Vec::new();
     let mut seen_dirs: HashSet<(u64, u64)> = HashSet::new();
@@ -155,9 +150,11 @@ pub(crate) fn credential_sensitive(path: &Path) -> bool {
 fn local_fs_error(operation: &str, path: &Path, err: &std::io::Error) -> RpcError {
     let shown = path_text(path);
     if err.kind() == std::io::ErrorKind::PermissionDenied {
-        return RpcError::new(
-            "permission_denied",
+        return permission_denied_error(
+            path,
             format!("{shown} cannot be {operation}: {err}"),
+            Some(err),
+            false,
         );
     }
     if is_symlink_loop(err) {
@@ -175,6 +172,72 @@ fn local_fs_error(operation: &str, path: &Path, err: &std::io::Error) -> RpcErro
     RpcError::new(
         "local_failed",
         format!("{shown} cannot be {operation}: {err}"),
+    )
+}
+
+/// `permission_denied` with structured authorization-guide fields in
+/// `detail` (`path`, `osCode`, `guidance`, `requiresElevation`) so Hub and
+/// clients can render the right OS guide (macOS TCC / Linux terminal /
+/// Windows UAC) without parsing the message (`2.2-W2-06`).
+fn permission_denied_error(
+    path: &Path,
+    message: String,
+    err: Option<&std::io::Error>,
+    credential: bool,
+) -> RpcError {
+    let shown = path_text(path);
+    let denial = if credential {
+        crate::platform::PermissionDenial::credential(shown)
+    } else {
+        match err {
+            Some(err) => crate::platform::PermissionDenial::from_os_error(
+                shown,
+                err,
+                cfg!(windows),
+                cfg!(target_os = "macos"),
+                cfg!(target_os = "linux"),
+            ),
+            None => crate::platform::PermissionDenial::without_os_error(
+                shown,
+                cfg!(windows),
+                cfg!(target_os = "macos"),
+                cfg!(target_os = "linux"),
+            ),
+        }
+    };
+    RpcError {
+        code: "permission_denied".to_string(),
+        message,
+        detail: Some(json!({
+            "path": denial.path,
+            "osCode": denial.os_code,
+            "guidance": denial.guidance,
+            "requiresElevation": denial.requires_elevation,
+        })),
+        retryable: None,
+    }
+}
+
+/// Refusal for a credential/sensitive path; shared with `local.rs` git checks.
+pub(crate) fn credential_denied(path: &Path) -> RpcError {
+    permission_denied_error(
+        path,
+        format!(
+            "{} is in a protected credential/sensitive location",
+            path_text(path)
+        ),
+        None,
+        true,
+    )
+}
+
+/// Refusal for a credential/sensitive path already rendered as text.
+pub(crate) fn credential_denied_text(path: &str) -> RpcError {
+    permission_denied_error(
+        Path::new(path),
+        format!("{path} is in a protected credential/sensitive location"),
+        None,
+        true,
     )
 }
 
@@ -256,13 +319,7 @@ pub(crate) fn read_file(path: &Path, _cwd: &Path, _agent: &str) -> Result<LocalF
         ));
     }
     if crate::sensitive_paths::is_credential_sensitive_resolved(&canonical) {
-        return Err(RpcError::new(
-            "permission_denied",
-            format!(
-                "{} is in a protected credential/sensitive location",
-                path_text(&canonical)
-            ),
-        ));
+        return Err(credential_denied(&canonical));
     }
     let file =
         fs::File::open(&canonical).map_err(|err| local_fs_error("read", &canonical, &err))?;
@@ -296,4 +353,49 @@ pub(crate) fn read_file(path: &Path, _cwd: &Path, _agent: &str) -> Result<LocalF
         content,
         modified_at,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_denied_carries_path_guidance_and_no_elevation() {
+        let err = credential_denied(Path::new("/home/me/.ssh/id_ed25519"));
+        assert_eq!(err.code, "permission_denied");
+        let detail = err.detail.expect("detail");
+        assert_eq!(detail["path"], json!("/home/me/.ssh/id_ed25519"));
+        assert_eq!(detail["guidance"], json!("protected_credential_path"));
+        assert_eq!(detail["requiresElevation"], json!(false));
+        assert_eq!(detail["osCode"], json!(null));
+        assert!(
+            err.message
+                .contains("protected credential/sensitive location")
+        );
+    }
+
+    #[test]
+    fn os_permission_denial_maps_os_code_and_platform_guidance() {
+        let raw = if cfg!(windows) { 5 } else { 13 };
+        let io_err = std::io::Error::from_raw_os_error(raw);
+        let err = local_fs_error("listed", Path::new("/srv/secret"), &io_err);
+        assert_eq!(err.code, "permission_denied");
+        let detail = err.detail.expect("detail");
+        assert_eq!(detail["path"], json!("/srv/secret"));
+        let expected_code = if cfg!(windows) {
+            "ERROR_ACCESS_DENIED"
+        } else {
+            "EACCES"
+        };
+        assert_eq!(detail["osCode"], json!(expected_code));
+        let expected_guidance = if cfg!(windows) {
+            "windows_uac"
+        } else if cfg!(target_os = "macos") {
+            "macos_full_disk_access"
+        } else {
+            "linux_terminal"
+        };
+        assert_eq!(detail["guidance"], json!(expected_guidance));
+        assert_eq!(detail["requiresElevation"], json!(cfg!(windows)));
+    }
 }

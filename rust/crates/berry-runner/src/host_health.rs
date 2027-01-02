@@ -73,7 +73,7 @@ impl HostHealth {
 }
 
 #[cfg(unix)]
-fn sample_loadavg() -> (Option<f64>, Option<f64>, Option<f64>) {
+fn sample_loadavg(_estimated: Option<f64>) -> (Option<f64>, Option<f64>, Option<f64>) {
     let mut avg = [0.0_f64; 3];
     // SAFETY: `getloadavg` writes up to `nelem` (3) f64 values into `avg`.
     let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
@@ -89,8 +89,16 @@ fn sample_loadavg() -> (Option<f64>, Option<f64>, Option<f64>) {
     }
 }
 
-#[cfg(not(unix))]
-fn sample_loadavg() -> (Option<f64>, Option<f64>, Option<f64>) {
+/// Windows has no load-average API. Report the average number of busy cores
+/// over the CPU sample interval (`busy CPU time / wall time`) as `load1`;
+/// the 5/15-minute fields stay null rather than being invented.
+#[cfg(windows)]
+fn sample_loadavg(estimated: Option<f64>) -> (Option<f64>, Option<f64>, Option<f64>) {
+    (estimated, None, None)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn sample_loadavg(_estimated: Option<f64>) -> (Option<f64>, Option<f64>, Option<f64>) {
     (None, None, None)
 }
 
@@ -141,11 +149,26 @@ fn read_cpu_times() -> Option<(u64, u64)> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read_cpu_times() -> Option<(u64, u64)> {
-    None
+    #[cfg(windows)]
+    {
+        crate::win_api::cpu_times()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
-fn cpu_times_state() -> &'static Mutex<Option<(u64, u64)>> {
-    static STATE: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
+#[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct CpuSample {
+    total: u64,
+    idle: u64,
+    at: std::time::Instant,
+}
+
+fn cpu_times_state() -> &'static Mutex<Option<CpuSample>> {
+    static STATE: OnceLock<Mutex<Option<CpuSample>>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(None))
 }
 
@@ -160,33 +183,81 @@ fn percent_from_delta(previous: (u64, u64), current: (u64, u64)) -> Option<f64> 
     Some(round1(percent.clamp(0.0, 100.0)))
 }
 
-/// CPU utilization since the previous sample. The first call takes a short
-/// (100 ms) baseline so the hello snapshot is not empty.
-fn sample_cpu_percent() -> Option<f64> {
-    let current = read_cpu_times()?;
-    let state = cpu_times_state();
-    let previous = {
-        let mut guard = state.lock().ok()?;
-        match *guard {
-            Some(previous) => {
-                *guard = Some(current);
-                Some(previous)
-            }
-            None => {
-                *guard = Some(current);
-                None
-            }
+/// Estimated load from busy CPU ticks over a wall-clock interval
+/// (`busy_seconds / wall_seconds`, i.e. average busy cores).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn load_from_busy_delta(
+    busy_delta: u64,
+    elapsed_nanos: u128,
+    ticks_per_second: u64,
+) -> Option<f64> {
+    if elapsed_nanos == 0 || ticks_per_second == 0 {
+        return None;
+    }
+    let busy_seconds = busy_delta as f64 / ticks_per_second as f64;
+    let wall_seconds = elapsed_nanos as f64 / 1_000_000_000.0;
+    if wall_seconds <= 0.0 {
+        return None;
+    }
+    let load = busy_seconds / wall_seconds;
+    load.is_finite().then(|| (load * 100.0).round() / 100.0)
+}
+
+fn read_cpu_sample() -> Option<CpuSample> {
+    let (total, idle) = read_cpu_times()?;
+    Some(CpuSample {
+        total,
+        idle,
+        at: std::time::Instant::now(),
+    })
+}
+
+fn compute_cpu_metrics(previous: CpuSample, current: CpuSample) -> (Option<f64>, Option<f64>) {
+    let percent = percent_from_delta(
+        (previous.total, previous.idle),
+        (current.total, current.idle),
+    );
+    #[cfg(windows)]
+    let load = {
+        let total_delta = current.total.saturating_sub(previous.total);
+        let idle_delta = current.idle.saturating_sub(previous.idle).min(total_delta);
+        let busy_delta = total_delta.saturating_sub(idle_delta);
+        // GetSystemTimes reports 100ns ticks.
+        load_from_busy_delta(
+            busy_delta,
+            current.at.duration_since(previous.at).as_nanos(),
+            10_000_000,
+        )
+    };
+    #[cfg(not(windows))]
+    let load = None;
+    (percent, load)
+}
+
+/// CPU utilization and (on Windows) busy-core estimate since the previous
+/// sample. The first call takes a short 100ms baseline so `runner.hello` is
+/// not empty.
+fn sample_cpu_metrics() -> (Option<f64>, Option<f64>) {
+    let Some(mut current) = read_cpu_sample() else {
+        return (None, None);
+    };
+    let existing = cpu_times_state().lock().ok().and_then(|guard| *guard);
+    let previous = match existing {
+        Some(previous) => previous,
+        None => {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let Some(next) = read_cpu_sample() else {
+                return (None, None);
+            };
+            let previous = current;
+            current = next;
+            previous
         }
     };
-    if let Some(previous) = previous {
-        return percent_from_delta(previous, current);
+    if let Ok(mut guard) = cpu_times_state().lock() {
+        *guard = Some(current);
     }
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    let next = read_cpu_times()?;
-    if let Ok(mut guard) = state.lock() {
-        *guard = Some(next);
-    }
-    percent_from_delta(current, next)
+    compute_cpu_metrics(previous, current)
 }
 
 #[cfg(target_os = "linux")]
@@ -228,7 +299,14 @@ fn sample_uptime_seconds() -> Option<u64> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn sample_uptime_seconds() -> Option<u64> {
-    None
+    #[cfg(windows)]
+    {
+        crate::win_api::uptime_seconds()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -305,7 +383,14 @@ fn sample_memory_bytes() -> (Option<u64>, Option<u64>) {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn sample_memory_bytes() -> (Option<u64>, Option<u64>) {
-    (None, None)
+    #[cfg(windows)]
+    {
+        crate::win_api::memory_bytes()
+    }
+    #[cfg(not(windows))]
+    {
+        (None, None)
+    }
 }
 
 #[cfg(unix)]
@@ -332,7 +417,12 @@ fn sample_disk_bytes(path: &std::path::Path) -> (Option<u64>, Option<u64>) {
     (Some(total), Some(avail))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn sample_disk_bytes(path: &std::path::Path) -> (Option<u64>, Option<u64>) {
+    crate::win_api::disk_bytes(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn sample_disk_bytes(_path: &std::path::Path) -> (Option<u64>, Option<u64>) {
     (None, None)
 }
@@ -342,11 +432,15 @@ pub fn sample(anchor: Option<&std::path::Path>) -> HostHealth {
     let cpu_cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
-    let (load1, load5, load15) = sample_loadavg();
-    let cpu_percent = sample_cpu_percent();
+    let (cpu_percent, estimated_load) = sample_cpu_metrics();
+    let (load1, load5, load15) = sample_loadavg(estimated_load);
     let uptime_seconds = sample_uptime_seconds();
     let (memory_total_bytes, memory_available_bytes) = sample_memory_bytes();
-    let disk_anchor = anchor.unwrap_or_else(|| std::path::Path::new("/"));
+    #[cfg(windows)]
+    let default_anchor = std::path::Path::new(r"C:\");
+    #[cfg(not(windows))]
+    let default_anchor = std::path::Path::new("/");
+    let disk_anchor = anchor.unwrap_or(default_anchor);
     let (disk_total_bytes, disk_available_bytes) = sample_disk_bytes(disk_anchor);
     let captured_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -413,5 +507,45 @@ mod tests {
         assert_eq!(v["memoryPercent"], json!(75.0));
         assert_eq!(v["diskUsedBytes"], json!(750));
         assert_eq!(v["load1m"], json!(1.0));
+    }
+
+    #[test]
+    fn cpu_percent_and_windows_load_estimates_are_derived_from_deltas() {
+        // 40 busy ticks + 60 idle ticks out of 100 -> 40% busy.
+        assert_eq!(percent_from_delta((1000, 500), (1100, 560)), Some(40.0));
+        assert_eq!(percent_from_delta((1000, 500), (1000, 500)), None);
+        // 0.5s of busy CPU over a 0.25s wall interval = 2.0 busy cores.
+        assert_eq!(
+            load_from_busy_delta(5_000_000, 250_000_000, 10_000_000),
+            Some(2.0)
+        );
+        assert_eq!(load_from_busy_delta(10, 0, 10_000_000), None);
+        assert_eq!(load_from_busy_delta(10, 100, 0), None);
+    }
+
+    #[test]
+    fn windows_style_health_json_keeps_absent_load_5_15_null() {
+        let h = HostHealth {
+            cpu_cores: 8,
+            load1: Some(1.5),
+            load5: None,
+            load15: None,
+            cpu_percent: Some(37.5),
+            uptime_seconds: Some(900),
+            memory_total_bytes: Some(16 * 1024 * 1024 * 1024),
+            memory_available_bytes: Some(8 * 1024 * 1024 * 1024),
+            disk_total_bytes: Some(2000),
+            disk_available_bytes: Some(500),
+            captured_at: 456,
+        };
+        let v = h.to_json();
+        assert_eq!(v["cpuPercent"], json!(37.5));
+        assert_eq!(v["load1"], json!(1.5));
+        assert_eq!(v["load1m"], json!(1.5));
+        assert_eq!(v["load5"], json!(null));
+        assert_eq!(v["load15"], json!(null));
+        assert_eq!(v["memoryPercent"], json!(50.0));
+        assert_eq!(v["diskUsedBytes"], json!(1500));
+        assert_eq!(v["uptimeSeconds"], json!(900));
     }
 }

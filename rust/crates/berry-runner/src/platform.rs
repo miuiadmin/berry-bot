@@ -421,6 +421,172 @@ fn schedule_replace_on_reboot(staged: &Path, target: &Path) -> bool {
     unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_DELAY_UNTIL_REBOOT) != 0 }
 }
 
+/// The Windows tool-transport endpoint name for one turn: a named pipe
+/// `\\.\pipe\berry-tool-gen-<N>-<tag>` when the A/B generation is known
+/// (generation-scoped so a draining slot and its successor never collide), or
+/// `\\.\pipe\berry-tool-<tag>` outside A/B mode.
+pub fn tool_pipe_name(tag: &str, generation: Option<u64>) -> String {
+    match generation {
+        Some(generation) => format!(r"\\.\pipe\berry-tool-gen-{generation}-{tag}"),
+        None => format!(r"\\.\pipe\berry-tool-{tag}"),
+    }
+}
+
+/// Endpoint exposed as `BERRY_TOOL_SOCK` for one turn. Unix keeps the short
+/// `0600` socket `<run_dir>/tool-sock/<tag>.sock` (default `/tmp/br`); Windows
+/// uses the named pipe above (the run directory is irrelevant for pipes).
+pub fn tool_transport_endpoint_for(
+    run_dir: Option<&Path>,
+    tag: &str,
+    generation: Option<u64>,
+    windows: bool,
+) -> PathBuf {
+    if windows {
+        return PathBuf::from(tool_pipe_name(tag, generation));
+    }
+    let dir = run_dir
+        .map(|root| root.join("tool-sock"))
+        .unwrap_or_else(|| PathBuf::from("/tmp/br"));
+    dir.join(format!("{tag}.sock"))
+}
+
+/// Put `exe` into `cli_dir` under the CLI alias name (`berry` on Unix,
+/// `berry.exe` on Windows). Unix uses a symlink; Windows hard-links (same
+/// volume) and falls back to copying so the alias needs no symlink privilege.
+pub fn link_exe_as_cli(exe: &Path, cli_dir: &Path, windows: bool) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(cli_dir)
+        .map_err(|err| format!("create {}: {err}", cli_dir.display()))?;
+    let bin = cli_dir.join(exe_name_for(CLI_BIN, windows));
+    let _ = std::fs::remove_file(&bin);
+    if windows {
+        if std::fs::hard_link(exe, &bin).is_ok() {
+            return Ok(bin);
+        }
+        std::fs::copy(exe, &bin)
+            .map_err(|err| format!("copy {} -> {}: {err}", exe.display(), bin.display()))?;
+        return Ok(bin);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(exe, &bin)
+            .map_err(|err| format!("symlink {} -> {}: {err}", exe.display(), bin.display()))?;
+        Ok(bin)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = exe;
+        Err("Unix CLI alias requested on a non-Unix host".to_string())
+    }
+}
+
+/// Stable client-side authorization guidance kinds (`permission_denied`).
+pub const GUIDANCE_PROTECTED_CREDENTIAL: &str = "protected_credential_path";
+pub const GUIDANCE_MACOS_FULL_DISK_ACCESS: &str = "macos_full_disk_access";
+pub const GUIDANCE_LINUX_TERMINAL: &str = "linux_terminal";
+pub const GUIDANCE_WINDOWS_UAC: &str = "windows_uac";
+pub const GUIDANCE_GENERIC: &str = "generic_permission";
+
+/// Symbolic OS error code for a permission failure (`EACCES`/`EPERM` on Unix;
+/// `ERROR_ACCESS_DENIED` / `ERROR_PRIVILEGE_NOT_HELD` /
+/// `ERROR_ELEVATION_REQUIRED` on Windows). Shared-file errors are mapped too
+/// because they surface as permission denials during locked-`.exe` replaces.
+pub fn os_error_code_name(err: &io::Error, windows: bool) -> Option<&'static str> {
+    let raw = err.raw_os_error()?;
+    if windows {
+        return match raw {
+            5 => Some("ERROR_ACCESS_DENIED"),
+            32 => Some("ERROR_SHARING_VIOLATION"),
+            33 => Some("ERROR_LOCK_VIOLATION"),
+            740 => Some("ERROR_ELEVATION_REQUIRED"),
+            1314 => Some("ERROR_PRIVILEGE_NOT_HELD"),
+            _ => None,
+        };
+    }
+    match raw {
+        1 => Some("EPERM"),
+        13 => Some("EACCES"),
+        _ => None,
+    }
+}
+
+/// Which OS authorization guide a `permission_denied` error should show.
+pub fn permission_guidance_kind(
+    windows: bool,
+    macos: bool,
+    linux: bool,
+    credential: bool,
+) -> &'static str {
+    if credential {
+        return GUIDANCE_PROTECTED_CREDENTIAL;
+    }
+    if windows {
+        GUIDANCE_WINDOWS_UAC
+    } else if macos {
+        GUIDANCE_MACOS_FULL_DISK_ACCESS
+    } else if linux {
+        GUIDANCE_LINUX_TERMINAL
+    } else {
+        GUIDANCE_GENERIC
+    }
+}
+
+/// Structured fields carried in a `permission_denied` error detail so clients
+/// can render the OS authorization guide (TCC / terminal diagnostic / UAC).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionDenial {
+    pub path: String,
+    pub os_code: Option<String>,
+    pub guidance: &'static str,
+    /// Windows: granting access usually needs an ACL edit or UAC elevation.
+    pub requires_elevation: bool,
+}
+
+impl PermissionDenial {
+    pub fn credential(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            os_code: None,
+            guidance: GUIDANCE_PROTECTED_CREDENTIAL,
+            requires_elevation: false,
+        }
+    }
+
+    pub fn from_os_error(
+        path: impl Into<String>,
+        err: &io::Error,
+        windows: bool,
+        macos: bool,
+        linux: bool,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            os_code: os_error_code_name(err, windows).map(str::to_string),
+            guidance: permission_guidance_kind(windows, macos, linux, false),
+            requires_elevation: windows,
+        }
+    }
+
+    pub fn without_os_error(
+        path: impl Into<String>,
+        windows: bool,
+        macos: bool,
+        linux: bool,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            os_code: None,
+            guidance: permission_guidance_kind(windows, macos, linux, false),
+            requires_elevation: windows,
+        }
+    }
+}
+
+/// Windows process start marker based on the `GetProcessTimes` creation
+/// FILETIME (100ns ticks since 1601), stable across pid reuse.
+pub fn windows_creation_marker(creation_100ns: u64) -> String {
+    format!("win-{creation_100ns}")
+}
+
 /// Windows Authenticode verification policy for OTA builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthenticodePolicy {
@@ -724,5 +890,88 @@ mod tests {
             AuthenticodePolicy::Warn
         );
         assert_eq!(AuthenticodePolicy::Require.as_str(), "require");
+    }
+
+    #[test]
+    fn tool_transport_endpoints_use_named_pipes_on_windows_and_short_sockets_on_unix() {
+        assert_eq!(
+            tool_pipe_name("abcdef0123", Some(7)),
+            r"\\.\pipe\berry-tool-gen-7-abcdef0123"
+        );
+        assert_eq!(
+            tool_pipe_name("abcdef0123", None),
+            r"\\.\pipe\berry-tool-abcdef0123"
+        );
+        assert_eq!(
+            tool_transport_endpoint_for(None, "abcdef0123", Some(7), true),
+            PathBuf::from(r"\\.\pipe\berry-tool-gen-7-abcdef0123")
+        );
+        assert_eq!(
+            tool_transport_endpoint_for(
+                Some(Path::new("/state/run/gen-7")),
+                "abcdef0123",
+                Some(7),
+                false
+            ),
+            PathBuf::from("/state/run/gen-7/tool-sock/abcdef0123.sock")
+        );
+        assert_eq!(
+            tool_transport_endpoint_for(None, "abcdef0123", None, false),
+            PathBuf::from("/tmp/br/abcdef0123.sock")
+        );
+    }
+
+    #[test]
+    fn cli_alias_dir_links_the_running_exe_for_both_platform_shapes() {
+        let dir = temp_dir("cli-alias-exe");
+        let exe = dir.join("berry-bot");
+        std::fs::write(&exe, b"exe-bytes").unwrap();
+        let win_dir = dir.join("win-cli");
+        let win_bin = link_exe_as_cli(&exe, &win_dir, true).unwrap();
+        assert_eq!(win_bin, win_dir.join("berry.exe"));
+        assert_eq!(std::fs::read(&win_bin).unwrap(), b"exe-bytes");
+        #[cfg(unix)]
+        {
+            let unix_dir = dir.join("unix-cli");
+            let unix_bin = link_exe_as_cli(&exe, &unix_dir, false).unwrap();
+            assert_eq!(unix_bin, unix_dir.join("berry"));
+            assert_eq!(std::fs::read_link(&unix_bin).unwrap(), exe);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn permission_denial_maps_os_codes_and_guidance_for_each_platform() {
+        let credential = PermissionDenial::credential("/home/u/.ssh/id_ed25519");
+        assert_eq!(credential.guidance, GUIDANCE_PROTECTED_CREDENTIAL);
+        assert_eq!(credential.os_code, None);
+        assert!(!credential.requires_elevation);
+
+        let win_err = io::Error::from_raw_os_error(5);
+        let win = PermissionDenial::from_os_error(r"C:\Secret", &win_err, true, false, false);
+        assert_eq!(win.os_code.as_deref(), Some("ERROR_ACCESS_DENIED"));
+        assert_eq!(win.guidance, GUIDANCE_WINDOWS_UAC);
+        assert!(win.requires_elevation);
+        let priv_err = io::Error::from_raw_os_error(1314);
+        assert_eq!(
+            PermissionDenial::from_os_error("C:\\Locked", &priv_err, true, false, false)
+                .os_code
+                .as_deref(),
+            Some("ERROR_PRIVILEGE_NOT_HELD")
+        );
+
+        let unix_err = io::Error::from_raw_os_error(13);
+        let mac = PermissionDenial::from_os_error("/opt/private", &unix_err, false, true, false);
+        assert_eq!(mac.os_code.as_deref(), Some("EACCES"));
+        assert_eq!(mac.guidance, GUIDANCE_MACOS_FULL_DISK_ACCESS);
+        assert!(!mac.requires_elevation);
+        let linux = PermissionDenial::from_os_error("/srv/data", &unix_err, false, false, true);
+        assert_eq!(linux.guidance, GUIDANCE_LINUX_TERMINAL);
+        let generic = PermissionDenial::without_os_error("x", false, false, false);
+        assert_eq!(generic.guidance, GUIDANCE_GENERIC);
+        assert_eq!(
+            windows_creation_marker(133_000_000_000_000_000),
+            "win-133000000000000000"
+        );
     }
 }

@@ -74,6 +74,10 @@ pub mod turn_notices;
 pub mod upgrade;
 pub mod usage;
 pub mod util;
+#[cfg(windows)]
+mod win_api;
+#[cfg(windows)]
+mod win_pipe;
 pub mod workflow;
 pub mod worktree;
 pub mod ws;

@@ -1295,10 +1295,7 @@ fn git_state(cwd: &Path, want: Want) -> Result<LocalGit, RpcError> {
     if let Want::Diff { path, .. } = &want {
         let path = path.trim();
         if git_path_credential_sensitive(cwd, path) {
-            return Err(RpcError::new(
-                "permission_denied",
-                format!("{path} is in a protected credential/sensitive location"),
-            ));
+            return Err(crate::local_fs::credential_denied_text(path));
         }
     }
     if !in_repository(cwd) {

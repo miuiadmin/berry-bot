@@ -36,6 +36,8 @@ data class AuthorizationGuide(
     val path: String? = null,
     val manualCommand: String? = null,
     val rawMessage: String? = null,
+    val osCode: String? = null,
+    val requiresElevation: Boolean = false,
 ) {
     companion object {
         const val CREDENTIAL_MARKER = "protected credential/sensitive location"
@@ -45,13 +47,18 @@ data class AuthorizationGuide(
             platform: String?,
             message: String?,
             path: String? = null,
+            guidance: String? = null,
+            osCode: String? = null,
+            requiresElevation: Boolean = false,
         ): AuthorizationGuide {
             val platformKey = platform?.trim()?.lowercase().orEmpty()
             val resolvedPath = path?.trim()?.takeIf { it.isNotEmpty() }
                 ?: PermissionDenial.pathOf(message)
             val credential = message?.contains(CREDENTIAL_MARKER, ignoreCase = true) == true
+            val fromServer = kindFromGuidance(guidance)
             val kind = when {
                 credential -> AuthorizationGuideKind.PROTECTED_CREDENTIAL_PATH
+                fromServer != null -> fromServer
                 platformKey.startsWith("darwin") ||
                     platformKey.startsWith("mac") ||
                     platformKey.startsWith("osx") -> AuthorizationGuideKind.MACOS_FULL_DISK_ACCESS
@@ -68,8 +75,20 @@ data class AuthorizationGuide(
                     null
                 },
                 rawMessage = message?.trim()?.takeIf { it.isNotEmpty() },
+                osCode = osCode?.trim()?.takeIf { it.isNotEmpty() },
+                requiresElevation = requiresElevation || kind == AuthorizationGuideKind.WINDOWS_UAC,
             )
         }
+
+        private fun kindFromGuidance(guidance: String?): AuthorizationGuideKind? =
+            when (guidance?.trim()?.lowercase()) {
+                "protected_credential_path" -> AuthorizationGuideKind.PROTECTED_CREDENTIAL_PATH
+                "macos_full_disk_access" -> AuthorizationGuideKind.MACOS_FULL_DISK_ACCESS
+                "linux_terminal" -> AuthorizationGuideKind.LINUX_TERMINAL
+                "windows_uac" -> AuthorizationGuideKind.WINDOWS_UAC
+                "generic_permission" -> AuthorizationGuideKind.GENERIC_PERMISSION
+                else -> null
+            }
 
         /** Local Android save failure (SAF stream refused / revoked / storage full). */
         fun forAndroidDownloadFailure(): AuthorizationGuide =
@@ -90,6 +109,8 @@ data class PermissionDenial(
     val message: String,
     val path: String? = null,
     val osCode: String? = null,
+    val guidance: String? = null,
+    val requiresElevation: Boolean = false,
 ) {
     companion object {
         const val CODE = "permission_denied"
@@ -133,7 +154,14 @@ data class PermissionDenial(
             val osCode = (inner["osCode"] as? JsonPrimitive)?.contentOrNull
                 ?: (inner["os_code"] as? JsonPrimitive)?.contentOrNull
                 ?: (root["osCode"] as? JsonPrimitive)?.contentOrNull
-            return PermissionDenial(code, message, path, osCode)
+            val guidance = (inner["guidance"] as? JsonPrimitive)?.contentOrNull
+                ?: (root["guidance"] as? JsonPrimitive)?.contentOrNull
+            val requiresElevation = listOf(
+                inner["requiresElevation"],
+                inner["requires_elevation"],
+                root["requiresElevation"],
+            ).any { (it as? JsonPrimitive)?.contentOrNull == "true" }
+            return PermissionDenial(code, message, path, osCode, guidance, requiresElevation)
         }
     }
 }

@@ -120,12 +120,36 @@ powershell -ExecutionPolicy Bypass -File rust\deploy\windows\sign-windows.ps1 `
   -CertThumbprint $env:BERRY_WINDOWS_SIGN_CERT_THUMBPRINT
 ```
 
-## Known scope limits (follow-up items in `2.2-W2-06`)
+## Tool transport, process tree, health and UAC guidance (`2.2-W2-06`)
 
-- Windows Named Pipe `ToolTransport` (`BERRY_TOOL_SOCK`) and Job Object child
-  tree kill are not part of this slice; the runner currently skips Unix-only
-  tool transport on Windows and uses `CREATE_NEW_PROCESS_GROUP` for slot
-  children.
-- UAC / ACL `permission_denied` guidance UI and Windows `host_health` details
-  remain on the Windows roadmap; slot OTA, shim supervision, config paths,
-  locked-exe replacement and Authenticode policy are implemented.
+- **Named Pipe `ToolTransport`**: each turn exposes `BERRY_TOOL_SOCK` as
+  `\\.\pipe\berry-tool-gen-<N>-<tag>` (generation-scoped in A/B mode; plain
+  `\\.\pipe\berry-tool-<tag>` otherwise). The wire protocol is the Unix
+  socket protocol byte-for-byte — one JSON-line request in, one JSON-line
+  `{httpStatus, body}` response out — and shares the same dispatcher. The
+  `berry` CLI connects to the pipe when `BERRY_TOOL_SOCK` is set (briefly
+  retrying `ERROR_PIPE_BUSY`), and `berry.exe` in the per-turn CLI directory
+  is a hard link (or copy) of the running slot executable.
+- **Job Object child-tree kill**: every adapter child spawned by
+  `process::spawn_in_process_group` is assigned to its own Job Object with
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. `kill_process_group` /
+  `kill_child_tree` call `TerminateJobObject`, so grandchildren (shells,
+  `cargo`, MCP servers) die with the agent even if the runner crashes.
+  Orphan records use the process creation FILETIME as the start marker
+  (`win-<100ns>`) instead of `ps -o lstart=`, and `OpenProcess` /
+  `GetExitCodeProcess` for liveness.
+- **`host_health`**: `GetSystemTimes` (CPU percent, plus `load1` estimated as
+  busy CPU seconds / wall seconds since `load5`/`load15` do not exist on
+  Windows), `GlobalMemoryStatusEx` (RAM), `GetDiskFreeSpaceExW` (disk on the
+  runtime anchor volume, default `C:\`), and `GetTickCount64` (uptime). The
+  JSON shape is identical to Unix (`cpuPercent`, `memoryPercent`,
+  `diskUsedBytes`, `load1`, null `load5`/`load15`).
+- **`permission_denied` / UAC guidance**: runner `permission_denied` errors
+  carry `detail = {path, osCode, guidance, requiresElevation}`; the hub
+  forwards those fields in the REST error body (`error.*` and top level).
+  Windows errors map to `ERROR_ACCESS_DENIED` / `ERROR_PRIVILEGE_NOT_HELD` /
+  `ERROR_ELEVATION_REQUIRED` with `guidance: "windows_uac"` and
+  `requiresElevation: true`; macOS/Linux keep their own guidance kinds and
+  credential paths report `protected_credential_path`. Web, Android and iOS
+  clients render the OS-specific guidance (path, OS code, elevation hint,
+  Linux read-only diagnostic) and never run remote elevation commands.

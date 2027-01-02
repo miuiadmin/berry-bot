@@ -70,6 +70,22 @@ fun AuthorizationGuideCard(
                 modifier = Modifier.padding(top = 4.dp).testTag("authorization-guide-path"),
             )
         }
+        guide.osCode?.takeIf { it.isNotBlank() }?.let { osCode ->
+            Text(
+                text = stringResource(R.string.auth_guide_os_code, osCode),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = tokens.hint,
+                modifier = Modifier.padding(top = 2.dp).testTag("authorization-guide-os-code"),
+            )
+        }
+        if (guide.requiresElevation && guide.kind == AuthorizationGuideKind.WINDOWS_UAC) {
+            Text(
+                text = stringResource(R.string.auth_guide_elevation_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.hint,
+                modifier = Modifier.padding(top = 2.dp).testTag("authorization-guide-elevation"),
+            )
+        }
         guide.manualCommand?.takeIf { it.isNotBlank() }?.let { command ->
             Text(
                 text = stringResource(R.string.auth_guide_command_label),
