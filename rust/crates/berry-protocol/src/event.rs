@@ -6,6 +6,9 @@ use serde_json::Value;
 
 use crate::records::*;
 
+#[path = "event_payload_de.rs"]
+mod payload_de;
+
 pub const BERRY_EVENT_SCHEMA_VERSION: u16 = 1;
 /// Wire `content.type` value used by legacy-compatible transports.
 pub const BERRY_UNIFIED_EVENT_CONTENT_TYPE: &str = "berry-event";
@@ -242,7 +245,7 @@ impl BerryEvent {
 /// Payload discriminated union. `type` is the dotted event type string.
 /// Unknown future types decode into `Unknown` so older readers keep their
 /// cursor moving instead of failing the stream.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 #[non_exhaustive]
 pub enum BerryEventPayload {

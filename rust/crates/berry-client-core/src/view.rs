@@ -120,6 +120,12 @@ pub struct ClientSnapshot {
     pub sessions: Vec<SessionView>,
 }
 
+use berry_protocol::keyed_sort::{reorder, time_key_asc};
+
+fn time_key(value: i64) -> String {
+    time_key_asc(value)
+}
+
 impl SessionState {
     /// Build the read-only view of this session.
     pub fn to_view(&self) -> SessionView {
@@ -132,8 +138,9 @@ impl SessionState {
             rebuilt_projection = rebuilt.projection;
             &rebuilt_projection
         };
-        let mut streams: Vec<StreamBuffer> = self.streams.values().cloned().collect();
-        streams.sort_by(|a, b| a.stream_id.cmp(&b.stream_id));
+        let streams = reorder(self.streams.values().cloned().collect(), |stream| {
+            stream.stream_id.clone()
+        });
 
         let mut tools: Vec<ToolCallRecord> = Vec::with_capacity(self.tools.len());
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -144,38 +151,43 @@ impl SessionState {
                 tools.push(tool.clone());
             }
         }
-        let mut leftovers: Vec<&ToolCallRecord> = self
+        let leftovers: Vec<&ToolCallRecord> = self
             .tools
             .iter()
             .filter(|(id, _)| !seen.contains(id.as_str()))
             .map(|(_, tool)| tool)
             .collect();
-        leftovers.sort_by(|a, b| a.call_id.cmp(&b.call_id));
+        let leftovers = reorder(leftovers, |tool| tool.call_id.clone());
         tools.extend(leftovers.into_iter().cloned());
 
-        let mut pending_permissions: Vec<PermissionRequestRecord> =
-            self.permissions.values().cloned().collect();
-        pending_permissions.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+        let pending_permissions =
+            reorder(self.permissions.values().cloned().collect(), |request| {
+                request.request_id.clone()
+            });
 
-        let mut questions: Vec<QuestionRecord> = self.questions.values().cloned().collect();
-        questions.sort_by(|a, b| a.request_id.cmp(&b.request_id));
-
-        let mut workflows: Vec<WorkflowRecord> = self.workflows.values().cloned().collect();
-        workflows.sort_by(|a, b| {
-            a.started_at
-                .unwrap_or(i64::MAX)
-                .cmp(&b.started_at.unwrap_or(i64::MAX))
-                .then_with(|| a.workflow_id.cmp(&b.workflow_id))
+        let questions = reorder(self.questions.values().cloned().collect(), |question| {
+            question.request_id.clone()
         });
 
-        let mut background: Vec<BackgroundTaskRecord> = self.background.values().cloned().collect();
-        background.sort_by(|a, b| a.task_id.cmp(&b.task_id));
+        let workflows = reorder(self.workflows.values().cloned().collect(), |workflow| {
+            format!(
+                "{}:{}",
+                time_key(workflow.started_at.unwrap_or(i64::MAX)),
+                workflow.workflow_id
+            )
+        });
 
-        let mut subagents: Vec<SubagentRecord> = self.subagents.values().cloned().collect();
-        subagents.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+        let background = reorder(self.background.values().cloned().collect(), |task| {
+            task.task_id.clone()
+        });
 
-        let mut prompts: Vec<PromptState> = self.prompts.values().cloned().collect();
-        prompts.sort_by(|a, b| a.key.cmp(&b.key));
+        let subagents = reorder(self.subagents.values().cloned().collect(), |subagent| {
+            subagent.agent_id.clone()
+        });
+
+        let prompts = reorder(self.prompts.values().cloned().collect(), |prompt| {
+            prompt.key.clone()
+        });
 
         SessionView {
             session_id: self.session_id.clone(),
@@ -226,15 +238,9 @@ impl SessionState {
                     .or(self.status_state.last_visible_progress_at);
                 derived.snapshot()
             },
-            notice_records: {
-                let mut records = self.status_state.notices.all_records();
-                records.sort_by(|a, b| {
-                    a.created_at
-                        .cmp(&b.created_at)
-                        .then_with(|| a.notice_id.cmp(&b.notice_id))
-                });
-                records
-            },
+            notice_records: reorder(self.status_state.notices.all_records(), |record| {
+                format!("{}:{}", time_key(record.created_at), record.notice_id)
+            }),
         }
     }
 }
@@ -242,9 +248,10 @@ impl SessionState {
 impl ClientState {
     /// Build a full read-only snapshot of the client state.
     pub fn snapshot(&self) -> ClientSnapshot {
-        let mut sessions: Vec<SessionView> =
-            self.sessions.values().map(SessionState::to_view).collect();
-        sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        let sessions = reorder(
+            self.sessions.values().map(SessionState::to_view).collect(),
+            |session| session.session_id.clone(),
+        );
         ClientSnapshot {
             connection: self.connection.clone(),
             sessions,

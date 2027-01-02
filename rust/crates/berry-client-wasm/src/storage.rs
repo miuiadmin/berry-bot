@@ -23,7 +23,6 @@ use wasm_bindgen::prelude::*;
 /// Coalescing window for localStorage writes.
 const FLUSH_DELAY_MS: i32 = 750;
 enum PendingWrite {
-    State(ClientState),
     Outbox(Vec<OutboxEntry>),
     Delete,
 }
@@ -43,11 +42,6 @@ fn flush_pending(pending: &RefCell<HashMap<String, PendingWrite>>, storage: &web
         match write {
             PendingWrite::Delete => {
                 let _ = storage.remove_item(&key);
-            }
-            PendingWrite::State(state) => {
-                if let Ok(raw) = serde_json::to_string(&state) {
-                    let _ = storage.set_item(&key, &raw);
-                }
             }
             PendingWrite::Outbox(entries) => {
                 if let Ok(raw) = serde_json::to_string(&entries) {
@@ -150,17 +144,14 @@ impl BrowserLocalStorage {
 
 impl ClientStorage for BrowserLocalStorage {
     fn load_state(&self) -> Result<Option<ClientState>, ClientError> {
-        self.flush_now();
-        match self.get(&self.key("state"))? {
-            Some(raw) => serde_json::from_str(&raw)
-                .map(Some)
-                .map_err(|err| ClientError::Storage(format!("stored state is unreadable: {err}"))),
-            None => Ok(None),
-        }
+        // D9: browser localStorage only persists the offline outbox; session
+        // state is hydrated from Hub snapshots. Keeping this a no-op avoids
+        // compiling the whole `ClientState` deserializer into the wasm binary.
+        Ok(None)
     }
 
-    fn save_state(&self, state: &ClientState) -> Result<(), ClientError> {
-        self.queue("state", PendingWrite::State(state.clone()));
+    fn save_state(&self, _state: &ClientState) -> Result<(), ClientError> {
+        // D9: never write the whole client/session state into localStorage.
         Ok(())
     }
 

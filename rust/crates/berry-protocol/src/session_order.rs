@@ -138,6 +138,42 @@ pub fn compare_session_rows(
     compare_ids(&a.id, &b.id)
 }
 
+/// Ordering key matching [`compare_session_rows`] (active/stopped bucket when
+/// `active_first`, then sort key desc, created desc, id asc).
+pub fn session_rows_key(fields: &SessionOrderFields, sort: &str, active_first: bool) -> String {
+    use crate::keyed_sort::{flag_key, time_key_desc};
+    let active = if active_first {
+        flag_key(fields.active)
+    } else {
+        '0'
+    };
+    let stopped = if active_first && !fields.active {
+        time_key_desc(get_stopped_session_time(fields).div_euclid(STOPPED_AT_BUCKET_MS))
+    } else {
+        time_key_desc(i64::MAX)
+    };
+    format!(
+        "{active}{stopped}{}{}{}",
+        time_key_desc(get_session_sort_key(fields, sort)),
+        time_key_desc(fields.created_at.unwrap_or(0)),
+        fields.id
+    )
+}
+
+/// Ordering key matching [`compare_session_summaries`] (global pin, pin,
+/// order key desc, created desc, id asc).
+pub fn session_summary_key(fields: &SessionOrderFields) -> String {
+    use crate::keyed_sort::{flag_key, time_key_desc};
+    format!(
+        "{}{}{}{}{}",
+        flag_key(fields.global_pinned),
+        flag_key(fields.pinned),
+        time_key_desc(get_session_order_key(fields)),
+        time_key_desc(fields.created_at.unwrap_or(0)),
+        fields.id
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

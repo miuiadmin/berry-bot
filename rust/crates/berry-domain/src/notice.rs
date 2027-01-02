@@ -9,7 +9,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+mod data;
 mod error;
+
+use data::notice_data_from_value;
 
 use berry_protocol::{
     BerryEvent, BerryEventPayload, ErrorRecord, ModelRefRecord, ModelTransitionRecord, NoticeActor,
@@ -1235,7 +1238,7 @@ impl NoticeState {
             actor: NoticeActor::System,
             model: None,
             links: None,
-            data: data.and_then(|v| serde_json::from_value(v.clone()).ok()),
+            data: data.and_then(notice_data_from_value),
             message: text,
             title: title.map(str::to_string),
             i18n_key: Some(spec.i18n_key.into()),

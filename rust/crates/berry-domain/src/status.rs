@@ -354,16 +354,15 @@ impl SessionStatusState {
 
     /// Snapshot the current derived status.
     pub fn snapshot(&self) -> SessionStatus {
-        let mut background: Vec<BackgroundTaskRecord> = self.background.values().cloned().collect();
-        background.sort_by(|a, b| a.task_id.cmp(&b.task_id));
-        let mut subagents: Vec<SubagentRecord> = self.subagents.values().cloned().collect();
-        subagents.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
-        let mut workflows: Vec<WorkflowRecord> = self
+        // The maps are `BTreeMap`s keyed by `taskId` / `agentId` /
+        // `workflowId`, so iterating them already yields the sorted order.
+        let background: Vec<BackgroundTaskRecord> = self.background.values().cloned().collect();
+        let subagents: Vec<SubagentRecord> = self.subagents.values().cloned().collect();
+        let workflows: Vec<WorkflowRecord> = self
             .workflows
             .values()
             .map(|workflow| normalize_workflow_view(workflow, &subagents))
             .collect();
-        workflows.sort_by(|a, b| a.workflow_id.cmp(&b.workflow_id));
 
         let mut background_running = 0u32;
         let mut background_waiting = 0u32;
@@ -517,6 +516,25 @@ impl SessionStatusState {
     }
 }
 
+#[inline(never)]
+fn segment(
+    kind: &str,
+    count: Option<u32>,
+    total: Option<u32>,
+    severity: Option<Severity>,
+    code: Option<&str>,
+    params: Option<serde_json::Value>,
+) -> StatusLineSegment {
+    StatusLineSegment {
+        kind: kind.to_string(),
+        count,
+        total,
+        severity,
+        code: code.map(str::to_string),
+        params,
+    }
+}
+
 fn build_status_line(
     summary: &SessionStatusSummary,
     prompt_wait: Option<&PromptWaitView>,
@@ -524,113 +542,130 @@ fn build_status_line(
 ) -> Vec<StatusLineSegment> {
     let mut line = Vec::new();
     let activity = summary.activity.as_str();
-    line.push(StatusLineSegment {
-        kind: "activity".into(),
-        params: Some(json!({ "activity": activity })),
-        ..Default::default()
-    });
+    line.push(segment(
+        "activity",
+        None,
+        None,
+        None,
+        None,
+        Some(json!({ "activity": activity })),
+    ));
     if let Some(phase) = summary.phase.as_deref()
         && (activity != "awaiting_human"
             || phase != "awaiting_approval" && phase != "awaiting_answer")
     {
-        line.push(StatusLineSegment {
-            kind: "phase".into(),
-            params: Some(json!({ "phase": phase })),
-            ..Default::default()
-        });
+        line.push(segment(
+            "phase",
+            None,
+            None,
+            None,
+            None,
+            Some(json!({ "phase": phase })),
+        ));
     }
     if let Some(progress) = &summary.goal_progress {
-        line.push(StatusLineSegment {
-            kind: "goal".into(),
-            count: u32::try_from(progress.current.max(0)).ok(),
-            total: u32::try_from(progress.total.max(0)).ok(),
-            params: Some(json!({ "unit": progress.unit })),
-            ..Default::default()
-        });
+        line.push(segment(
+            "goal",
+            u32::try_from(progress.current.max(0)).ok(),
+            u32::try_from(progress.total.max(0)).ok(),
+            None,
+            None,
+            Some(json!({ "unit": progress.unit })),
+        ));
     } else if summary.goal_active {
-        line.push(StatusLineSegment {
-            kind: "goal".into(),
-            code: Some("active".into()),
-            ..Default::default()
-        });
+        line.push(segment("goal", None, None, None, Some("active"), None));
     }
     if summary.tasks_total > 0 {
-        line.push(StatusLineSegment {
-            kind: "tasks".into(),
-            count: Some(summary.tasks_completed),
-            total: Some(summary.tasks_total),
-            ..Default::default()
-        });
+        line.push(segment(
+            "tasks",
+            Some(summary.tasks_completed),
+            Some(summary.tasks_total),
+            None,
+            None,
+            None,
+        ));
     }
     if summary.background_running > 0 {
-        line.push(StatusLineSegment {
-            kind: "background".into(),
-            count: Some(summary.background_running),
-            code: Some("running".into()),
-            ..Default::default()
-        });
+        line.push(segment(
+            "background",
+            Some(summary.background_running),
+            None,
+            None,
+            Some("running"),
+            None,
+        ));
     }
     if summary.background_waiting > 0 {
-        line.push(StatusLineSegment {
-            kind: "background".into(),
-            count: Some(summary.background_waiting),
-            code: Some("waiting".into()),
-            severity: Some(Severity::Warning),
-            ..Default::default()
-        });
+        line.push(segment(
+            "background",
+            Some(summary.background_waiting),
+            None,
+            Some(Severity::Warning),
+            Some("waiting"),
+            None,
+        ));
     }
     if summary.subagents_running > 0 {
-        line.push(StatusLineSegment {
-            kind: "subagent".into(),
-            count: Some(summary.subagents_running),
-            code: Some("running".into()),
-            ..Default::default()
-        });
+        line.push(segment(
+            "subagent",
+            Some(summary.subagents_running),
+            None,
+            None,
+            Some("running"),
+            None,
+        ));
     }
     if summary.subagents_waiting > 0 {
-        line.push(StatusLineSegment {
-            kind: "subagent".into(),
-            count: Some(summary.subagents_waiting),
-            code: Some("waiting".into()),
-            ..Default::default()
-        });
+        line.push(segment(
+            "subagent",
+            Some(summary.subagents_waiting),
+            None,
+            None,
+            Some("waiting"),
+            None,
+        ));
     }
     if summary.workflows_running > 0 {
-        line.push(StatusLineSegment {
-            kind: "workflow".into(),
-            count: Some(summary.workflows_running),
-            code: Some("running".into()),
-            ..Default::default()
-        });
+        line.push(segment(
+            "workflow",
+            Some(summary.workflows_running),
+            None,
+            None,
+            Some("running"),
+            None,
+        ));
     }
     if summary.permissions_pending > 0 {
-        line.push(StatusLineSegment {
-            kind: "wait".into(),
-            count: Some(summary.permissions_pending),
-            code: Some("permission".into()),
-            severity: Some(Severity::Warning),
-            ..Default::default()
-        });
+        line.push(segment(
+            "wait",
+            Some(summary.permissions_pending),
+            None,
+            Some(Severity::Warning),
+            Some("permission"),
+            None,
+        ));
     }
     if summary.questions_pending > 0 {
-        line.push(StatusLineSegment {
-            kind: "wait".into(),
-            count: Some(summary.questions_pending),
-            code: Some("question".into()),
-            severity: Some(Severity::Warning),
-            ..Default::default()
-        });
+        line.push(segment(
+            "wait",
+            Some(summary.questions_pending),
+            None,
+            Some(Severity::Warning),
+            Some("question"),
+            None,
+        ));
     }
     if let Some(wait) = prompt_wait
         && wait.waiting
     {
-        line.push(StatusLineSegment {
-            kind: "wait".into(),
-            count: Some(1),
-            code: Some("prompt".into()),
-            params: Some(json!({ "reason": wait.reason })),
-            ..Default::default()
-        });
+        line.push(segment(
+            "wait",
+            Some(1),
+            None,
+            None,
+            Some("prompt"),
+            Some(json!({ "reason": wait.reason })),
+        ));
     }
     if let Some(percent) = summary.context_percent {
         let severity = if percent >= 100 {
@@ -642,20 +677,24 @@ fn build_status_line(
         } else {
             None
         };
-        line.push(StatusLineSegment {
-            kind: "context".into(),
-            count: Some(percent),
+        line.push(segment(
+            "context",
+            Some(percent),
+            None,
             severity,
-            ..Default::default()
-        });
+            None,
+            None,
+        ));
     }
     if let Some(severity) = summary.active_notice_severity {
-        line.push(StatusLineSegment {
-            kind: "notice".into(),
-            severity: Some(severity),
-            code: active_notice_code.map(str::to_string),
-            ..Default::default()
-        });
+        line.push(segment(
+            "notice",
+            None,
+            None,
+            Some(severity),
+            active_notice_code,
+            None,
+        ));
     }
     line
 }

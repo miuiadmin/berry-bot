@@ -335,6 +335,10 @@ struct BerryClientInner {
     /// runtime worker or needing a `block_on` helper.
     state: std::sync::RwLock<ClientState>,
     listener: Mutex<Option<Listener>>,
+    /// Browser notifications go to the single JS listener; the broadcast
+    /// channel exists only for native async consumers (unused on wasm32, so
+    /// compiling tokio's broadcast into the browser wasm is dead weight).
+    #[cfg(not(target_arch = "wasm32"))]
     broadcast: tokio::sync::broadcast::Sender<ClientNotification>,
     ws_sender: tokio::sync::Mutex<Option<WsSender>>,
     ws_task: Mutex<Option<TaskHandle>>,
@@ -397,6 +401,7 @@ impl BerryClient {
     fn build(config: BerryClientConfig, storage: Option<Arc<dyn ClientStorage>>) -> Self {
         let rest = RestClient::new(config.http_url.clone(), config.client_token.clone())
             .with_timeout(config.http_timeout());
+        #[cfg(not(target_arch = "wasm32"))]
         let (broadcast, _) = tokio::sync::broadcast::channel(256);
         // Restore any persisted outbox immediately so a restarted process can
         // retry failed prompts before touching the network.
@@ -410,6 +415,7 @@ impl BerryClient {
                 rest,
                 state: std::sync::RwLock::new(ClientState::default()),
                 listener: Mutex::new(None),
+                #[cfg(not(target_arch = "wasm32"))]
                 broadcast,
                 ws_sender: tokio::sync::Mutex::new(None),
                 ws_task: Mutex::new(None),
@@ -459,6 +465,7 @@ impl BerryClient {
     }
 
     /// Subscribe to notifications as a broadcast stream (for async consumers).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn subscribe_notifications(&self) -> tokio::sync::broadcast::Receiver<ClientNotification> {
         self.inner.broadcast.subscribe()
     }

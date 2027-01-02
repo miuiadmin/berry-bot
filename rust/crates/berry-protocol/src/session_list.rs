@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::session_order::{SessionOrderFields, compare_session_rows, get_session_sort_key};
+use crate::keyed_sort::{flag_key, order, reorder, time_key_desc};
+use crate::session_order::{SessionOrderFields, get_session_sort_key, session_rows_key};
 
 use crate::session_attention::{
     AttachedJobFields, PinInProgressMode, SessionAttentionSummary, has_agent_foreground_work,
@@ -163,44 +164,32 @@ pub fn deduplicate_session_ids(rows: &[SessionListRow], selected: Option<&str>) 
             }
         }
     }
-    for (_, mut members) in groups {
-        members.sort_by(|&left, &right| {
-            let a = &rows[left];
-            let b = &rows[right];
-            if a.active != b.active {
-                return if a.active {
-                    std::cmp::Ordering::Less
-                } else {
-                    std::cmp::Ordering::Greater
-                };
-            }
-            if selected == Some(a.id.as_str()) {
-                return std::cmp::Ordering::Less;
-            }
-            if selected == Some(b.id.as_str()) {
-                return std::cmp::Ordering::Greater;
-            }
-            if a.global_pinned != b.global_pinned {
-                return if a.global_pinned {
-                    std::cmp::Ordering::Less
-                } else {
-                    std::cmp::Ordering::Greater
-                };
-            }
-            if a.pinned != b.pinned {
-                return if a.pinned {
-                    std::cmp::Ordering::Less
-                } else {
-                    std::cmp::Ordering::Greater
-                };
-            }
-            b.updated_at.cmp(&a.updated_at)
-        });
-        let Some(&winner_index) = members.first() else {
+    for (_, members) in groups {
+        if members.is_empty() {
             continue;
-        };
-        result.push(rows[winner_index].id.clone());
-        for &member in &members[1..] {
+        }
+        let keyed: Vec<(String, usize)> = members
+            .iter()
+            .map(|&index| {
+                let row = &rows[index];
+                let key = format!(
+                    "{}{}{}{}{}",
+                    flag_key(row.active),
+                    if selected == Some(row.id.as_str()) {
+                        '0'
+                    } else {
+                        '1'
+                    },
+                    flag_key(row.global_pinned),
+                    flag_key(row.pinned),
+                    time_key_desc(row.updated_at),
+                );
+                (key, index)
+            })
+            .collect();
+        let ordered = order(keyed);
+        result.push(rows[ordered[0]].id.clone());
+        for &member in &ordered[1..] {
             let row = &rows[member];
             let live_claude = row.active
                 && row
@@ -463,39 +452,23 @@ pub fn group_session_rows(
             group.rows.push(row);
         }
     }
-    let mut groups: Vec<SessionGroup> = order
+    let groups: Vec<SessionGroup> = order
         .into_iter()
         .filter_map(|key| pending.remove(&key))
         .map(|group| {
-            let mut ranked: Vec<&SessionGroupRow> = group.rows.clone();
-            let order_fields = |row: &SessionGroupRow| {
-                group_order_fields(
+            let ranked: Vec<&SessionGroupRow> = reorder(group.rows.clone(), |row| {
+                let fields = group_order_fields(
                     row,
                     archiving.contains(&row.id),
                     reopening.contains(&row.id),
+                );
+                let archived = with_archived(row, archiving, reopening);
+                format!(
+                    "{}{}{}",
+                    flag_key(row.pinned),
+                    if archived { '1' } else { '0' },
+                    session_rows_key(&fields, sort, active_first)
                 )
-            };
-            ranked.sort_by(|a, b| {
-                compare_session_rows(&order_fields(a), &order_fields(b), sort, active_first).cmp(&0)
-            });
-            ranked.sort_by(|a, b| {
-                if a.pinned != b.pinned {
-                    return if a.pinned {
-                        Ordering::Less
-                    } else {
-                        Ordering::Greater
-                    };
-                }
-                let archived_a = with_archived(a, archiving, reopening);
-                let archived_b = with_archived(b, archiving, reopening);
-                if archived_a != archived_b {
-                    return if archived_a {
-                        Ordering::Greater
-                    } else {
-                        Ordering::Less
-                    };
-                }
-                Ordering::Equal
             });
             let latest_order_at = group.rows.iter().fold(0i64, |max, row| {
                 max.max(get_session_sort_key(
@@ -524,31 +497,26 @@ pub fn group_session_rows(
             }
         })
         .collect();
-    groups.sort_by(|a, b| {
-        if a.has_pinned_session != b.has_pinned_session {
-            return if a.has_pinned_session {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            };
-        }
-        if sort == "created" && !active_first && a.archived_only != b.archived_only {
-            return if a.archived_only {
-                Ordering::Greater
-            } else {
-                Ordering::Less
-            };
-        }
-        if active_first && a.has_active_session != b.has_active_session {
-            return if a.has_active_session {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            };
-        }
-        compare_desc_with_key_tiebreak(a.latest_order_at, &a.key, b.latest_order_at, &b.key)
-    });
-    groups
+    reorder(groups, |group| {
+        let archived_rank = if sort == "created" && !active_first {
+            if group.archived_only { '1' } else { '0' }
+        } else {
+            '0'
+        };
+        let active_rank = if active_first {
+            flag_key(group.has_active_session)
+        } else {
+            '0'
+        };
+        format!(
+            "{}{}{}{}{}",
+            flag_key(group.has_pinned_session),
+            archived_rank,
+            active_rank,
+            time_key_desc(group.latest_order_at),
+            group.key
+        )
+    })
 }
 
 /// `groupByMachine`: groups by machine in first-appearance order, then
@@ -585,29 +553,22 @@ pub fn group_session_machines(groups: &[SessionGroup]) -> Vec<SessionMachineGrou
             }
         }
     }
-    let mut out: Vec<SessionMachineGroup> = order
+    let out: Vec<SessionMachineGroup> = order
         .into_iter()
         .filter_map(|key| machines.remove(&key))
         .collect();
-    out.sort_by(|a, b| {
-        if a.has_pinned_session != b.has_pinned_session {
-            return if a.has_pinned_session {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            };
-        }
-        let a_key = a
+    reorder(out, |machine| {
+        let key = machine
             .machine_id
             .clone()
             .unwrap_or_else(|| UNKNOWN_MACHINE_ID.to_string());
-        let b_key = b
-            .machine_id
-            .clone()
-            .unwrap_or_else(|| UNKNOWN_MACHINE_ID.to_string());
-        compare_desc_with_key_tiebreak(a.latest_order_at, &a_key, b.latest_order_at, &b_key)
-    });
-    out
+        format!(
+            "{}{}{}",
+            flag_key(machine.has_pinned_session),
+            time_key_desc(machine.latest_order_at),
+            key
+        )
+    })
 }
 
 /// Row ids the In progress section splits into its three buckets.

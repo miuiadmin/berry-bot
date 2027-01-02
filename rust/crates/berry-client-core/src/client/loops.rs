@@ -158,6 +158,7 @@ pub(super) async fn run_read_loop_with_ping(
                 if let Some(state) = ping.as_mut() {
                     state.on_frame();
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 inner.notify(ClientNotification::HubFrame {
                     frame: frame.clone(),
                 });
@@ -167,12 +168,12 @@ pub(super) async fn run_read_loop_with_ping(
                         inner.set_welcome(&welcome).await
                     }
                     HubFrame::Event(notification) => {
-                        let changes = inner.apply_live_event(&notification.event).await;
-                        let session_id = &notification.event.session_id;
-                        if let Some(reason) = resync_reason_from_changes(&changes, session_id)
-                            && inner.is_subscribed(session_id)
+                        let session_id = notification.event.session_id.clone();
+                        let changes = inner.apply_live_event(notification.event).await;
+                        if let Some(reason) = resync_reason_from_changes(&changes, &session_id)
+                            && inner.is_subscribed(&session_id)
                         {
-                            inner.resync_subscribed(session_id, &reason).await;
+                            inner.resync_subscribed(&session_id, &reason).await;
                         }
                     }
                     HubFrame::SnapshotRequired(required) => {
@@ -667,6 +668,7 @@ impl BerryClientInner {
     pub(super) fn notify(&self, notification: ClientNotification) {
         // Broadcast first (cheap clone), then hand the owned value to the
         // listener callback outside any lock so callbacks may re-enter.
+        #[cfg(not(target_arch = "wasm32"))]
         let _ = self.broadcast.send(notification.clone());
         let listener = self
             .listener
@@ -719,7 +721,7 @@ impl BerryClientInner {
     /// storage backend is configured or on high-frequency ephemeral streaming
     /// deltas (`MessageDelta` / `ThinkingDelta` / `UsageThinking`); settled,
     /// tool, and terminal events still persist durably.
-    pub(super) async fn apply_live_event(&self, event: &BerryEvent) -> Vec<StateChange> {
+    pub(super) async fn apply_live_event(&self, event: BerryEvent) -> Vec<StateChange> {
         let is_ephemeral_delta = matches!(
             event.payload,
             berry_protocol::BerryEventPayload::MessageDelta { .. }
@@ -729,7 +731,7 @@ impl BerryClientInner {
         let should_persist = self.has_storage() && !is_ephemeral_delta;
         let (changes, session) = {
             let mut state = self.state_write();
-            let changes = apply_event(&mut state, event);
+            let changes = apply_event(&mut state, &event);
             let session = if should_persist {
                 state.sessions.get(&event.session_id).cloned()
             } else {
@@ -740,9 +742,11 @@ impl BerryClientInner {
         if let Some(session) = session {
             self.persist_session(&session);
         }
+        // Hand the parsed event straight to the notification instead of
+        // deep-cloning the whole payload on every live frame.
         self.notify(ClientNotification::Event {
             session_id: event.session_id.clone(),
-            event: Box::new(event.clone()),
+            event: Box::new(event),
             changes: changes.clone(),
         });
         changes

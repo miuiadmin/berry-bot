@@ -6,6 +6,7 @@
 //! outputs are plain JSON so the TypeScript side parses them without knowing
 //! the wire shapes of the protocol types.
 
+use berry_protocol::keyed_sort::reorder;
 use berry_protocol::session_attention::{
     AttentionKind, JobPrimaryState, ManualUnreadOverride, PinInProgressMode,
     SessionAttentionSummary, attached_job_claim, classify_session_attention,
@@ -13,9 +14,7 @@ use berry_protocol::session_attention::{
     has_stale_attached_job, has_unarchived_job, is_agent_foreground_thinking,
     is_pinned_in_progress_session, session_is_unread, session_job_state,
 };
-use berry_protocol::session_order::{
-    SessionOrderFields, compare_session_rows, compare_session_summaries,
-};
+use berry_protocol::session_order::{SessionOrderFields, session_rows_key, session_summary_key};
 use serde_json::{Value, json};
 
 fn summary(summary_json: &str) -> Result<SessionAttentionSummary, String> {
@@ -42,13 +41,10 @@ pub fn sort_sessions_json(
             .map_err(|err| format!("session order fields: {err}"))?;
         typed.push((fields, row));
     }
-    typed.sort_by(|(a, _), (b, _)| {
-        let order = match mode {
-            "summary" => compare_session_summaries(a, b),
-            "created" => compare_session_rows(a, b, "created", active_first),
-            _ => compare_session_rows(a, b, "last-message", active_first),
-        };
-        order.cmp(&0)
+    let typed = reorder(typed, |(fields, _)| match mode {
+        "summary" => session_summary_key(fields),
+        "created" => session_rows_key(fields, "created", active_first),
+        _ => session_rows_key(fields, "last-message", active_first),
     });
     serde_json::to_string(&typed.into_iter().map(|(_, row)| row).collect::<Vec<_>>())
         .map_err(|err| err.to_string())
