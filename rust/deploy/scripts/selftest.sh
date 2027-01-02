@@ -13,6 +13,7 @@
 #   6) lib/deploy-guard.sh  线上构建必须是待上提交的祖先（临时 git 仓库）：祖先放行；别的分支上的拒绝；对不上提交的只提示
 #   7) host/hub-prune.sh    回滚件按类只留最近 N 份：干跑只列不删；--apply 删的正好是列出的；在跑的 / last-good / bad / 不到年龄的 /
 #                           放着 env 备份的暂存目录不碰；--only 只动一类；--keep 0 不清理
+#   8) rescue/rescue.sh     验签 / 新鲜度 / nonce 防重放 / restart 兜底启动（假 curl/launchctl/pkill）
 #
 # 需要 GNU coreutils（sha384sum、flock）与 python3——CI 的 ubuntu job 与主机上跑；macOS 上 hub-swap 的
 # sha384sum 用例会被跳过（主机脚本本来也只在主机上跑）。
@@ -473,6 +474,96 @@ test_hub_prune() {
   rm -rf "$t"
 }
 
+# ---------------------------------------------------------------- 8) rescue.sh
+test_rescue() {
+  echo "== 8) rescue/rescue.sh（OOB 验签 + nonce + fallback）"
+  local t; t="$(mktemp -d "${TMPDIR:-/tmp}/berry-selftest-rescue.XXXXXX")"
+  local home="$t/home" fakebin="$t/fakebin" body="$t/body.json"
+  mkdir -p "$home/.berry-rescue" "$fakebin" "$t/logs"
+  cat > "$fakebin/curl" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${FAKE_RESCUE_BODY_FILE:-}" ] && cat "$FAKE_RESCUE_BODY_FILE"
+EOF
+  cat > "$fakebin/launchctl" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  cat > "$fakebin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  cat > "$fakebin/pkill" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$fakebin/sleep" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$t/fake-runner" <<'EOF'
+#!/usr/bin/env bash
+echo started >> "$FAKE_RUNNER_MARKER"
+EOF
+  chmod +x "$fakebin/curl" "$fakebin/launchctl" "$fakebin/systemctl" "$fakebin/pkill" "$fakebin/sleep" "$t/fake-runner"
+  cat > "$home/.berry-rescue/env.sh" <<EOF
+RESCUE_URL="https://rescue.invalid/cmd"
+RESCUE_SECRET="selftest-secret"
+RESCUE_LOG_DIR="$t/logs"
+BERRY_RUNNER_BIN="$t/fake-runner"
+EOF
+  chmod 600 "$home/.berry-rescue/env.sh"
+
+  make_body() { # <cmd> <nonce> <ts> <sig>
+    python3 - "$1" "$2" "$3" "$4" > "$body.tmp" <<'PY2'
+import json, sys
+print(json.dumps({"cmd": sys.argv[1], "nonce": sys.argv[2], "ts": sys.argv[3], "sig": sys.argv[4]}))
+PY2
+    mv "$body.tmp" "$body"
+  }
+  sign() {
+    printf '%s' "$1" | openssl dgst -sha256 -hmac "selftest-secret" 2>/dev/null | awk '{print $NF}'
+  }
+  run_rescue() {
+    HOME="$home" PATH="$fakebin:$PATH" RESCUE_LOG_DIR="$t/logs" FAKE_RESCUE_BODY_FILE="$body" FAKE_RUNNER_MARKER="$t/marker" \
+      bash "$SCRIPT_DIR/../rescue/rescue.sh"
+  }
+
+  local ts; ts="$(date +%s)"
+  local sig; sig="$(sign "restart-runner|nonce-1|$ts")"
+  make_body "restart-runner" "nonce-1" "$ts" "$sig"
+  expect_rc 0 "rescue valid restart-runner exit 0" run_rescue
+  sleep 0.2 2>/dev/null || true
+  local marker_count; marker_count="$(wc -l < "$t/marker" 2>/dev/null | tr -d ' ' || echo 0)"
+  if [ "$marker_count" = "1" ] && grep -q "action=restart-runner: started pid .* via $t/fake-runner run" "$t/logs/rescue.log" 2>/dev/null; then
+    ok "rescue 验签通过并兜底启动 berry-runner（无 --cwd）"
+  else
+    bad "rescue 未启动 fake-runner（marker=$marker_count）"; sed -n '1,10p' "$t/logs/rescue.log" >&2 2>/dev/null || true
+  fi
+  local action_count; action_count="$(grep -c 'action=restart-runner' "$t/logs/rescue.log" 2>/dev/null || true)"
+  expect_rc 0 "rescue replay same nonce exit 0" run_rescue
+  if [ "$(wc -l < "$t/marker" 2>/dev/null | tr -d ' ')" = "1" ] && [ "$(grep -c 'action=restart-runner' "$t/logs/rescue.log" 2>/dev/null || true)" = "$action_count" ]; then
+    ok "rescue nonce 防重放（同命令只执行一次）"
+  else
+    bad "rescue 重放执行了第二次"
+  fi
+  make_body "restart-runner" "nonce-bad" "$ts" "0000000000000000000000000000000000000000000000000000000000000000"
+  expect_rc 0 "rescue bad signature exit 0" run_rescue
+  if grep -q "rejected bad signature (cmd=restart-runner)" "$t/logs/rescue.log" 2>/dev/null; then
+    ok "rescue 拒绝错误签名并留审计行"
+  else
+    bad "rescue 未拒绝错误签名"
+  fi
+  local old_ts=$((ts - 1000)); local old_sig; old_sig="$(sign "restart-runner|nonce-old|$old_ts")"
+  make_body "restart-runner" "nonce-old" "$old_ts" "$old_sig"
+  expect_rc 0 "rescue expired command exit 0" run_rescue
+  if [ "$(wc -l < "$t/marker" 2>/dev/null | tr -d ' ')" = "1" ]; then
+    ok "rescue 过期命令静默忽略"
+  else
+    bad "rescue 执行了过期命令"
+  fi
+  rm -rf "$t"
+}
+
 echo "== 部署 / 迁移脚本自测（沙盒）"
 test_backup
 test_hub_swap
@@ -481,6 +572,7 @@ test_hub_rollback
 test_restore_drill
 test_deploy_guard
 test_hub_prune
+test_rescue
 echo ""
 if [ "$FAILED" = 0 ]; then
   echo "PASS: selftest $PASSED 项通过"
