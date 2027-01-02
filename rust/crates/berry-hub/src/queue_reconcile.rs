@@ -12,9 +12,63 @@ use sqlx::Row;
 use crate::error::ApiError;
 use crate::http::session_cwd;
 use crate::queue::{
-    UNTAKEN_PROMPT_MAX_AGE_MS, dispatch_next_queued, record_prompt_cancelled_as, sync_active_turn,
+    UNTAKEN_PROMPT_MAX_AGE_MS, dispatch_next_queued, dispatch_next_queued_locked,
+    record_prompt_cancelled_as, sync_active_turn,
 };
 use crate::state::{ActiveTurn, AppState, broadcast_event, now_ms};
+
+/// Apply turn lifecycle events (`turn.started` / `turn.ended`) from a runner
+/// batch in order, then dispatch the next queued prompt for every session that
+/// became idle. Acquires `queue_gate`; call after the `runner.event` response
+/// has been sent so the runner sees its response before any new command.
+pub async fn handle_turn_end_transitions(state: &AppState, turn_events: &[(String, BerryEvent)]) {
+    handle_turn_end_transitions_from(state, turn_events, None).await;
+}
+
+/// As [`handle_turn_end_transitions`], with the runner connection the events
+/// arrived on (`P12`: a turn started by a draining generation binds to that
+/// connection for control-frame affinity even when no placeholder existed).
+pub async fn handle_turn_end_transitions_from(
+    state: &AppState,
+    turn_events: &[(String, BerryEvent)],
+    owner_conn: Option<u64>,
+) {
+    if turn_events.is_empty() {
+        return;
+    }
+    let _gate = state.queue_gate.lock().await;
+    let mut cleared: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (session_id, event) in turn_events {
+        if matches!(event.payload, BerryEventPayload::TurnStarted { .. }) {
+            crate::session_tasks::note_turn_started(state, session_id);
+        }
+        if observe_turn_event(state, session_id, event, owner_conn).await {
+            cleared.insert(session_id.clone());
+        }
+    }
+    for session_id in cleared {
+        dispatch_next_queued_locked(state, &session_id).await;
+    }
+}
+
+/// Whether the session's active turn is still owned by a live draining
+/// generation (`P12`). Such a turn is not an incoming runner's to end or
+/// take back.
+pub(crate) async fn turn_owned_by_draining(state: &AppState, session_id: &str) -> bool {
+    let owner = state
+        .active_turns
+        .read()
+        .await
+        .get(session_id)
+        .and_then(|turn| turn.conn_id);
+    match owner {
+        Some(owner) => state
+            .runner_by_conn_id(owner)
+            .await
+            .is_some_and(|handle| handle.role == "draining"),
+        None => false,
+    }
+}
 
 /// A prompt command the runner answered without ever starting a turn: it
 /// was already completed by this runner earlier under the same
@@ -428,6 +482,7 @@ pub async fn dispatch_queue_for_machine(
             Some(&turn.turn_id),
             turn.prompt_message_id.as_deref(),
             started_at_ms,
+            Some(conn_id),
         )
         .await;
     }
@@ -482,6 +537,7 @@ pub(crate) async fn observe_turn_event(
     state: &AppState,
     session_id: &str,
     event: &BerryEvent,
+    owner_conn: Option<u64>,
 ) -> bool {
     match &event.payload {
         BerryEventPayload::TurnStarted { .. } => {
@@ -524,10 +580,19 @@ pub(crate) async fn observe_turn_event(
                     command_id: None,
                     prompt_message_id: None,
                     started: false,
-                    conn_id: None,
+                    conn_id: owner_conn,
                 });
             if entry.machine_id.is_none() {
                 entry.machine_id = machine_id;
+            }
+            // A turn started on a draining generation binds to that
+            // connection: approvals/cancels must keep reaching it even if
+            // the hub only learned of the turn from this event.
+            let same_turn = entry.turn_id.is_none()
+                || entry.turn_id.as_deref() == turn_id.as_deref()
+                || entry.turn_id.as_deref() == Some("");
+            if owner_conn.is_some() && (entry.conn_id.is_none() || same_turn) {
+                entry.conn_id = owner_conn;
             }
             entry.turn_id = turn_id.clone();
             entry.started_at_ms = started;
@@ -550,6 +615,7 @@ pub(crate) async fn observe_turn_event(
                 turn_id.as_deref(),
                 prompt_message_id.as_deref(),
                 started,
+                owner_conn,
             )
             .await;
             // The prompt's own timestamp starts the first-live metric

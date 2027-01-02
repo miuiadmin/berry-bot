@@ -20,8 +20,6 @@
 //! frame) are serialized by [`AppState::queue_gate`]; the data locks are
 //! acquired and released inside the gate's critical section.
 
-use std::collections::HashSet;
-
 use berry_protocol::{
     AttachmentRef, BerryEvent, BerryEventPayload, CancelCommandParams, CommandResponse,
     PromptCommandParams, QueuedPromptActionResponse, QueuedPromptDto, methods,
@@ -42,7 +40,7 @@ pub use crate::queue_reconcile::{
     turn_stopped_by_client,
 };
 use crate::queue_reconcile::{
-    machine_session_ids, not_in_queue_error, observe_turn_event, restore_active, restore_queue_row,
+    machine_session_ids, not_in_queue_error, restore_active, restore_queue_row,
     take_back_untaken_prompts,
 };
 use crate::state::{ActiveTurn, AppState, SuspendedTurn, now_ms, runner_request};
@@ -449,7 +447,7 @@ pub async fn steer_queued_prompt(
 
     // A steered prompt is dispatched immediately, so an online runner is
     // required; when unavailable the queue is left untouched.
-    let (_, runner) = runner_for_session(state, session).await?;
+    let (_, runner) = crate::runner_route::active_runner_for_session(state, session).await?;
 
     // Berry 2.1 (`RC-P1` P1): attempt live `hub.steer` for ANY active turn on
     // a steer-capable runner (not limited to `dsh`); adapters that do not
@@ -741,29 +739,6 @@ pub async fn steer_queued_prompt(
     })
 }
 
-/// Apply turn lifecycle events (`turn.started` / `turn.ended`) from a runner
-/// batch in order, then dispatch the next queued prompt for every session that
-/// became idle. Acquires `queue_gate`; call after the `runner.event` response
-/// has been sent so the runner sees its response before any new command.
-pub async fn handle_turn_end_transitions(state: &AppState, turn_events: &[(String, BerryEvent)]) {
-    if turn_events.is_empty() {
-        return;
-    }
-    let _gate = state.queue_gate.lock().await;
-    let mut cleared: HashSet<String> = HashSet::new();
-    for (session_id, event) in turn_events {
-        if matches!(event.payload, BerryEventPayload::TurnStarted { .. }) {
-            crate::session_tasks::note_turn_started(state, session_id);
-        }
-        if observe_turn_event(state, session_id, event).await {
-            cleared.insert(session_id.clone());
-        }
-    }
-    for session_id in cleared {
-        dispatch_next_queued_locked(state, &session_id).await;
-    }
-}
-
 /// Dispatch the durable queue head to the session's online runner.
 /// Leaves the queue untouched when there is no online runner (retried on
 /// `runner.hello`).
@@ -920,7 +895,8 @@ pub(crate) async fn dispatch_session_head_locked(
             }
         };
         // No online runner: keep the prompt queued (runner.hello retries dispatch).
-        let Ok((_, runner)) = runner_for_session(state, &session).await else {
+        let Ok((_, runner)) = crate::runner_route::active_runner_for_session(state, &session).await
+        else {
             return;
         };
         // A runner that has not said yet that its offline spool is drained
@@ -1217,7 +1193,7 @@ pub(crate) async fn end_turns_as(
     if ended.is_empty() {
         return;
     }
-    handle_turn_end_transitions(state, &ended).await;
+    crate::queue_reconcile::handle_turn_end_transitions(state, &ended).await;
     for (session_id, event) in &ended {
         state.receipts.turn_arrived(state, session_id, event);
     }
@@ -1412,6 +1388,11 @@ pub async fn end_turns_the_runner_no_longer_runs(
         if running.iter().any(|id| id == &session_id) {
             continue;
         }
+        // A turn still owned by a live draining generation (`P12`) is not
+        // this newcomer's to end: only the generation running it may end it.
+        if crate::queue_reconcile::turn_owned_by_draining(state, &session_id).await {
+            continue;
+        }
         // What the connection holds of this session, if anything: the prompt
         // on its way to an agent, or the turn that runs one.
         let own = match conn_id {
@@ -1483,7 +1464,7 @@ pub async fn end_turns_the_runner_no_longer_runs(
         take_back_untaken_prompts(state, &session_id, connected_at, since, held).await;
     }
     if !ended.is_empty() {
-        handle_turn_end_transitions(state, &ended).await;
+        crate::queue_reconcile::handle_turn_end_transitions(state, &ended).await;
         for (session_id, event) in &ended {
             state.receipts.turn_arrived(state, session_id, event);
         }

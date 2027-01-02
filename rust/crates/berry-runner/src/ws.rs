@@ -838,6 +838,15 @@ async fn run_once_inner(
                         {
                             map.insert("runtimeBuild".to_string(), stamp);
                         }
+                        // A/B auto-rollback coordination: the hub accepts the
+                        // restored previous good generation as active again
+                        // instead of treating it as a stale connection.
+                        if let Some(from) = crate::ab::rollback_from_generation() {
+                            map.insert(
+                                "rollbackFromGeneration".to_string(),
+                                serde_json::json!(from),
+                            );
+                        }
                         map
                     },
                 }),

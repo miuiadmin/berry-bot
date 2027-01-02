@@ -845,13 +845,17 @@ async fn upgrade_runner(
         }
     };
     if mode == "drain" {
-        if sent.state == "current" || sent.state == "candidate_booting" {
+        if sent.state == "current" {
             state.set_machine_draining(&id, false);
         } else {
-            let effective_ms = if sent.state == "restarting" {
-                30_000
-            } else {
-                drain_lease_ms
+            let effective_ms = match sent.state.as_str() {
+                "restarting" => 30_000,
+                // An A/B candidate boots beside the active generation while
+                // the drain hold keeps new prompts queued; the cutover task
+                // waits for in-flight turns and releases the hold when it
+                // switches (or aborts), with this lease as the hard timeout.
+                "candidate_booting" => drain_lease_ms,
+                _ => drain_lease_ms,
             };
             state.set_machine_draining_for(&id, effective_ms);
             let watch_state = state.clone();

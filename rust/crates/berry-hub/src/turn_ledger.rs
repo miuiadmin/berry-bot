@@ -394,12 +394,24 @@ pub(crate) async fn reconcile_hello_without_reported_turns(
     conn_id: u64,
 ) {
     let _gate = state.queue_gate.lock().await;
+    let draining_conns: std::collections::HashSet<u64> = state
+        .draining_runners
+        .read()
+        .await
+        .get(machine_id)
+        .map(|list| list.iter().map(|handle| handle.conn_id).collect())
+        .unwrap_or_default();
     let keep: std::collections::HashSet<String> = state
         .active_turns
         .read()
         .await
         .iter()
-        .filter(|(_, turn)| turn.conn_id == Some(conn_id))
+        .filter(|(_, turn)| {
+            turn.conn_id == Some(conn_id)
+                || turn
+                    .conn_id
+                    .is_some_and(|owner| draining_conns.contains(&owner))
+        })
         .map(|(session_id, _)| session_id.clone())
         .collect();
     let jobs = match state
@@ -537,6 +549,18 @@ pub(crate) async fn on_prompt_requeued(
 }
 
 async fn current_conn_id_for_session(state: &AppState, session_id: &str) -> Option<u64> {
+    // A session whose active turn is owned by a live draining generation
+    // keeps that connection as its owner (`P12` affinity).
+    if let Some(owner) = state
+        .active_turns
+        .read()
+        .await
+        .get(session_id)
+        .and_then(|turn| turn.conn_id)
+        && state.runner_by_conn_id(owner).await.is_some()
+    {
+        return Some(owner);
+    }
     let machine_id = state
         .store
         .get_session(session_id)
@@ -585,14 +609,32 @@ async fn renew_lease(
 /// connection that already expired while still `leased`/`accepted` is closed
 /// as `lease_expired` so it cannot block the session's single-flight forever.
 pub async fn renew_online_machine_leases(state: &AppState) {
-    let machines: Vec<(String, u64)> = state
-        .runners
-        .read()
-        .await
-        .iter()
-        .map(|(machine_id, handle)| (machine_id.clone(), handle.conn_id))
-        .collect();
-    for (machine_id, conn_id) in machines {
+    // Every live generation connection of a machine: active plus the
+    // candidate/draining generations. A lease owned by a live draining
+    // connection must keep its original conn_id (it is finishing the turn),
+    // while a lease whose connection vanished adopts the active generation.
+    let mut machines: std::collections::HashMap<String, (u64, std::collections::HashSet<u64>)> =
+        std::collections::HashMap::new();
+    for (machine_id, handle) in state.runners.read().await.iter() {
+        machines
+            .entry(machine_id.clone())
+            .or_insert_with(|| (handle.conn_id, std::collections::HashSet::new()))
+            .1
+            .insert(handle.conn_id);
+    }
+    for (machine_id, handle) in state.candidate_runners.read().await.iter() {
+        if let Some((_, live)) = machines.get_mut(machine_id) {
+            live.insert(handle.conn_id);
+        }
+    }
+    for (machine_id, list) in state.draining_runners.read().await.iter() {
+        if let Some((_, live)) = machines.get_mut(machine_id) {
+            for handle in list {
+                live.insert(handle.conn_id);
+            }
+        }
+    }
+    for (machine_id, (active_conn_id, live_conns)) in machines {
         let jobs = match state
             .store
             .list_in_flight_turn_jobs_for_machine(&machine_id)
@@ -614,10 +656,14 @@ pub async fn renew_online_machine_leases(state: &AppState) {
                 continue;
             };
             let expired = job.state.lease_expires_at_ms().is_some_and(|at| at < now);
-            let conn_matches = job
-                .state
-                .lease_conn_id()
-                .is_none_or(|current| current == conn_id);
+            let lease_conn = job.state.lease_conn_id();
+            // Keep a live draining/candidate owner bound to its lease; only
+            // adopt the active generation when the lease has no live owner.
+            let owner_conn = match lease_conn {
+                Some(current) if live_conns.contains(&current) => current,
+                _ => active_conn_id,
+            };
+            let conn_matches = lease_conn.is_none_or(|current| current == owner_conn);
             if expired
                 && !conn_matches
                 && matches!(
@@ -646,7 +692,7 @@ pub async fn renew_online_machine_leases(state: &AppState) {
                 Some(&lease_id),
                 TurnJobAction::Renew {
                     lease_ttl_ms: LEASE_TTL_MS,
-                    conn_id: Some(conn_id),
+                    conn_id: Some(owner_conn),
                 },
                 now,
             )
@@ -745,13 +791,17 @@ pub(crate) async fn on_turn_started_best_effort(
     turn_id: Option<&str>,
     prompt_message_id: Option<&str>,
     started_at_ms: i64,
+    owner_conn: Option<u64>,
 ) {
     let now = if started_at_ms > 0 {
         started_at_ms
     } else {
         crate::state::now_ms()
     };
-    let conn_id = current_conn_id_for_session(state, session_id).await;
+    let conn_id = match owner_conn {
+        Some(conn_id) => Some(conn_id),
+        None => current_conn_id_for_session(state, session_id).await,
+    };
     let mut found = None;
     if let Some(turn_id) = turn_id {
         match state

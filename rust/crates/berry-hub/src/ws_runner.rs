@@ -601,6 +601,7 @@ async fn handle_frame(
         methods::RUNNER_EVENT => {
             handle_events(
                 state,
+                conn_id,
                 machine_id.as_deref(),
                 namespace.as_deref(),
                 out_tx,
@@ -950,22 +951,39 @@ async fn handle_hello(
             resume_cut_prompts: Vec::new(),
         },
     );
+    crate::runner_ab::supersede_candidate_for_active(state, &machine_id).await;
     let old = {
         let mut guard = state.runners.write().await;
         guard.insert(machine_id.clone(), handle)
     };
-    if let Some(old) = old {
-        let replaced = notification(
-            methods::HUB_ERROR,
-            json!({
-                "code": "connection_replaced",
-                "message": "runner connection replaced by a newer connection"
-            }),
-        );
-        if let Ok(text) = serde_json::to_string(&replaced) {
-            let _ = old.tx.try_send(text);
+    if let Some(old) = old
+        && old.conn_id != conn_id
+    {
+        let retired = match hello.generation {
+            Some(generation) => {
+                crate::runner_ab::retire_active_for_upgrade(
+                    state,
+                    &machine_id,
+                    old.clone(),
+                    generation,
+                )
+                .await
+            }
+            None => false,
+        };
+        if !retired {
+            let replaced = notification(
+                methods::HUB_ERROR,
+                json!({
+                    "code": "connection_replaced",
+                    "message": "runner connection replaced by a newer connection"
+                }),
+            );
+            if let Ok(text) = serde_json::to_string(&replaced) {
+                let _ = old.tx.try_send(text);
+            }
+            old.shutdown.notify_one();
         }
-        old.shutdown.notify_one();
     }
     // A fresh hello replaces any previous connection for this machine: clear
     // stale active tracking, put back the turns this runner says it is still
@@ -1049,6 +1067,7 @@ async fn handle_hello(
 
 async fn handle_events(
     state: &AppState,
+    conn_id: u64,
     machine_id: Option<&str>,
     namespace: Option<&str>,
     out_tx: &mpsc::Sender<String>,
@@ -1233,12 +1252,7 @@ async fn handle_events(
     // Mark events delivered while the runner is still replaying its offline
     // spool as `Origin::Replay` so live-ingestion-lag alerts measure live wire
     // latency (`live_ingest_lag`) instead of reconnect catch-up (`replay_lag`).
-    let replaying_spool = if let Some(m) = machine_id {
-        let conn_id = state.runners.read().await.get(m).map(|h| h.conn_id);
-        conn_id.is_some_and(|cid| state.is_replaying_spool(cid))
-    } else {
-        false
-    };
+    let replaying_spool = state.is_replaying_spool(conn_id);
     // Only a batch actually sent by the runner's spool replay loop is
     // replay; a live batch that arrives while the spool is still draining
     // must stay live so alerts/notifications are not suppressed.
@@ -1441,7 +1455,12 @@ async fn handle_events(
         });
     }
     if keep {
-        crate::queue::handle_turn_end_transitions(state, &turn_events).await;
+        crate::queue_reconcile::handle_turn_end_transitions_from(
+            state,
+            &turn_events,
+            Some(conn_id),
+        )
+        .await;
     }
     if !wait_sessions.is_empty() {
         crate::queue_wait::spawn_prompt_wait_sync(state, wait_sessions);

@@ -936,18 +936,6 @@ pub(crate) async fn runner_for_session(
     Ok((machine_id, handle))
 }
 
-/// Find the sender for the online runner that owns `session.machine_id`
-/// (validated for machine ownership + namespace match, see
-/// [`runner_for_session`]).
-pub(crate) async fn runner_sender_for_session(
-    state: &AppState,
-    session: &SessionRow,
-) -> Result<mpsc::Sender<String>, ApiError> {
-    runner_for_session(state, session)
-        .await
-        .map(|(_, handle)| handle.tx)
-}
-
 pub(crate) async fn record_command(
     state: &AppState,
     command_id: &str,
@@ -1126,7 +1114,7 @@ pub(crate) async fn dispatch_prompt_in(
             // disappears while we resolve its handle (disconnect cleanup in
             // flight), this prompt takes the offline queue path instead of
             // surfacing a spurious 409.
-            match runner_for_session(state, &session).await {
+            match crate::runner_route::active_runner_for_session(state, &session).await {
                 Ok((_, runner)) => Some(runner),
                 Err(_) if !state.runners.read().await.contains_key(machine_id) => None,
                 Err(err) => return Err(err),
@@ -1353,7 +1341,9 @@ pub async fn dispatch_cancel(
         .map(str::trim)
         .filter(|m| !m.is_empty());
     if let Some(machine_id) = machine_id {
-        let online = state.runners.read().await.contains_key(machine_id);
+        // A live draining owner of the session's turn can still take a cancel.
+        let online =
+            crate::runner_route::session_has_online_runner(state, session_id, machine_id).await;
         if !online {
             let had_active = crate::queue::active_turn(state, session_id).await.is_some();
             crate::queue::note_client_stopped_active_turn(state, session_id).await;
@@ -1389,7 +1379,7 @@ pub async fn dispatch_cancel(
             });
         }
     }
-    let runner = runner_sender_for_session(state, &session).await?;
+    let runner = crate::runner_route::runner_sender_for_session(state, &session).await?;
     let params = CancelCommandParams {
         command_id: command_id.clone(),
         session_id: session_id.to_string(),
@@ -1433,7 +1423,7 @@ pub async fn dispatch_respond_permission(
 ) -> Result<CommandResponse, ApiError> {
     validate_json_payload_size("payload", payload.as_ref(), MAX_PERMISSION_PAYLOAD_BYTES)?;
     let session = fetch_session_for_caller(state, caller, session_id).await?;
-    let runner = runner_sender_for_session(state, &session).await?;
+    let runner = crate::runner_route::runner_sender_for_session(state, &session).await?;
     let command_id = match command_id {
         Some(id) if !id.trim().is_empty() => id.to_string(),
         _ => state.gen_id("cmd"),
@@ -1475,7 +1465,7 @@ pub async fn dispatch_respond_question(
     }
     validate_json_payload_size("answers", answers.as_ref(), MAX_QUESTION_ANSWERS_BYTES)?;
     let session = fetch_session_for_caller(state, caller, session_id).await?;
-    let runner = runner_sender_for_session(state, &session).await?;
+    let runner = crate::runner_route::runner_sender_for_session(state, &session).await?;
     let command_id = match command_id {
         Some(id) if !id.trim().is_empty() => id.to_string(),
         _ => state.gen_id("cmd"),

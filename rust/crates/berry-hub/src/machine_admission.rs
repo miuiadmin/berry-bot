@@ -41,16 +41,35 @@ pub(crate) const BACKGROUND_AGING_MS: i64 = 60_000;
 /// with at least two effective slots before an unaged background prompt may
 /// take it when no interactive prompt is waiting.
 pub(crate) const BACKGROUND_RESERVE_GRACE_MS: i64 = 10_000;
+/// Whether a turn/lease owned by `owner` counts toward the admission capacity
+/// of `active_conn`. Legacy unscoped work (`None`) and work owned by the
+/// active generation count; a draining generation's turns belong to the old
+/// slot and do not consume the new active generation's slots (`P12`).
+fn counts_toward_active_generation(owner: Option<u64>, active_conn: Option<u64>) -> bool {
+    match active_conn {
+        Some(conn_id) => owner.is_none_or(|owner| owner == conn_id),
+        None => true,
+    }
+}
 
 /// Number of active or dispatched-pending turns the hub mirrors for
 /// `machine_id` (the expand-window read cache).
 pub(crate) async fn active_turns_for_machine(state: &AppState, machine_id: &str) -> u32 {
+    let active_conn = state
+        .runners
+        .read()
+        .await
+        .get(machine_id)
+        .map(|handle| handle.conn_id);
     state
         .active_turns
         .read()
         .await
         .values()
-        .filter(|turn| turn.machine_id.as_deref() == Some(machine_id))
+        .filter(|turn| {
+            turn.machine_id.as_deref() == Some(machine_id)
+                && counts_toward_active_generation(turn.conn_id, active_conn)
+        })
         .count() as u32
 }
 
@@ -60,12 +79,29 @@ pub(crate) async fn active_turns_for_machine(state: &AppState, machine_id: &str)
 /// ledger query fails.
 async fn busy_turns_for_machine(state: &AppState, machine_id: &str) -> u32 {
     let mirror = active_turns_for_machine(state, machine_id).await;
+    let active_conn = state
+        .runners
+        .read()
+        .await
+        .get(machine_id)
+        .map(|handle| handle.conn_id);
     match state
         .store
-        .count_in_flight_turn_jobs_for_machine(machine_id)
+        .list_in_flight_turn_jobs_for_machine(machine_id)
         .await
     {
-        Ok(ledger) => u32::try_from(ledger.max(0)).unwrap_or(u32::MAX).max(mirror),
+        Ok(jobs) => {
+            // Only jobs owned by the active generation (or legacy unscoped
+            // jobs) count toward its capacity; a draining generation's job
+            // belongs to the old slot and must not block new turns on B.
+            let ledger = jobs
+                .iter()
+                .filter(|job| {
+                    counts_toward_active_generation(job.state.lease_conn_id(), active_conn)
+                })
+                .count();
+            u32::try_from(ledger).unwrap_or(u32::MAX).max(mirror)
+        }
         Err(err) => {
             tracing::warn!(
                 error = %err,
@@ -402,5 +438,18 @@ mod tests {
             &jobs,
             50_000 + BACKGROUND_AGING_MS
         ));
+    }
+}
+
+#[cfg(test)]
+mod generation_capacity_tests {
+    use super::counts_toward_active_generation;
+
+    #[test]
+    fn draining_generation_turns_do_not_count_against_the_new_active_slots() {
+        assert!(counts_toward_active_generation(Some(5), Some(5)));
+        assert!(!counts_toward_active_generation(Some(4), Some(5)));
+        assert!(counts_toward_active_generation(None, Some(5)));
+        assert!(counts_toward_active_generation(Some(4), None));
     }
 }

@@ -155,6 +155,11 @@ pub struct SlotState {
     /// Why the last automatic rollback happened (observed by the shim).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_rollback_reason: Option<String>,
+    /// The unconfirmed generation an automatic rollback restored the previous
+    /// good slot from (`P12` hub coordination): reported in `runner.hello` so
+    /// the hub accepts the restored generation as active again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_from_generation: Option<u64>,
     pub updated_at_ms: i64,
 }
 
@@ -172,6 +177,7 @@ impl SlotState {
             last_good_slot: slot,
             last_good_generation: generation,
             last_rollback_reason: None,
+            rollback_from_generation: None,
             updated_at_ms: now_ms,
         }
     }
@@ -231,6 +237,21 @@ pub fn current_slot() -> Option<Slot> {
 
 pub fn current_generation() -> Option<u64> {
     env_nonempty(GENERATION_ENV).and_then(|raw| raw.parse::<u64>().ok())
+}
+
+/// The generation a shim rollback restored this active slot from, when this
+/// process is the rolled-back active slot. Reported in `runner.hello`
+/// capabilities so the hub accepts it as active instead of demoting it as a
+/// stale older generation.
+pub fn rollback_from_generation() -> Option<u64> {
+    if !enabled() {
+        return None;
+    }
+    let state = runtime_root().and_then(|root| SlotStore::new(root).load_state().ok())?;
+    if state.active_slot != state.last_good_slot {
+        return None;
+    }
+    state.rollback_from_generation
 }
 
 pub fn current_role() -> Role {
@@ -657,6 +678,7 @@ impl SlotStore {
         state.confirmed = false;
         state.candidate_boot_attempts = 1;
         state.last_rollback_reason = None;
+        state.rollback_from_generation = None;
         state.updated_at_ms = now_ms();
         self.save_state(&state)?;
         let _ = std::fs::create_dir_all(self.run_dir(generation));
@@ -723,6 +745,7 @@ impl SlotStore {
     /// Roll back an unconfirmed candidate to `last_good_slot`.
     pub fn rollback_candidate(&self) -> Result<SlotState, String> {
         let mut state = self.load_state()?;
+        let rolled_back_from = state.active_generation;
         let good_slot = state.last_good_slot;
         if state.confirmed && state.active_slot == good_slot {
             return Ok(state);
@@ -738,6 +761,9 @@ impl SlotStore {
         state.phase = "idle".to_string();
         state.confirmed = true;
         state.last_rollback_reason = Some("rollback_candidate".to_string());
+        if rolled_back_from > state.active_generation {
+            state.rollback_from_generation = Some(rolled_back_from);
+        }
         state.updated_at_ms = now_ms();
         self.switch_current(good_slot)?;
         self.save_state(&state)?;
@@ -999,10 +1025,40 @@ mod tests {
             rolled.last_rollback_reason.as_deref(),
             Some("rollback_candidate")
         );
+        assert_eq!(rolled.rollback_from_generation, Some(2));
         assert_eq!(
             std::fs::read_link(store.current_link()).unwrap(),
             PathBuf::from("slots/slot-a")
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn installing_a_new_candidate_clears_the_previous_rollback_marker() {
+        let root = temp_root("rollback-clear");
+        let store = SlotStore::new(&root);
+        let cur = root.join("current-bin");
+        write_fake(&cur, b"runner-v1");
+        store.ensure_initialized(&cur).unwrap();
+        let build = root.join("incoming.bin");
+        write_fake(&build, b"runner-v2");
+        let sha = sha256_file(&build).unwrap();
+        store.install_candidate(&build, &sha, Some("v2")).unwrap();
+        store.record_cutover(Slot::B, 2).unwrap();
+        assert_eq!(
+            store.rollback_candidate().unwrap().rollback_from_generation,
+            Some(2)
+        );
+
+        let next = root.join("incoming-v3.bin");
+        write_fake(&next, b"runner-v3");
+        let sha = sha256_file(&next).unwrap();
+        let (_, generation, state) = store.install_candidate(&next, &sha, Some("v3")).unwrap();
+        assert_eq!(
+            generation, 2,
+            "next candidate after rollback is gen 2 again"
+        );
+        assert_eq!(state.rollback_from_generation, None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

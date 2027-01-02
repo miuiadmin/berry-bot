@@ -69,7 +69,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::auth::{Caller, bearer_from_headers, resolve_caller};
-use crate::http::{runner_for_session, session_cwd};
+use crate::http::session_cwd;
 use crate::state::{AppState, CONNECTION_BUFFER, now_ms};
 use crate::ws_util::{notification, rpc_error, rpc_result, send_value, with_ws_limits};
 
@@ -457,12 +457,16 @@ async fn handle_open(
     // M-03: runner lookup validates `session.machine_id`, an online runner,
     // and runner namespace == session namespace (all failures map to
     // `runner_unavailable`).
-    let (machine_id, runner) = match runner_for_session(state, &session).await {
-        Ok(found) => found,
-        Err(err) => {
-            return send_terminal_error(out_tx, id, Some(&tid), &err.code, &err.message).await;
-        }
-    };
+    // PTYs never migrate across A/B generations and do not count toward the
+    // retiring generation's drain: a newly opened terminal always belongs to
+    // the active generation (`P12`).
+    let (machine_id, runner) =
+        match crate::runner_route::active_runner_for_session(state, &session).await {
+            Ok(found) => found,
+            Err(err) => {
+                return send_terminal_error(out_tx, id, Some(&tid), &err.code, &err.message).await;
+            }
+        };
 
     // E-10: the page asks for the terminal it left on this session. Only a
     // detached one of the same caller is handed back — never one another page

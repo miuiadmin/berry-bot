@@ -58,6 +58,7 @@ pub mod runner_ab;
 pub mod runner_builds;
 pub mod runner_packages;
 pub mod runner_request;
+pub(crate) mod runner_route;
 pub mod search_usage_http;
 pub mod session_events;
 pub(crate) mod session_fence;

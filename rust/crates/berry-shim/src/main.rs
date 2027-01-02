@@ -97,6 +97,8 @@ struct SlotState {
     #[serde(default)]
     last_rollback_reason: Option<String>,
     #[serde(default)]
+    rollback_from_generation: Option<u64>,
+    #[serde(default)]
     updated_at_ms: i64,
 }
 
@@ -221,6 +223,7 @@ impl Layout {
             last_good_slot: Slot::A,
             last_good_generation: 1,
             last_rollback_reason: None,
+            rollback_from_generation: None,
             updated_at_ms: now_ms(),
         };
         self.switch_current(Slot::A)?;
@@ -472,6 +475,7 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
         last_good_slot: Slot::A,
         last_good_generation: 1,
         last_rollback_reason: None,
+        rollback_from_generation: None,
         updated_at_ms: now_ms(),
     });
     let initial_pass = if pass_args.is_empty() {
@@ -551,44 +555,69 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
                 }
                 Err(_) => false,
             };
-            if child.role == "candidate" && !was_confirmed {
+            let candidate_booting_retry = child.role == "candidate"
+                && !child.promoted
+                && !was_confirmed
+                && layout.load_state().is_ok_and(|state| {
+                    state.phase == "candidate_booting"
+                        && state.candidate_slot == Some(child.slot)
+                        && state.candidate_generation == Some(child.generation)
+                        && state.candidate_boot_attempts < 2
+                });
+            if candidate_booting_retry {
                 // Retry a candidate that died during CandidateBooting (before
                 // hub cutover) up to 2 boots; once cutover happened or after
                 // 2 failed boots, roll back to lastGoodSlot.
-                if let Ok(state) = layout.load_state()
-                    && state.phase == "candidate_booting"
-                    && state.candidate_slot == Some(child.slot)
-                    && state.candidate_generation == Some(child.generation)
-                    && state.candidate_boot_attempts < 2
-                {
-                    let mut retry = state.clone();
-                    retry.candidate_boot_attempts += 1;
-                    retry.updated_at_ms = now_ms();
-                    let _ = layout.save_state(&retry);
-                    match spawn_slot(
-                        &layout,
-                        child.slot,
-                        child.generation,
-                        "candidate",
-                        &initial_pass,
-                    ) {
-                        Ok(respawn) => {
-                            eprintln!(
-                                "berry-shim: candidate slot {} gen {} exited ({status}); retry {}/2",
-                                child.slot.as_str(),
-                                child.generation,
-                                retry.candidate_boot_attempts
-                            );
-                            children.push(respawn);
-                            continue;
-                        }
-                        Err(err) => {
-                            eprintln!("berry-shim: candidate retry could not start: {err}");
-                        }
+                let mut retry = layout.load_state().unwrap_or_else(|_| SlotState {
+                    schema_version: 1,
+                    active_slot: child.slot.other(),
+                    active_generation: child.generation.saturating_sub(1),
+                    candidate_slot: None,
+                    candidate_generation: None,
+                    phase: "candidate_booting".to_string(),
+                    confirmed: false,
+                    candidate_boot_attempts: 1,
+                    last_good_slot: child.slot.other(),
+                    last_good_generation: child.generation.saturating_sub(1),
+                    last_rollback_reason: None,
+                    rollback_from_generation: None,
+                    updated_at_ms: now_ms(),
+                });
+                retry.candidate_boot_attempts += 1;
+                retry.updated_at_ms = now_ms();
+                let _ = layout.save_state(&retry);
+                match spawn_slot(
+                    &layout,
+                    child.slot,
+                    child.generation,
+                    "candidate",
+                    &initial_pass,
+                ) {
+                    Ok(respawn) => {
+                        eprintln!(
+                            "berry-shim: candidate slot {} gen {} exited ({status}); retry {}/2",
+                            child.slot.as_str(),
+                            child.generation,
+                            retry.candidate_boot_attempts
+                        );
+                        children.push(respawn);
+                        continue;
+                    }
+                    Err(err) => {
+                        eprintln!("berry-shim: candidate retry could not start: {err}");
                     }
                 }
+            }
+            let unconfirmed_candidate_gone =
+                (child.role == "candidate" && !was_confirmed) || (child.promoted && !was_confirmed);
+            if unconfirmed_candidate_gone {
                 eprintln!(
-                    "berry-shim: candidate slot {} gen {} exited before confirmation ({status}); rolling back",
+                    "berry-shim: {} slot {} gen {} exited before confirmation ({status}); rolling back",
+                    if child.promoted {
+                        "promoted candidate"
+                    } else {
+                        "candidate"
+                    },
                     child.slot.as_str(),
                     child.generation
                 );
@@ -604,6 +633,7 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
                     last_good_slot: child.slot.other(),
                     last_good_generation: child.generation.saturating_sub(1),
                     last_rollback_reason: None,
+                    rollback_from_generation: None,
                     updated_at_ms: now_ms(),
                 });
                 let good = state.last_good_slot;
@@ -611,6 +641,20 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
                     state.last_good_generation
                 } else {
                     state.active_generation.saturating_sub(1).max(1)
+                };
+                let rolled_back_from =
+                    if state.active_slot != good || state.active_generation != good_gen {
+                        state
+                            .candidate_generation
+                            .or(Some(state.active_generation))
+                            .filter(|from| *from > good_gen)
+                    } else {
+                        None
+                    };
+                let reason_prefix = if child.promoted {
+                    "promoted_candidate_exited_before_confirmation"
+                } else {
+                    "candidate_exited_before_confirmation"
                 };
                 let rolled = SlotState {
                     schema_version: 1,
@@ -623,9 +667,8 @@ fn supervise(args: Vec<String>) -> Result<(), String> {
                     candidate_boot_attempts: state.candidate_boot_attempts,
                     last_good_slot: good,
                     last_good_generation: good_gen,
-                    last_rollback_reason: Some(format!(
-                        "candidate_exited_before_confirmation: {status}"
-                    )),
+                    last_rollback_reason: Some(format!("{reason_prefix}: {status}")),
+                    rollback_from_generation: rolled_back_from,
                     updated_at_ms: now_ms(),
                 };
                 let _ = layout.switch_current(good);
@@ -842,5 +885,26 @@ mod tests {
         assert_eq!(Slot::parse("x"), None);
         assert_eq!(Slot::A.other(), Slot::B);
         assert_eq!(Slot::B.other(), Slot::A);
+    }
+
+    #[test]
+    fn older_slot_state_without_rollback_marker_still_loads() {
+        let root = std::env::temp_dir().join(format!(
+            "berry-shim-legacy-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let layout = Layout::new(root.clone());
+        std::fs::write(
+            layout.state_path(),
+            r#"{"schemaVersion":1,"activeSlot":"a","activeGeneration":1,"phase":"idle","confirmed":true,"lastGoodSlot":"a","updatedAtMs":1}"#,
+        )
+        .unwrap();
+        let state = layout.load_state().unwrap();
+        assert_eq!(state.active_slot, Slot::A);
+        assert_eq!(state.rollback_from_generation, None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

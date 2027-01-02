@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use berry_hub::state::now_ms;
+use berry_hub::state::{ActiveTurn, now_ms};
 use berry_protocol::{BerryEvent, BerryEventPayload, Channel};
 use common::*;
 use reqwest::Client;
@@ -59,6 +59,50 @@ async fn hello_ab_with_turns(
             "id": "h1",
             "method": "runner.hello",
             "params": params
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", Duration::from_secs(5))
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    ws
+}
+
+async fn hello_ab_with_caps(
+    hub: &Hub,
+    machine_id: &str,
+    slot: &str,
+    generation: u64,
+    role: &str,
+    gateway_routes: bool,
+    extra_caps: Value,
+) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    let mut capabilities = json!({
+        "gatewayRoutes": gateway_routes,
+        "acceptedReceipt": true
+    });
+    if let Some(extra) = extra_caps.as_object() {
+        for (key, value) in extra {
+            capabilities[key] = value.clone();
+        }
+    }
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "0.2.87",
+                "capabilities": capabilities,
+                "slot": slot,
+                "generation": generation,
+                "role": role
+            }
         }),
     )
     .await;
@@ -593,5 +637,333 @@ async fn stale_active_generation_is_demoted_and_draining_gen_is_rejected_when_ne
     assert_eq!(list[0].generation, Some(1));
     assert_eq!(list[0].role, "draining");
     drop(draining);
+    db.cleanup().await;
+}
+
+/// A newer active generation connecting directly (without the candidate
+/// step) proactively drains the old active generation: it moves to
+/// `draining`, receives `hub.drain`, keeps its in-flight turn affinity, and
+/// new traffic only reaches the new active generation.
+#[tokio::test]
+async fn newer_active_generation_drains_old_generation_and_keeps_traffic_on_active() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let machine = "m-ab-direct";
+    let mut old = hello_ab(&hub, machine, "a", 1, "active", false).await;
+    let old_conn = wait_active_conn(&hub, machine).await;
+    let client = Client::new();
+    let created: Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": machine, "agent": "claude", "title": "direct drain"}))
+        .send()
+        .await
+        .expect("POST session")
+        .json()
+        .await
+        .expect("session json");
+    let session = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    hub.state.active_turns.write().await.insert(
+        session.clone(),
+        ActiveTurn {
+            turn_id: Some("turn-old".into()),
+            started_at_ms: now_ms() - 500,
+            waiting_since_ms: now_ms() - 500,
+            machine_id: Some(machine.into()),
+            command_id: None,
+            prompt_message_id: None,
+            started: true,
+            conn_id: Some(old_conn),
+        },
+    );
+
+    let mut new_active = hello_ab(&hub, machine, "b", 2, "active", false).await;
+    let mut new_conn = old_conn;
+    for _ in 0..200 {
+        if let Some(conn) = hub
+            .state
+            .runners
+            .read()
+            .await
+            .get(machine)
+            .map(|handle| handle.conn_id)
+            && conn != old_conn
+        {
+            new_conn = conn;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_ne!(new_conn, old_conn, "new active generation registered");
+    let drain = recv_until_method(&mut old, "hub.drain", Duration::from_secs(3))
+        .await
+        .expect("old active receives hub.drain instead of being dropped");
+    assert_eq!(drain["params"]["reason"], "runtime_upgraded");
+    assert_eq!(drain["params"]["successorGeneration"], 2);
+    {
+        let draining = hub.state.draining_runners.read().await;
+        let list = draining.get(machine).expect("old active moved to draining");
+        assert!(list.iter().any(|handle| handle.conn_id == old_conn));
+        assert!(list.iter().all(|handle| handle.conn_id != new_conn));
+    }
+    {
+        let turns = hub.state.active_turns.read().await;
+        let turn = turns.get(&session).expect("old turn preserved");
+        assert_eq!(
+            turn.conn_id,
+            Some(old_conn),
+            "turn stays owned by draining A"
+        );
+    }
+    assert_eq!(
+        hub.state.runner_by_conn_id(old_conn).await.map(|h| h.role),
+        Some("draining".to_string())
+    );
+
+    // Approval for the in-flight turn still hits draining A, never active B.
+    let permission = client
+        .post(hub.url(&format!("/api/v1/sessions/{session}/permissions/perm-old")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"optionId": "allow"}))
+        .send()
+        .await
+        .expect("POST permission");
+    assert_eq!(permission.status(), reqwest::StatusCode::ACCEPTED);
+    let frame = recv_until_method(
+        &mut old,
+        "hub.command.respond_permission",
+        Duration::from_secs(3),
+    )
+    .await
+    .expect("draining A receives approval");
+    assert_eq!(frame["params"]["requestId"], "perm-old");
+    while let Some(frame) = recv_json(&mut new_active, Duration::from_millis(100)).await {
+        assert_ne!(
+            frame["method"], "hub.command.respond_permission",
+            "new active must not receive old turn approval: {frame}"
+        );
+    }
+
+    // A new session's prompt goes only to the active B generation.
+    let created2: Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": machine, "agent": "claude", "title": "new traffic"}))
+        .send()
+        .await
+        .expect("POST session 2")
+        .json()
+        .await
+        .expect("session 2 json");
+    let session2 = created2["session"]["id"]
+        .as_str()
+        .expect("session 2 id")
+        .to_string();
+    let prompt = client
+        .post(hub.url(&format!("/api/v1/sessions/{session2}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "route to active", "clientMessageId": "cm-active"}))
+        .send()
+        .await
+        .expect("POST prompt");
+    assert!(
+        prompt.status().is_success(),
+        "prompt status {}",
+        prompt.status()
+    );
+    let prompt_frame = recv_until_method(
+        &mut new_active,
+        "hub.command.prompt",
+        Duration::from_secs(3),
+    )
+    .await
+    .expect("new active receives new prompt");
+    assert_eq!(prompt_frame["params"]["sessionId"], session2);
+    assert!(
+        recv_until_method(&mut old, "hub.command.prompt", Duration::from_millis(150))
+            .await
+            .is_none(),
+        "draining generation must not receive new prompts"
+    );
+    db.cleanup().await;
+}
+
+/// A drain-mode cutover ("Hub 主动排水") holds new prompts and waits for the
+/// old active generation's in-flight turns; when the drain budget expires the
+/// cutover is forced and the old generation finishes its turn in `draining`.
+#[tokio::test]
+async fn drain_mode_cutover_waits_for_inflight_then_forces_at_timeout() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let machine = "m-ab-drain";
+    let mut old = hello_ab(&hub, machine, "a", 1, "active", false).await;
+    let old_conn = wait_active_conn(&hub, machine).await;
+    let client = Client::new();
+    let created: Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": machine, "agent": "claude", "title": "drain"}))
+        .send()
+        .await
+        .expect("POST session")
+        .json()
+        .await
+        .expect("session json");
+    let session = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    hub.state.active_turns.write().await.insert(
+        session.clone(),
+        ActiveTurn {
+            turn_id: Some("turn-drain".into()),
+            started_at_ms: now_ms() - 500,
+            waiting_since_ms: now_ms() - 500,
+            machine_id: Some(machine.into()),
+            command_id: None,
+            prompt_message_id: None,
+            started: true,
+            conn_id: Some(old_conn),
+        },
+    );
+    // Bound the drain lease so the forced-cutover branch is exercised
+    // quickly while still leaving a comfortable "waiting" window first.
+    hub.state.set_machine_draining_for(machine, 400);
+    let mut candidate = hello_ab(&hub, machine, "b", 2, "candidate", false).await;
+    wait_candidate(&hub, machine).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        hub.state
+            .runners
+            .read()
+            .await
+            .get(machine)
+            .map(|handle| handle.conn_id),
+        Some(old_conn),
+        "cutover waits while the old generation still has in-flight work"
+    );
+    assert!(
+        recv_json(&mut candidate, Duration::from_millis(50))
+            .await
+            .is_none(),
+        "no hub.cutover before the drain wait completes or times out"
+    );
+    let cutover = recv_until_method(&mut candidate, "hub.cutover", Duration::from_secs(3))
+        .await
+        .expect("forced cutover arrives after the drain budget");
+    ack_result(
+        &mut candidate,
+        &cutover,
+        json!({"ok": true, "activeSlot": "b", "activeGeneration": 2}),
+    )
+    .await;
+    for _ in 0..200 {
+        if hub
+            .state
+            .runners
+            .read()
+            .await
+            .get(machine)
+            .is_some_and(|handle| handle.conn_id != old_conn)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let drain = recv_until_method(&mut old, "hub.drain", Duration::from_secs(3))
+        .await
+        .expect("old generation drained after forced cutover");
+    assert_eq!(drain["params"]["reason"], "runtime_upgraded");
+    assert!(!hub.state.is_machine_draining(machine));
+    {
+        let turns = hub.state.active_turns.read().await;
+        assert_eq!(
+            turns.get(&session).and_then(|turn| turn.conn_id),
+            Some(old_conn),
+            "forced cutover leaves the in-flight turn on the draining owner"
+        );
+    }
+    db.cleanup().await;
+}
+
+/// Shim rollback coordination: the restored previous generation reports
+/// `rollbackFromGeneration` in hello, is accepted back as active (even when
+/// reconnecting as `draining`), receives `hub.resume`, and overwrites the
+/// persisted active generation.
+#[tokio::test]
+async fn rollback_aware_hello_restores_previous_generation_as_active() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let machine = "m-ab-rollback";
+    let _new_active = hello_ab(&hub, machine, "b", 2, "active", false).await;
+    let b_conn = wait_active_conn(&hub, machine).await;
+    assert_eq!(
+        db.store.machine_active_generation(machine).await.unwrap(),
+        Some(2)
+    );
+
+    let mut restored = hello_ab_with_caps(
+        &hub,
+        machine,
+        "a",
+        1,
+        "draining",
+        false,
+        json!({"rollbackFromGeneration": 2}),
+    )
+    .await;
+    let resume = recv_until_method(&mut restored, "hub.resume", Duration::from_secs(3))
+        .await
+        .expect("rolled-back generation told hub.resume");
+    assert_eq!(resume["method"], "hub.resume");
+    let mut restored_conn = b_conn;
+    for _ in 0..200 {
+        if let Some(handle) = hub.state.runners.read().await.get(machine).cloned()
+            && handle.generation == Some(1)
+        {
+            restored_conn = handle.conn_id;
+            assert_eq!(handle.role, "active");
+            assert_eq!(handle.slot.as_deref(), Some("a"));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_ne!(
+        restored_conn, b_conn,
+        "rolled-back generation takes active again"
+    );
+    assert_eq!(
+        hub.state
+            .active_generations
+            .read()
+            .await
+            .get(machine)
+            .copied(),
+        Some(1)
+    );
+    assert_eq!(
+        db.store.machine_active_generation(machine).await.unwrap(),
+        Some(1)
+    );
+    assert!(
+        !hub.state
+            .draining_runners
+            .read()
+            .await
+            .contains_key(machine),
+        "rolled-back generation is not left in draining"
+    );
     db.cleanup().await;
 }
