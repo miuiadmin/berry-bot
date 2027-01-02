@@ -106,6 +106,9 @@ android {
 
     defaultConfig {
         applicationId = "com.berry.bot"
+        // 2.2-W0-10 build identity: about/crash diagnostics can distinguish builds
+        // that share versionName/versionCode.
+        buildConfigField("String", "BERRY_BUILD_GIT_SHA", "\"${git("rev-parse", "HEAD") ?: "unknown"}\"")
         manifestPlaceholders["berryAppLabel"] = "@string/app_name"
         manifestPlaceholders["berryPairingScheme"] = "berrybot"
         manifestPlaceholders["legacyPairingScheme"] = "berrycompanion"

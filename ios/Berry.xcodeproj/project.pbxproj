@@ -412,6 +412,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				BERRY_BUILD_GIT_SHA = unknown;
 				MARKETING_VERSION = 0.2.87;
 				PRODUCT_BUNDLE_IDENTIFIER = run.hapi.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -447,6 +448,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				BERRY_BUILD_GIT_SHA = unknown;
 				MARKETING_VERSION = 0.2.87;
 				PRODUCT_BUNDLE_IDENTIFIER = run.hapi.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";

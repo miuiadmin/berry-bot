@@ -57,7 +57,7 @@ jobs:
                   python3 ios/scripts/localizations.py --check
                   python3 -m unittest discover -s ios/scripts/tests -p 'test_localizations.py'
             - name: Build Berry app for iOS Simulator
-              run: xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+              run: BERRY_BUILD_GIT_SHA=$(git rev-parse --short=12 HEAD) xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
             - name: Transcript layout regression tests
               env:
                   BERRY_TEST_RESULT_BUNDLE_PATH: ${{ runner.temp }}/iphone-transcript.xcresult
@@ -92,7 +92,7 @@ jobs:
             - name: Show toolchain versions
               run: xcodebuild -version
             - name: Build Berry app for Mac Catalyst
-              run: xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO
+              run: BERRY_BUILD_GIT_SHA=$(git rev-parse --short=12 HEAD) xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO
             # Dynamic Type overrides do not scale Mac-idiom windows, so the
             # typography suite stays on the iOS simulators above.
             # Keep each suite in a separate bounded step so a hang identifies
@@ -100,7 +100,7 @@ jobs:
             - name: Mac navigation regression tests
               timeout-minutes: 20
               run: >-
-                  xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
+                  BERRY_BUILD_GIT_SHA=$(git rev-parse --short=12 HEAD) xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
                   -destination 'platform=macOS,variant=Mac Catalyst'
                   -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
                   -resultBundlePath "$RUNNER_TEMP/mac-session-navigation.xcresult"
@@ -109,7 +109,7 @@ jobs:
               if: ${{ !cancelled() }}
               timeout-minutes: 20
               run: >-
-                  xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
+                  BERRY_BUILD_GIT_SHA=$(git rev-parse --short=12 HEAD) xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
                   -destination 'platform=macOS,variant=Mac Catalyst'
                   -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
                   -resultBundlePath "$RUNNER_TEMP/mac-session-split-presentation.xcresult"
@@ -118,7 +118,7 @@ jobs:
               if: ${{ !cancelled() }}
               timeout-minutes: 20
               run: >-
-                  xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
+                  BERRY_BUILD_GIT_SHA=$(git rev-parse --short=12 HEAD) xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
                   -destination 'platform=macOS,variant=Mac Catalyst'
                   -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
                   -resultBundlePath "$RUNNER_TEMP/mac-transcript-geometry.xcresult"

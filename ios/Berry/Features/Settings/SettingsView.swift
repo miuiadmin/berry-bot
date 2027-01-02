@@ -395,8 +395,15 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return short ?? "—"
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 }
+        let gitSha = (Bundle.main.object(forInfoDictionaryKey: "BerryBuildGitSha") as? String)
+            .flatMap { $0.isEmpty || $0 == "unknown" ? nil : $0 }
+        var details: [String] = []
+        if let build { details.append("build \(build)") }
+        if let gitSha { details.append(String(gitSha.prefix(12))) }
+        return details.isEmpty ? short : "\(short) (\(details.joined(separator: " · ")))"
     }
 }
 

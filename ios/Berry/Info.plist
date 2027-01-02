@@ -9,6 +9,8 @@
 		<key>UISceneConfigurations</key>
 		<dict/>
 	</dict>
+	<key>BerryBuildGitSha</key>
+	<string>$(BERRY_BUILD_GIT_SHA)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
