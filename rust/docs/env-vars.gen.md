@@ -169,7 +169,7 @@
 | `BERRY_SERVERCHAN_BACKGROUND_ONLY` | `rust/crates/berry-hub/src/notify.rs` | 设为 `1`/`true` 时，若当前 namespace 有前台可见网页客户端在线，则跳过 ServerChan 推送以节省每日 5 条免费额度（`2.1-W2-03`/`PS-P4`）。 |
 | `BERRY_SERVERCHAN_DAILY_CAP` | `rust/crates/berry-hub/src/notify.rs` | 中枢 ServerChan 日上限；免费档与主机共享每日 5 条，生产应设置（安全默认 2 待 D1）。 |
 | `BERRY_SERVERCHAN_SENDKEY` | `rust/crates/berry-hub/src/notify.rs` | ServerChan 通知。 |
-| `BERRY_SESSION_ID` | `rust/crates/berry-runner/src/tool_transport.rs` | 会话内子 Agent 的安全会话标识（无令牌），随 `ToolTransport` 注入。 |
+| `BERRY_SESSION_ID` | `rust/crates/berry-cli/src/send.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | 会话内子 Agent 的安全会话标识（无令牌），随 `ToolTransport` 注入。 |
 | `BERRY_SESSION_TASKS_TICK_MS` | `rust/crates/berry-hub/src/config.rs` | 会话任务调度器的间隔；`0` 关掉调度器（任务和记录仍在，只是不再发出，见 §3.3）。 |
 | `BERRY_TELEGRAM_API_BASE` | `rust/crates/berry-hub/src/notify.rs` | Telegram API 基址。 |
 | `BERRY_TELEGRAM_BOT_TOKEN` | `rust/crates/berry-hub/src/notify.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
@@ -189,7 +189,7 @@
 | `BERRY_TITLE_LLM_MODEL` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：自动标题与标题建议使用的模型名（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_URL` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：低成本自动标题 OpenAI 兼容网关基址（如 `https://llm.supertoken.lol/v1`），驱动 `POST /api/v1/sessions/{id}/title-suggestion` 与异步标题精修（`HB-P5`）。 |
 | `BERRY_TOKEN` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
-| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
+| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-cli/src/send.rs`, `rust/crates/berry-runner/src/child_env.rs` 等 4 处 | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
 | `BERRY_UPLOAD_CHUNK_BYTES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_UPLOAD_MIME_ALLOWLIST` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_USER_TERMINAL` | `rust/crates/berry-runner/src/terminal.rs` | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |
