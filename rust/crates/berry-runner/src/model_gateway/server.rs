@@ -3,10 +3,6 @@
 //! Chat requests, converts them to the route's upstream protocol and streams
 //! the answer back in the caller's protocol.
 
-use std::collections::VecDeque;
-use std::convert::Infallible;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,12 +16,10 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
-use super::ir::{GatewayResponse, Protocol, error_envelope, estimate_tokens};
+use super::ir::{Protocol, error_envelope, estimate_tokens};
 use super::requests::{encode_request, parse_inbound, upstream_url};
-use super::responses::{
-    content_type_for, error_sse_events, keepalive_event, parse_upstream_response,
-    parse_upstream_stream, response_sse_events, stream_keepalive,
-};
+use super::responses::{content_type_for, parse_upstream_response};
+use super::stream::{DEFAULT_KEEPALIVE_INTERVAL, gateway_stream};
 use super::{RouteConfig, RoutesConfig};
 
 /// Largest request body accepted from a caller. Matches the hub relay's own
@@ -617,17 +611,16 @@ async fn handle(
             return error_response(protocol, status, &message, "upstream-error");
         }
         // The upstream was asked to stream, so its headers arrive at once;
-        // answer the caller with SSE headers now and read/convert the stream
-        // in the body, sending periodic keepalives while it is still silent.
-        let future: Pin<Box<dyn Future<Output = Result<GatewayResponse, String>> + Send>> =
-            Box::pin(async move {
-                let bytes = response
-                    .bytes()
-                    .await
-                    .map_err(|err| format!("the upstream stream broke: {err}"))?;
-                parse_upstream_stream(upstream_protocol, &bytes)
-            });
-        let stream = gateway_stream(future, protocol, upstream_model);
+        // answer the caller with SSE headers now and incrementally decode /
+        // re-encode its bytes_stream in the body, sending periodic keepalives
+        // while the upstream is still silent. No whole-body buffering.
+        let stream = gateway_stream(
+            response,
+            upstream_protocol,
+            protocol,
+            upstream_model,
+            DEFAULT_KEEPALIVE_INTERVAL,
+        );
         return sse_response(Body::from_stream(stream));
     }
     let response = match builder.send().await {
@@ -956,87 +949,6 @@ fn sse_response(body: Body) -> Response {
         .header("x-accel-buffering", "no")
         .body(body)
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
-}
-
-enum StreamPhase {
-    Start {
-        future: Pin<Box<dyn Future<Output = Result<GatewayResponse, String>> + Send>>,
-        initial_ping: Option<Bytes>,
-        inbound: Protocol,
-        model: String,
-    },
-    Emit(VecDeque<Bytes>),
-}
-
-fn gateway_stream(
-    future: Pin<Box<dyn Future<Output = Result<GatewayResponse, String>> + Send>>,
-    inbound: Protocol,
-    model: String,
-) -> impl futures_util::Stream<Item = Result<Bytes, Infallible>> + Send {
-    let initial_ping = keepalive_event(inbound).into_iter().next();
-    let state = StreamPhase::Start {
-        future,
-        initial_ping,
-        inbound,
-        model,
-    };
-    futures_util::stream::unfold(Some(state), |state| async move {
-        let mut phase = state?;
-        loop {
-            match phase {
-                StreamPhase::Start {
-                    mut future,
-                    initial_ping,
-                    inbound,
-                    model,
-                } => {
-                    if let Some(ping) = initial_ping {
-                        return Some((
-                            Ok(ping),
-                            Some(StreamPhase::Start {
-                                future,
-                                initial_ping: None,
-                                inbound,
-                                model,
-                            }),
-                        ));
-                    }
-                    let events: VecDeque<Bytes> = {
-                        let timer = tokio::time::sleep(std::time::Duration::from_secs(10));
-                        tokio::pin!(timer);
-                        tokio::select! {
-                            result = future.as_mut() => match result {
-                                Ok(parsed) => response_sse_events(inbound, &parsed, &model)
-                                    .into_iter()
-                                    .collect(),
-                                Err(message) => error_sse_events(inbound, &message)
-                                    .into_iter()
-                                    .collect(),
-                            },
-                            () = &mut timer => {
-                                return Some((
-                                    Ok(stream_keepalive(inbound)),
-                                    Some(StreamPhase::Start {
-                                        future,
-                                        initial_ping: None,
-                                        inbound,
-                                        model,
-                                    }),
-                                ));
-                            }
-                        }
-                    };
-                    phase = StreamPhase::Emit(events);
-                }
-                StreamPhase::Emit(mut events) => match events.pop_front() {
-                    Some(event) => {
-                        return Some((Ok(event), Some(StreamPhase::Emit(events))));
-                    }
-                    None => return None,
-                },
-            }
-        }
-    })
 }
 
 #[cfg(test)]

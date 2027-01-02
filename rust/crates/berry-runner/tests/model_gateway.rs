@@ -732,7 +732,18 @@ async fn anthropic_to_gemini_tool_result_carries_the_function_name_and_reads_sse
         .expect("gemini streamed call");
     assert_eq!(response.status(), 200);
     let text = response.text().await.unwrap();
-    assert!(text.contains("It is sunny."), "{text}");
+    let deltas: String = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .filter_map(|value| {
+            value
+                .pointer("/delta/text")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    assert_eq!(deltas, "It is sunny.", "{text}");
     assert!(text.contains("event: message_stop"), "{text}");
     // The reused `log` sees the Gemini upstream body: the functionResponse
     // must name `get_weather`, not the synthesized tool id.

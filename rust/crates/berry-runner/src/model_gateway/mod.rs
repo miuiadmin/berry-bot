@@ -36,6 +36,7 @@ mod ir;
 mod requests;
 mod responses;
 mod server;
+mod stream;
 
 use std::path::{Path, PathBuf};
 
