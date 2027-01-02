@@ -116,8 +116,8 @@ def main():
     port = int(p) if p else (443 if a.base.startswith("https") else 80)
     try:
         sock = socket.create_connection((host, port), timeout=10)
-        sock.sendall(("GET /ws/v1/client?token=%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" % (token, hp)).encode())
+        sock.sendall(("GET /ws/v1/client HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" % (hp, token)).encode())
         line = sock.recv(200).decode(errors="replace").split("\r\n")[0]
         sock.close()
         if " 101 " in line:

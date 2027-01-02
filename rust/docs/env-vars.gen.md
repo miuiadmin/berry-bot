@@ -152,6 +152,7 @@
 | `BERRY_RUNTIME_ROOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_SLOT` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_SECRET_KEY` | `rust/crates/berry-hub/src/config.rs` | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
+| `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/state.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
 | `BERRY_SERVERCHAN_API_BASE` | `rust/crates/berry-hub/src/notify.rs` | ServerChan API 基址。 |
 | `BERRY_SERVERCHAN_BACKGROUND_ONLY` | `rust/crates/berry-hub/src/notify.rs` | 设为 `1`/`true` 时，若当前 namespace 有前台可见网页客户端在线，则跳过 ServerChan 推送以节省每日 5 条免费额度（`2.1-W2-03`/`PS-P4`）。 |
 | `BERRY_SERVERCHAN_DAILY_CAP` | `rust/crates/berry-hub/src/notify.rs` | 中枢 ServerChan 日上限；免费档与主机共享每日 5 条，生产应设置（安全默认 2 待 D1）。 |

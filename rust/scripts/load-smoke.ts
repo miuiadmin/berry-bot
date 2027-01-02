@@ -13,9 +13,9 @@
  *
  * Flow:
  *   1. POST /api/v1/sessions {machineId, agent:"mock"} x sessions.
- *   2. Fake runner WS /ws/v1/runner?token=<runner-token> -> runner.hello
+ *   2. Fake runner WS /ws/v1/runner (Authorization: Bearer <runner-token>) -> runner.hello
  *      {machineId, runnerVersion:"load", capabilities:{}} (RPC, id "hello-1").
- *   3. One or more client WS /ws/v1/client?token=<token> connections;
+ *   3. One or more client WS /ws/v1/client (Authorization: Bearer <token>) connections;
  *      each session is assigned round-robin to a connection and subscribed
  *      with client.subscribe {sessionId}; wait for hub.subscribed.
  *   4. Send `events` `message.delta` events per session over the runner WS in
@@ -118,11 +118,11 @@ function httpBase(hub: string): string {
   return hub.replace(/\/+$/, "");
 }
 
-function wsUrl(hub: string, path: string, token: string): string {
+function wsUrl(hub: string, path: string): string {
   const u = new URL(hub);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   u.pathname = path;
-  u.search = `?token=${encodeURIComponent(token)}`;
+  u.search = "";
   u.hash = "";
   return u.toString();
 }
@@ -150,8 +150,9 @@ class WsConn {
   closed = false;
   closeReason = "";
 
-  constructor(url: string, label: string) {
-    this.ws = new WebSocket(url);
+  constructor(url: string, label: string, token: string) {
+    // Bun's WebSocket accepts handshake headers in its options object.
+    this.ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } } as any);
     this.opened = new Promise<void>((resolve, reject) => {
       this.resolveOpen = resolve;
       this.rejectOpen = reject;
@@ -341,7 +342,7 @@ async function main(): Promise<void> {
   }
 
   // ---- 2. fake runner WS + runner.hello -----------------------------------
-  const runner = new WsConn(wsUrl(opts.hub, "/ws/v1/runner", opts.runnerToken), "runner");
+  const runner = new WsConn(wsUrl(opts.hub, "/ws/v1/runner"), "runner", opts.runnerToken);
   let runnerClosed = false;
   runner.onFrame((frame) => {
     if (frame?.method === "hub.command.prompt" || frame?.method === "hub.command.cancel") {
@@ -403,7 +404,7 @@ async function main(): Promise<void> {
   const clientConns: WsConn[] = [];
   const openPromises: Promise<void>[] = [];
   for (let c = 0; c < opts.clients; c++) {
-    const conn = new WsConn(wsUrl(opts.hub, "/ws/v1/client", opts.token), `client-${c}`);
+    const conn = new WsConn(wsUrl(opts.hub, "/ws/v1/client"), `client-${c}`, opts.token);
     clientConns.push(conn);
     conn.onFrame((frame) => handleClientFrame(frame));
     openPromises.push(conn.waitOpen(10000, `client-${c} WS`));

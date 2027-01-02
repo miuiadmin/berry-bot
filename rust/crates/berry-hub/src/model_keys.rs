@@ -16,9 +16,18 @@ use chacha20poly1305::{
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 
+/// Current sealed-key format: `b"v1" || kid[8 ASCII hex] || nonce[24] || ciphertext+tag`.
+/// Legacy records (`nonce[24] || ciphertext+tag`) still open under the active
+/// key (and then previous keys) for an in-place rotation window.
+pub const KEY_FORMAT_V1: &[u8; 2] = b"v1";
+const KID_LEN: usize = 8;
+const V1_HEADER_LEN: usize = 2 + KID_LEN + 24;
+
 #[derive(Debug)]
 pub struct KeyCipher {
     key: Option<[u8; 32]>,
+    kid: Option<String>,
+    previous: Vec<([u8; 32], String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -31,33 +40,86 @@ pub enum KeyError {
     Seal(String),
 }
 
+fn parse_secret(secret: &str) -> Option<[u8; 32]> {
+    let secret = secret.trim();
+    if secret.is_empty() {
+        return None;
+    }
+    let decoded = STANDARD
+        .decode(secret)
+        .or_else(|_| URL_SAFE.decode(secret))
+        .or_else(|_| URL_SAFE_NO_PAD.decode(secret))
+        .ok()
+        .filter(|bytes| bytes.len() == 32);
+    Some(match decoded {
+        Some(bytes) => bytes.try_into().expect("32 bytes"),
+        None => Sha256::digest(secret.as_bytes()).into(),
+    })
+}
+
+fn key_id(key: &[u8; 32]) -> String {
+    let digest = Sha256::digest([b"berry-key-kid-v1".as_slice(), key.as_slice()].concat());
+    hex::encode(&digest[..4])
+}
+
 impl KeyCipher {
-    /// Read the secret from `BERRY_SECRET_KEY`: 32 bytes in base64 (standard
-    /// or URL-safe), or any other text, hashed to 32 bytes.
+    /// Read the active secret from `BERRY_SECRET_KEY`: 32 bytes in base64
+    /// (standard or URL-safe), or any other text, hashed to 32 bytes.
     pub fn from_secret(secret: Option<&str>) -> Self {
-        let Some(secret) = secret.map(str::trim).filter(|s| !s.is_empty()) else {
-            return Self { key: None };
-        };
-        let decoded = STANDARD
-            .decode(secret)
-            .or_else(|_| URL_SAFE.decode(secret))
-            .or_else(|_| URL_SAFE_NO_PAD.decode(secret))
-            .ok()
-            .filter(|bytes| bytes.len() == 32);
-        let key: [u8; 32] = match decoded {
-            Some(bytes) => bytes.try_into().expect("32 bytes"),
-            None => Sha256::digest(secret.as_bytes()).into(),
-        };
-        Self { key: Some(key) }
+        Self::from_secret_with_previous(secret, &[])
+    }
+
+    /// Build a key ring: the active secret seals new records with its `kid`,
+    /// previous secrets only open old records during rotation.
+    pub fn from_secret_with_previous(secret: Option<&str>, previous: &[String]) -> Self {
+        let key = secret.and_then(parse_secret);
+        let kid = key.as_ref().map(key_id);
+        let mut seen: Vec<[u8; 32]> = key.into_iter().collect();
+        let mut prev = Vec::new();
+        for item in previous {
+            let Some(candidate) = parse_secret(item) else {
+                continue;
+            };
+            if seen.contains(&candidate) {
+                continue;
+            }
+            let kid = key_id(&candidate);
+            seen.push(candidate);
+            prev.push((candidate, kid));
+        }
+        Self {
+            key,
+            kid,
+            previous: prev,
+        }
     }
 
     pub fn is_configured(&self) -> bool {
         self.key.is_some()
     }
 
-    /// `nonce (24 bytes) || ciphertext || tag (16 bytes)`.
+    pub fn active_kid(&self) -> Option<&str> {
+        self.kid.as_deref()
+    }
+
+    pub fn key_count(&self) -> usize {
+        self.key.iter().len() + self.previous.len()
+    }
+
+    fn key_for_kid(&self, kid: &str) -> Option<&[u8; 32]> {
+        if self.kid.as_deref() == Some(kid) {
+            return self.key.as_ref();
+        }
+        self.previous
+            .iter()
+            .find(|(_, candidate)| candidate == kid)
+            .map(|(key, _)| key)
+    }
+
+    /// `v1 || kid (8 ASCII hex) || nonce (24 bytes) || ciphertext || tag (16 bytes)`.
     pub fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, KeyError> {
         let key = self.key.as_ref().ok_or(KeyError::NotConfigured)?;
+        let kid = self.kid.as_deref().ok_or(KeyError::NotConfigured)?;
         let cipher = XChaCha20Poly1305::new(key.into());
         let mut nonce = XNonce::default();
         OsRng.fill_bytes(&mut nonce);
@@ -65,7 +127,9 @@ impl KeyCipher {
             .encrypt(&nonce, plain)
             .map_err(|err| KeyError::Seal(err.to_string()))
             .map(|sealed| {
-                let mut out = Vec::with_capacity(nonce.len() + sealed.len());
+                let mut out = Vec::with_capacity(V1_HEADER_LEN + sealed.len());
+                out.extend_from_slice(KEY_FORMAT_V1);
+                out.extend_from_slice(kid.as_bytes());
                 out.extend_from_slice(&nonce);
                 out.extend_from_slice(&sealed);
                 out
@@ -84,18 +148,48 @@ impl KeyCipher {
     }
 
     pub fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, KeyError> {
-        let key = self.key.as_ref().ok_or(KeyError::NotConfigured)?;
+        if let Some(rest) = sealed.strip_prefix(KEY_FORMAT_V1.as_slice()) {
+            if rest.len() < KID_LEN + 24 + 16 {
+                return Err(KeyError::Open("too short".into()));
+            }
+            let (kid_bytes, body) = rest.split_at(KID_LEN);
+            let kid = std::str::from_utf8(kid_bytes)
+                .map_err(|_| KeyError::Open("invalid key id".into()))?;
+            let key = self
+                .key_for_kid(kid)
+                .ok_or_else(|| KeyError::Open(format!("unknown key id {kid}")))?;
+            return decrypt_with_key(key, body);
+        }
         if sealed.len() < XNonce::default().len() + 16 {
             return Err(KeyError::Open("too short".into()));
         }
-        let cipher = XChaCha20Poly1305::new(key.into());
-        let (nonce_bytes, ciphertext) = sealed.split_at(24);
-        let mut nonce = XNonce::default();
-        nonce.copy_from_slice(nonce_bytes);
-        cipher
-            .decrypt(&nonce, ciphertext)
-            .map_err(|_| KeyError::Open("wrong secret or damaged record".into()))
+        // Legacy format (`nonce || ciphertext`): try active then previous keys.
+        let mut last_error = KeyError::NotConfigured;
+        let candidates = self
+            .key
+            .iter()
+            .chain(self.previous.iter().map(|(key, _)| key));
+        for key in candidates {
+            match decrypt_with_key(key, sealed) {
+                Ok(plain) => return Ok(plain),
+                Err(err) => last_error = err,
+            }
+        }
+        Err(last_error)
     }
+}
+
+fn decrypt_with_key(key: &[u8; 32], body: &[u8]) -> Result<Vec<u8>, KeyError> {
+    if body.len() < 24 + 16 {
+        return Err(KeyError::Open("too short".into()));
+    }
+    let cipher = XChaCha20Poly1305::new(key.into());
+    let (nonce_bytes, ciphertext) = body.split_at(24);
+    let mut nonce = XNonce::default();
+    nonce.copy_from_slice(nonce_bytes);
+    cipher
+        .decrypt(&nonce, ciphertext)
+        .map_err(|_| KeyError::Open("wrong secret or damaged record".into()))
 }
 
 #[cfg(test)]
@@ -107,6 +201,7 @@ mod tests {
         let cipher = KeyCipher::from_secret(Some("correct horse battery staple"));
         assert!(cipher.is_configured());
         let sealed = cipher.seal(b"sk-gateway-key").unwrap();
+        assert!(sealed.starts_with(KEY_FORMAT_V1));
         assert_ne!(&sealed[..], b"sk-gateway-key".as_slice());
         assert_eq!(cipher.open(&sealed).unwrap(), b"sk-gateway-key");
         // Sealing twice gives two different records (random nonce).
@@ -143,5 +238,36 @@ mod tests {
         assert!(none.open(&[0u8; 40]).is_err());
         let cipher = KeyCipher::from_secret(Some("text"));
         assert!(cipher.open(&[0u8; 10]).is_err());
+    }
+
+    #[test]
+    fn keyring_seals_with_active_kid_and_opens_under_previous_secret_after_rotation() {
+        let old = KeyCipher::from_secret(Some("old-secret"));
+        let sealed_old = old.seal(b"sk-old").unwrap();
+        assert!(sealed_old.starts_with(b"v1"));
+        assert_eq!(old.open(&sealed_old).unwrap(), b"sk-old");
+
+        // Rotation: new active secret + old secret retained for opening.
+        let rotated = KeyCipher::from_secret_with_previous(
+            Some("new-secret"),
+            &[" old-secret ".to_string(), "new-secret".to_string()],
+        );
+        assert_eq!(rotated.key_count(), 2);
+        assert_eq!(rotated.open(&sealed_old).unwrap(), b"sk-old");
+        let sealed_new = rotated.seal(b"sk-new").unwrap();
+        assert_ne!(rotated.active_kid(), old.active_kid());
+        assert_eq!(rotated.open(&sealed_new).unwrap(), b"sk-new");
+        // A cipher with only the old secret cannot open a record sealed under the new kid.
+        assert!(old.open(&sealed_new).is_err());
+        // Legacy format (nonce||ciphertext) still opens under previous during rotation.
+        let cipher = XChaCha20Poly1305::new((&[9u8; 32]).into());
+        let mut nonce = XNonce::default();
+        nonce.copy_from_slice(&[3u8; 24]);
+        let ct = cipher.encrypt(&nonce, b"legacy".as_slice()).unwrap();
+        let mut legacy = nonce.to_vec();
+        legacy.extend_from_slice(&ct);
+        let legacy_cipher =
+            KeyCipher::from_secret_with_previous(Some("new-secret"), &[STANDARD.encode([9u8; 32])]);
+        assert_eq!(legacy_cipher.open(&legacy).unwrap(), b"legacy");
     }
 }

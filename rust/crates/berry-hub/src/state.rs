@@ -472,7 +472,22 @@ impl AppState {
         let model_catalog = Arc::new(
             ModelCatalog::new(
                 store.clone(),
-                Arc::new(KeyCipher::from_secret(config.secret_key.as_deref())),
+                {
+                    let previous: Vec<String> = std::env::var("BERRY_SECRET_KEY_PREVIOUS")
+                        .ok()
+                        .map(|raw| {
+                            raw.split(',')
+                                .map(str::trim)
+                                .filter(|item| !item.is_empty())
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Arc::new(KeyCipher::from_secret_with_previous(
+                        config.secret_key.as_deref(),
+                        &previous,
+                    ))
+                },
                 config.public_url.clone(),
             )
             .map(|catalog| catalog.with_token_idle_ms(config.relay_token_idle_ms))
