@@ -634,6 +634,22 @@ pub async fn renew_online_machine_leases(state: &AppState) {
             }
         }
     }
+    // The live in-flight turn mirror says which connection is actually
+    // running a session's turn. After a hub restart connection ids are
+    // renumbered, so the `conn_id` persisted in a `turn_jobs` row can be
+    // stale (or even collide with a different new connection): the reported
+    // draining owner from `runner.hello` is the truth for those turns.
+    let turn_owners: std::collections::HashMap<String, (Option<String>, Option<u64>)> = state
+        .active_turns
+        .read()
+        .await
+        .iter()
+        // A dispatch placeholder (`started == false`) is not a runner-reported
+        // owner yet; only a started turn (turn.started or a hello's
+        // activeTurns) is the live owner of its ledger job.
+        .filter(|(_, turn)| turn.started)
+        .map(|(session_id, turn)| (session_id.clone(), (turn.turn_id.clone(), turn.conn_id)))
+        .collect();
     for (machine_id, (active_conn_id, live_conns)) in machines {
         let jobs = match state
             .store
@@ -659,11 +675,27 @@ pub async fn renew_online_machine_leases(state: &AppState) {
             let lease_conn = job.state.lease_conn_id();
             // Keep a live draining/candidate owner bound to its lease; only
             // adopt the active generation when the lease has no live owner.
-            let owner_conn = match lease_conn {
-                Some(current) if live_conns.contains(&current) => current,
-                _ => active_conn_id,
+            let active_turn_owner = turn_owners
+                .get(&job.session_id)
+                .and_then(|(turn_id, conn)| {
+                    let matches_turn = match (turn_id.as_deref(), job.turn_id.as_deref()) {
+                        (Some(active), Some(job_turn)) => active == job_turn,
+                        _ => false,
+                    };
+                    matches_turn.then_some(*conn).flatten()
+                })
+                .filter(|conn| live_conns.contains(conn));
+            let owner_conn = match active_turn_owner {
+                Some(current) => current,
+                None => match lease_conn {
+                    Some(current) if live_conns.contains(&current) => current,
+                    _ => active_conn_id,
+                },
             };
-            let conn_matches = lease_conn.is_none_or(|current| current == owner_conn);
+            // A turn whose live owner came back as draining/candidate keeps
+            // its lease even when the persisted connection id went stale.
+            let conn_matches = active_turn_owner.is_some()
+                || lease_conn.is_none_or(|current| current == owner_conn);
             if expired
                 && !conn_matches
                 && matches!(

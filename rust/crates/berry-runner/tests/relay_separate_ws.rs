@@ -11,7 +11,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -83,6 +83,46 @@ async fn spawn_gateway(forever: bool) -> String {
         let _ = axum::serve(listener, app).await;
     });
     format!("http://127.0.0.1:{}", addr.port())
+}
+
+/// Raw bytes the burst gateway answers with: a single large body poured out
+/// as fast as the socket takes it, so the relay lane carries megabytes of
+/// chunk frames while `hub.ping` is measured on the control socket.
+const BURST_BYTES: usize = 3 * 1024 * 1024;
+
+async fn burst_messages(
+    State((seen_body, _)): State<(Arc<AtomicUsize>, Arc<AtomicBool>)>,
+    _method: Method,
+    _uri: Uri,
+    _headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    seen_body.store(body.len(), Ordering::SeqCst);
+    let piece = Bytes::from(vec![b'x'; 32 * 1024]);
+    let chunks = BURST_BYTES / piece.len();
+    let stream_body =
+        stream::iter((0..chunks).map(move |_| Ok::<_, Infallible>(piece.clone()))).boxed();
+    Response::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
+        .body(Body::from_stream(stream_body))
+        .unwrap()
+}
+
+async fn spawn_burst_gateway() -> (String, Arc<AtomicUsize>) {
+    let seen_body = Arc::new(AtomicUsize::new(0));
+    let state = (seen_body.clone(), Arc::new(AtomicBool::new(false)));
+    let app = Router::new()
+        .route("/v1/messages", axum::routing::any(burst_messages))
+        .with_state(state);
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind burst gateway");
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://127.0.0.1:{}", addr.port()), seen_body)
 }
 
 async fn accept_ws_info(listener: &TcpListener) -> (support::Ws, String, BTreeMap<String, String>) {
@@ -370,5 +410,107 @@ async fn control_ping_is_answered_while_the_relay_socket_streams_heavily() {
         &json!({"method": "hub.relay_abort", "params": {"callId": "rc-1"}}),
     )
     .await;
+    shutdown.cancel();
+}
+
+/// `2.2-W1-04`: a large request frame and megabytes of streaming answer
+/// chunks on the independent relay WebSocket must not starve control-socket
+/// `hub.ping`: the pong comes back promptly while the relay lane is busy, and
+/// the whole large answer still arrives intact on the relay socket.
+#[tokio::test]
+async fn large_relay_frames_do_not_starve_control_hub_ping() {
+    let (gateway, seen_body) = spawn_burst_gateway().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (shutdown, mut control) = start_runner(&listener).await;
+    let (mut relay, path, _) =
+        tokio::time::timeout(Duration::from_secs(5), accept_ws_info(&listener))
+            .await
+            .expect("relay socket");
+    assert_eq!(path, "/ws/v1/runner-relay");
+    let _ = accept_runner_hello(&mut relay, Some(true)).await;
+
+    // 1 MiB request body in one hub.relay_open frame.
+    let big_body = "y".repeat(1024 * 1024);
+    let mut open = open_frame("r1", "rc-big", &format!("{gateway}/v1/messages"));
+    open["params"]["body"] = json!(big_body);
+    support::send_value(&mut relay, &open).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut received = 0usize;
+    let mut chunks = 0usize;
+    loop {
+        let frame = relay_answer_frame(&mut relay, deadline).await;
+        match frame.method.as_deref() {
+            Some("runner.relay_chunk") => {
+                let params = frame.params.expect("chunk params");
+                assert_eq!(params["callId"], "rc-big");
+                let data = params["data"].as_str().expect("base64 data");
+                received += base64::engine::general_purpose::STANDARD
+                    .decode(data)
+                    .expect("valid base64 chunk")
+                    .len();
+                chunks += 1;
+                break;
+            }
+            Some("runner.relay_end") | Some("runner.relay_failed") => {
+                panic!("answer ended before streaming started: {frame:?}")
+            }
+            None if frame.id.as_deref() == Some("r1") => {}
+            other => panic!("unexpected frame before first chunk: {other:?}"),
+        }
+    }
+    assert_eq!(
+        seen_body.load(Ordering::SeqCst),
+        big_body.len(),
+        "the large relay_open body reaches the gateway intact"
+    );
+
+    // The relay socket is now pouring megabytes of chunks (and the test is
+    // not reading them yet). The control socket must still answer hub.ping.
+    let started = tokio::time::Instant::now();
+    support::send_value(&mut control, &json!({"method": "hub.ping", "params": {}})).await;
+    let pong = loop {
+        let frame = tokio::time::timeout(Duration::from_secs(1), support::next_frame(&mut control))
+            .await
+            .expect("control socket answers hub.ping within 1s while relay carries large frames")
+            .expect("control socket open");
+        if frame.method.as_deref() == Some("hub.pong") {
+            break frame;
+        }
+    };
+    let ping_elapsed = started.elapsed();
+    assert_eq!(pong.method.as_deref(), Some("hub.pong"));
+    assert!(
+        ping_elapsed < Duration::from_secs(1),
+        "control hub.ping starved by large relay frames: {ping_elapsed:?}"
+    );
+    println!(
+        "AB_RELAY_PING_RECEIPT W1-04 relay_ws=separate request_frame_bytes={} stream_bytes={} ping_ms={:.2} limit_ms=1000",
+        big_body.len(),
+        BURST_BYTES,
+        ping_elapsed.as_secs_f64() * 1000.0
+    );
+
+    // Drain the relay answer: all bytes arrive intact across chunk frames.
+    loop {
+        let frame = relay_answer_frame(&mut relay, deadline).await;
+        match frame.method.as_deref() {
+            Some("runner.relay_chunk") => {
+                let params = frame.params.expect("chunk params");
+                assert_eq!(params["callId"], "rc-big");
+                let data = params["data"].as_str().expect("base64 data");
+                received += base64::engine::general_purpose::STANDARD
+                    .decode(data)
+                    .expect("valid base64 chunk")
+                    .len();
+                chunks += 1;
+            }
+            Some("runner.relay_end") => break,
+            Some("runner.relay_failed") => panic!("relay failed: {:?}", frame.params),
+            None if frame.id.as_deref() == Some("r1") => {}
+            other => panic!("unexpected frame while draining relay answer: {other:?}"),
+        }
+    }
+    assert_eq!(received, BURST_BYTES);
+    assert!(chunks > 1, "large answer arrived as multiple relay chunks");
     shutdown.cancel();
 }

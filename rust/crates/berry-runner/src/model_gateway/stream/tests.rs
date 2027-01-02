@@ -826,6 +826,8 @@ fn ttft_fixture(upstream: Protocol) -> (String, String) {
 
 #[tokio::test]
 async fn ttft_fragmented_upstream_reaches_every_downstream_protocol_under_500ms() {
+    let mut worst_ttft = Duration::ZERO;
+    let mut pairs = 0usize;
     for upstream in [
         Protocol::Anthropic,
         Protocol::Responses,
@@ -881,12 +883,18 @@ async fn ttft_fragmented_upstream_reaches_every_downstream_protocol_under_500ms(
                 first_fast <= Duration::from_millis(500),
                 "TTFT {first_fast:?} > 500ms for {upstream:?}->{downstream:?}"
             );
+            worst_ttft = worst_ttft.max(first_fast);
+            pairs += 1;
             assert!(
                 finished.saturating_sub(first_fast) >= Duration::from_millis(100),
                 "buffered whole-stream for {upstream:?}->{downstream:?}: first={first_fast:?} finished={finished:?}"
             );
         }
     }
+    println!(
+        "TTFT_RECEIPT W1-05 pairs={pairs} max_ttft_ms={:.2} limit_ms=500",
+        worst_ttft.as_secs_f64() * 1000.0
+    );
 }
 
 #[tokio::test]

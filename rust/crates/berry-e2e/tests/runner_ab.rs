@@ -261,12 +261,17 @@ async fn prompt_session(http: &reqwest::Client, base_http: &str, sid: &str, text
     }
 }
 
-async fn subscribe(ws: &mut berry_e2e::Ws, sid: &str, id: &str) {
+async fn subscribe(ws: &mut berry_e2e::Ws, sid: &str, id: &str) -> Vec<Value> {
     send_json(
         ws,
         &json!({"id": id, "method": "client.subscribe", "params": {"sessionId": sid}}),
     )
     .await;
+    // Events of sessions already subscribed on this socket keep arriving
+    // while the hub answers the new subscribe. Return them instead of
+    // dropping them: a turn that ends during this window still has to be
+    // seen by `wait_turn_ended`.
+    let mut events = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -275,7 +280,10 @@ async fn subscribe(ws: &mut berry_e2e::Ws, sid: &str, id: &str) {
             panic!("ws closed while subscribing to {sid}");
         };
         if frame["method"] == "hub.subscribed" {
-            return;
+            return events;
+        }
+        if frame["method"] == "hub.event" {
+            events.push(frame);
         }
     }
 }
@@ -297,6 +305,26 @@ async fn wait_turn_started(ws: &mut berry_e2e::Ws, sid: &str) {
     }
 }
 
+fn record_turn_end(frame: &Value, sids: &[&str], completed: &mut Vec<String>) {
+    if frame["method"] != "hub.event" {
+        return;
+    }
+    let event = &frame["params"]["event"];
+    if event["payload"]["type"] != "turn.ended" {
+        return;
+    }
+    let Some(sid) = event["sessionId"].as_str() else {
+        return;
+    };
+    if sids.contains(&sid) && !completed.iter().any(|seen| seen == sid) {
+        assert_eq!(
+            event["payload"]["outcome"], "completed",
+            "turn ended non-completed for {sid}: {event}"
+        );
+        completed.push(sid.to_string());
+    }
+}
+
 async fn wait_turn_ended(ws: &mut berry_e2e::Ws, sids: &[&str], completed: &mut Vec<String>) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while completed.len() < sids.len() {
@@ -308,23 +336,7 @@ async fn wait_turn_ended(ws: &mut berry_e2e::Ws, sids: &[&str], completed: &mut 
         let Some(frame) = recv_json(ws, remaining).await else {
             panic!("ws closed with completed={completed:?}");
         };
-        if frame["method"] != "hub.event" {
-            continue;
-        }
-        let event = &frame["params"]["event"];
-        if event["payload"]["type"] != "turn.ended" {
-            continue;
-        }
-        let Some(sid) = event["sessionId"].as_str() else {
-            continue;
-        };
-        if sids.contains(&sid) && !completed.iter().any(|seen| seen == sid) {
-            assert_eq!(
-                event["payload"]["outcome"], "completed",
-                "turn ended non-completed for {sid}: {event}"
-            );
-            completed.push(sid.to_string());
-        }
+        record_turn_end(&frame, sids, completed);
     }
 }
 
@@ -453,9 +465,11 @@ async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(gateway_listening(&root, 1).await.is_some());
 
-    // A structurally valid tar.zst package whose Ed25519 manifest signature is
-    // fake: Hub accepts the upload binding, but the real runner must reject it
-    // before installing anything.
+    // A structurally valid tar.zst package signed by a test key the Hub
+    // trusts (BERRY_OTA_PUBLIC_KEY_FILES): the upload binding is accepted,
+    // but the real runner only declares its embedded release key in
+    // `capabilities.otaPubkeys`, so the Hub's W2-02 signer-compatibility
+    // gate refuses to send `runner.upgrade` at all. Active A is untouched.
     let archive = b"\x28\xb5\x2f\xfdbad-signature-package".to_vec();
     let archive_sha = hex::encode(Sha256::digest(&archive));
     let runner_sha = "1".repeat(64);
@@ -508,8 +522,8 @@ async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
     assert_eq!(upgrade.status(), reqwest::StatusCode::CONFLICT);
     let refusal: Value = upgrade.json().await.expect("upgrade error json");
     assert_eq!(
-        refusal["error"]["code"], "upgrade_signature_invalid",
-        "runner should reject the forged Ed25519 manifest: {refusal}"
+        refusal["error"]["code"], "build_signer_unsupported",
+        "hub should refuse a build whose signer the runner does not declare: {refusal}"
     );
 
     // Active A was never touched: still online on generation 1, no candidate
@@ -609,7 +623,7 @@ async fn real_runner_ab_candidate_cutover_keeps_inflight_turn_and_retires_old_sl
     let sid1 = create_session(&http, &base_http, machine).await;
     let ws_url = format!("ws://127.0.0.1:{port}/ws/v1/client?token={CLIENT_TOKEN}");
     let mut client_ws = ws_connect(&ws_url).await;
-    subscribe(&mut client_ws, &sid1, "sub-1").await;
+    let _ = subscribe(&mut client_ws, &sid1, "sub-1").await;
     prompt_session(&http, &base_http, &sid1, "long-turn-a").await;
     wait_turn_started(&mut client_ws, &sid1).await;
 
@@ -635,10 +649,13 @@ async fn real_runner_ab_candidate_cutover_keeps_inflight_turn_and_retires_old_sl
 
     // New session after cutover is served by active B.
     let sid2 = create_session(&http, &base_http, machine).await;
-    subscribe(&mut client_ws, &sid2, "sub-2").await;
+    let pending_events = subscribe(&mut client_ws, &sid2, "sub-2").await;
     prompt_session(&http, &base_http, &sid2, "turn-b").await;
 
     let mut completed = Vec::new();
+    for frame in &pending_events {
+        record_turn_end(frame, &[sid1.as_str(), sid2.as_str()], &mut completed);
+    }
     wait_turn_ended(
         &mut client_ws,
         &[sid1.as_str(), sid2.as_str()],
@@ -815,7 +832,7 @@ async fn bad_candidate_is_retried_twice_then_rolled_back_without_disrupting_acti
     let sid = create_session(&http, &base_http, machine).await;
     let ws_url = format!("ws://127.0.0.1:{port}/ws/v1/client?token={CLIENT_TOKEN}");
     let mut client_ws = ws_connect(&ws_url).await;
-    subscribe(&mut client_ws, &sid, "sub-1").await;
+    let _ = subscribe(&mut client_ws, &sid, "sub-1").await;
     prompt_session(&http, &base_http, &sid, "after-rollback").await;
     let mut completed = Vec::new();
     wait_turn_ended(&mut client_ws, &[sid.as_str()], &mut completed).await;

@@ -3469,6 +3469,26 @@ async fn a_primary_failing_429_or_503_fails_over_to_its_backup_and_fails_back() 
         3,
         "traffic stays on the recovered primary"
     );
+    // Across the whole failover sequence every logical call still has exactly
+    // one audit row and one billing row on the gateway that answered it.
+    poll_usage_calls(&client, &hub, 5).await;
+    let (backup_calls, total_calls) = usage_calls_for(&client, &hub, &backup_id).await;
+    let (primary_calls, _) = usage_calls_for(&client, &hub, &primary_id).await;
+    assert_eq!(backup_calls, 3, "backup billed for the 3 failed-over calls");
+    assert_eq!(primary_calls, 2, "primary billed for the 2 recovered calls");
+    assert_eq!(total_calls, 5, "one billing row per logical call");
+    let calls: Value = client
+        .get(hub.url("/api/v1/model-catalog/calls"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = calls["calls"].as_array().unwrap();
+    assert_eq!(rows.len(), 5, "one audit row per logical call: {rows:?}");
+    assert!(rows.iter().all(|row| row["status"] == 200));
     db.cleanup().await;
 }
 

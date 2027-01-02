@@ -495,6 +495,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// §9.4 contract 2: a child recorded under another live generation's
+    /// runner process (the draining slot A while B boots) is left alone; once
+    /// that owner process is really gone the same sweep kills it as an orphan.
+    #[cfg(unix)]
+    #[test]
+    fn reap_spares_child_of_live_draining_owner_then_reaps_after_owner_dies() {
+        let dir = temp_dir("draining-owner");
+        let tracker = ProcessTracker::new(&dir);
+        let mut owner = spawn_sleeper();
+        let mut child = spawn_sleeper();
+        let child_pid = child.id();
+        let record = ChildRecord {
+            pid: child_pid,
+            session_id: Some("sess-draining".into()),
+            agent: Some("mock".into()),
+            turn_id: Some("turn_a".into()),
+            runner_pid: owner.id(),
+            started_at: now_ms(),
+            start_marker: process_start_marker(child_pid),
+            owner_slot: Some("a".into()),
+            owner_generation: Some(1),
+        };
+        atomic_write_json(&tracker.record_path(child_pid), &record).unwrap();
+
+        let report = reap_orphans(&dir);
+        assert_eq!(
+            report,
+            ReapReport::default(),
+            "live draining owner's child must not be reaped"
+        );
+        assert_eq!(tracker.records().len(), 1);
+
+        let _ = owner.kill();
+        let _ = owner.wait();
+        let report = reap_orphans(&dir);
+        assert_eq!(report.children_terminated, 1, "{report:?}");
+        assert!(tracker.records().is_empty());
+        let status = child.wait().expect("reaped child exits");
+        assert!(
+            !status.success(),
+            "terminated orphan should not report success"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn reap_removes_corrupt_and_mismatched_marker_records() {
         let dir = temp_dir("corrupt");

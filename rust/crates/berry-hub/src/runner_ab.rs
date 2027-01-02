@@ -645,6 +645,21 @@ pub(crate) async fn cutover_candidate(state: AppState, machine_id: String, conn_
         let mut runners = state.runners.write().await;
         runners.insert(machine_id.clone(), new_active.clone())
     };
+    // Persist the new active generation before the old generation is told
+    // `hub.drain`: anything the retiring runner does on that notice (or a
+    // hub restart right after it) must observe the new generation as truth.
+    state
+        .active_generations
+        .write()
+        .await
+        .insert(machine_id.clone(), generation);
+    if let Err(err) = state
+        .store
+        .set_machine_active_generation(&machine_id, generation)
+        .await
+    {
+        tracing::warn!(error = %err, machine_id = %machine_id, "failed to persist active generation");
+    }
     let mut previous_conn_id = None;
     if let Some(mut old) = previous
         && old.conn_id != conn_id
@@ -673,18 +688,6 @@ pub(crate) async fn cutover_candidate(state: AppState, machine_id: String, conn_
             generation,
             "A/B cutover: old generation moved to draining"
         );
-    }
-    state
-        .active_generations
-        .write()
-        .await
-        .insert(machine_id.clone(), generation);
-    if let Err(err) = state
-        .store
-        .set_machine_active_generation(&machine_id, generation)
-        .await
-    {
-        tracing::warn!(error = %err, machine_id = %machine_id, "failed to persist active generation");
     }
     if let Some(old_conn) = previous_conn_id {
         // PTYs cannot migrate across processes: terminate them with a clear
