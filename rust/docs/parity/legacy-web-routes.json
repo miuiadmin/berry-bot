@@ -1,11 +1,11 @@
 {
   "kind": "berry-2.1-legacy-web-parity-baseline",
   "generatedBy": "rust/scripts/gen-web-parity-baseline.py",
-  "generatedAt": "2027-01-01T21:41:27+00:00",
-  "sourceCommit": "6ee6b4a1",
+  "generatedAt": "2027-01-02T09:53:38+00:00",
+  "sourceCommit": "a634f01c",
   "sourceRoot": "web/src/core-bridge",
   "note": "Frozen baseline of the legacy Web route surface (W0-06). After W2-04 deletes core-bridge this file is read-only history; never hand-edit.",
-  "routeCount": 143,
+  "routeCount": 102,
   "routes": [
     {
       "module": "routes-agent-sessions.ts",
@@ -72,266 +72,10 @@
       "dynamic": false
     },
     {
-      "module": "routes-bots.ts",
-      "method": "GET",
-      "name": "listBots",
-      "pattern": "^/api/bots$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "POST",
-      "name": "createBot",
-      "pattern": "^/api/bots$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "DELETE",
-      "name": "deleteBot",
-      "pattern": "^/api/bots/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "GET",
-      "name": "getBot",
-      "pattern": "^/api/bots/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "PATCH",
-      "name": "updateBot",
-      "pattern": "^/api/bots/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "GET",
-      "name": "listBotItems",
-      "pattern": "^/api/bots/:id/items$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "POST",
-      "name": "createBotItem",
-      "pattern": "^/api/bots/:id/items$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "PATCH",
-      "name": "updateBotItem",
-      "pattern": "^/api/bots/:id/items/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "POST",
-      "name": "askBotItem",
-      "pattern": "^/api/bots/:id/items/:id/ask$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "POST",
-      "name": "commentBotItem",
-      "pattern": "^/api/bots/:id/items/:id/comments$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "GET",
-      "name": "listBotItemEvents",
-      "pattern": "^/api/bots/:id/items/:id/events$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "GET",
-      "name": "listBotNeedsYou",
-      "pattern": "^/api/bots/:id/needs-you$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-bots.ts",
-      "method": "GET",
-      "name": "listBotWorkers",
-      "pattern": "^/api/bots/:id/workers$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "DELETE",
-      "name": "deleteModelCatalog",
-      "pattern": "^/api/model-catalog$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "GET",
-      "name": "getModelCatalog",
-      "pattern": "^/api/model-catalog$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "GET",
-      "name": "getModelCatalogCalls",
-      "pattern": "^/api/model-catalog/calls$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "POST",
-      "name": "recollectModelCatalog",
-      "pattern": "^/api/model-catalog/collect$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "DELETE",
-      "name": "deleteModelCatalogMachine",
-      "pattern": "^/api/model-catalog/machines/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "POST",
-      "name": "recollectModelCatalogMachine",
-      "pattern": "^/api/model-catalog/machines/:id/collect$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "POST",
-      "name": "probeModelCatalogMachine",
-      "pattern": "^/api/model-catalog/machines/:id/probe$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "POST",
-      "name": "addModelCatalogModel",
-      "pattern": "^/api/model-catalog/models$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "DELETE",
-      "name": "deleteModelCatalogModel",
-      "pattern": "^/api/model-catalog/models/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "PATCH",
-      "name": "updateModelCatalogModel",
-      "pattern": "^/api/model-catalog/models/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "POST",
-      "name": "setModelCatalogModelsShown",
-      "pattern": "^/api/model-catalog/models/shown$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "DELETE",
-      "name": "deleteModelCatalogSource",
-      "pattern": "^/api/model-catalog/sources/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "PATCH",
-      "name": "updateModelCatalogSource",
-      "pattern": "^/api/model-catalog/sources/:id$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "POST",
-      "name": "discoverModelCatalogSource",
-      "pattern": "^/api/model-catalog/sources/:id/discover$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-catalog.ts",
-      "method": "POST",
-      "name": "acknowledgeModelCatalogUnreadable",
-      "pattern": "^/api/model-catalog/unreadable/acknowledge$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
       "module": "routes-degrade.ts",
       "method": "POST",
       "name": "legacyBind",
       "pattern": "^/api/bind$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "POST",
-      "name": "startPasskeyBrowser",
-      "pattern": "^/api/passkey/browser/(?:login|register)/start$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "POST",
-      "name": "exchangePasskeyCode",
-      "pattern": "^/api/passkey/browser/exchange$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "GET",
-      "name": "listPasskeys",
-      "pattern": "^/api/passkeys$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "DELETE",
-      "name": "deletePasskey",
-      "pattern": "^/api/passkeys/:id$",
       "kind": "degrade",
       "dynamic": false
     },
@@ -380,54 +124,6 @@
       "method": "POST",
       "name": "deleteUploadFile",
       "pattern": "^/api/sessions/:id/upload/delete$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "POST",
-      "name": "fetchVoiceToken",
-      "pattern": "^/api/voice/(?:token|qwen-token|gemini-token)$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "POST",
-      "name": "sendVoiceTelemetry",
-      "pattern": "^/api/voice/telemetry$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "GET",
-      "name": "fetchTranscriptionCredentials",
-      "pattern": "^/api/voice/transcription/credentials$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "PUT",
-      "name": "updateTranscriptionCredentials",
-      "pattern": "^/api/voice/transcription/credentials$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "GET",
-      "name": "fetchTranscriptionProviders",
-      "pattern": "^/api/voice/transcription/providers$",
-      "kind": "degrade",
-      "dynamic": false
-    },
-    {
-      "module": "routes-degrade.ts",
-      "method": "GET",
-      "name": "fetchVoices",
-      "pattern": "^/api/voice/voices$",
       "kind": "degrade",
       "dynamic": false
     },
@@ -692,30 +388,6 @@
       "method": "POST",
       "name": "finalizeChunkedUpload",
       "pattern": "^/api/sessions/:id/uploads/:id/finalize$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-push.ts",
-      "method": "DELETE",
-      "name": "unsubscribePushNotifications",
-      "pattern": "^/api/push/subscribe$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-push.ts",
-      "method": "POST",
-      "name": "subscribePushNotifications",
-      "pattern": "^/api/push/subscribe$",
-      "kind": "bridge",
-      "dynamic": false
-    },
-    {
-      "module": "routes-push.ts",
-      "method": "GET",
-      "name": "getPushVapidPublicKey",
-      "pattern": "^/api/push/vapid-public-key$",
       "kind": "bridge",
       "dynamic": false
     },
