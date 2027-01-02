@@ -114,9 +114,11 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 hubsSection
+                devicesSection
                 appearanceSection
                 languageSection
                 notificationsSection
+                permissionsSection
                 if model.isOwner {
                     cursorRetrySection
                     insightsSection
@@ -215,6 +217,30 @@ struct SettingsView: View {
                 Text(error).foregroundStyle(.secondary)
                 Button("Retry") { Task { await model.updateCursorRetry() } }.disabled(model.cursorRetryPending)
             } header: { Text("Automatically retry transient model errors once") }
+        }
+    }
+
+    /// `2.2-W0-11` machine health cards (Settings → Devices), separate from
+    /// notifications so the status list stays scannable.
+    private var devicesSection: some View {
+        Section("Devices") {
+            NavigationLink {
+                MachinesView(session: session)
+            } label: {
+                detailRow(title: "Machine health", detail: "CPU, memory, disk, build and runtime slot")
+            }
+            .accessibilityIdentifier("settings.machines")
+        }
+    }
+
+    private var permissionsSection: some View {
+        Section("Permissions") {
+            NavigationLink {
+                PermissionsGuideView(hubUrl: session.hubUrl)
+            } label: {
+                detailRow(title: "Permissions", detail: "Notifications, Local Network and Files")
+            }
+            .accessibilityIdentifier("settings.permissions")
         }
     }
 

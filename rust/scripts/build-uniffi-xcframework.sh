@@ -41,7 +41,7 @@ TARGETS=("$DEVICE_TARGET" "$SIM_ARM_TARGET" "$SIM_X86_TARGET")
 EXPORTED_SYMBOL="uniffi_berry_client_uniffi_fn_constructor_berryclientffi_open"
 
 HEADER="$ROOT/crates/$CRATE/generated/swift/berry_client_uniffiFFI.h"
-MODULEMAP="$REPO_ROOT/ios-next/Sources/berry_client_uniffiFFI/include/module.modulemap"
+MODULEMAP="$REPO_ROOT/ios/Packages/BerryKit/Sources/berry_client_uniffiFFI/include/module.modulemap"
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 if [[ "$TARGET_DIR" != /* ]]; then

@@ -17,6 +17,14 @@ public struct MachineMetadata: Codable, Equatable, Sendable {
     public var startedCliMtimeMs: Double?
     public var installedCliMtimeMs: Double?
     public var supervisedRestart: Bool?
+    /// Runner build (short hash/version label) reported in metadata (`2.2-W0-10`).
+    public var runnerBuild: String?
+    /// A/B runtime slot (`a` | `b`, P12).
+    public var slot: String?
+    /// A/B generation of the runtime slot (P12).
+    public var generation: Int?
+    /// Runtime role (`active` | `candidate` | `draining`).
+    public var role: String?
 
     public init(
         host: String,
@@ -30,7 +38,11 @@ public struct MachineMetadata: Codable, Equatable, Sendable {
         capabilities: [String]? = nil,
         startedCliMtimeMs: Double? = nil,
         installedCliMtimeMs: Double? = nil,
-        supervisedRestart: Bool? = nil
+        supervisedRestart: Bool? = nil,
+        runnerBuild: String? = nil,
+        slot: String? = nil,
+        generation: Int? = nil,
+        role: String? = nil
     ) {
         self.host = host
         self.platform = platform
@@ -44,6 +56,10 @@ public struct MachineMetadata: Codable, Equatable, Sendable {
         self.startedCliMtimeMs = startedCliMtimeMs
         self.installedCliMtimeMs = installedCliMtimeMs
         self.supervisedRestart = supervisedRestart
+        self.runnerBuild = runnerBuild
+        self.slot = slot
+        self.generation = generation
+        self.role = role
     }
 }
 
@@ -113,6 +129,10 @@ public struct MachineHealth: Codable, Equatable, Sendable {
     public var cpuPercent: Double?
     public var memoryPercent: Double?
     public var uptimeSeconds: Double?
+    /// Filesystem holding the runner user's home (where uploads land).
+    public var diskTotalBytes: Int?
+    public var diskUsedBytes: Int?
+    public var diskAvailableBytes: Int?
 
     public init(
         collectedAt: Int,
@@ -120,7 +140,10 @@ public struct MachineHealth: Codable, Equatable, Sendable {
         load1m: Double? = nil,
         cpuPercent: Double? = nil,
         memoryPercent: Double? = nil,
-        uptimeSeconds: Double? = nil
+        uptimeSeconds: Double? = nil,
+        diskTotalBytes: Int? = nil,
+        diskUsedBytes: Int? = nil,
+        diskAvailableBytes: Int? = nil
     ) {
         self.collectedAt = collectedAt
         self.cpuCount = cpuCount
@@ -128,6 +151,48 @@ public struct MachineHealth: Codable, Equatable, Sendable {
         self.cpuPercent = cpuPercent
         self.memoryPercent = memoryPercent
         self.uptimeSeconds = uptimeSeconds
+        self.diskTotalBytes = diskTotalBytes
+        self.diskUsedBytes = diskUsedBytes
+        self.diskAvailableBytes = diskAvailableBytes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case collectedAt
+        case cpuCount
+        case load1m
+        case cpuPercent
+        case memoryPercent
+        case uptimeSeconds
+        case diskTotalBytes
+        case diskUsedBytes
+        case diskAvailableBytes
+    }
+
+    /// Lenient decode: canonical fields win, legacy runner field names
+    /// (`capturedAt`, `cpuCores`, `load1`) are accepted, and null optionals
+    /// from the kernel DTO never drop an otherwise usable snapshot.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+        collectedAt = try container.decodeIfPresent(Int.self, forKey: .collectedAt)
+            ?? legacy.decodeIfPresent(Int.self, forKey: .capturedAt)
+            ?? 0
+        cpuCount = try container.decodeIfPresent(Int.self, forKey: .cpuCount)
+            ?? legacy.decodeIfPresent(Int.self, forKey: .cpuCores)
+        load1m = try container.decodeIfPresent(Double.self, forKey: .load1m)
+            ?? legacy.decodeIfPresent(Double.self, forKey: .load1)
+        cpuPercent = try container.decodeIfPresent(Double.self, forKey: .cpuPercent)
+        memoryPercent = try container.decodeIfPresent(Double.self, forKey: .memoryPercent)
+        uptimeSeconds = try container.decodeIfPresent(Double.self, forKey: .uptimeSeconds)
+        diskTotalBytes = try container.decodeIfPresent(Int.self, forKey: .diskTotalBytes)
+        diskUsedBytes = try container.decodeIfPresent(Int.self, forKey: .diskUsedBytes)
+        diskAvailableBytes = try container.decodeIfPresent(Int.self, forKey: .diskAvailableBytes)
+    }
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case capturedAt
+        case cpuCores
+        case load1
     }
 }
 
@@ -148,6 +213,10 @@ public struct Machine: Codable, Equatable, Sendable {
     public var runnerState: RunnerState?
     public var runnerStateVersion: Int
     public var health: MachineHealth?
+    /// Drain lease: a `drain` upgrade currently holds new prompts.
+    public var draining: Bool?
+    /// Drain lease deadline (hub-clock ms) while `draining` is set.
+    public var drainingUntil: Int?
 
     public init(
         id: String,
@@ -161,7 +230,9 @@ public struct Machine: Codable, Equatable, Sendable {
         metadataVersion: Int,
         runnerState: RunnerState? = nil,
         runnerStateVersion: Int,
-        health: MachineHealth? = nil
+        health: MachineHealth? = nil,
+        draining: Bool? = nil,
+        drainingUntil: Int? = nil
     ) {
         self.id = id
         self.namespace = namespace
@@ -175,6 +246,8 @@ public struct Machine: Codable, Equatable, Sendable {
         self.runnerState = runnerState
         self.runnerStateVersion = runnerStateVersion
         self.health = health
+        self.draining = draining
+        self.drainingUntil = drainingUntil
     }
 }
 

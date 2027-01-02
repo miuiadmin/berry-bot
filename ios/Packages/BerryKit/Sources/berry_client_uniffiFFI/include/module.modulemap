@@ -1,0 +1,8 @@
+// SwiftPM Clang target module map for the generated UniFFI C header.
+// Derived from rust/crates/berry-client-uniffi/generated/swift/berry_client_uniffiFFI.modulemap
+// with the non-Darwin `_Builtin_stdbool` / `_Builtin_stdint` module uses dropped.
+// Keep in sync with the generated Swift binding's `#if canImport(berry_client_uniffiFFI)`.
+module berry_client_uniffiFFI {
+    header "berry_client_uniffiFFI.h"
+    export *
+}

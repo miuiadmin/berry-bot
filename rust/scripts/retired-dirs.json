@@ -1,9 +1,10 @@
 {
-  "note": "Directories physically retired from Berry 2.x. They must not exist and production code/workflows must have 0 references. shared/, android-next/ and ios-next/ enter this list only after W3-04 deletes them.",
+  "note": "Directories physically retired from Berry 2.x. They must not exist and production code/workflows must have 0 references. ios-next/ was retired by 2.2-W3-04 iOS slice; shared/ and android-next/ enter this list only after their W3-04 deletion.",
   "retired": [
     "cli",
     "hub",
     "relay",
-    "web-next"
+    "web-next",
+    "ios-next"
   ]
 }

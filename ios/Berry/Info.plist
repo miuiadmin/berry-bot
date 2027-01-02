@@ -17,6 +17,8 @@
 	<string>Berry Bot uses the camera to scan your hub's pairing QR code and to capture photos you attach to messages.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Berry Bot uses the microphone to record voice dictation that is transcribed into your message.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Berry Bot connects to a Berry hub running on your local network for pairing and live session updates.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

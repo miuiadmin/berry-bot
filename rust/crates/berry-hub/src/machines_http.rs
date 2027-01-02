@@ -91,6 +91,9 @@ pub(crate) struct MachineDto {
     pub(crate) draining: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) draining_until: Option<i64>,
+    /// Static runner metadata (`host`, `platform`, `happyCliVersion`, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) metadata: Option<Value>,
 }
 
 /// One row of `runner-builds` as a machine shows it.
@@ -167,29 +170,34 @@ impl From<MachineRow> for MachineDto {
             lease: None,
             draining: false,
             draining_until: None,
+            metadata: row.metadata,
         }
     }
 }
 
 /// Say beside each machine what its connected runner said it runs, and
-/// whether a `drain` upgrade is holding its prompts.
+/// whether a `drain` upgrade is holding its prompts, plus the live A/B
+/// runtime slot (`P12`) the active connection announced.
 async fn with_runner_builds(state: &AppState, machines: Vec<MachineDto>) -> Vec<MachineDto> {
-    let builds = crate::runner_builds::builds_of_connected(state).await;
-    struct RuntimeIdentity {
+    struct RuntimeSlot {
         slot: Option<String>,
         generation: Option<u64>,
         role: Option<String>,
     }
-    let runtime_identity: HashMap<String, RuntimeIdentity> = {
+    let builds = crate::runner_builds::builds_of_connected(state).await;
+    let runtime: HashMap<String, RuntimeSlot> = {
         let runners = state.runners.read().await;
+        let active_generations = state.active_generations.read().await;
         runners
             .iter()
-            .map(|(machine_id, handle)| {
+            .map(|(id, handle)| {
                 (
-                    machine_id.clone(),
-                    RuntimeIdentity {
+                    id.clone(),
+                    RuntimeSlot {
                         slot: handle.slot.clone(),
-                        generation: handle.generation,
+                        generation: handle
+                            .generation
+                            .or_else(|| active_generations.get(id).copied()),
                         role: Some(handle.role.clone()).filter(|role| !role.is_empty()),
                     },
                 )
@@ -201,10 +209,10 @@ async fn with_runner_builds(state: &AppState, machines: Vec<MachineDto>) -> Vec<
         machine.runner_build = builds.get(&machine.id).cloned().map(MachineBuildDto::from);
         machine.draining_until = state.machine_drain_deadline(&machine.id);
         machine.draining = machine.draining_until.is_some();
-        if let Some(identity) = runtime_identity.get(&machine.id) {
-            machine.slot = identity.slot.clone();
-            machine.generation = identity.generation;
-            machine.role = identity.role.clone();
+        if let Some(runtime) = runtime.get(&machine.id) {
+            machine.slot = runtime.slot.clone();
+            machine.generation = runtime.generation;
+            machine.role = runtime.role.clone();
         }
         machine.lease = state
             .store
@@ -561,7 +569,7 @@ mod tests {
             capabilities,
             online_state: "online".into(),
             last_seen_at: Some(1),
-            metadata: None,
+            metadata: Some(json!({"platform": "darwin", "happyCliVersion": "1.0.0"})),
             created_at: 1,
             updated_at: 1,
         }
@@ -581,6 +589,8 @@ mod tests {
                 .unwrap();
         assert!(without.as_object().unwrap().contains_key("health"));
         assert!(without["health"].is_null());
+        assert_eq!(without["metadata"]["platform"], "darwin");
+        assert!(without.get("slot").is_none());
     }
 
     #[test]

@@ -272,7 +272,30 @@ async fn list_machines(
                 "onlineState": "online",
                 "lastSeenAt": 1_710_000_000_000i64,
                 "createdAt": 1_700_000_000_000i64,
-                "updatedAt": 1_710_000_000_000i64
+                "updatedAt": 1_710_000_000_000i64,
+                "health": {
+                    "collectedAt": 1_710_000_000_000i64,
+                    "cpuCount": 8,
+                    "load1m": 2.4,
+                    "cpuPercent": 18.0,
+                    "memoryPercent": 64.0,
+                    "uptimeSeconds": 6540.0,
+                    "diskTotalBytes": 200000000000u64,
+                    "diskUsedBytes": 150000000000u64,
+                    "diskAvailableBytes": 50000000000u64
+                },
+                "runnerBuild": {
+                    "id": "build_1",
+                    "platform": "darwin",
+                    "version": "0.2.87",
+                    "sha256": "abc123"
+                },
+                "metadata": {"host": "workstation.local", "platform": "darwin", "happyCliVersion": "1.0.0"},
+                "draining": true,
+                "drainingUntil": 1_710_000_030_000i64,
+                "slot": "b",
+                "generation": 2,
+                "role": "active"
             },
             {
                 "id": "m_offline",
@@ -283,7 +306,8 @@ async fn list_machines(
                 "onlineState": "offline",
                 "lastSeenAt": null,
                 "createdAt": 1_700_000_000_000i64,
-                "updatedAt": 1_700_000_000_001i64
+                "updatedAt": 1_700_000_000_001i64,
+                "health": null
             }
         ]
     }))
@@ -3029,12 +3053,26 @@ async fn rest_client_machines_and_create_session_round_trip() {
     let caps = online.capabilities.as_ref().expect("capabilities");
     assert_eq!(caps["terminal"], true);
     assert_eq!(caps["agents"][0], "claude");
+    let health = online.health.as_ref().expect("health");
+    assert_eq!(health.collected_at, Some(1_710_000_000_000));
+    assert_eq!(health.cpu_count, Some(8));
+    assert_eq!(health.load1m, Some(2.4));
+    assert_eq!(health.memory_percent, Some(64.0));
+    assert_eq!(health.disk_used_bytes, Some(150_000_000_000));
+    assert_eq!(online.runner_build.as_ref().unwrap().sha256, "abc123");
+    assert_eq!(online.metadata.as_ref().unwrap()["platform"], "darwin");
+    assert!(online.draining);
+    assert_eq!(online.draining_until, Some(1_710_000_030_000));
+    assert_eq!(online.slot.as_deref(), Some("b"));
+    assert_eq!(online.generation, Some(2));
+    assert_eq!(online.role.as_deref(), Some("active"));
     let offline = &machines.machines[1];
     assert_eq!(offline.id, "m_offline");
     assert!(!offline.is_online());
     assert!(offline.name.is_none());
     assert!(offline.runner_version.is_none());
     assert!(offline.last_seen_at.is_none());
+    assert!(offline.health.is_none());
     {
         let rec = state.last();
         assert_eq!(rec.method, "GET");

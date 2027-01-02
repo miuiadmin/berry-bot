@@ -29,6 +29,11 @@ var targets: [Target] = [
 
 #if !os(Linux)
 products.append(.library(name: "BerryUI", targets: ["BerryUI"]))
+// `BerryCore` is an Apple-only target (not yet wired into the app's linked
+// products until the XCFramework is added to the project). Keeping it out of
+// `products` avoids linking the generated UniFFI symbols into targets that
+// have not been given the native library yet; `swift build --target BerryCore`
+// and `ios/scripts/core-ffi-smoke.sh` compile and exercise it.
 dependencies += [
     // GFM parsing for the custom SwiftUI markdown renderer (BerryUI).
     // The org moved from `apple` to `swiftlang`; product name is `Markdown`.
@@ -38,6 +43,21 @@ dependencies += [
     .package(url: "https://github.com/raspu/Highlightr.git", from: "2.2.0"),
 ]
 targets += [
+    // Clang module for the generated UniFFI C header (module name matches
+    // `#if canImport(berry_client_uniffiFFI)` in the generated Swift binding).
+    .target(
+        name: "berry_client_uniffiFFI",
+        path: "Sources/berry_client_uniffiFFI",
+        publicHeadersPath: "include"
+    ),
+    // Thin Swift wrapper over the Rust client core + W1-07 presenter contract
+    // (`--target BerryCore`; generated binding files sync via
+    // `ios/scripts/sync-uniffi-bindings.sh`).
+    .target(
+        name: "BerryCore",
+        dependencies: ["BerryProtocol", "berry_client_uniffiFFI"],
+        path: "Sources/BerryCore"
+    ),
     // Rendering foundation: markdown renderer + pre-parse transforms,
     // code blocks with syntax highlighting, unified-diff view, theme.
     .target(

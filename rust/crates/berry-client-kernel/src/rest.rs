@@ -72,48 +72,7 @@ pub struct MessageJson {
     pub delivery_state: String,
 }
 
-/// One runner machine returned by `GET /api/v1/machines` (and
-/// `GET /api/v1/machines/:id`). Mirrors the hub's `MachineDto` (camelCase):
-/// `{id, namespace, name, runnerVersion, capabilities, onlineState,
-/// lastSeenAt, createdAt, updatedAt}`. Unknown fields are ignored and absent
-/// optional fields default so older/newer hubs stay compatible.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MachineDto {
-    pub id: String,
-    #[serde(default)]
-    pub namespace: String,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub runner_version: Option<String>,
-    #[serde(default)]
-    pub capabilities: Option<Value>,
-    /// `"online"` | `"offline"` (hub `onlineState`).
-    #[serde(default)]
-    pub online_state: String,
-    #[serde(default)]
-    pub last_seen_at: Option<i64>,
-    #[serde(default)]
-    pub created_at: i64,
-    #[serde(default)]
-    pub updated_at: i64,
-}
-
-impl MachineDto {
-    /// True when the hub reports the runner as online (`onlineState == "online"`).
-    pub fn is_online(&self) -> bool {
-        self.online_state == "online"
-    }
-}
-
-/// `GET /api/v1/machines` response: `{machines: [MachineDto]}`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct MachineListResponse {
-    #[serde(default)]
-    pub machines: Vec<MachineDto>,
-}
+pub use crate::machine::MachineListResponse;
 
 /// Acknowledgement returned by `POST /api/v1/sessions/:id/prompt` (HTTP 202).
 #[derive(Debug, Clone, Serialize, Deserialize)]

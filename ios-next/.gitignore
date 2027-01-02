@@ -1,5 +1,0 @@
-# SwiftPM / Xcode build outputs (not committed)
-.build/
-.swiftpm/
-DerivedData/
-*.xcframework

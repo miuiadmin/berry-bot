@@ -22,6 +22,8 @@ jobs:
                   swift --version
             - name: Run BerryKit package tests
               run: swift test --package-path ios/Packages/BerryKit
+            - name: Check synced UniFFI Swift bindings
+              run: bash ios/scripts/sync-uniffi-bindings.sh --check
             # The three harnesses. They exist because `swift test` is not the only
             # way a machine can be short of a test framework, and because each pins
             # a rule the package tests assert only through a fixture: the fixture

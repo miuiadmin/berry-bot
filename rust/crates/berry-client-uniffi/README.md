@@ -24,7 +24,7 @@ Kotlin（Android）与 Swift（iOS）。
 | `connectSseWithReconnect(sessionId, afterEpoch?, afterSeq?)` | async | 同上，但流意外结束时按指数退避自动重连，并从「最后已应用 cursor」续读（`after=`+`Last-Event-ID`）；`snapshot-required` → `needsResync` 并停止重连（`syncFromSnapshot` 后可再次调用重开）；初始连接同步打开，失败直接返回错误 |
 | `disconnectSse(sessionId)` | async | 停掉该会话的后台 SSE 任务 |
 | `listSessionsJson(limit?)` | async | `GET /api/v1/sessions` → `SessionListResponse` JSON |
-| `listMachinesJson()` | async | `GET /api/v1/machines` → `MachineListResponse` JSON（`{machines: [{id, namespace, name, runnerVersion, capabilities, onlineState, lastSeenAt, createdAt, updatedAt}]}`，camelCase；按 Bearer 身份过滤 namespace）；401 `unauthorized` 等映射为客户端错误 |
+| `listMachinesJson()` | async | `GET /api/v1/machines` → `MachineListResponse` JSON（`{machines: [{id, namespace, name, runnerVersion, capabilities, onlineState, lastSeenAt, createdAt, updatedAt, health, runnerBuild, metadata, draining, drainingUntil, slot, generation, role}]}`，camelCase；`health` 缺项为 `null` 不伪造 0，按 Bearer 身份过滤 namespace）；401 `unauthorized` 等映射为客户端错误 |
 | `createSessionJson(machineId, agent, cwd?, tag?, model?)` | async | `POST /api/v1/sessions` body `{machineId, agent, cwd?, tag?, model?}`（空白可选字段省略为 `null`）→ 新建的 `SessionDto` JSON；400 `invalid_request` / 401 `unauthorized` / 403 `namespace_forbidden` / `machine_namespace_mismatch` / 409 `runner_unavailable` 映射为客户端错误（文案含 hub `code`）；不改本地状态（随后 `listSessionsJson` + `syncFromSnapshot` + `openSession` 打开） |
 | `openSession(sessionId, afterEpoch?, afterSeq?)` | async | 发 `client.subscribe`；`afterEpoch`/`afterSeq` 必须同时给或同时不给；返回 `{"requestId": "..."}` JSON |
 | `replaySessionJson(sessionId, afterEpoch?, afterSeq?, maxPages?)` | async | REST 追平 `GET .../events` → `ReplayReport` JSON（`applied/pages/cursor/snapshotRequired`） |
@@ -123,11 +123,11 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
   `goalCommand` / `respondPlan` 在无 hub 时暴露 transport 错误且不改状态）。
 - **B6f 已重新生成** `generated/kotlin/uniffi/berry_client_uniffi/berry_client_uniffi.kt`、
   `generated/swift/berry_client_uniffi.swift`（新增 `applySnapshotStateJson` / `setSessionMode` /
-  `goalCommand` / `respondPlan`）；`android-next` / `ios-next` 内各自保留的绑定副本需由壳侧同步后再调用新方法（只增方法，旧副本仍可编译）。
+  `goalCommand` / `respondPlan`）；iOS 侧由 `ios/Packages/BerryKit/Sources/BerryCore/Generated/` 保存同步副本（`bash ios/scripts/sync-uniffi-bindings.sh --check` 校验）；`android-next` 内保留的旧副本需由壳侧同步。
 - **B10c 已重新生成** 同一对 Kotlin/Swift 生成物（新增 `listMachinesJson` / `createSessionJson`），
   并已同步到 `android-next/app/src/main/java/uniffi/berry_client_uniffi/berry_client_uniffi.kt`
-  （套用 Kotlin 2.x `ClientFfiException.Client` 修补）与 `ios-next/Sources/BerryCore/Generated/`
-  （`ios-next/Sources/berry_client_uniffiFFI/include/module.modulemap` 保留 Darwin 版不覆盖）。
+  （套用 Kotlin 2.x `ClientFfiException.Client` 修补）与 `ios/Packages/BerryKit/Sources/BerryCore/Generated/`（`ios-next` 已按 2.2-W3-04 删除；Darwin 版 modulemap 在
+  `ios/Packages/BerryKit/Sources/berry_client_uniffiFFI/include/`）。
   `berry-client-kernel` 新增 `MachineDto` / `MachineListResponse`、`RestClient::list_machines`、
   `RestClient::create_session_for_machine`（`POST /api/v1/sessions`，复用 protocol 的
   `CreateSessionRequest`），`BerryClient` 同名包装；`transport_fake.rs` 的

@@ -56,6 +56,16 @@ for platform differences, web-only features and everyday use.
   for the custom renderer) and `raspu/Highlightr` (code highlighting, kept
   behind a protocol so it is swappable). `BerryProtocol`/`BerryClient` stay
   dependency-free.
+- `BerryCore` (Apple platforms only) wraps the generated UniFFI Swift binding
+  from `rust/crates/berry-client-uniffi/generated/swift` (`BerryClientFfi`,
+  `TerminalClientFfi`, the `W1-07` presenter contract and `TimelinePresenterFfi`)
+  over `SqliteStorage`. Its Swift copies live in
+  `Packages/BerryKit/Sources/BerryCore/Generated/` and
+  `Sources/berry_client_uniffiFFI/`; `bash ios/scripts/sync-uniffi-bindings.sh
+  --check` fails when they drift from the Rust generated artifact (also
+  enforced in `ios.yml`), and `bash ios/scripts/core-ffi-smoke.sh` runs the
+  wrapper against the host `libberry_client_uniffi` dylib when cargo is
+  available. `ios-next/` was retired in `2.2-W3-04`.
 
 ## Build
 
@@ -772,10 +782,18 @@ TEST_RUNNER_BERRY_HOME_CAPTURE=/tmp/berry-home-review \
 
 - The `berrybot://` URL scheme is registered via `Berry/Info.plist`,
   alongside the camera (QR pairing + attachment capture) and microphone
-  (dictation) usage strings; everything else is generated through
+  (dictation) usage strings, plus `NSLocalNetworkUsageDescription` for hubs
+  on the local network; everything else is generated through
   `GENERATE_INFOPLIST_FILE` + `INFOPLIST_KEY_*` build settings. The modern
   out-of-process `PhotosPicker` needs **no** photo-library permission, so
   there is no `NSPhotoLibraryUsageDescription`.
+- Settings → Devices (`MachinesView`) renders `2.2-W0-11` machine health cards
+  from the shared `MachineCardViewModel` (`BerryProtocol`): CPU/RAM/disk/load,
+  uptime, collected/stale state, runner build and A/B slot + drain lease;
+  offline and missing-health states are explicit, refreshed every 20 seconds
+  and by pull-to-refresh. Settings → Permissions (`PermissionsGuideView`)
+  guides Notifications, Local Network and Files access with a direct
+  system-Settings action.
 - `run.hapi.app` is the bundle id; signing is `Automatic` and CI builds
   with `CODE_SIGNING_ALLOWED=NO`.
 - CI uses the runner's default Xcode; each job prints `xcodebuild -version`

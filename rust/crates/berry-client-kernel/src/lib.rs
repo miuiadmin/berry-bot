@@ -56,6 +56,7 @@
 pub mod client;
 pub mod error;
 pub mod frame;
+pub mod machine;
 pub mod presenters;
 pub mod read_state;
 pub mod rest;
@@ -88,11 +89,12 @@ pub use frame::{
     HubFrame, RECONNECT_BACKOFF_FACTOR, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS,
     parse_hub_frame, reconnect_delay, reconnect_delay_ms,
 };
+pub use machine::{MachineBuildDto, MachineDto, MachineHealthDto, MachineListResponse};
 pub use presenters::{
     ComposerCapabilityModel, DraftsOutboxPresenter, InteractionPresenter, PromptWaitView,
     SidebarViewModel, TimelinePatch, TimelinePatchOp, TimelineRenderModel, TurnView,
 };
-pub use rest::{MachineDto, MachineListResponse, MessageJson, PromptAck, RestClient};
+pub use rest::{MessageJson, PromptAck, RestClient};
 pub use snapshot_state::{
     RemoteSnapshot, RemoteSnapshotError, SnapshotPromptEntry, SnapshotState, apply_remote_snapshot,
     apply_snapshot_state,
