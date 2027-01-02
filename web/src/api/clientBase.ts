@@ -57,8 +57,9 @@ import {
     type ReconcileMark
 } from './reconcilePage'
 import { isAuthRejectionStatus } from '@/lib/authConnection'
-import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import type { LegacyTransport } from '@/core-bridge/facade'
+import { CoreBridgeError, parseErrorPayload, toLegacyErrorBody } from '@/core/transport'
 import type {
     AttachmentMetadata,
     AbortChunkedUploadResponse,
@@ -202,6 +203,15 @@ async function legacyTransportBody(body: unknown): Promise<string | Uint8Array |
         })
     }
     return null
+}
+
+export interface CoreV1RequestInit {
+    query?: Record<string, string | number | boolean | null | undefined>
+    body?: unknown
+    signal?: AbortSignal
+    timeoutMs?: number
+    attempt?: number
+    overrideToken?: string | null
 }
 
 export class ApiClientBase {
@@ -535,6 +545,121 @@ export class ApiClientBase {
         } catch {
             return path
         }
+    }
+
+    /**
+     * Native `/api/v1` routes: with Rust core mode active and no injected
+     * legacy transport, the call goes straight to the hub's native route —
+     * no legacy `/api/*` table and no facade. Old-mode and injected-transport
+     * callers keep the legacy path they already had.
+     */
+    protected usesNativeCoreRoutes(): boolean {
+        return isCoreModeEnabled() && immediateLegacyTransport(this.legacyTransport) === undefined
+    }
+
+    /** One request against the Rust hub's native `/api/v1` surface. */
+    protected async coreV1Request<T>(
+        method: string,
+        path: string,
+        init: CoreV1RequestInit = {}
+    ): Promise<T> {
+        const upper = method.toUpperCase()
+        const changesSomething = upper === 'POST' || upper === 'PUT' || upper === 'PATCH' || upper === 'DELETE'
+        const waitMs = init.timeoutMs ?? (changesSomething ? WRITE_REQUEST_TIMEOUT_MS : READ_REQUEST_TIMEOUT_MS)
+        const liveToken = this.getToken ? this.getToken() : null
+        const authToken = init.overrideToken !== undefined
+            ? (init.overrideToken ?? (liveToken ?? this.token))
+            : (liveToken ?? this.token)
+        const headers = new Headers()
+        if (authToken) headers.set('authorization', `Bearer ${authToken}`)
+        let bodyText: string | undefined
+        if (init.body !== undefined) {
+            headers.set('content-type', 'application/json')
+            bodyText = typeof init.body === 'string' ? init.body : JSON.stringify(init.body)
+        }
+        const params = new URLSearchParams()
+        for (const [key, value] of Object.entries(init.query ?? {})) {
+            if (value === null || value === undefined) continue
+            params.append(key, String(value))
+        }
+        const query = params.toString()
+        const base = resolveCoreConfig().httpBase.replace(/\/+$/, '')
+        const url = `${base}${path}${query ? (path.includes('?') ? '&' : '?') + query : ''}`
+        const requestOrigin = this.getActiveTransportOrigin()
+        const wait = beginWait(init.signal, waitMs, !changesSomething)
+        let failureNoted = false
+        try {
+            const res = await fetchThroughAuthProxy(url, {
+                method: upper,
+                headers,
+                ...(bodyText !== undefined ? { body: bodyText } : {}),
+                ...(wait.signal ? { signal: wait.signal } : {})
+            })
+            if (res.status === 401) {
+                this.noteTransportResponse(requestOrigin, res.status)
+                wait.stopWaiting()
+                if ((init.attempt ?? 0) === 0 && this.onUnauthorized) {
+                    const refreshed = await this.onUnauthorized()
+                    if (refreshed) {
+                        this.token = refreshed
+                        return await this.coreV1Request<T>(method, path, {
+                            ...init,
+                            attempt: 1,
+                            overrideToken: refreshed
+                        })
+                    }
+                }
+                throw new Error(SESSION_EXPIRED_MESSAGE)
+            }
+            if (!isTransportFailureStatus(res.status)) this.noteTransportResponse(requestOrigin, res.status)
+            const text = res.status === 204 ? '' : await res.text().catch(() => '')
+            if (!res.ok) {
+                const parsed = parseErrorPayload(text)
+                const code = parsed.code ?? `http_${res.status}`
+                const error = new CoreBridgeError(`HTTP ${res.status} ${res.statusText || ''}: ${text}`, {
+                    status: res.status,
+                    code,
+                    ...(text ? { body: text } : {}),
+                    details: parsed.details,
+                    hubMessage: parsed.message
+                })
+                const legacyBody = JSON.stringify(toLegacyErrorBody(error))
+                if (isTransportFailureStatus(res.status)) this.noteFailedAnswer(requestOrigin, res.status, legacyBody)
+                failureNoted = true
+                throw new ApiError(
+                    `HTTP ${res.status} ${res.statusText || ''}: ${legacyBody}`,
+                    res.status,
+                    code,
+                    legacyBody
+                )
+            }
+            if (!text) return undefined as T
+            return JSON.parse(text) as T
+        } catch (error) {
+            const thrown = wait.gaveUp() ? new ApiTimeoutError(upper, waitMs as number) : error
+            if (!failureNoted && thrown === error) this.noteTransportError(requestOrigin, thrown)
+            throw thrown
+        } finally {
+            wait.stopWaiting()
+        }
+    }
+
+    /** The model catalog's page status: the hub's sentence becomes the page's two words + reason. */
+    protected async coreCatalogStatus(
+        method: string,
+        path: string,
+        init: CoreV1RequestInit = {}
+    ): Promise<ModelCatalogStatusResponse> {
+        const raw = await this.coreV1Request<Record<string, unknown> | null>(method, path, init)
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            return { disabled: null, broken: null, unreadable: false, catalog: null, machines: [] }
+        }
+        const brokenReason = typeof raw.broken === 'string' && raw.broken.trim() ? raw.broken : null
+        return {
+            ...raw,
+            broken: brokenReason ? 'migration-failed' : null,
+            ...(brokenReason ? { brokenReason } : {})
+        } as unknown as ModelCatalogStatusResponse
     }
 
     /**
@@ -1056,10 +1181,27 @@ export class ApiClientBase {
     }
 
     async getPushVapidPublicKey(): Promise<PushVapidPublicKeyResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const raw = await this.coreV1Request<{ publicKey?: unknown }>('GET', '/api/v1/push/key')
+            return { publicKey: typeof raw?.publicKey === 'string' ? raw.publicKey : '' }
+        }
         return await this.request<PushVapidPublicKeyResponse>('/api/push/vapid-public-key')
     }
 
     async subscribePushNotifications(payload: PushSubscriptionPayload): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const keys = payload.keys ?? { p256dh: '', auth: '' }
+            await this.coreV1Request('PUT', '/api/v1/push/subscriptions', {
+                body: {
+                    endpoint: typeof payload.endpoint === 'string' ? payload.endpoint.trim() : '',
+                    keys: {
+                        p256dh: typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '',
+                        auth: typeof keys.auth === 'string' ? keys.auth.trim() : ''
+                    }
+                }
+            })
+            return
+        }
         await this.request('/api/push/subscribe', {
             method: 'POST',
             body: JSON.stringify(payload)

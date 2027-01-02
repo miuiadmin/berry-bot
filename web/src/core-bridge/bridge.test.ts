@@ -7,7 +7,7 @@ import {
     type BerryClientFactoryConfig,
     type StateChange
 } from './index'
-import { CoreBridgeError } from './transport'
+import { CoreBridgeError } from '@/core/transport'
 import {
     createFetchRecorder,
     flushMicrotasks,

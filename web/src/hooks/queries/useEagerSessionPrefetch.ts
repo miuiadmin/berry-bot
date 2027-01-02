@@ -12,7 +12,7 @@ import { hasWarmSessionPage, saveSessionPreview, saveWarmSessionPage, sessionPre
 import { readSessionWithLiveUpdates } from '@/lib/sessionDetailRead'
 import { SESSION_DETAIL_STALE_TIME_MS } from './useSession'
 import { waitBlocks, waitFor, waitRemainingMs, waitUntil, type Wait } from '@berry/protocol/wait'
-import { isCoreModeEnabled } from '@/core-bridge/config'
+import { isCoreModeEnabled } from '@/core/mode'
 
 export const EAGER_PREFETCH_TOP_N = 5
 const PREFETCH_STAGGER_MS = 200

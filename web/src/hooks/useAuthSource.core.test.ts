@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { useAuthSource } from './useAuthSource'
-import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
+import { CORE_STORAGE_KEYS } from '@/core/mode'
 
 const ORIGIN = window.location.origin
 const OLD_KEY = `berry_access_token::${ORIGIN}`

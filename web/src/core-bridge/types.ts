@@ -1,7 +1,7 @@
-import { CoreBridgeError, errorMessage, isCoreBridgeError } from './transport'
+import { CoreBridgeError, errorMessage, isCoreBridgeError } from '@/core/transport'
 import { isRecord } from './projections'
 import type { EventCursor, NormalizedSessionDto, ResolvedRecordLike, SessionListItem, SnapshotStateLike } from './projections'
-import type { ClientHandle, LoadBerryClientModuleOptions } from './wasm'
+import type { ClientHandle, LoadBerryClientModuleOptions } from '@/core/wasm'
 
 export const CORE_BRIDGE_CLIENT_VERSION = 'berry-web-core-bridge/0.1'
 export const DEFAULT_RECONNECT_BASE_MS = 500

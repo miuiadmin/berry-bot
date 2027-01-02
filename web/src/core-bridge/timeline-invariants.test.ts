@@ -7,7 +7,7 @@ import {
     getMessageWindowState,
     syncTailMessages
 } from '@/lib/message-window-store'
-import { resolveCoreConfig } from './config'
+import { resolveCoreConfig } from '@/core/mode'
 import { subscribeCoreEvents } from './events'
 import { createCoreFacade } from './facade'
 import { BerryCoreBridge, type BerryCoreBridgeOptions, type StateChange } from './index'

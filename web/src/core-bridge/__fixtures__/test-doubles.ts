@@ -3,7 +3,7 @@
  * production code. No real wasm, no network.
  */
 
-import type { FetchLike } from '../transport'
+import type { FetchLike } from '@/core/transport'
 import type { WebSocketLike } from '../index'
 
 // ---------------------------------------------------------------------------

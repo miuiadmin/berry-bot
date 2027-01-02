@@ -280,6 +280,14 @@ export const RULES: Rule[] = [
         except: (file) => isTest(file),
     },
     {
+        id: 'no-core-depends-on-bridge',
+        why: 'the native core layer (web/src/core: mode/transport/wasm/terminal/storage) is what the legacy bridge is being replaced by — it must not import the retiring web/src/core-bridge (W2-03/W3-02 strangler direction is bridge → core, never back)',
+        dirs: ['web/src/core'],
+        extensions: ['.ts', '.tsx'],
+        matches: (line) => /from\s+['"](?:@\/core-bridge(?:\/|['"])|\.\.\/core-bridge(?:\/|['"]))/.test(line),
+        except: (file) => isTest(file),
+    },
+    {
         id: 'no-else-on-prompt-wait-reason',
         why: 'a `when` over the reasons a queued prompt waits ended in `else ->`, so a reason the hub started sending fell through to the sentence about a stuck session — the very sentence these reasons exist to replace (2026-12-25)',
         dirs: ['android/app/src/main/kotlin', 'android/core'],

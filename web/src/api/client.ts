@@ -57,7 +57,7 @@ import {
     type ReconcileMark
 } from './reconcilePage'
 import { isAuthRejectionStatus } from '@/lib/authConnection'
-import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import type { LegacyTransport } from '@/core-bridge/facade'
 import type {
     AttachmentMetadata,
@@ -178,6 +178,13 @@ export class ApiClient extends ApiClientActions {
         modelId: string,
         payload: UpdateModelCatalogModelRequest
     ): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'PATCH',
+                `/api/v1/model-catalog/models/${encodeURIComponent(modelId)}`,
+                { body: payload }
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/models/${encodeURIComponent(modelId)}`,
             {
@@ -188,6 +195,9 @@ export class ApiClient extends ApiClientActions {
     }
 
     async setModelCatalogModelsShown(payload: SetModelCatalogModelsShownRequest): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus('POST', '/api/v1/model-catalog/models/shown', { body: payload })
+        }
         return await this.request<ModelCatalogStatusResponse>('/api/model-catalog/models/shown', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -199,6 +209,13 @@ export class ApiClient extends ApiClientActions {
         sourceId: string,
         options?: { machineId?: string }
     ): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'POST',
+                `/api/v1/model-catalog/sources/${encodeURIComponent(sourceId)}/discover`,
+                { body: options ?? {}, timeoutMs: 60_000 }
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/sources/${encodeURIComponent(sourceId)}/discover`,
             {
@@ -211,6 +228,9 @@ export class ApiClient extends ApiClientActions {
 
     /** Reads every machine that is online again, from the page: the list is what they have now. */
     async recollectModelCatalog(): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus('POST', '/api/v1/model-catalog/collect', { body: {}, timeoutMs: 180_000 })
+        }
         return await this.request<ModelCatalogStatusResponse>('/api/model-catalog/collect', {
             method: 'POST',
             body: '{}',
@@ -219,6 +239,13 @@ export class ApiClient extends ApiClientActions {
     }
 
     async recollectModelCatalogMachine(machineId: string): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'POST',
+                `/api/v1/model-catalog/machines/${encodeURIComponent(machineId)}/collect`,
+                { body: {}, timeoutMs: 65_000 }
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/machines/${encodeURIComponent(machineId)}/collect`,
             {
@@ -230,6 +257,13 @@ export class ApiClient extends ApiClientActions {
     }
 
     async probeModelCatalogMachine(machineId: string): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'POST',
+                `/api/v1/model-catalog/machines/${encodeURIComponent(machineId)}/probe`,
+                { body: {}, timeoutMs: 60_000 }
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/machines/${encodeURIComponent(machineId)}/probe`,
             {
@@ -245,6 +279,13 @@ export class ApiClient extends ApiClientActions {
      * already has that address.
      */
     async setModelCatalogSourceAddress(sourceId: string, baseUrl: string): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'PATCH',
+                `/api/v1/model-catalog/sources/${encodeURIComponent(sourceId)}`,
+                { body: { baseUrl } }
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/sources/${encodeURIComponent(sourceId)}`,
             {
@@ -256,6 +297,12 @@ export class ApiClient extends ApiClientActions {
 
     /** Deletes a gateway and its models; the hub refuses (409, `gateway-in-use`) while a machine holds its key. */
     async deleteModelCatalogSource(sourceId: string): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'DELETE',
+                `/api/v1/model-catalog/sources/${encodeURIComponent(sourceId)}`
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/sources/${encodeURIComponent(sourceId)}`,
             { method: 'DELETE' }
@@ -264,6 +311,12 @@ export class ApiClient extends ApiClientActions {
 
     /** Forgets a machine's record in the list (one the hub no longer knows). */
     async deleteModelCatalogMachine(machineId: string): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'DELETE',
+                `/api/v1/model-catalog/machines/${encodeURIComponent(machineId)}`
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/machines/${encodeURIComponent(machineId)}`,
             { method: 'DELETE' }
@@ -272,6 +325,9 @@ export class ApiClient extends ApiClientActions {
 
     /** The owner confirmed that the list could not be read; only then does the hub write into a new list. */
     async acknowledgeModelCatalogUnreadable(): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus('POST', '/api/v1/model-catalog/unreadable/acknowledge', { body: {} })
+        }
         return await this.request<ModelCatalogStatusResponse>('/api/model-catalog/unreadable/acknowledge', {
             method: 'POST',
             body: '{}',
@@ -280,6 +336,12 @@ export class ApiClient extends ApiClientActions {
 
     /** Deletes a model of the list. */
     async deleteModelCatalogModel(modelId: string): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'DELETE',
+                `/api/v1/model-catalog/models/${encodeURIComponent(modelId)}`
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/models/${encodeURIComponent(modelId)}`,
             { method: 'DELETE' }
@@ -287,6 +349,9 @@ export class ApiClient extends ApiClientActions {
     }
 
     async deleteModelCatalog(): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus('DELETE', '/api/v1/model-catalog')
+        }
         return await this.request<ModelCatalogStatusResponse>('/api/model-catalog', {
             method: 'DELETE',
         })

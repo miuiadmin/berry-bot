@@ -5,18 +5,26 @@
  *   - `CoreRest` (fetch wrapper with Bearer auth, timeout + AbortSignal, JSON
  *     parsing, error mapping, injectable `fetchImpl`)
  *
- * This file has no dependency on the old `web/src/api/client.ts` or on the
- * React app; it only imports pure types from `./projections`.
+ * This file has no dependency on the old `web/src/api/client.ts`, the React
+ * app, or the legacy `core-bridge` projections: it is the native transport
+ * layer shared by the Rust core (wasm / stream-ticket WebSocket) and the
+ * native `/api/v1` REST routes.
  */
 
-import type { CommandResponseLike, EventCursor, HealthResponseLike, SessionListResponseLike, SnapshotResponseLike } from './projections'
-import { isRecord } from './projections'
 import { attachWebDiagnosticSink, parseServerTimingMs, recordHttpDiagnostic } from '@/lib/webDiagnostics'
+
+export interface EventCursor {
+    epoch: number
+    seq: number
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
 export const DEFAULT_READ_TIMEOUT_MS = 25_000
 export const DEFAULT_WRITE_TIMEOUT_MS = 30_000
 export const DEFAULT_SNAPSHOT_EVENT_LIMIT = 200
-export const MAX_SESSION_LIST_LIMIT = 500
 export const MAX_SNAPSHOT_EVENT_LIMIT = 500
 
 /** Minimal WebSocket surface (structural subset of the DOM `WebSocket`). */
@@ -207,25 +215,6 @@ export function buildRestUrl(hubBaseUrl: string, path: string, query?: Record<st
     return `${base}${path}${separator}${parts.join('&')}`
 }
 
-export function clampSessionListLimit(limit?: number): number {
-    if (typeof limit !== 'number' || !Number.isFinite(limit)) return MAX_SESSION_LIST_LIMIT
-    const integer = Math.trunc(limit)
-    return Math.min(MAX_SESSION_LIST_LIMIT, Math.max(1, integer))
-}
-
-export function clampSnapshotLimit(limit?: number): number {
-    if (typeof limit !== 'number' || !Number.isFinite(limit)) return DEFAULT_SNAPSHOT_EVENT_LIMIT
-    const integer = Math.trunc(limit)
-    return Math.min(MAX_SNAPSHOT_EVENT_LIMIT, Math.max(1, integer))
-}
-
-export function encodePathSegment(value: string, label: string = 'id'): string {
-    if (typeof value !== 'string' || value.trim().length === 0) {
-        throw new CoreBridgeError(`${label} must be a non-empty string`, { code: 'invalid_argument' })
-    }
-    return encodeURIComponent(value)
-}
-
 // ---------------------------------------------------------------------------
 // WS subscribe parameter shape (wire: `{sessionId, after?: {epoch, seq}}`)
 // ---------------------------------------------------------------------------
@@ -382,20 +371,6 @@ export interface CoreRestRequestOptions {
     headers?: Record<string, string>
     /** `undefined` → default read/write timeout; `null` → wait forever. */
     timeoutMs?: number | null
-}
-
-export interface CoreRestListSessionsOptions {
-    limit?: number
-    namespace?: string
-    archived?: 'all' | 'only' | 'exclude'
-    pinned?: boolean
-    signal?: AbortSignal
-}
-
-export interface CoreRestSnapshotOptions {
-    limit?: number
-    light?: boolean
-    signal?: AbortSignal
 }
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
@@ -585,110 +560,6 @@ export class CoreRest {
         }
     }
 
-    async health(options: { signal?: AbortSignal } = {}): Promise<HealthResponseLike> {
-        return await this.request<HealthResponseLike>('GET', '/health', { signal: options.signal })
-    }
-
-    async listSessions(options: CoreRestListSessionsOptions = {}): Promise<SessionListResponseLike> {
-        const query: Record<string, QueryValue> = {
-            limit: clampSessionListLimit(options.limit),
-            namespace: options.namespace,
-            archived: options.archived,
-            pinned: options.pinned
-        }
-        return await this.request<SessionListResponseLike>('GET', '/api/v1/sessions', {
-            query,
-            signal: options.signal
-        })
-    }
-
-    /**
-     * The session list as a conditional read: `ifNoneMatch` goes out as
-     * `If-None-Match`; a `304` comes back with its ETag and no body.
-     */
-    async listSessionsConditional(
-        options: CoreRestListSessionsOptions & { ifNoneMatch?: string } = {}
-    ): Promise<{ status: number; etag: string | null; data: SessionListResponseLike | undefined }> {
-        const query: Record<string, QueryValue> = {
-            limit: clampSessionListLimit(options.limit),
-            namespace: options.namespace,
-            archived: options.archived,
-            pinned: options.pinned
-        }
-        return await this.requestWithStatus<SessionListResponseLike>('GET', '/api/v1/sessions', {
-            query,
-            signal: options.signal,
-            ...(options.ifNoneMatch ? { headers: { 'if-none-match': options.ifNoneMatch } } : {})
-        })
-    }
-
-    async getSnapshot(sessionId: string, options: CoreRestSnapshotOptions = {}): Promise<SnapshotResponseLike> {
-        const id = encodePathSegment(sessionId, 'sessionId')
-        return await this.request<SnapshotResponseLike>('GET', `/api/v1/sessions/${id}/snapshot`, {
-            query: {
-                limit: clampSnapshotLimit(options.limit),
-                ...(options.light ? { light: '1' } : {})
-            },
-            signal: options.signal
-        })
-    }
-
-    async prompt(
-        sessionId: string,
-        body: {
-            prompt: string
-            clientMessageId?: string
-            commandId?: string
-            attachments?: Array<{ fileId: string; filename?: string; mime?: string; size?: number }>
-        },
-        options: { signal?: AbortSignal } = {}
-    ): Promise<CommandResponseLike> {
-        const id = encodePathSegment(sessionId, 'sessionId')
-        return await this.request<CommandResponseLike>('POST', `/api/v1/sessions/${id}/prompt`, {
-            body,
-            signal: options.signal
-        })
-    }
-
-    async cancel(
-        sessionId: string,
-        body: { commandId?: string; reason?: string } = {},
-        options: { signal?: AbortSignal } = {}
-    ): Promise<CommandResponseLike> {
-        const id = encodePathSegment(sessionId, 'sessionId')
-        return await this.request<CommandResponseLike>('POST', `/api/v1/sessions/${id}/cancel`, {
-            body,
-            signal: options.signal
-        })
-    }
-
-    async respondPermission(
-        sessionId: string,
-        requestId: string,
-        body: { commandId?: string; optionId?: string | null; payload?: unknown },
-        options: { signal?: AbortSignal } = {}
-    ): Promise<CommandResponseLike> {
-        const id = encodePathSegment(sessionId, 'sessionId')
-        const rid = encodePathSegment(requestId, 'requestId')
-        return await this.request<CommandResponseLike>('POST', `/api/v1/sessions/${id}/permissions/${rid}`, {
-            body,
-            signal: options.signal
-        })
-    }
-
-    async respondQuestion(
-        sessionId: string,
-        requestId: string,
-        body: { commandId?: string; answers?: unknown },
-        options: { signal?: AbortSignal } = {}
-    ): Promise<CommandResponseLike> {
-        const id = encodePathSegment(sessionId, 'sessionId')
-        const rid = encodePathSegment(requestId, 'requestId')
-        return await this.request<CommandResponseLike>('POST', `/api/v1/sessions/${id}/questions/${rid}`, {
-            body,
-            signal: options.signal
-        })
-    }
 }
 
 export function errorMessage(error: unknown): string {

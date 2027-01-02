@@ -5,7 +5,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } f
 import { flushSync } from 'react-dom'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
-import { isCoreModeEnabled } from '@/core-bridge/config'
+import { isCoreModeEnabled } from '@/core/mode'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { resolveSessionStatus } from '@/lib/legacySessionStatus'
 import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react'

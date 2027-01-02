@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useSSE } from '@/hooks/useSSE'
 import { getMessageWindowState } from '@/lib/message-window-store'
 import { queryKeys } from '@/lib/query-keys'
-import { resolveCoreConfig } from './config'
+import { resolveCoreConfig } from '@/core/mode'
 import { __resetDefaultCoreFacadeForTests, __setDefaultCoreFacadeForTests, createCoreFacade } from './facade'
 import type { NormalizedSessionView } from './projections'
 import {

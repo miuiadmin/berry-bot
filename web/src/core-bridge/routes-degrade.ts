@@ -9,9 +9,10 @@
  * delete) do so; the rest are documented as gaps in the W1.6 report.
  *
  * Skills, slash commands, workspace files, Git, delivery verification, the
- * drafts, Web Push and bots left this table once the hub served them
- * (`routes-machine.ts`, `routes-session-ops.ts`, `routes-drafts.ts`,
- * `routes-push.ts`, `routes-bots.ts`).
+ * drafts left this table once the hub served them
+ * (`routes-machine.ts`, `routes-session-ops.ts`, `routes-drafts.ts`); Web Push
+ * and bots moved further out of the bridge entirely — the API client calls
+ * `/api/v1/push*` and `/api/v1/bots*` natively in core mode.
  */
 
 import { isCoreBridgeError, isRecord } from './index'
@@ -69,11 +70,11 @@ async function handleUploadDelete(ctx: RouteContext): Promise<HandlerResult> {
 }
 
 // ---------------------------------------------------------------------------
-// Safe empty cursor-chat-store / push
+// Safe empty cursor-chat-store / jobs / upload
 // ---------------------------------------------------------------------------
 
 export const degradeRoutes: RouteDef[] = [
-    // Bots live on the Rust hub (`routes-bots.ts`).
+    // Bots and Web Push are called natively by the API client (no legacy routes).
 
     // Session tasks live on the Rust hub (`routes-tasks.ts`).
 

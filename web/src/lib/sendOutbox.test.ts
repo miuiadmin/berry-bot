@@ -20,7 +20,7 @@ import {
     subscribeSendOutbox,
 } from './sendOutbox'
 // Registers what can give room when the store is full (see the test that asks for it).
-import '@/core-bridge/clientStorage'
+import '@/core/clientStorage'
 
 const input = (localId: string, sessionId = 'session-1'): SendMessageInput => ({
     sessionId, text: `text of ${localId}`, localId, createdAt: 1_000,
@@ -282,7 +282,7 @@ describe('send outbox', () => {
     })
 
     it('asks what can give room before it says storage will not take a send', () => {
-        // What an earlier client core left in the store and nothing reads any more (core-bridge/clientStorage,
+        // What an earlier client core left in the store and nothing reads any more (core/clientStorage,
         // which registers itself as the one to ask).
         const dead = 'berry_client_v1:aaa.session.big'
         localStorage.setItem(dead, '[a whole session]')

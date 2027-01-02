@@ -28,7 +28,7 @@ import {
     errorMessage,
     isCoreBridgeError,
     normalizeHubBaseUrl
-} from './transport'
+} from '@/core/transport'
 import {
     isRecord,
     normalizeCursor,
@@ -47,11 +47,11 @@ import type {
     SnapshotStateLike
 } from './projections'
 import { noteTranscriptEventsFromSnapshot, transcriptSeqIn } from './transcript'
-import { loadBerryClientModule } from './wasm'
+import { loadBerryClientModule } from '@/core/wasm'
 import type {
     ClientHandle,
     LoadBerryClientModuleOptions
-} from './wasm'
+} from '@/core/wasm'
 import { recordSlowOperation, recordWebDiagnostic } from '@/lib/webDiagnostics'
 
 export * from './types'
@@ -1475,9 +1475,20 @@ export function createBerryCoreBridge(options: BerryCoreBridgeOptions): BerryCor
 }
 
 // Re-export the other bridge modules from the single public entry point.
-export * from './transport'
+export {
+    CoreBridgeError,
+    CoreRest,
+    buildRestUrl,
+    isCoreBridgeError,
+    toLegacyErrorBody,
+    type CoreRestOptions,
+    type CoreRestRequestOptions,
+    type FetchLike,
+    type QueryValue,
+    type WebSocketLike
+} from '@/core/transport'
 export { DEFAULT_SNAPSHOT_EVENT_LIMIT, MAX_SNAPSHOT_EVENT_LIMIT } from './types'
 export * from './projections'
 export { nonEmptyString } from './types'
-export * from './wasm'
-export * from './terminal'
+export * from '@/core/wasm'
+export * from '@/core/terminal'

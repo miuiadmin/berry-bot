@@ -21,10 +21,10 @@
 import { ACCESS_TOKEN_PREFIX } from '@/lib/storageKeys'
 import { parseLegacyAccessToken, type LegacyAccessToken } from '@/lib/authConnection'
 import type { AuthResponse } from '@/types/api'
-import type { CoreConfig } from './config'
+import type { CoreConfig } from '@/core/mode'
 import { isRecord } from './projections'
-import { CoreBridgeError, CoreRest, errorMessage, isCoreBridgeError, normalizeHubBaseUrl } from './transport'
-import type { FetchLike } from './transport'
+import { CoreBridgeError, CoreRest, errorMessage, isCoreBridgeError, normalizeHubBaseUrl } from '@/core/transport'
+import type { FetchLike } from '@/core/transport'
 
 export { parseLegacyAccessToken }
 export type { LegacyAccessToken }

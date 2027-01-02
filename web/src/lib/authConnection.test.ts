@@ -10,7 +10,7 @@ import {
     isCoreAuthUnsupportedError,
     readCoreStoredAccessToken
 } from './authConnection'
-import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
+import { CORE_STORAGE_KEYS } from '@/core/mode'
 
 afterEach(() => localStorage.clear())
 

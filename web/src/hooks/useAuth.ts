@@ -10,7 +10,7 @@ import {
     TELEGRAM_AUTH_DISABLED_MESSAGE,
     type AuthConnectionFailure
 } from '@/lib/authConnection'
-import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import {
     buildOfflineCacheScope,
     clearOfflineAuthHint,

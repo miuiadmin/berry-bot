@@ -19,7 +19,8 @@
  *   - `GET /api/usage/summary` maps hub `GET /api/v1/usage` onto the legacy
  *     totals / byModel shape (`daily` and `byAgent` stay empty — the hub has
  *     no per-day / per-agent aggregation).
- *   - The model catalog is the Rust hub's own (`./routes-catalog`).
+ *   - The model catalog is the Rust hub's own: the page's client calls
+ *     `/api/v1/model-catalog*` natively in core mode (no legacy RouteDef).
  *   - Quotas, SQLite storage, agent model config, hub upgrade / db-prune
  *     status, machine recovery and attended upgrades answer safe defaults
  *     (empty) so their pages render without 501s. The real writes

@@ -61,7 +61,7 @@ import type {
 } from './projections'
 import { isTranscriptEventType, noteTranscriptEvent, transcriptSeqOf } from './transcript'
 import type { BerryCoreBridge, ConnectionChangeListener, StateChange, StateChangeListener } from './index'
-import { errorMessage } from './transport'
+import { errorMessage } from '@/core/transport'
 
 const PERMISSION_MODES = new Set([
     'default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan', 'ask', 'debug',

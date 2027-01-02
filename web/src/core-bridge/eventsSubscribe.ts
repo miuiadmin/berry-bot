@@ -2,7 +2,7 @@ import type { SyncEvent } from '@/types/api'
 import { CoreEventHub } from './eventsHub'
 import type { EventListener, GapListener } from './eventsFormatters'
 import type { BerryCoreBridge, ConnectionChangeListener } from './index'
-import { errorMessage } from './transport'
+import { errorMessage } from '@/core/transport'
 import { isRecord, projectSession, projectSessionSummary, type NormalizedSessionDto } from './projections'
 
 // ---------------------------------------------------------------------------

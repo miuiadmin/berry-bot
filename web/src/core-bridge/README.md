@@ -1,6 +1,8 @@
 # `web/src/core-bridge` — 旧 Web → Rust Berry Core (wasm) 桥接（W1 + W1.5 接线 + W1.6 实时事件/工具卡/终端）
 
 > 状态：**W1.6 已落代码（实时事件完整性、工具卡/消息历史、终端 `/ws/v1/terminal` 接入、snapshot 原子落座）**；feature flag 默认 `old`，旧链路零破坏。W1.5-C 真烟测与 Gaps 12 的 hub 跨会话消息 id 阻断缺陷沿用其记录（另见 hub migration `0011_messages_session_scoped_pk`）。
+>
+> **2027-01-02（2.2-W2-03 / W3-02 退场切片）**：原生核心不在 `core-bridge` 里了 —— 模式/地址解析、`/api/v1` REST 与 stream-ticket 传输、Rust wasm core 加载器、`/ws/v1/terminal` 原生终端、多标签存储协调与旧存储回收已迁到 **`web/src/core/`**（`mode.ts`、`transport.ts`、`wasm.ts`、`terminal.ts`、`multiTabSync.ts`、`clientStorage.ts`，生产代码 ≤ 2K LOC，且不得反向依赖本目录，门禁 `no-core-depends-on-bridge`）。Web Push（`/api/v1/push*`）、Bots（`/api/v1/bots*`）与模型目录（`/api/v1/model-catalog*`）的 31 条旧 RouteDef 已从桥中删除，核心模式由 `ApiClient` 直连原生 `/api/v1` REST；`web-parity-baseline` 只剩 102 条待迁旧路由。
 > 设计依据：`/Users/murongcheng/code/test/文档/技术调研/Berry-旧Web改造-W1桥接设计.md`（§2 config/auth、§3 数据分流点、§5 实时/SSE/重连、§6 W1 第一片 + W1.5 接线）。
 > 协议真源：`rust/docs/protocol-v1.md`、`rust/crates/berry-hub/src/*`、`rust/crates/berry-client-core/src/*`、`rust/crates/berry-client-wasm/pkg/*.d.ts`。
 > 投影契约（K1-3）：[`PROJECTION_CONTRACT.md`](./PROJECTION_CONTRACT.md) — 每个旧壳字段对应哪个协议字段 / 测试；桥接不得自行近似协议字段（lint：`scripts/check-pitfalls.ts` 的 `no-bridge-protocol-approximation`）。

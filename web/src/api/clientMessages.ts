@@ -57,7 +57,7 @@ import {
     type ReconcileMark
 } from './reconcilePage'
 import { isAuthRejectionStatus } from '@/lib/authConnection'
-import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import type { LegacyTransport } from '@/core-bridge/facade'
 import type {
     AttachmentMetadata,
@@ -237,6 +237,12 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async unsubscribePushNotifications(payload: PushUnsubscribePayload): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            await this.coreV1Request('DELETE', '/api/v1/push/subscriptions', {
+                body: { endpoint: typeof payload.endpoint === 'string' ? payload.endpoint.trim() : '' }
+            })
+            return
+        }
         await this.request('/api/push/subscribe', {
             method: 'DELETE',
             body: JSON.stringify(payload)

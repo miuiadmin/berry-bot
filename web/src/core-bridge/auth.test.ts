@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CORE_STORAGE_KEYS, resolveCoreConfig } from './config'
+import { CORE_STORAGE_KEYS, resolveCoreConfig } from '@/core/mode'
 import {
     CoreAuth,
     fnv1a32,
@@ -9,7 +9,7 @@ import {
     redactAuthError
 } from './auth'
 import { createFetchRecorder, createMemoryStorage, type FakeHttpHandler } from './__fixtures__/test-doubles'
-import { CoreBridgeError } from './transport'
+import { CoreBridgeError } from '@/core/transport'
 
 const HUB = 'https://hub.test'
 const LEGACY_BASE = 'https://legacy.test'

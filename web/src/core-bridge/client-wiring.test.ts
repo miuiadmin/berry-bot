@@ -6,9 +6,9 @@ import {
     setDefaultLegacyTransport,
     type LegacyTransport
 } from '@/api/client'
-import { resolveCoreConfig } from './config'
+import { resolveCoreConfig } from '@/core/mode'
 import { createCoreFacade } from './facade'
-import { CoreBridgeError } from './transport'
+import { CoreBridgeError } from '@/core/transport'
 import {
     createFetchRecorder,
     createMemoryStorage,
@@ -464,9 +464,6 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
         expect(models.success).toBe(true)
         expect(models.availableModels?.[0]).toMatchObject({ value: 'sonnet', displayName: 'Sonnet' })
 
-        // Bots are the hub's (G-05): its rows, under the old route.
-        expect(await api.listBots()).toMatchObject({ bots: [{ id: 'b1', name: 'Robin', counts: { needsYou: 0 } }] })
-        expect(recorder.requests.some((r) => r.path === '/api/v1/bots' && r.method === 'GET')).toBe(true)
         expect(await api.getSlashCommands('s1')).toEqual({ success: true, commands: [] })
         expect(await api.getSkills('s1')).toEqual({ success: true, skills: [] })
         expect(await api.listSessionTasks('s1')).toEqual({
@@ -479,7 +476,6 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
         expect(await api.getUsageQuotas()).toEqual({ machines: [], updatedAt: 2_222 })
         expect(await api.getMachineRecovery('m1')).toEqual({ items: [] })
         expect(await api.getAgentModelConfig()).toEqual({ config: null, machines: [] })
-        expect(await api.getModelCatalog()).toMatchObject({ disabled: false, catalog: { revision: 4 }, machines: [] })
 
         expect(recorder.requests.every((r) => r.url.startsWith(HUB))).toBe(true)
     })

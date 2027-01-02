@@ -1,6 +1,6 @@
 import { ACCESS_TOKEN_PREFIX } from '@/lib/storageKeys'
 import { clearCoreAuthStorage, readCoreStoredAccessToken } from '@/lib/authConnection'
-import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getTelegramWebApp, isTelegramEnvironment } from './useTelegram'
 import type { AuthSource } from './useAuth'

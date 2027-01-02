@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTerminalSocket } from '@/hooks/useTerminalSocket'
-import { FakeWebSocket } from './__fixtures__/test-doubles'
+import { FakeWebSocket } from '@/core-bridge/__fixtures__/test-doubles'
 import { encodeTerminalInput } from './terminal'
 
 function opened(terminalId: string, cols = 80, rows = 24): Record<string, unknown> {

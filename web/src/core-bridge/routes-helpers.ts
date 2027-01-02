@@ -12,7 +12,7 @@ import { HUB_SCRATCHLIST_ATTACHMENT_PATH_PREFIX } from '@berry/protocol'
 
 import { CoreBridgeError, isRecord } from './index'
 import type { BerryCoreBridge } from './index'
-import type { CoreRest, QueryValue } from './transport'
+import type { CoreRest, QueryValue } from '@/core/transport'
 
 /**
  * Legacy API request as the old `ApiClient` builds it (shared with

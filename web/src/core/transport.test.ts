@@ -6,8 +6,6 @@ import {
     DEFAULT_WRITE_TIMEOUT_MS,
     buildRestUrl,
     buildSubscribeParams,
-    clampSessionListLimit,
-    clampSnapshotLimit,
     deriveClientWsUrl,
     isCoreBridgeError,
     normalizeHubBaseUrl,
@@ -17,7 +15,7 @@ import {
     toLegacyErrorBody,
     wsUrlWithTicket
 } from './transport'
-import { createFetchRecorder, jsonResponse, type RecordedRequest } from './__fixtures__/test-doubles'
+import { createFetchRecorder, jsonResponse, type RecordedRequest } from '@/core-bridge/__fixtures__/test-doubles'
 
 const HUB = 'https://hub.example'
 const TOKEN = 'tok-test-secret'
@@ -111,16 +109,6 @@ describe('URL / WS URL derivation', () => {
         expect(() => buildRestUrl('https://hub.example', 'health')).toThrow(CoreBridgeError)
     })
 
-    it('clamps list/snapshot limits', () => {
-        expect(clampSessionListLimit()).toBe(500)
-        expect(clampSessionListLimit(0)).toBe(1)
-        expect(clampSessionListLimit(9999)).toBe(500)
-        expect(clampSessionListLimit(12.9)).toBe(12)
-        expect(clampSessionListLimit(Number.NaN)).toBe(500)
-        expect(clampSnapshotLimit()).toBe(200)
-        expect(clampSnapshotLimit(1000)).toBe(500)
-        expect(clampSnapshotLimit(-3)).toBe(1)
-    })
 })
 
 describe('subscribe params', () => {
@@ -172,7 +160,7 @@ describe('CoreRest', () => {
             expect(req.method).toBe('GET')
             return { body: { sessions: [], nextCursor: null } }
         })
-        const result = await rest.listSessions()
+        const result = await rest.request('GET', '/api/v1/sessions', { query: { limit: 500 } })
         expect(result).toEqual({ sessions: [], nextCursor: null })
         expect(requests).toHaveLength(1)
         const req = requests[0]!
@@ -185,19 +173,19 @@ describe('CoreRest', () => {
 
     it('omits Authorization when no token is configured and passes explicit query options', async () => {
         const { rest, requests } = makeRest(() => ({ body: { sessions: [] } }), { token: null })
-        await rest.listSessions({ limit: 25, namespace: 'work', archived: 'only', pinned: true })
+        await rest.request('GET', '/api/v1/sessions', { query: { limit: 25, namespace: 'work', archived: 'only', pinned: true } })
         const req = requests[0]!
         expect(req.headers.authorization).toBeUndefined()
         expect(req.query).toEqual({ limit: '25', namespace: 'work', archived: 'only', pinned: 'true' })
         rest.setToken('later-token')
         expect(rest.hasToken()).toBe(true)
-        await rest.health()
+        await rest.request('GET', '/health')
         expect(requests[1]!.headers.authorization).toBe('Bearer later-token')
     })
 
     it('POSTs JSON bodies with content-type and accepts 202 command responses', async () => {
         const { rest, requests } = makeRest(() => ({ status: 202, statusText: 'Accepted', body: { commandId: 'cmd-1', state: 'dispatched' } }))
-        const result = await rest.prompt('s1', { prompt: 'hello', clientMessageId: 'cid-1' })
+        const result = await rest.request('POST', '/api/v1/sessions/s1/prompt', { body: { prompt: 'hello', clientMessageId: 'cid-1' } })
         expect(result).toEqual({ commandId: 'cmd-1', state: 'dispatched' })
         const req = requests[0]!
         expect(req.method).toBe('POST')
@@ -208,10 +196,10 @@ describe('CoreRest', () => {
 
     it('encodes session/request ids in paths', async () => {
         const { rest, requests } = makeRest(() => ({ status: 202, body: { commandId: 'c', state: 'dispatched' } }))
-        await rest.prompt('s/1 x', { prompt: 'hi' })
-        await rest.respondPermission('s/1 x', 'req/2 y', { optionId: 'allow_once' })
-        await rest.respondQuestion('s1', 'q/3', { answers: null })
-        await rest.cancel('s1', { reason: 'user' })
+        await rest.request('POST', '/api/v1/sessions/s%2F1%20x/prompt', { body: { prompt: 'hi' } })
+        await rest.request('POST', '/api/v1/sessions/s%2F1%20x/permissions/req%2F2%20y', { body: { optionId: 'allow_once' } })
+        await rest.request('POST', '/api/v1/sessions/s1/questions/q%2F3', { body: { answers: null } })
+        await rest.request('POST', '/api/v1/sessions/s1/cancel', { body: { reason: 'user' } })
         expect(requests.map((r) => r.path)).toEqual([
             '/api/v1/sessions/s%2F1%20x/prompt',
             '/api/v1/sessions/s%2F1%20x/permissions/req%2F2%20y',
@@ -224,7 +212,7 @@ describe('CoreRest', () => {
         const { rest } = makeRest(() => ({ status: 401, statusText: 'Unauthorized', body: { error: { code: 'invalid_credentials', message: 'bad token' } } }))
         let caught: unknown
         try {
-            await rest.listSessions()
+            await rest.request('GET', '/api/v1/sessions')
         } catch (error) {
             caught = error
         }
@@ -250,7 +238,7 @@ describe('CoreRest', () => {
             const { rest } = makeRest(() => ({ status: scenario.status, body: scenario.body }))
             let caught: unknown
             try {
-                await rest.listSessions()
+                await rest.request('GET', '/api/v1/sessions')
             } catch (error) {
                 caught = error
             }
@@ -267,7 +255,7 @@ describe('CoreRest', () => {
         const { rest } = makeRest(() => ({ throw: new TypeError('fetch failed') }))
         let caught: unknown
         try {
-            await rest.listSessions()
+            await rest.request('GET', '/api/v1/sessions')
         } catch (error) {
             caught = error
         }
@@ -284,7 +272,7 @@ describe('CoreRest', () => {
         const { rest } = makeRest(() => ({ status: 200, text: '<html>not json</html>' }))
         let caught: unknown
         try {
-            await rest.listSessions()
+            await rest.request('GET', '/api/v1/sessions')
         } catch (error) {
             caught = error
         }
@@ -295,8 +283,8 @@ describe('CoreRest', () => {
 
     it('returns undefined for 204 and empty bodies', async () => {
         const { rest } = makeRest((req) => (req.path.endsWith('/cancel') ? { status: 204 } : { status: 200, text: '' }))
-        await expect(rest.cancel('s1')).resolves.toBeUndefined()
-        await expect(rest.listSessions()).resolves.toBeUndefined()
+        await expect(rest.request('POST', '/api/v1/sessions/s1/cancel', { body: {} })).resolves.toBeUndefined()
+        await expect(rest.request('GET', '/api/v1/sessions')).resolves.toBeUndefined()
     })
 
     it('applies default read/write timeouts and maps timeouts to status 0 code timeout', async () => {
@@ -321,7 +309,7 @@ describe('CoreRest', () => {
         })
         let caught: unknown
         try {
-            await rest.listSessions()
+            await rest.request('GET', '/api/v1/sessions')
         } catch (error) {
             caught = error
         }
@@ -354,7 +342,7 @@ describe('CoreRest', () => {
         controller.abort()
         let caught: unknown
         try {
-            await rest.listSessions({ signal: controller.signal })
+            await rest.request('GET', '/api/v1/sessions', { signal: controller.signal })
         } catch (error) {
             caught = error
         }
@@ -366,20 +354,10 @@ describe('CoreRest', () => {
 
     it('throws on invalid path or missing id arguments', async () => {
         const { rest, requests } = makeRest(() => ({ body: {} }))
-        await expect(rest.getSnapshot('   ')).rejects.toMatchObject({ code: 'invalid_argument' })
-        await expect(rest.respondPermission('s1', '', {})).rejects.toMatchObject({ code: 'invalid_argument' })
         await expect(rest.request('GET', 'api/v1/x')).rejects.toMatchObject({ code: 'invalid_argument' })
         expect(requests).toHaveLength(0)
     })
 
-    it('getSnapshot clamps limit and encodes the session id', async () => {
-        const { rest, requests } = makeRest(() => ({ body: { session: { id: 's1' }, cursor: { epoch: 1, seq: 0 }, recentEvents: [], state: {} } }))
-        await rest.getSnapshot('s 1', { limit: 999 })
-        expect(requests[0]!.path).toBe('/api/v1/sessions/s%201/snapshot')
-        expect(requests[0]!.query).toEqual({ limit: '500' })
-        await rest.getSnapshot('s1')
-        expect(requests[1]!.query).toEqual({ limit: '200' })
-    })
 
     it('uses message-origin errors only from path, never headers', async () => {
         const handler = (req: RecordedRequest) => {
@@ -387,12 +365,12 @@ describe('CoreRest', () => {
             return { status: 200, body: { ok: true } }
         }
         const { rest } = makeRest(handler)
-        await rest.listSessions()
+        await rest.request('GET', '/api/v1/sessions')
         const ok = jsonResponse({ ok: true })
         expect(ok.ok).toBe(true)
         let caught: unknown
         try {
-            await rest.prompt('s1', { prompt: 'x' })
+            await rest.request('POST', '/api/v1/sessions/s1/prompt', { body: { prompt: 'x' } })
         } catch (error) {
             caught = error
         }

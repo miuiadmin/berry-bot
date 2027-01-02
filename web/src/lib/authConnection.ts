@@ -1,4 +1,4 @@
-import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
+import { CORE_STORAGE_KEYS } from '@/core/mode'
 
 export const TELEGRAM_AUTH_DISABLED_MESSAGE = 'Telegram authentication is disabled. Configure TELEGRAM_BOT_TOKEN.'
 export type AuthConnectionFailure = { status?: number; diagnostic?: string }

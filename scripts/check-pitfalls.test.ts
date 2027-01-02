@@ -229,6 +229,19 @@ describe('no-bridge-protocol-approximation', () => {
     })
 })
 
+describe('no-core-depends-on-bridge', () => {
+    it('catches the native core importing the retiring legacy bridge', () => {
+        expect(hits('no-core-depends-on-bridge', 'web/src/core/transport.ts', "import { isRecord } from '@/core-bridge/projections'")).toHaveLength(1)
+        expect(hits('no-core-depends-on-bridge', 'web/src/core/mode.ts', "import { x } from '../core-bridge/facade'")).toHaveLength(1)
+    })
+
+    it('accepts the bridge importing the native core, and the core alone', () => {
+        expect(hits('no-core-depends-on-bridge', 'web/src/core/transport.ts', "import { CoreBridgeError } from '@/core/transport'")).toHaveLength(0)
+        expect(hits('no-core-depends-on-bridge', 'web/src/core/transport.ts', "// the legacy bridge is not imported here")).toHaveLength(0)
+        expect(hits('no-core-depends-on-bridge', 'web/src/core/transport.test.ts', "import { x } from '@/core-bridge/index'")).toHaveLength(0)
+    })
+})
+
 describe('no-new-legacy-hapi-identifier', () => {
     it('catches a new launchd label, unit name or data path spelled with the pre-rename hapi name', () => {
         expect(hits('no-new-legacy-hapi-identifier', 'cli/src/runner/newThing.ts', "const label = 'com.hapi.watchdog'")).toHaveLength(1)

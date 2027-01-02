@@ -12,7 +12,7 @@
  * The endpoints' own authorization stays the real enforcement; this gate
  * only decides which owner-only settings pages and controls are shown.
  */
-import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
+import { CORE_STORAGE_KEYS } from '@/core/mode'
 
 function decodeJwtNamespace(token: string): string | null {
     try {

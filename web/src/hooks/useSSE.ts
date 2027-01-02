@@ -71,7 +71,7 @@ import {
     type GlobalSseLeaderHandle
 } from '@/lib/globalSseLeader'
 import { getConfiguredEndpointPool, type EndpointPool } from '@/lib/endpointPool'
-import { isCoreModeEnabled } from '@/core-bridge/config'
+import { isCoreModeEnabled } from '@/core/mode'
 
 // Pure patch-application rules live in @/lib/sessionPatch (React-free, shared
 // with the fixture generator); re-exported here so hook consumers and existing

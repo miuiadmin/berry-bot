@@ -8,8 +8,8 @@
  * `sessions_changed`, `bots_changed`, `scope_subscribed`, `error`).
  */
 
-import type { ClientHandle } from '../wasm'
-import type { FetchLike } from '../transport'
+import type { ClientHandle } from '@/core/wasm'
+import type { FetchLike } from '@/core/transport'
 import type { StateChange } from '../index'
 import { FakeWebSocket } from './test-doubles'
 import type { RecordedRequest } from './test-doubles'

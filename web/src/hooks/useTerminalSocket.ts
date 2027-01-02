@@ -3,7 +3,7 @@ import {
     createCoreTerminalClient,
     type CoreTerminalClient,
     type CoreTerminalEvent
-} from '@/core-bridge/terminal'
+} from '@/core/terminal'
 
 export const TERMINAL_RECONNECT_MAX_DELAY_MS = 30_000
 export const TERMINAL_READY_TIMEOUT_MS = 15_000

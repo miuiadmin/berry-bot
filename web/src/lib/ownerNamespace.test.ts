@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
+import { CORE_STORAGE_KEYS } from '@/core/mode'
 import { getOwnerNamespace, isOwnerToken } from './ownerNamespace'
 
 function jwtWithNs(ns: string): string {

@@ -3,7 +3,7 @@
  *
  * The conversation cache is the one thing the app keeps there that is worth megabytes and worth nothing once
  * dropped, so it is what makes room. So are the session rows an earlier client core wrote there and nothing
- * reads any more (core-bridge/clientStorage) — a full store is not always of this build's making. This stands
+ * reads any more (core/clientStorage) — a full store is not always of this build's making. This stands
  * apart from the stores that ask for room — the read marks, the send outbox — so that they do not have to know
  * what is kept there.
  */

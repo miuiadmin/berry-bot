@@ -57,7 +57,7 @@ import {
     type ReconcileMark
 } from './reconcilePage'
 import { isAuthRejectionStatus } from '@/lib/authConnection'
-import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import type { LegacyTransport } from '@/core-bridge/facade'
 import type {
     AttachmentMetadata,
@@ -498,10 +498,16 @@ export class ApiClientActions extends ApiClientMessages {
     // callers refetch the item list and the needs-you feed after a write.
 
     async listBots(options?: { signal?: AbortSignal }): Promise<BotListResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotListResponse>('GET', '/api/v1/bots', options)
+        }
         return await this.request<BotListResponse>('/api/bots', options)
     }
 
     async createBot(request: CreateBotRequest): Promise<BotResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotResponse>('POST', '/api/v1/bots', { body: request })
+        }
         return await this.request<BotResponse>('/api/bots', {
             method: 'POST',
             body: JSON.stringify(request)
@@ -509,11 +515,19 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async getBot(botId: string, options?: { signal?: AbortSignal }): Promise<BotResponse> {
-        return await this.request<BotResponse>(`/api/bots/${encodeURIComponent(botId)}`, options)
+        const id = encodeURIComponent(botId)
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotResponse>('GET', `/api/v1/bots/${id}`, options)
+        }
+        return await this.request<BotResponse>(`/api/bots/${id}`, options)
     }
 
     async updateBot(botId: string, request: UpdateBotRequest): Promise<BotResponse> {
-        return await this.request<BotResponse>(`/api/bots/${encodeURIComponent(botId)}`, {
+        const id = encodeURIComponent(botId)
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotResponse>('PATCH', `/api/v1/bots/${id}`, { body: request })
+        }
+        return await this.request<BotResponse>(`/api/bots/${id}`, {
             method: 'PATCH',
             body: JSON.stringify(request)
         })
@@ -521,14 +535,26 @@ export class ApiClientActions extends ApiClientMessages {
 
     /** Archives the bot; its home chat and worker sessions are kept. */
     async deleteBot(botId: string): Promise<BotDeletedResponse> {
-        return await this.request<BotDeletedResponse>(`/api/bots/${encodeURIComponent(botId)}`, { method: 'DELETE' })
+        const id = encodeURIComponent(botId)
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotDeletedResponse>('DELETE', `/api/v1/bots/${id}`)
+        }
+        return await this.request<BotDeletedResponse>(`/api/bots/${id}`, { method: 'DELETE' })
     }
 
     async listBotItems(botId: string, options?: { signal?: AbortSignal }): Promise<BotItemListResponse> {
+        const path = `/api/v1/bots/${encodeURIComponent(botId)}/items`
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotItemListResponse>('GET', path, options)
+        }
         return await this.request<BotItemListResponse>(`/api/bots/${encodeURIComponent(botId)}/items`, options)
     }
 
     async createBotItem(botId: string, request: CreateBotItemRequest): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            await this.coreV1Request('POST', `/api/v1/bots/${encodeURIComponent(botId)}/items`, { body: request })
+            return
+        }
         await this.request(`/api/bots/${encodeURIComponent(botId)}/items`, {
             method: 'POST',
             body: JSON.stringify(request)
@@ -536,6 +562,14 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async updateBotItem(botId: string, itemId: string, request: UpdateBotItemRequest): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            await this.coreV1Request(
+                'PATCH',
+                `/api/v1/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}`,
+                { body: request }
+            )
+            return
+        }
         await this.request(`/api/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}`, {
             method: 'PATCH',
             body: JSON.stringify(request)
@@ -544,6 +578,14 @@ export class ApiClientActions extends ApiClientMessages {
 
     /** Puts the item to the owner; only the bot's home chat may call it. */
     async askBotItem(botId: string, itemId: string, request: BotItemAskRequest): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            await this.coreV1Request(
+                'POST',
+                `/api/v1/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}/ask`,
+                { body: request }
+            )
+            return
+        }
         await this.request(`/api/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}/ask`, {
             method: 'POST',
             body: JSON.stringify(request)
@@ -552,13 +594,29 @@ export class ApiClientActions extends ApiClientMessages {
 
     /** An owner's comment; the hub relays it into the home chat as a new message. */
     async commentBotItem(botId: string, itemId: string, text: string): Promise<void> {
+        const body = { text } satisfies BotItemCommentRequest
+        if (this.usesNativeCoreRoutes()) {
+            await this.coreV1Request(
+                'POST',
+                `/api/v1/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}/comments`,
+                { body }
+            )
+            return
+        }
         await this.request(`/api/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}/comments`, {
             method: 'POST',
-            body: JSON.stringify({ text } satisfies BotItemCommentRequest)
+            body: JSON.stringify(body)
         })
     }
 
     async listBotItemEvents(botId: string, itemId: string, options?: { signal?: AbortSignal }): Promise<BotItemEventsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotItemEventsResponse>(
+                'GET',
+                `/api/v1/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}/events`,
+                options
+            )
+        }
         return await this.request<BotItemEventsResponse>(
             `/api/bots/${encodeURIComponent(botId)}/items/${encodeURIComponent(itemId)}/events`,
             options
@@ -566,10 +624,24 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async listBotNeedsYou(botId: string, options?: { signal?: AbortSignal }): Promise<NeedsYouResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<NeedsYouResponse>(
+                'GET',
+                `/api/v1/bots/${encodeURIComponent(botId)}/needs-you`,
+                options
+            )
+        }
         return await this.request<NeedsYouResponse>(`/api/bots/${encodeURIComponent(botId)}/needs-you`, options)
     }
 
     async listBotWorkers(botId: string, options?: { signal?: AbortSignal }): Promise<BotWorkersResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<BotWorkersResponse>(
+                'GET',
+                `/api/v1/bots/${encodeURIComponent(botId)}/workers`,
+                options
+            )
+        }
         return await this.request<BotWorkersResponse>(`/api/bots/${encodeURIComponent(botId)}/workers`, options)
     }
 
@@ -1130,6 +1202,9 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async getModelCatalog(options?: { signal?: AbortSignal }): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus('GET', '/api/v1/model-catalog', options)
+        }
         return await this.request<ModelCatalogStatusResponse>('/api/model-catalog', options)
     }
 
@@ -1139,6 +1214,12 @@ export class ApiClientActions extends ApiClientMessages {
      * or anything that was said.
      */
     async getModelCatalogCalls(machineId: string, options?: { signal?: AbortSignal }): Promise<ModelCallAuditResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreV1Request<ModelCallAuditResponse>('GET', '/api/v1/model-catalog/calls', {
+                query: { machineId },
+                ...(options?.signal ? { signal: options.signal } : {})
+            })
+        }
         return await this.request<ModelCallAuditResponse>(
             `/api/model-catalog/calls?machineId=${encodeURIComponent(machineId)}`,
             options
@@ -1149,6 +1230,13 @@ export class ApiClientActions extends ApiClientMessages {
         sourceId: string,
         payload: UpdateModelCatalogSourceRequest
     ): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus(
+                'PATCH',
+                `/api/v1/model-catalog/sources/${encodeURIComponent(sourceId)}`,
+                { body: payload }
+            )
+        }
         return await this.request<ModelCatalogStatusResponse>(
             `/api/model-catalog/sources/${encodeURIComponent(sourceId)}`,
             {
@@ -1159,6 +1247,9 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async addModelCatalogModel(payload: AddModelCatalogModelRequest): Promise<ModelCatalogStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await this.coreCatalogStatus('POST', '/api/v1/model-catalog/models', { body: payload })
+        }
         return await this.request<ModelCatalogStatusResponse>('/api/model-catalog/models', {
             method: 'POST',
             body: JSON.stringify(payload),

@@ -1,5 +1,5 @@
 import type { ApiClient } from '@/api/client'
-import { isCoreModeEnabled } from '@/core-bridge/config'
+import { isCoreModeEnabled } from '@/core/mode'
 import { INITIAL_PAGE_SIZE, getReconcileManifestEpoch, noteSessionTap } from '@/lib/windowStoreBridge'
 import { noteWarmupTap } from '@/lib/sessionPageWarmup'
 import { prepareSessionOpenResourceTimings } from '@/lib/sessionOpenTrace'

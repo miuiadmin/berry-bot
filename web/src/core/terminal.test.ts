@@ -8,7 +8,7 @@ import {
     encodeTerminalInput,
     type CoreTerminalEvent
 } from './terminal'
-import { createFakeWebSocketFactory, FakeWebSocket } from './__fixtures__/test-doubles'
+import { createFakeWebSocketFactory, FakeWebSocket } from '@/core-bridge/__fixtures__/test-doubles'
 
 function utf8Base64(text: string): string {
     const bytes = new TextEncoder().encode(text)

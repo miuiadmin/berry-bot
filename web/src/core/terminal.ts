@@ -36,7 +36,7 @@
  *     it below; the page's terminal is not re-created on a reconnect.
  */
 
-import { resolveCoreConfig } from './config'
+import { resolveCoreConfig } from './mode'
 import { deriveClientWsUrl, mintStreamTicket as defaultMintStreamTicket, normalizeHubBaseUrl, wsUrlWithTicket } from './transport'
 import type { WebSocketLike } from './transport'
 

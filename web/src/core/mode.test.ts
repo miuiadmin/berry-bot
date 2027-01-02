@@ -7,9 +7,9 @@ import {
     resolveCoreConfig,
     setStoredCoreHubUrl,
     setStoredCoreMode
-} from './config'
-import type { CoreConfigInput } from './config'
-import { createMemoryStorage } from './__fixtures__/test-doubles'
+} from './mode'
+import type { CoreConfigInput } from './mode'
+import { createMemoryStorage } from '@/core-bridge/__fixtures__/test-doubles'
 
 const LOCATION = { origin: 'https://berry.example', protocol: 'https:', search: '' }
 

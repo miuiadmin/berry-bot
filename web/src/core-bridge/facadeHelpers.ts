@@ -12,77 +12,40 @@
  * `activeBridge`, `dispose`) and the auth bridge (`CoreAuth`).
  */
 
-import { AGENT_MESSAGE_PAYLOAD_TYPE, DEFAULT_PR_CHIP_DISPLAY } from '@berry/protocol'
+import {
+    DEFAULT_PR_CHIP_DISPLAY
+} from '@berry/protocol'
 import { sortSessionSummaries } from '@/lib/sessionListOrder'
 import type { PrChipDisplayProfile, MachineMetadata } from '@berry/protocol'
 import type {
-    AuthResponse,
     HubHealthResponse,
     Machine,
     MachineHealth,
-    MessagesResponse,
     Session,
-    SessionSummary,
-    SyncEvent
+    SessionSummary
 } from '@/types/api'
-import { CoreAuth, parseLegacyAccessToken } from './auth'
-import { reclaimDeadClientStorage } from './clientStorage'
-import { isCoreModeEnabled, resolveCoreConfig } from './config'
-import type { CoreConfig, CoreConfigInput } from './config'
-import { publishBridgeEvent } from './events'
-import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCache'
-import { recordSlowOperation } from '@/lib/webDiagnostics'
-import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
-import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
-import type { LegacyTransportRequest } from './routes-helpers'
-export type { LegacyTransportRequest } from './routes-helpers'
-import { catalogRoutes } from './routes-catalog'
-import { searchRoutes } from './routes-search'
-import { sessionRoutes, setSessionEffort } from './routes-sessions'
-import { settingsRoutes } from './routes-settings'
-import { machineRoutes } from './routes-machine'
-import { pushRoutes } from './routes-push'
-import { draftRoutes } from './routes-drafts'
-import { maintenanceRoutes } from './routes-maintenance'
-import { sessionOpsRoutes } from './routes-session-ops'
-import { agentSessionRoutes } from './routes-agent-sessions'
-import { taskRoutes } from './routes-tasks'
 import {
-    ServedSchedules,
-    oneShotTaskBody,
-    pendingScheduledTask,
-    pendingScheduledTasks,
-    readScheduledSend,
-    scheduledRow,
-    scheduledTaskIdFor,
-    settleGoneSchedules,
-    taskIdOfScheduledMessage
-} from './scheduled-send'
-import { botRoutes } from './routes-bots'
+    CoreAuth
+} from './auth'
+import {
+    hubFileIdOfPath
+} from './routes-helpers'
+import type { CoreFacade as FacadeHost, LegacyTransportRequest } from './routes-helpers'
+export type { LegacyTransportRequest } from './routes-helpers'
 import {
     BerryCoreBridge,
     CoreBridgeError,
-    CoreRest,
-    buildRestUrl,
-    createBerryCoreBridge,
     isCoreBridgeError,
     isRecord,
-    projectMessages,
-    projectSession,
     projectSessionSummary,
-    projectSessionView,
-    toLegacyErrorBody
+    projectSessionView
 } from './index'
 import type {
-    BerryCoreBridgeOptions,
     CoreSessionViewModel,
-    FetchLike,
     LegacySession,
     LegacySessionSummary,
     NormalizedSessionDto,
-    ProjectionContext,
-    QueryValue,
-    WebSocketLike
+    ProjectionContext
 } from './index'
 
 // ---------------------------------------------------------------------------
@@ -90,7 +53,11 @@ import type {
 // ---------------------------------------------------------------------------
 
 
-import type { CoreFacade as FacadeHost, HandlerResult, RouteContext, RouteDef } from './routes-helpers'
+import type {
+    HandlerResult,
+    RouteContext,
+    RouteDef
+} from './routes-helpers'
 export type { FacadeHost, HandlerResult, RouteContext, RouteDef }
 
 export function decodeSegment(raw: string): string {

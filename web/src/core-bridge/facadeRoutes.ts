@@ -7,18 +7,15 @@ import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, project
 import { projectArtifactFile } from './projectionSession'
 import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
-import { catalogRoutes } from './routes-catalog'
 import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
 import { settingsRoutes } from './routes-settings'
 import { machineRoutes } from './routes-machine'
-import { pushRoutes } from './routes-push'
 import { draftRoutes } from './routes-drafts'
 import { maintenanceRoutes } from './routes-maintenance'
 import { sessionOpsRoutes } from './routes-session-ops'
 import { agentSessionRoutes } from './routes-agent-sessions'
 import { taskRoutes } from './routes-tasks'
-import { botRoutes } from './routes-bots'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
 import {
     oneShotTaskBody,
@@ -143,7 +140,6 @@ export const routes: RouteDef[] = [
     ...machineRoutes,
     ...agentSessionRoutes,
     ...searchRoutes,
-    ...pushRoutes,
     ...degradeRoutes,
     {
         method: 'GET',
@@ -707,9 +703,7 @@ export const routes: RouteDef[] = [
     // Session tasks (C-06, H-14): the hub's scheduler behind the old routes.
     ...taskRoutes,
     // Bots (G-05, H-15): the hub's own routes under the old names.
-    ...botRoutes,
     // W2.3 the model catalog: the Rust hub's own routes under their old names.
-    ...catalogRoutes,
     // W1.6 settings / usage / maintenance safe routes.
     ...settingsRoutes
 ]

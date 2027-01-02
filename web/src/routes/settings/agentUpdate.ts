@@ -1,5 +1,5 @@
 
-import { isCoreModeEnabled } from '@/core-bridge/config'
+import { isCoreModeEnabled } from '@/core/mode'
 
 const AGENT_UPDATE_CHECK_TIMEOUT_MS = 8000
 // This same-origin public index is a display hint, never an install source. The

@@ -13,10 +13,10 @@ import {
     projectMachine,
     toFetchResponse
 } from './facade'
-import { resolveCoreConfig, type CoreConfig } from './config'
+import { resolveCoreConfig, type CoreConfig } from '@/core/mode'
 import { noticeLineId, projectNoticeLine, projectSessionView } from './projections'
 import type { CoreSessionViewModel, NormalizedSessionDto, NormalizedSessionView } from './projections'
-import { CoreBridgeError } from './transport'
+import { CoreBridgeError } from '@/core/transport'
 import { projectHostHealth } from './facadeHelpers'
 import { isSessionRecord } from '@/lib/protocolLite'
 import { subscribeCoreEvents } from './events'
@@ -1278,7 +1278,7 @@ describe('legacy route table — writes and permissions', () => {
         expect(h.facade.supportsLegacyRoute('GET', '/api/sessions')).toBe(true)
         expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/messages?limit=20')).toBe(true)
         expect(h.facade.supportsLegacyRoute('POST', '/api/auth')).toBe(true)
-        expect(h.facade.supportsLegacyRoute('GET', '/api/bots')).toBe(true)
+        expect(h.facade.supportsLegacyRoute('GET', '/api/bots')).toBe(false)
         expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/export')).toBe(true)
         expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/agent-directory')).toBe(false)
     })

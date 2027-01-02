@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
-import { isCoreModeEnabled } from '@/core-bridge/config'
+import { isCoreModeEnabled } from '@/core/mode'
 import { extractTelemetryCapability, probeCapability } from './negotiate'
 import { captureEvent, queuedEventsForTest } from './queue'
 import { state } from './state'
@@ -19,7 +19,7 @@ import { installTelemetry } from './index'
  * single fetch point.
  */
 
-vi.mock('@/core-bridge/config', () => ({ isCoreModeEnabled: vi.fn(() => false) }))
+vi.mock('@/core/mode', () => ({ isCoreModeEnabled: vi.fn(() => false) }))
 
 let kit: TelemetryFetchKit
 
