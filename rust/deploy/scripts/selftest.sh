@@ -384,6 +384,93 @@ test_restore_drill() {
   local t; t="$(mktemp -d "${TMPDIR:-/tmp}/berry-selftest-drill.XXXXXX")"
   expect_rc 2 "没有备份目录 → exit 2" bash "$SCRIPT_DIR/restore-drill.sh" --backup "$t/nope"
   expect_rc 2 "拒绝运行栈端口 33308" bash "$SCRIPT_DIR/restore-drill.sh" --backup "$t" --port 33308
+
+  # Sandbox end-to-end restore drill: fake docker + fake blob/mysql data +
+  # fake hub that only answers /health ok+dbOk on the injected bind port.
+  local b="$t/backup" fx="$t/fakebin" sha
+  sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  mkdir -p "$b" "$fx" "$t/blobs-src/blobs/${sha:0:2}" "$t/work"
+  printf 'SELECT 1;\n' | gzip -c > "$b/mysql-berry-20260101-000000.sql.gz"
+  printf 'blob-data' > "$t/blobs-src/blobs/${sha:0:2}/$sha"
+  tar -czf "$b/blobs.tar.gz" -C "$t/blobs-src" blobs
+  printf 'mysql_dsn_db=berry\nbackup_time=2026-01-01T00:00:00Z\n' > "$b/MANIFEST.txt"
+  ( cd "$b" && { for f in mysql-*.sql.gz blobs.tar.gz MANIFEST.txt; do
+      if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$f";
+      else printf '%s  %s\n' "$(shasum -a 256 "$f" | awk '{print $1}')" "$f"; fi
+    done; } > SHA256SUMS )
+  cat > "$fx/docker" <<'EOF'
+#!/usr/bin/env bash
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  ps) exit 0 ;;
+  run|rm|logs) exit 0 ;;
+  exec)
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -i|-t) shift ;;
+        --*) shift ;;
+        *) break ;;
+      esac
+    done
+    container="${1:-}"; shift || true
+    if [ "${1:-}" = "mysqladmin" ]; then exit 0; fi
+    if [ "${1:-}" = "mysql" ]; then
+      query=""
+      prev=""
+      had_e=0
+      for arg in "$@"; do
+        if [ "$prev" = "-e" ]; then query="$arg"; had_e=1; fi
+        prev="$arg"
+      done
+      if [ "$had_e" = 0 ]; then cat >/dev/null; exit 0; fi
+      case "$query" in
+        *"SELECT DISTINCT sha256"*) echo "$FAKE_BLOB_SHA" ;;
+        *"SELECT COUNT(*) FROM _sqlx_migrations"*) case "$query" in *"success = 0"*) echo 0 ;; *) echo 1 ;; esac ;;
+        *"COALESCE(MAX(version), 0)"*) echo 49 ;;
+        *"FROM sessions"*) echo 1 ;;
+        *"FROM messages"*) echo 1 ;;
+        *"FROM session_events"*) echo 1 ;;
+        *"FROM machines"*) echo 1 ;;
+        *"FROM users"*) echo 1 ;;
+        *"FROM files"*) echo 0 ;;
+        *"FROM message_search"*) echo 1 ;;
+        *) exit 0 ;;
+      esac
+      exit 0
+    fi
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+  cat > "$t/fake-hub" <<'EOF'
+#!/usr/bin/env python3
+import json, os, http.server
+host, port = os.environ["BERRY_HUB_BIND"].split(":")
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            body = json.dumps({"status": "ok", "dbOk": True, "version": "test", "build": "test"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404); self.end_headers()
+    def log_message(self, *args):
+        pass
+http.server.ThreadingHTTPServer((host, int(port)), Handler).serve_forever()
+EOF
+  chmod +x "$fx/docker" "$t/fake-hub"
+  local drill_port out
+  drill_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  out="$(PATH="$fx:$PATH" FAKE_BLOB_SHA="$sha" bash "$SCRIPT_DIR/restore-drill.sh" \
+      --backup "$b" --port "$drill_port" --work-dir "$t/work" --hub-bin "$t/fake-hub" 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" = 0 ] && printf '%s' "$out" | grep -q "hub 对着恢复库起来且 /health ok"; then
+    ok "restore-drill 沙盒全链路（SHA 校验 / 假 docker 还原 / blobs 对账 / 假 hub /health 200 ok）"
+  else
+    bad "restore-drill 沙盒演练失败（rc=$rc）："; printf '%s\n' "$out" | tail -15 >&2
+  fi
   rm -rf "$t"
 }
 
