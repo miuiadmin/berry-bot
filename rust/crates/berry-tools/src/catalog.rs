@@ -41,7 +41,7 @@ impl HubRoute {
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
     pub name: &'static str,
-    /// Short human title for MCP bridge listings.
+    /// Short human title for catalog listings.
     pub title: &'static str,
     pub description: &'static str,
     pub site: ExecutionSite,
@@ -110,20 +110,9 @@ impl ToolSpec {
             "annotations": self.annotations,
         })
     }
-
-    /// Render the MCP bridge `tools/list` entry (with short title).
-    pub fn to_bridge_wire(&self) -> Value {
-        json!({
-            "name": self.name,
-            "title": self.title,
-            "description": self.description,
-            "annotations": self.annotations,
-            "inputSchema": self.input_schema(),
-        })
-    }
 }
 
-/// Tool-name constants shared by CLI, bridge, ToolTransport and Hub.
+/// Tool-name constants shared by CLI, ToolTransport and Hub.
 pub mod names {
     pub const CHANGE_TITLE: &str = "change_title";
     pub const NOTIFY: &str = "notify";
@@ -152,37 +141,6 @@ pub mod names {
     pub const SEARCH_CONTENT: &str = "search_content";
     pub const LOCAL_PING: &str = "local/ping";
 }
-
-/// Order the MCP bridge lists an ordinary session's tools (`session_tools`).
-pub const SESSION_TOOL_ORDER: &[&str] = &[
-    names::CHANGE_TITLE,
-    names::LIST_PEERS,
-    names::INSPECT_PEER,
-    names::PING_PEER,
-    names::SESSION_JOB,
-    names::NOTIFY,
-    names::SPAWN_PEER,
-    names::SEND_FILE,
-    names::FILE_PUT,
-    names::FILE_GET,
-    names::FILE_LS,
-];
-
-/// Order the MCP bridge lists a bot home chat's tools (`bot_tools`).
-pub const BOT_TOOL_ORDER: &[&str] = &[
-    names::BOT_ITEM,
-    names::BOT_TASK,
-    names::LIST_PEERS,
-    names::INSPECT_PEER,
-    names::PING_PEER,
-    names::SPAWN_PEER,
-    names::ANSWER_PEER,
-    names::NOTIFY,
-];
-
-/// Local tools always exposed by the MCP bridge (no hub token needed).
-pub const CORE_LOCAL_TOOL_ORDER: &[&str] =
-    &[names::SKILL_LOOKUP, names::SKILL_LIST, names::DISPLAY_IMAGE];
 
 /// Order the Runner `ToolTransport` lists `local/*` tools.
 pub const LOCAL_TRANSPORT_TOOL_ORDER: &[&str] = &[
@@ -644,14 +602,6 @@ pub fn specs_in_order(order: &[&str]) -> Vec<&'static ToolSpec> {
         .collect()
 }
 
-pub fn is_session_tool_name(name: &str) -> bool {
-    SESSION_TOOL_ORDER.contains(&name)
-}
-
-pub fn is_bot_tool_name(name: &str) -> bool {
-    BOT_TOOL_ORDER.contains(&name)
-}
-
 pub fn is_peer_tool_name(name: &str) -> bool {
     PEER_TOOL_NAMES.contains(&name)
 }
@@ -738,15 +688,16 @@ mod tests {
                 }
             }
         }
-        for name in SESSION_TOOL_ORDER
-            .iter()
-            .chain(BOT_TOOL_ORDER)
-            .chain(CORE_LOCAL_TOOL_ORDER)
-            .chain(LOCAL_TRANSPORT_TOOL_ORDER)
-        {
+        for name in LOCAL_TRANSPORT_TOOL_ORDER {
             assert!(
                 lookup_tool(name).is_some(),
                 "group references unknown tool {name}"
+            );
+        }
+        for name in PEER_TOOL_NAMES {
+            assert!(
+                lookup_tool(name).is_some(),
+                "peer group references unknown tool {name}"
             );
         }
     }

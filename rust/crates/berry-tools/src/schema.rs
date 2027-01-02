@@ -1,4 +1,4 @@
-//! JSON schemas for every Berry tool (single source for MCP bridge,
+//! JSON schemas for every Berry tool (single source for the Hub gateway,
 //! ToolTransport, Hub `/api/v1/tools/*` and CLI protocol tests).
 
 use serde_json::{Value, json};

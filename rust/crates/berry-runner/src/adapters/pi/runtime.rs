@@ -478,21 +478,17 @@ impl PiAdapter {
                 spawn_args.push(model.to_string());
             }
         }
-        // The berry bridge over HTTP MCP + the extension that registers it:
-        // Pi's RPC mode takes no stdio bridge. `bridge` aborts the server and
-        // removes the extension file when the turn ends, on every exit path.
-        let bridge_cwd = ctx
-            .cwd
-            .clone()
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
-        let bridge = crate::pi_extension::PiBridge::start(
-            &bridge_cwd,
-            &ctx.session_id,
-            ctx.tools.as_ref(),
-            ctx.bot.as_ref(),
-        )
-        .await;
-        if let Some(path) = &bridge.extension_path {
+        // CLI-First (2.2-W3-01): the turn's tools are the `berry` CLI over a
+        // short-path local ToolTransport socket; Pi's extension only carries
+        // the system guidance and its namespaced title tool.
+        let tool_transport = crate::tool_transport::maybe_spawn_for_turn_with_events(
+            &ctx,
+            Some(events.clone()),
+            "pi",
+        );
+        let tool_guidance = crate::tool_guidance::session_guidance(&ctx, tool_transport.is_some());
+        let extension = crate::pi_extension::PiExtension::start(tool_guidance.as_deref());
+        if let Some(path) = &extension.extension_path {
             spawn_args.push("--extension".to_string());
             spawn_args.push(path.to_string_lossy().into_owned());
         }
@@ -506,18 +502,10 @@ impl PiAdapter {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         crate::worktree::apply_worktree_env(&mut cmd, ctx.worktree.as_ref());
-        if let Some(url) = &bridge.url {
-            cmd.env("BERRY_PI_MCP_URL", url);
-        }
-        if let Some(tok_path) = &bridge.token_path {
-            cmd.env("BERRY_PI_MCP_TOKEN_FILE", tok_path);
-        }
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
-        let _tool_transport =
-            crate::tool_transport::maybe_spawn_for_turn_with_events(&ctx, Some(events.clone()));
-        crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
+        crate::tool_transport::attach_env(&mut cmd, &tool_transport);
         let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {

@@ -713,7 +713,7 @@
 - **会话令牌**：主聊天的每条 prompt 都带 `PromptSession.bot = {id, name, toolToken}`。`toolToken` 是 `auth_tokens` 里 subject kind 为 `session` 的一枚令牌（scope `bot-tools`，7 天，换新时旧的作废）：REST 鉴权把它认成 `Caller::User{user_id: "session:<id>", scopes}`，于是 bot 的工具写台账时中枢分得出是 bot 写的还是主人写的；它只能替自己这个会话登记回执（`parentSessionId` 必须是自己）。
 - **回执**：`POST /api/v1/sessions/{childId}/receipts` `{parentSessionId, taskLocalId, kind: "turn_end"}` → 200 `{receipt}`，同一 `(child, parent, message)` 幂等，一个父会话最多 50 条在等（409 `too_many_pending_receipts`）。**中枢**在 child 的 `turn.ended` 之后（先做完回合切换、记下 prompt 已被取走）看它这一轮写了什么，把最后一条回答引用进父会话，消息 id 是 `berry-receipt:<receiptId>`。定时看一眼（60 s）本身不下结论，只认证据：child 的机器离线满 30 分钟、那条消息已被取消、或 child 取走消息后空闲满 2 分钟。暂停的 bot 不被回执叫醒，恢复时补送；7 天没送到就 `expired`；会话删除时它的回执两头都关掉。
 - **worker 的请求**：worker 会话发出 `permission.requested` / `question.requested` 时，等着它的每个 bot（台账里挂着它的条目，或主聊天在等它的回执）都被告知一次（消息 id `berry-worker-request:<hash>`，内容带工具名和一行脱敏过的摘要——旧 `redactSecrets` 的规则）；同时给主人推 `hub.bots.changed`。暂停的 bot 不被叫醒，请求留在「Needs you」。
-- **runner**（`bot_launch.rs` / `bot_tools.rs` / `mcp_bridge.rs`）：主聊天的 Claude Code 以 `--mcp-config <文件> --allowedTools mcp__berry__…` 启动，MCP 服务器就是 runner 自己：`<runner> mcp-bridge --cwd <主目录> --session <id> --bot <id>`，环境里有 `BERRY_API_URL`（中枢的 http origin）和 `BERRY_SESSION_TOKEN`；文件 0600、回合结束即删。agent 自己的环境里有 `BERRY_SESSION_ID` / `BERRY_BOT_ID` / `BERRY_BOT_NAME`。工具：`bot_item`、`bot_task`、`list_peers`、`inspect_peer`、`ping_peer`、`spawn_peer`、`answer_peer`——都走中枢的 `/api/v1` REST（持会话令牌），等待回复只有"中枢回执"一种（没有旧栈的进程内等待）。`spawn_peer` 只开 `simple` 会话（worktree 由 worker 自己开）。
+- **runner**（`2.2-W3-01` 起 CLI-First）：主聊天会话的子 Agent 进程只拿到 `BERRY_TOOL_SOCK`（回合内 `ToolTransport` 短路径本地 socket）与 `BERRY_SESSION_ID`，以及注入系统提示的 `berry` CLI 引导；会话令牌留在 runner 进程内，由 `ToolTransport` 以 Bearer 调中枢 `POST /api/v1/tools/call`（→ MCP 网关）。工具：`bot_item`、`bot_task`、`list_peers`、`inspect_peer`、`ping_peer`、`spawn_peer`、`answer_peer` 等由 `berry catalog` / `berry call <tool> --args '<json>'` 或快捷子命令调用（如 `berry call bot_item --args '{"action":"list"}'`、`berry peer spawn ...`）；等待回复只有"中枢回执"一种（没有旧栈的进程内等待）。`spawn_peer` 只开 `simple` 会话（worktree 由 worker 自己开）。
 - **旧 bot 迁入**：`berry-importer legacy-bots --sqlite … --mysql …`（`--dry-run` 先看）。主聊天没迁过来的 bot 标成 `failed`；只迁还在等的那部分回执。
 - **回滚**：回到本批之前的中枢要先 `DELETE FROM _sqlx_migrations WHERE version = 20`（表留着无害）。
 
@@ -862,11 +862,11 @@
 - 规则就是旧工具的那套，且在库里**一个事务**里成立（`Store::append_agent_rename`）：标题被用户改过（`title_locked`）→ 409 `title_locked`，**什么都不写**——「锁定正好在路上」也不会留下一条说错标题的事件；要的标题已是现在的 → `changed:false`，不写；否则追加并广播 `session.title.changed`（source `hub`，与 agent 自己交上来的标题同一条路），行由 store 在追加时应用。改名**不是**加锁：下一次 agent 的改名、用户的改名照常生效。空/空白、超过 200 字符 → 400 `invalid_title`。
 - 旧壳不用改：它已经处理 `session.title.changed`。
 
-**runner**（`berry-runner/src/session_tools.rs`、`mcp_bridge.rs`、`claude.rs`）：
-- `berry-runner mcp-bridge` 多服务一个工具 `change_title`（`{title}`）——只在环境里有 `BERRY_API_URL` / `BERRY_SESSION_ID` / `BERRY_SESSION_TOKEN`（普通会话的配置写进去的）且不是 `--bot` 时列出。调用 = `PUT …/title`，把中枢的回答翻成旧工具的原话：成功 `Successfully changed chat title to: "<title>"`；锁定 → `Session title is locked by the user. Only the user can unlock it.`；其它 → `Failed to change chat title: <原因>`；空标题 → `Title must not be empty`。工具描述与系统提示的指引**逐字照旧**（`CHANGE_TITLE_DESCRIPTION` / `_PER_TURN`、`title_steer`），按 `BERRY_TITLE_PER_TURN`（runner 写进桥接环境）选。
-- Claude 每轮启动：`--mcp-config <本轮文件>`（0600，回合结束即删，与 bot 的同一套 `McpConfig`）、`--allowedTools mcp__berry__change_title`（改名永远不用确认）、`--append-system-prompt <指引>`。操作者自己的 `--system-prompt` / `--append-system-prompt`（extra args）优先，runner 不再追加。没有 `tools`（老 hub、非 Claude、bot 主聊）→ 启动与之前完全一样。dsh 的 ACP 桥接配置不变（dsh 自己交标题）。
+**runner**（`berry-runner/src/tool_guidance.rs`、`tool_transport.rs`、`adapters/*`，`2.2-W3-01` 起无 MCP bridge）：
+- `change_title` 与全部工具统一走 `berry` CLI：`berry session title "<title>"`（等价 `berry call change_title --args '{"title":"..."}'`）经回合内 `BERRY_TOOL_SOCK` 到达中枢 `/api/v1/tools/call` → `PUT …/title`（MCP 网关同一实现）。工具描述与指引来自单一 `berry-tools`（`CHANGE_TITLE` / `CHANGE_TITLE_PER_TURN`、`title_steer`），按中枢下发的 `titlePerTurn` 选。
+- 四家 Adapter 统一注入 `berry` CLI 系统引导：Claude 用 `--append-system-prompt`（操作者自己的 `--system-prompt` / `--append-system-prompt` 优先，runner 不再追加）并加 `--allowedTools Bash(berry:*)`（改名等工具免 Claude 侧再确认，审批仍由中枢守）；Codex 写入 `turn/start.developerInstructions`；ACP 在首轮 `session/prompt` 文本前置引导（`session/new|resume` 的 `mcpServers` 为空数组）；Pi 的 extension 在 `before_agent_start` 追加引导并保留自己的 `berry_change_title` 原生工具。没有 `tools`（老 hub、非 Claude、bot 主聊）→ 无引导、无 token；dsh 自己交标题的路径不变。
 
-**测试**：`berry-hub/tests/session_tools.rs`（prompt 带令牌、scope 记录、别的路由 403、改名 / 同题不写 / 锁定 409 / 释放 / 主人改名 / 空与超长 400 / 归档 401）、`berry-runner/tests/claude_session_tools.rs`（命令行、配置内容、指引、操作者覆盖、无工具不变）、两边的单元测试。
+**测试**：`berry-hub/tests/session_tools.rs`（prompt 带令牌、scope 记录、别的路由 403、改名 / 同题不写 / 锁定 409 / 释放 / 主人改名 / 空与超长 400 / 归档 401）、`berry-runner/tests/claude_session_tools.rs` 与 `tests/cli_guidance.rs`（四端 CLI 引导、无 MCP 配置/令牌、操作者覆盖、无工具不变）、两边的单元测试。
 
 ## 27. 子代理实时流（2026-12-29，runner + 中枢投影 + 协议 + 旧壳桥接，无迁移）
 

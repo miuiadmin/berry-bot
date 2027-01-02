@@ -462,7 +462,7 @@ JSON
         expires_at: 0,
     };
 
-    // Through the relay.
+    // Through the local embedded gateway (P10).
     let runner = TurnRunner::new("sess-launch", adapter.clone());
     runner.apply_model_config(None, Some("high".into()));
     runner.apply_model_launch(Some(launch("glm-5.4")), Some(relay()));

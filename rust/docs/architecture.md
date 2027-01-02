@@ -27,7 +27,7 @@
 |---|---|---|
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
 | `berry-domain` | 零 I/O 纯领域核 | 代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffect`（覆盖全部事件类：turn/tool/subagent/workflow/goal/plan/background/error/notice/usage/outbox）、`SessionCheckpoint` 基线、顺序无关 `CommutativeTurnEndReading`。Hub、Store、Runner、Client-Core 共用；由 `check-architecture.sh` A1 守零 I/O 红线。 |
-| `berry-mcp` | 统一 MCP 注册表 | 单一 `ToolSpec` 注册表 + `tool -> route -> capability` 矩阵 + 审批策略（fail-closed）；Hub MCP 网关、Runner 薄 bridge 与各 adapter 共用同一份注册表。零 SQL / 零 I/O。 |
+| `berry-tools` | 统一工具真源 | 单一 `ToolSpec` 注册表 + `tool -> route -> capability` 矩阵 + 审批策略（fail-closed）；Hub MCP 网关 / `/api/v1/tools/*`、Runner `ToolTransport` 与 `berry` CLI 共用同一份注册表。零 SQL / 零 I/O。 |
 | `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0038`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks` / 工具记录 `session_tool_records` 0033 / 轮次计数 0034 / Checkpoint 基线 `session_checkpoints` 0035 / `call_id` 加宽 0036 / `session_events.schema_version` 持久化 0037 / 模型网关治理 `model_usage_daily`+`model_budgets` 0038）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`；迁移编号唯一/只增不改由 `check-migrations.sh` 守门。 |
 | `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
 | `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）——四适配器位于 `src/adapters/{claude,codex,acp,pi}/`，共用基座在 `src/kit/`（A6 守门）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
@@ -192,7 +192,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 ### 3.8 Bots：主聊天、台账、回执与工具（G-05 / H-15，12-28 补）
 
 - **一个 bot = 一个主聊天会话 + 一条记录**（`bots`，迁移 `0020`）。主人建它时中枢让机器准备主目录（`hub.local` 的 `prepareBotHome`：不能是家目录或其上级、空目录或它自己的目录，写入 `AGENTS.md` / `CLAUDE.md`），开主聊天，发第一条消息。台账（`bot_items` / `bot_item_events`）、提问、主人评论的转述、暂停与恢复都在中枢（`bots.rs`）；业务规则不进壳。
-- **工具**随 prompt 下发（`PromptSession.bot`，带一枚只属于这个会话的令牌），runner 把自己的 MCP bridge（`mcp-bridge --bot <id>`）作为服务器写进 Claude 的 `--mcp-config`，工具（`bot_tools.rs`）用这枚令牌调中枢的 `/api/v1`：中枢凭令牌分得出"是 bot 写的"。令牌只在那份 0600 的文件里，回合结束即删，不进日志（`BotLaunch` 的 `Debug` 不印它）。
+- **工具**随 prompt 下发（`PromptSession.bot`，带一枚只属于这个会话的令牌）：`2.2-W3-01` 起 runner 只把它留在进程内的 `ToolTransport`（`BERRY_TOOL_SOCK`）后面，子 Agent 通过 `berry` CLI 调 `bot_item` / `bot_task` / `answer_peer` / `peer` 等工具（中枢 `/api/v1/tools/call` → MCP 网关）：中枢凭令牌分得出"是 bot 写的"。令牌不进子进程环境/参数/日志（`BotLaunch` 的 `Debug` 不印它），也不再需要 0600 MCP 配置文件。
 - **回执**（`receipts.rs`）是中枢的一行记录，不是进程里的等待：child 的 `turn.ended` 结算它，定时看一眼只认证据（离线满 30 分钟、消息被取消、取走后空闲满 2 分钟）。worker 的请求由中枢告知 bot 一次（脱敏摘要），暂停的 bot 不被叫醒。
 - **旧 Web**：`routes-bots.ts` 把 12 条 `/api/bots…` 原样接到中枢；`hub.bots.changed` 翻成 `bots-changed` / `bot-items-changed`。导入器 `legacy-bots`。协议见 `protocol-v1.md` §18。
 
@@ -200,7 +200,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 - **为什么**：Claude 自己不给会话起标题——旧栈靠 Berry 的 MCP 工具 `change_title`（旧库 90 天 307 次真实调用，全部来自 Claude 会话；旧中枢 `autoTitlePerTurn` 开着，即每轮结束前改写标题）。其它 Berry 工具（`display_media`、`ask_user_question`、`session_waiting`…）90 天 0 次真实调用，不移植。
 - **能力面是窄的**（`session_tools.rs`）：Claude 会话的 prompt 带 `PromptSession.tools{toolToken, titlePerTurn}`；令牌是会话自己的（subject kind `session`，scope `session-tools`），只开一条路由 `PUT /api/v1/sessions/{id}/title`，别的入口（REST、client WS、terminal WS）默认拒绝（`auth::refuse_session_tools`）。规则在库里一个事务内成立：用户锁定的标题永远不被覆盖，锁定时连事件都不留（`Store::append_agent_rename`）。
-- **runner** 只是搬运：MCP 桥接服务 `change_title`，把中枢的回答翻成旧工具的原话；Claude 每轮带 `--mcp-config`、免确认的 `mcp__berry__change_title`、系统提示里的指引（操作者自己的系统提示优先）。协议见 `protocol-v1.md` §26。
+- **runner** 只是搬运：Claude 的会话收到 `berry` CLI 系统引导与标题指引（`berry session title "<title>"`），走 `ToolTransport` → 中枢 `/api/v1/tools/call` → `change_title`；`--allowedTools Bash(berry:*)` 免去 CLI 的额外确认（中枢仍守自己的审批策略；操作者自己的系统提示优先）。协议见 `protocol-v1.md` §26。
 
 ### 3.10 一个回合什么时候结束（12-29 更新）
 
@@ -287,6 +287,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_OTA_PUBLIC_KEY_FILES` | 内置发布公钥 | 逗号分隔的 Ed25519 SPKI PEM 文件列表，用于 Hub 上传 `X-Berry-Ota-Manifest` 时即验签（支持双钥过渡）；未设或读空时回退内置 `berry-runner/ota-public.pem`。 |
 | `BERRY_TOKEN` | （空） | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
 | `BERRY_TOOL_SOCK` | （空） | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
+| `BERRY_SESSION_ID` | 由 Runner 注入 | 会话内子 Agent 的安全会话标识（无令牌），随 `ToolTransport` 注入。 |
 | `BERRY_USER_TERMINAL` | `1`（由 Runner 注入） | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |
 | `BERRY_DISABLE_PEER_TOOLS` | `0` | 设为 `1`/`true` 时在 Hub 工具网关强制禁用普通会话的 peer 协同工具（`list_peers`/`inspect_peer`/`ping_peer`/`spawn_peer`，Bot Home 豁免，`HB-P2`）。 |
 | `BERRY_SERVERCHAN_BACKGROUND_ONLY` | `0` | 设为 `1`/`true` 时，若当前 namespace 有前台可见网页客户端在线，则跳过 ServerChan 推送以节省每日 5 条免费额度（`2.1-W2-03`/`PS-P4`）。 |
@@ -397,7 +398,6 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_HUB_SOCKET_WRITE_WAIT_MS` | `20000` | WS 单写任务：一帧写出超过该时长即判半开连接并断开（2026-12-29 半开僵死教训）。 |
 | `BERRY_IMPORTER_SETTINGS` | — | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
 | `BERRY_LEGACY_JWT_SECRET_FILE` | 未设 | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 | 2.2-W0-02 起旧 HS256 JWT 只映射为普通 `User`（`scopes=user`、按 `ns` 限定 namespace），不再获得 Admin 权限。 |
-| `BERRY_PI_MCP_URL` / `BERRY_PI_MCP_TOKEN_FILE` | 每回合生成 | runner 注入 Pi 子进程的本机回环 MCP 地址与 0600 bearer 令牌文件（内部）。 |
 | `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` | `60000` | 模型中继等待上游首字节超时（5s–30min 夹取；读入类型化 `Config`）。 |
 | `BERRY_RELAY_STREAM_IDLE_TIMEOUT_MS` | `300000` | 模型流开始后最长静默（1s–1h 夹取）。 |
 | `BERRY_RELAY_DRAIN_MS` | `0` | Hub 停止信号后在途 LLM 流的最长 drain 窗口（0=立即以 `hub-shutdown` 结束；≤10min）。 |
@@ -412,7 +412,6 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_RUNNER_MODEL_GATEWAY_TOKEN` | 路由文件 `token` | 内置模型网关要求的调用方令牌（缺省只允许回环；hub source key 用它）。 |
 | `BERRY_RUNNER_OUTBOUND_QUEUE` | `1024` | runner→hub WS 有界出站队列容量（帧）；非法/`0` 回退默认。 |
 | `BERRY_RUNNER_PERMISSION_TIMEOUT_MS` | `300000`（300s） | 权限/审批等待客户端决定的超时（独立于提问超时；`0`/非法回退默认）。 |
-| `BERRY_TITLE_TOOL` | `1` | 是否给 agent 暴露 `change_title` 工具（`0` 关闭，如 Codex 子进程）。 |
 | `BERRY_ALERTS_DISABLED` | 未设（告警开） | 设为 `1`/`true` 时 hub 不启动告警循环（告警扫描整体关闭）。 |
 | `BERRY_IMPORTER_BIN` | 自动探测 `berry-importer` | `berry-runner import` 委托的导入器二进制路径（`--importer-bin` 优先）。 |
 

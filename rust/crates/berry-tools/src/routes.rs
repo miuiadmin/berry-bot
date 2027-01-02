@@ -1,5 +1,5 @@
 //! Single source of Hub REST route templates used by Hub routers, the tool
-//! catalog's route metadata, the Runner bridge/`ToolTransport`, and CLI calls.
+//! catalog's route metadata, the Runner `ToolTransport`, and CLI calls.
 
 /// `POST /api/v1/tools/call` — the single Hub tool execution surface.
 pub const TOOLS_CALL: &str = "/api/v1/tools/call";

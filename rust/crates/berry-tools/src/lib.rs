@@ -1,6 +1,6 @@
 //! Berry 2.2 `berry-tools` — the single authoritative tool source shared by
-//! the Hub MCP gateway / `/api/v1/tools/*`, the Runner MCP bridge and
-//! `BERRY_TOOL_SOCK` ToolTransport, the `berry` CLI, and protocol tests.
+//! the Hub MCP gateway / `/api/v1/tools/*`, the Runner `ToolTransport`
+//! (`BERRY_TOOL_SOCK`), the `berry` CLI, and protocol tests.
 //!
 //! Zero SQL and zero I/O: only names, descriptions, JSON schemas, capability
 //! requirements, per-session-kind approval policy, Hub route metadata, and
@@ -12,18 +12,11 @@ pub mod descriptions;
 pub mod routes;
 pub mod schema;
 
-/// Compatibility alias for the old `berry-mcp` module name.
-pub mod registry {
-    pub use super::catalog::*;
-}
-
 pub use capability::{ApprovalPolicy, Capability, CapabilitySet, ExecutionSite, SessionKind};
 pub use catalog::{
-    BOT_TOOL_ORDER, CORE_LOCAL_TOOL_ORDER, HubRoute, INTENTIONALLY_UNEXPOSED_ROUTES,
-    LOCAL_TRANSPORT_TOOL_ORDER, PEER_TOOL_NAMES, SESSION_TOOL_ORDER, ToolAnnotations, ToolSpec,
-    catalog, is_bot_tool_name, is_local_tool_name, is_peer_tool_name, is_session_tool_name,
-    local_lookup_tool, lookup_tool, lookup_transport_tool, names, specs_in_order,
-    tools_for_session,
+    HubRoute, INTENTIONALLY_UNEXPOSED_ROUTES, LOCAL_TRANSPORT_TOOL_ORDER, PEER_TOOL_NAMES,
+    ToolAnnotations, ToolSpec, catalog, is_local_tool_name, is_peer_tool_name, local_lookup_tool,
+    lookup_tool, lookup_transport_tool, names, specs_in_order, tools_for_session,
 };
 pub use routes::{
     BOT_ITEMS, FILES, MACHINES, MCP, MCP_APPROVALS, MCP_CATALOG, PEER_SESSION,

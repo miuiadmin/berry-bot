@@ -1,5 +1,5 @@
-//! One description per tool, shared by every runtime (MCP bridge, ToolTransport,
-//! Hub MCP gateway and `berry` CLI). No runtime keeps its own copy.
+//! One description per tool, shared by every runtime (ToolTransport, Hub MCP
+//! gateway and `berry` CLI). No runtime keeps its own copy.
 
 pub const CHANGE_TITLE: &str = "Change the title of the current Berry Bot chat session. \
      Call once when the user's primary objective is clear; use a concise task title. \

@@ -23,7 +23,6 @@ pub fn is_host_secret(key: &str) -> bool {
             | "BERRY_RUNNER_TOKEN"
             | "BERRY_CLIENT_TOKEN"
             | "BERRY_HUB_TOKEN"
-            | "BERRY_SESSION_TOKEN"
             | "BERRY_TOKEN"
             | "BERRY_HUB_MYSQL_URL"
             | "BERRY_TOOL_SOCK"
@@ -31,8 +30,8 @@ pub fn is_host_secret(key: &str) -> bool {
         return true;
     }
     if upper.ends_with("_TOKEN_FILE") {
-        // A path to a 0600 file is explicitly injected by the bridge when
-        // needed (e.g. BERRY_PI_MCP_TOKEN_FILE), not a host credential.
+        // A path to a 0600 file explicitly injected for a tool is not a host
+        // credential.
         return false;
     }
     upper.starts_with("BERRY_")
@@ -65,7 +64,6 @@ mod tests {
         for key in [
             "BERRY_RUNNER_TOKEN",
             "BERRY_CLIENT_TOKEN",
-            "BERRY_SESSION_TOKEN",
             "BERRY_SOME_API_KEY",
             "BERRY_FOO_SECRET",
             "DATABASE_URL",
@@ -80,8 +78,6 @@ mod tests {
             "PATH",
             "HOME",
             "BERRY_WORKTREE_PATH",
-            "BERRY_PI_MCP_URL",
-            "BERRY_PI_MCP_TOKEN_FILE",
             "BERRY_CLI_BIN",
             "TERM",
         ] {

@@ -15,7 +15,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,6 +28,10 @@ pub struct ToolTransportConfig {
     pub hub_origin: String,
     pub session_token: String,
     pub cwd: Option<PathBuf>,
+    /// The agent flavor this turn runs on (`claude`, `codex`, `pi`, `dsh`, …),
+    /// used by `local/skill_list` and `local/skill_lookup` to pick the flavor's
+    /// skill roots (the MCP bridge used to get this from `BERRY_AGENT`).
+    pub agent: String,
     /// Shared with the adapter's warm-process state: the turn id is updated
     /// at the start of every warm turn so `berry ask` events stay attributed
     /// to the turn that asked (`2.2-W2-01`).
@@ -57,6 +61,34 @@ struct SocketResponse {
     body: Value,
 }
 
+/// The hub's HTTP origin, remembered from the WebSocket URL the runner
+/// connects to. Read by the turn-scoped ToolTransport when it forwards
+/// `hub/*` tool calls (`ws.rs` sets it for every connection attempt, so a
+/// hub-failover reconnect updates the origin too).
+static HUB_ORIGIN: RwLock<Option<String>> = RwLock::new(None);
+
+/// Remember where the hub is, from the URL the runner connects to.
+pub fn set_hub_url(ws_url: &str) {
+    let (scheme, rest) = match ws_url.trim() {
+        url if url.starts_with("wss://") => ("https", &url["wss://".len()..]),
+        url if url.starts_with("ws://") => ("http", &url["ws://".len()..]),
+        url if url.starts_with("https://") => ("https", &url["https://".len()..]),
+        url if url.starts_with("http://") => ("http", &url["http://".len()..]),
+        _ => return,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    if !authority.is_empty()
+        && let Ok(mut origin) = HUB_ORIGIN.write()
+    {
+        *origin = Some(format!("{scheme}://{authority}"));
+    }
+}
+
+/// The hub's origin, when the runner was told of it.
+pub fn hub_url() -> Option<String> {
+    HUB_ORIGIN.read().ok().and_then(|origin| origin.clone())
+}
+
 /// Active local `ToolTransport` listener. Dropping stops the listener and
 /// unlinks the `0600` socket file.
 pub struct ToolTransportHandle {
@@ -72,23 +104,18 @@ impl ToolTransportHandle {
 }
 
 /// Spawn a turn-scoped `0600` short-path Unix `ToolTransport` when the turn
-/// carries a Hub session/bot token and `BERRY_HUB_URL` is configured.
+/// carries a Hub session/bot token and the runner knows its hub origin.
 /// Dropping the returned handle cleans up the listener and socket file.
-pub fn maybe_spawn_for_turn(ctx: &crate::adapter::TurnContext) -> Option<ToolTransportHandle> {
-    maybe_spawn_for_turn_with_events(ctx, None)
-}
-
-/// Same as [`maybe_spawn_for_turn`] while also attaching the turn's live
-/// [`EventSink`] so `berry ask` (`ask_user_question`) over `BERRY_TOOL_SOCK`
-/// can emit `question.requested` and await the human user's real answer (`RC-L1`).
 pub fn maybe_spawn_for_turn_with_events(
     ctx: &crate::adapter::TurnContext,
     events: Option<crate::adapter::EventSink>,
+    agent: &str,
 ) -> Option<ToolTransportHandle> {
     maybe_spawn_for_turn_with_events_and_turn_id(
         ctx,
         events,
         Arc::new(Mutex::new(ctx.turn_id.clone())),
+        agent,
     )
 }
 
@@ -98,10 +125,11 @@ pub fn maybe_spawn_for_turn_with_events_and_turn_id(
     ctx: &crate::adapter::TurnContext,
     events: Option<crate::adapter::EventSink>,
     turn_id: Arc<Mutex<String>>,
+    agent: &str,
 ) -> Option<ToolTransportHandle> {
     #[cfg(unix)]
     {
-        let hub_origin = crate::bot_launch::hub_url().filter(|h| !h.is_empty())?;
+        let hub_origin = hub_url().filter(|h| !h.is_empty())?;
         let session_token = ctx
             .bot
             .as_ref()
@@ -114,6 +142,7 @@ pub fn maybe_spawn_for_turn_with_events_and_turn_id(
             hub_origin: hub_origin.to_string(),
             session_token,
             cwd: ctx.cwd.clone(),
+            agent: agent.to_string(),
             turn_id,
             questions: ctx.questions.clone(),
             events,
@@ -132,7 +161,7 @@ pub fn maybe_spawn_for_turn_with_events_and_turn_id(
     }
     #[cfg(not(unix))]
     {
-        let _ = (ctx, events, turn_id);
+        let _ = (ctx, events, turn_id, agent);
         None
     }
 }
@@ -333,11 +362,12 @@ async fn dispatch_request(
                         .unwrap_or_else(|_| json!({"status": "error"}));
                     if let Some(arr) = body.get_mut("tools").and_then(Value::as_array_mut) {
                         for local in local_tools {
-                            let name = local.get("name").and_then(Value::as_str).unwrap_or("");
-                            if !arr
-                                .iter()
-                                .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
-                            {
+                            let alias = local.get("name").and_then(Value::as_str).unwrap_or("");
+                            let canonical = alias.strip_prefix("local/").unwrap_or(alias);
+                            if !arr.iter().any(|t| {
+                                t.get("name").and_then(Value::as_str) == Some(canonical)
+                                    || t.get("localAlias").and_then(Value::as_str) == Some(alias)
+                            }) {
                                 arr.push(local);
                             }
                         }
@@ -397,7 +427,9 @@ async fn dispatch_request(
                             .args
                             .get("agent")
                             .and_then(Value::as_str)
-                            .unwrap_or("claude");
+                            .map(str::trim)
+                            .filter(|agent| !agent.is_empty())
+                            .unwrap_or(&cfg.agent);
                         let skills = crate::local::skills(cwd_path, agent);
                         return SocketResponse {
                             http_status: 200,
@@ -426,7 +458,9 @@ async fn dispatch_request(
                             .args
                             .get("agent")
                             .and_then(Value::as_str)
-                            .unwrap_or("claude");
+                            .map(str::trim)
+                            .filter(|agent| !agent.is_empty())
+                            .unwrap_or(&cfg.agent);
                         let skills = crate::local::skills(cwd_path, agent);
                         let Some(found) = skills.into_iter().find(|s| s.name == name) else {
                             return SocketResponse {
@@ -607,17 +641,123 @@ async fn dispatch_request(
     }
 }
 
-/// `local/display_image` (`2.2-W2-01`): validate/read the image exactly as
-/// the MCP bridge does, upload it to Hub files (`inline_media`) so the image
-/// is durably addressed by file id, and emit a `artifact.image` event through
-/// the turn's sink (Hub keeps inline fallbacks as a content-addressed file).
+/// Largest image `display_image` will send back inline (the hub keeps tool
+/// images as session files; its inline payload cap is 8 MiB, base64 inflates
+/// by a third).
+const MAX_DISPLAY_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+
+fn sniff_display_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"BM") {
+        return Some("image/bmp");
+    }
+    if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis")
+    {
+        return Some("image/avif");
+    }
+    None
+}
+
+fn display_image_fail(message: impl Into<String>) -> Value {
+    json!({
+        "content": [{"type": "text", "text": message.into()}],
+        "isError": true
+    })
+}
+
+/// Validate and read a local image for `local/display_image`.
+pub(crate) fn display_image(arguments: &Value, cwd: &Path) -> Value {
+    let raw_path = arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty() && path.chars().count() <= 4096);
+    let Some(raw_path) = raw_path else {
+        return display_image_fail("An image path is required.");
+    };
+    let candidate = if Path::new(raw_path).is_absolute() {
+        PathBuf::from(raw_path)
+    } else {
+        cwd.join(raw_path)
+    };
+    let Ok(path) = std::fs::canonicalize(&candidate) else {
+        return display_image_fail(format!(
+            "Failed to display image: file not found: {raw_path}"
+        ));
+    };
+    // P0 S-02 (A-02): prevent prompt-injected arbitrary file reads via
+    // display_image. Reject sensitive paths (e.g. ~/.ssh, ~/.aws, /etc) and
+    // require the canonical file to live inside the session cwd or system temp.
+    if crate::sensitive_paths::is_credential_sensitive_resolved(&path) {
+        return display_image_fail(
+            "Failed to display image: path is in a protected/sensitive location",
+        );
+    }
+    let Ok(metadata) = std::fs::metadata(&path) else {
+        return display_image_fail(format!("Failed to display image: cannot read {raw_path}"));
+    };
+    if !metadata.is_file() {
+        return display_image_fail("Failed to display image: not a regular file");
+    }
+    if metadata.len() == 0 || metadata.len() > MAX_DISPLAY_IMAGE_BYTES {
+        return display_image_fail(format!(
+            "Failed to display image: file must be between 1 byte and {} bytes",
+            MAX_DISPLAY_IMAGE_BYTES
+        ));
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return display_image_fail(format!("Failed to display image: cannot read {raw_path}"));
+    };
+    let Some(mime) = sniff_display_image_mime(&bytes) else {
+        return display_image_fail("Failed to display image: unsupported image content");
+    };
+    let title = arguments
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(String::from);
+    let file_name = title.unwrap_or_else(|| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(String::from)
+            .unwrap_or_else(|| "image".to_string())
+    });
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    json!({
+        "content": [
+            {"type": "text", "text": format!("Displayed image: {file_name}")},
+            {"type": "image", "data": data, "mimeType": mime}
+        ],
+        "isError": false
+    })
+}
+
+/// `local/display_image` (`2.2-W2-01`): validate/read the image, upload it to
+/// Hub files (`inline_media`) so the image is durably addressed by file id,
+/// and emit an `artifact.image` event through the turn's sink (Hub keeps
+/// inline fallbacks as a content-addressed file).
 #[cfg(unix)]
 async fn handle_local_display_image(args: &Value, cfg: &ToolTransportConfig) -> SocketResponse {
     let cwd = cfg
         .cwd
         .as_deref()
         .unwrap_or_else(|| std::path::Path::new("."));
-    let mut result = crate::mcp_bridge::display_image(args, cwd);
+    let mut result = display_image(args, cwd);
     let is_error = result
         .get("isError")
         .and_then(Value::as_bool)
@@ -865,7 +1005,88 @@ async fn handle_local_ask_user_question(args: &Value, cfg: &ToolTransportConfig)
     }
 }
 
-#[cfg(all(test, unix))]
+/// Bounded workspace content search (`RC-L1` / `local/search_content`):
+/// walks `cwd` skipping VCS/build directories, caps file size at 1 MiB,
+/// files scanned at 200, and total matches at `max_matches` (clamped 1..=50).
+fn bounded_search_content(
+    cwd: &std::path::Path,
+    query: &str,
+    max_matches: usize,
+) -> (Vec<Value>, bool) {
+    const MAX_FILES: usize = 200;
+    const MAX_FILE_BYTES: u64 = 1024 * 1024;
+    const MAX_LINE_CHARS: usize = 240;
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() || !cwd.is_dir() {
+        return (Vec::new(), false);
+    }
+    let cap = max_matches.clamp(1, 50);
+    let mut matches = Vec::new();
+    let mut truncated = false;
+    let mut scanned = 0usize;
+    let mut stack = vec![cwd.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if path.is_dir() {
+                if matches!(
+                    name_str.as_ref(),
+                    ".git" | "node_modules" | "target" | "dist" | ".next" | ".turbo" | "build"
+                ) {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !path.is_file() {
+                continue;
+            }
+            if scanned >= MAX_FILES {
+                truncated = true;
+                break;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            scanned += 1;
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(cwd)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_ascii_lowercase().contains(&needle) {
+                    let snippet: String = line.chars().take(MAX_LINE_CHARS).collect();
+                    matches.push(json!({
+                        "path": rel,
+                        "line": idx + 1,
+                        "text": snippet,
+                    }));
+                    if matches.len() >= cap {
+                        truncated = true;
+                        return (matches, truncated);
+                    }
+                }
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+    (matches, truncated)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 
@@ -876,6 +1097,7 @@ mod tests {
             hub_origin: "http://127.0.0.1:9".into(),
             session_token: "secret-stays-inside-runner".into(),
             cwd: Some(PathBuf::from("/tmp")),
+            agent: "claude".into(),
             turn_id: Arc::new(Mutex::new(String::new())),
             questions: None,
             events: None,
@@ -917,6 +1139,7 @@ mod tests {
             hub_origin: "http://127.0.0.1:1".into(),
             session_token: "tok".into(),
             cwd: None,
+            agent: "claude".into(),
             turn_id: Arc::new(Mutex::new("turn_1".into())),
             questions: Some(broker.clone()),
             events: Some(crate::adapter::EventSink::new(tx)),
@@ -966,6 +1189,7 @@ mod tests {
             hub_origin: "http://127.0.0.1:1".into(),
             session_token: "tok".into(),
             cwd: None,
+            agent: "claude".into(),
             turn_id: turn_id.clone(),
             questions: Some(broker.clone()),
             events: Some(crate::adapter::EventSink::new(tx)),
@@ -1026,6 +1250,7 @@ mod tests {
             hub_origin: "http://127.0.0.1:9".into(),
             session_token: "tok".into(),
             cwd: None,
+            agent: "claude".into(),
             turn_id: Arc::new(Mutex::new(String::new())),
             questions: None,
             events: None,
@@ -1127,6 +1352,7 @@ mod tests {
             hub_origin: format!("http://{addr}"),
             session_token: "tok".into(),
             cwd: Some(dir.clone()),
+            agent: "claude".into(),
             turn_id: Arc::new(Mutex::new("turn_img".into())),
             questions: None,
             events: Some(crate::adapter::EventSink::new(tx)),
@@ -1174,12 +1400,128 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unix_tool_transport_forwards_hub_calls_with_the_session_token_and_merges_catalog() {
+        use axum::Router;
+        use axum::extract::State;
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::routing::{get, post};
+
+        #[derive(Clone)]
+        struct Seen {
+            calls: Arc<Mutex<Vec<(String, Value)>>>,
+        }
+
+        async fn catalog() -> axum::Json<Value> {
+            axum::Json(json!({
+                "status": "ok",
+                "tools": [
+                    {"name": "change_title", "executionSite": "Hub"},
+                    {"name": "skill_lookup", "executionSite": "Local", "localAlias": "local/skill_lookup"},
+                ],
+            }))
+        }
+
+        async fn call(
+            State(seen): State<Seen>,
+            headers: HeaderMap,
+            axum::Json(body): axum::Json<Value>,
+        ) -> (StatusCode, axum::Json<Value>) {
+            let auth = headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
+            seen.calls.lock().unwrap().push((auth, body.clone()));
+            (
+                StatusCode::OK,
+                axum::Json(
+                    json!({"status": "ok", "tool": body["tool"], "result": {"content": []}}),
+                ),
+            )
+        }
+
+        let seen = Seen {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let app = Router::new()
+            .route(berry_tools::routes::TOOLS_CATALOG, get(catalog))
+            .route(berry_tools::routes::TOOLS_CALL, post(call))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let handle = spawn_unix_tool_transport(ToolTransportConfig {
+            session_id: "sess_hub_call".into(),
+            hub_origin: format!("http://{addr}"),
+            session_token: "tok-inside-runner".into(),
+            cwd: None,
+            agent: "claude".into(),
+            turn_id: Arc::new(Mutex::new(String::new())),
+            questions: None,
+            events: None,
+        })
+        .expect("spawn transport");
+
+        let mut stream = tokio::net::UnixStream::connect(handle.socket_path())
+            .await
+            .unwrap();
+        stream
+            .write_all(b"{\"method\":\"catalog\"}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).await.unwrap();
+        let resp: Value = serde_json::from_str(line.trim()).unwrap();
+        let names: Vec<&str> = resp["body"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert!(names.contains(&"change_title"), "{names:?}");
+        assert!(
+            !names.contains(&"local/skill_lookup"),
+            "a hub catalog local entry is not duplicated by alias: {names:?}"
+        );
+
+        let mut stream = tokio::net::UnixStream::connect(handle.socket_path())
+            .await
+            .unwrap();
+        let request = json!({
+            "method": "call",
+            "tool": "change_title",
+            "args": {"title": "New title"},
+        });
+        stream
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).await.unwrap();
+        let resp: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(resp["httpStatus"], 200, "{resp}");
+        assert_eq!(resp["body"]["status"], "ok", "{resp}");
+        {
+            let calls = seen.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            assert_eq!(calls[0].0, "Bearer tok-inside-runner");
+            assert_eq!(calls[0].1["tool"], "change_title");
+            assert_eq!(calls[0].1["args"]["title"], "New title");
+            assert_eq!(calls[0].1["sessionId"], "sess_hub_call");
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn attach_env_strips_runner_host_secrets_and_exposes_tool_sock() {
         let handle = spawn_unix_tool_transport(ToolTransportConfig {
             session_id: "sess_env_strip".into(),
             hub_origin: "http://127.0.0.1:9".into(),
             session_token: "tok".into(),
             cwd: None,
+            agent: "claude".into(),
             turn_id: Arc::new(Mutex::new(String::new())),
             questions: None,
             events: None,
@@ -1209,6 +1551,92 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn local_skill_lookup_uses_the_configured_agent_flavor() {
+        let dir = std::env::temp_dir().join(format!(
+            "berry-transport-skill-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let skill_dir = dir.join(".claude").join("skills").join("flavor-probe");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "probe body").unwrap();
+
+        let lookup = |agent: &'static str, session: &'static str| {
+            let dir = dir.clone();
+            async move {
+                let handle = spawn_unix_tool_transport(ToolTransportConfig {
+                    session_id: session.into(),
+                    hub_origin: "http://127.0.0.1:9".into(),
+                    session_token: "tok".into(),
+                    cwd: Some(dir),
+                    agent: agent.into(),
+                    turn_id: Arc::new(Mutex::new(String::new())),
+                    questions: None,
+                    events: None,
+                })
+                .expect("spawn transport");
+                let mut stream = tokio::net::UnixStream::connect(handle.socket_path())
+                    .await
+                    .unwrap();
+                let request = json!({
+                    "method": "call",
+                    "tool": "local/skill_lookup",
+                    "args": {"name": "flavor-probe"},
+                });
+                stream
+                    .write_all(format!("{request}\n").as_bytes())
+                    .await
+                    .unwrap();
+                let mut line = String::new();
+                BufReader::new(stream).read_line(&mut line).await.unwrap();
+                serde_json::from_str::<Value>(line.trim()).unwrap()
+            }
+        };
+
+        let found = lookup("claude", "sess_skill_claude").await;
+        assert_eq!(found["httpStatus"], 200, "{found}");
+        assert_eq!(found["body"]["status"], "ok", "{found}");
+        assert!(
+            found["body"]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("probe body"),
+            "{found}"
+        );
+        let missed = lookup("dsh", "sess_skill_dsh").await;
+        assert_eq!(missed["httpStatus"], 404, "{missed}");
+        assert_eq!(missed["body"]["error"]["code"], "skill_not_found");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn display_image_blocks_credentials_and_allows_other_paths() {
+        let dir = std::env::temp_dir().join(format!("berry-disp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".ssh")).unwrap();
+        let key = dir.join(".ssh").join("id_ed25519");
+        std::fs::write(&key, "PRIVATE KEY").unwrap();
+        let res = display_image(&json!({"path": key}), &dir);
+        assert_eq!(res["isError"], true, "must reject credential file: {res}");
+        let msg = res["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(msg.contains("protected/sensitive"), "{msg}");
+        // A non-credential path outside cwd is no longer rejected by a
+        // directory whitelist; it fails only on unsupported image content.
+        let other =
+            std::env::temp_dir().join(format!("berry-disp-other-{}.txt", std::process::id()));
+        std::fs::write(&other, "not an image").unwrap();
+        let res = display_image(&json!({"path": other}), &dir);
+        let msg = res["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(!msg.contains("protected/sensitive"), "{msg}");
+        assert!(!msg.contains("working directory"), "{msg}");
+        let _ = std::fs::remove_file(&other);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn bounded_search_content_finds_matches_and_skips_git() {
         let root = std::env::temp_dir().join(format!(
@@ -1228,84 +1656,4 @@ mod tests {
         assert_eq!(hits[0]["line"], 1);
         let _ = std::fs::remove_dir_all(&root);
     }
-}
-
-/// Bounded workspace content search (`RC-L1` / `local/search_content`):
-/// walks `cwd` skipping VCS/build directories, caps file size at 1 MiB,
-/// files scanned at 200, and total matches at `max_matches` (clamped 1..=50).
-fn bounded_search_content(
-    cwd: &std::path::Path,
-    query: &str,
-    max_matches: usize,
-) -> (Vec<Value>, bool) {
-    const MAX_FILES: usize = 200;
-    const MAX_FILE_BYTES: u64 = 1024 * 1024;
-    const MAX_LINE_CHARS: usize = 240;
-    let needle = query.trim().to_ascii_lowercase();
-    if needle.is_empty() || !cwd.is_dir() {
-        return (Vec::new(), false);
-    }
-    let cap = max_matches.clamp(1, 50);
-    let mut matches = Vec::new();
-    let mut truncated = false;
-    let mut scanned = 0usize;
-    let mut stack = vec![cwd.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if path.is_dir() {
-                if matches!(
-                    name_str.as_ref(),
-                    ".git" | "node_modules" | "target" | "dist" | ".next" | ".turbo" | "build"
-                ) {
-                    continue;
-                }
-                stack.push(path);
-                continue;
-            }
-            if !path.is_file() {
-                continue;
-            }
-            if scanned >= MAX_FILES {
-                truncated = true;
-                break;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.len() > MAX_FILE_BYTES {
-                continue;
-            }
-            scanned += 1;
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let rel = path
-                .strip_prefix(cwd)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .to_string();
-            for (idx, line) in text.lines().enumerate() {
-                if line.to_ascii_lowercase().contains(&needle) {
-                    let snippet: String = line.chars().take(MAX_LINE_CHARS).collect();
-                    matches.push(json!({
-                        "path": rel,
-                        "line": idx + 1,
-                        "text": snippet,
-                    }));
-                    if matches.len() >= cap {
-                        truncated = true;
-                        return (matches, truncated);
-                    }
-                }
-            }
-        }
-        if truncated {
-            break;
-        }
-    }
-    (matches, truncated)
 }

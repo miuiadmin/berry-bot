@@ -14,7 +14,7 @@ pub use parse::{
 };
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -283,6 +283,13 @@ impl ClaudeAdapter {
     ) -> ClaudeAttempt {
         let mut state = ClaudeTurnState::new(ctx.turn_id.clone());
         state.session_id = Some(ctx.session_id.clone());
+        // CLI-First (2.2-W3-01): the turn's tools are the `berry` CLI over a
+        // short-path local ToolTransport socket; the child gets no token.
+        let tool_transport = crate::tool_transport::maybe_spawn_for_turn_with_events(
+            ctx,
+            Some(events.clone()),
+            "claude",
+        );
         // A baseline belongs to the native session it was taken from: resuming
         // a different session starts the counters afresh.
         if let Some(scratch) = &ctx.scratch
@@ -486,117 +493,30 @@ impl ClaudeAdapter {
         if let Some(resume) = &resume_flag {
             cmd.args(["--resume", resume]);
         }
-        // G-05: a bot's home chat is given its tools — this runner's MCP
-        // bridge, started by the agent, calling the hub with the session's
-        // own token. Without the config the turn still runs; it just has no
-        // ledger and no peers.
-        let bot_mcp = ctx.bot.as_ref().and_then(|bot| {
-            let dir = self.settings_dir(ctx);
-            let home = ctx.cwd.as_deref().map(Path::new).unwrap_or_else(|| Path::new("."));
-            match crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
-                None => {
-                    tracing::warn!(
-                        session_id = %ctx.session_id,
-                        "the hub's address is unknown; the bot's tools are not served this turn"
-                    );
-                    None
-                }
-                Some(hub) => match crate::bot_launch::bot_mcp_config(
-                    &dir,
-                    bot,
-                    &ctx.session_id,
-                    home,
-                    hub,
-                ) {
-                    Ok(config) => {
-                        cmd.arg("--mcp-config").arg(config.path());
-                        cmd.args([
-                            "--allowedTools",
-                            &crate::bot_launch::allowed_tools().join(","),
-                        ]);
-                        for (key, value) in crate::bot_launch::agent_env(bot, &ctx.session_id) {
-                            cmd.env(key, value);
-                        }
-                        Some(config)
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            session_id = %ctx.session_id,
-                            error = %err,
-                            "the bot's MCP config could not be written; the turn runs without the bot's tools"
-                        );
-                        None
-                    }
-                },
-            }
-        });
-        // B-07: an ordinary session is given its own tools — `change_title`
-        // through this runner's MCP bridge, calling the hub with a token that
-        // renames the session and does nothing else — and the words that
-        // point the agent to it. Without the config the turn still runs; the
-        // session then keeps the title it has. An operator's own system
-        // prompt (appended or whole) is left alone: theirs has the final word.
+        // Berry 2.2 `2.2-W3-01`: every session with tools gets the `berry`
+        // CLI system guidance (plus the title steer for the agent that
+        // renames through `change_title`). An operator's own system prompt
+        // (appended or whole) is left alone: theirs has the final word.
         let operator_sets_system_prompt = self.extra_args.iter().any(|arg| {
             arg == "--system-prompt"
                 || arg.starts_with("--system-prompt=")
                 || arg == "--append-system-prompt"
                 || arg.starts_with("--append-system-prompt=")
         });
-        let session_mcp = if bot_mcp.is_some() {
-            None
-        } else {
-            ctx.tools.as_ref().and_then(|tools| {
-                let dir = self.settings_dir(ctx);
-                let home = ctx.cwd.as_deref().map(Path::new).unwrap_or_else(|| Path::new("."));
-                match crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
-                    None => {
-                        tracing::warn!(
-                            session_id = %ctx.session_id,
-                            "the hub's address is unknown; the session's tools are not served this turn"
-                        );
-                        None
-                    }
-                    Some(hub) => {
-                        match crate::session_tools::McpConfig::for_session(
-                            &dir,
-                            &ctx.session_id,
-                            home,
-                            hub,
-                            tools,
-                            "claude",
-                        ) {
-                            Ok(config) => {
-                                cmd.arg("--mcp-config").arg(config.path());
-                                // A rename and the peer / self tools never need a
-                                // prompt; spawn_peer is gated (not on the list).
-                                let change_title = crate::session_tools::change_title_tool();
-                                let allowed =
-                                    crate::session_tools::auto_allowed_tools(tools.title_tool)
-                                        .join(",");
-                                cmd.args(["--allowedTools", &allowed]);
-                                if !operator_sets_system_prompt {
-                                    cmd.arg("--append-system-prompt").arg(
-                                        crate::session_tools::title_steer(
-                                            &change_title,
-                                            tools.title_per_turn,
-                                        ),
-                                    );
-                                }
-                                Some(config)
-                            }
-                            Err(err) => {
-                                tracing::warn!(
-                                    session_id = %ctx.session_id,
-                                    error = %err,
-                                    "the session's MCP config could not be written; the turn runs without its tools"
-                                );
-                                None
-                            }
-                        }
-                    }
-                }
-            })
-        };
+        let tool_guidance = crate::tool_guidance::session_guidance(ctx, tool_transport.is_some());
+        if !operator_sets_system_prompt && let Some(guidance) = &tool_guidance {
+            cmd.arg("--append-system-prompt").arg(guidance);
+        }
+        // The `berry` CLI rides Bash; let it run without a Claude permission
+        // prompt (the Hub enforces its own tool approval policy). An
+        // operator-supplied allow-list is theirs.
+        let operator_has_allowed_tools = self
+            .extra_args
+            .iter()
+            .any(|arg| arg == "--allowedTools" || arg.starts_with("--allowedTools="));
+        if tool_guidance.is_some() && !operator_has_allowed_tools {
+            cmd.args(["--allowedTools", "Bash(berry:*)"]);
+        }
         cmd.args(&self.extra_args);
         // Last, after the operator's args: the launch has the final word on
         // where the CLI's calls go.
@@ -610,9 +530,7 @@ impl ClaudeAdapter {
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
-        let _tool_transport =
-            crate::tool_transport::maybe_spawn_for_turn_with_events(ctx, Some(events.clone()));
-        crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
+        crate::tool_transport::attach_env(&mut cmd, &tool_transport);
         // Own process group: cancel / post-result timeout kills the CLI and
         // everything it started (tool shells, MCP servers, workflow agents)
         // together via `crate::process::spawn_in_process_group` (PGID + ETXTBSY retry).
@@ -1048,8 +966,6 @@ impl ClaudeAdapter {
             }
         };
         ctx.unregister_child(child_pid);
-        // The agent is gone: the files that held the session's tokens go.
-        drop((bot_mcp, session_mcp));
         ClaudeAttempt {
             state,
             cancelled,

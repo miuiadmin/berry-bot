@@ -3,8 +3,7 @@ use super::*;
 /// A dsh process kept alive after a completed turn, so the next prompt of the
 /// same session reuses its ACP connection and loaded session instead of
 /// spawning node+dsh and replaying the session log through `session/resume`.
-/// Everything persists: reader and forwarder tasks, the two sidecar bridges,
-/// the model overlay file, and a turn state that is reset per turn.
+/// Everything persists: reader, bridges, model overlay and per-turn state.
 pub(super) struct WarmProcess {
     pub(super) session_id: String,
     pub(super) native_session_id: String,
@@ -17,9 +16,7 @@ pub(super) struct WarmProcess {
     pub(super) target: Arc<Mutex<crate::adapter::EventRedirect>>,
     pub(super) reader_handle: tokio::task::JoinHandle<()>,
     pub(super) _bridges: Option<crate::dsh_bridges::DshBridges>,
-    /// Berry 2.1 (`RC-L1`): keep the Unix tool transport socket alive for the
-    /// full lifetime of a warm `dsh` process instead of unlinking it after the
-    /// first turn returns.
+    /// Keeps the turn's Unix tool transport socket alive across warm turns.
     pub(super) _tool_transport: Option<crate::tool_transport::ToolTransportHandle>,
     pub(super) init_value: Value,
     pub(super) new_value: Value,
@@ -72,9 +69,7 @@ impl AcpAdapter {
                 )
             })
             .unwrap_or_default();
-        // Tools change the MCP config sent on session/new|resume; a warm
-        // process created before a token/title-tool change must not serve
-        // the new turn with the old tools.
+        // Tools/tokens change the warm process's ToolTransport and tools.
         let tools = ctx
             .tools
             .as_ref()
@@ -248,6 +243,7 @@ impl AcpAdapter {
             &warm.native_session_id,
             &warm.init_value,
             &effective_new,
+            false,
         )
         .await;
         // A cancelled turn can leave its permission/question waiters parked
@@ -583,12 +579,13 @@ impl AgentAdapter for AcpAdapter {
         } else {
             None
         };
-        let _tool_transport = crate::tool_transport::maybe_spawn_for_turn_with_events_and_turn_id(
+        let tool_transport = crate::tool_transport::maybe_spawn_for_turn_with_events_and_turn_id(
             &ctx,
             Some(events.clone()),
             question_turn_id.clone(),
+            self.flavor.unwrap_or("acp"),
         );
-        crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
+        crate::tool_transport::attach_env(&mut cmd, &tool_transport);
         let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {
@@ -760,7 +757,7 @@ impl AgentAdapter for AcpAdapter {
             let params = json!({
                 "sessionId": native,
                 "cwd": cwd,
-                "mcpServers": mcp_servers_for(self.flavor, &cwd, &ctx),
+                "mcpServers": [],
             });
             // Long: an agent may replay a whole transcript before it answers.
             // What it replays is history, not this turn.
@@ -853,7 +850,7 @@ impl AgentAdapter for AcpAdapter {
         if session_id.is_none() {
             let new_params = json!({
                 "cwd": cwd,
-                "mcpServers": mcp_servers_for(self.flavor, &cwd, &ctx),
+                "mcpServers": [],
             });
             let new_res = match start_request(
                 &conn,
@@ -914,6 +911,7 @@ impl AgentAdapter for AcpAdapter {
             &session_id,
             &init_value,
             &new_value,
+            tool_transport.is_some(),
         )
         .await;
         let cancelled = outcome.outcome == "cancelled";
@@ -940,7 +938,7 @@ impl AgentAdapter for AcpAdapter {
                 target: warm_target.take().expect("dsh warm target"),
                 reader_handle,
                 _bridges: bridges,
-                _tool_transport,
+                _tool_transport: tool_transport,
                 init_value,
                 new_value,
                 close_supported,
@@ -1020,6 +1018,7 @@ pub(super) async fn drive_acp_prompt(
     session_id: &str,
     init_value: &Value,
     new_value: &Value,
+    tools_active: bool,
 ) -> (AdapterOutcome, bool) {
     let session_id = session_id.to_string();
     // What the agent states about its own configuration — its models and
@@ -1225,9 +1224,10 @@ pub(super) async fn drive_acp_prompt(
         .pointer("/agentCapabilities/promptCapabilities/image")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let guidance = crate::tool_guidance::session_guidance(ctx, tools_active);
     let prompt_params = json!({
         "sessionId": session_id,
-        "prompt": prompt_content(prompt, &ctx.history, &ctx.attachments, images_ok, events)
+        "prompt": prompt_content(prompt, &ctx.history, &ctx.attachments, images_ok, events, guidance.as_deref())
     });
     let mut cancelled = false;
     let prompt_result: Result<Value, String> = if ctx.cancel.is_cancelled() {

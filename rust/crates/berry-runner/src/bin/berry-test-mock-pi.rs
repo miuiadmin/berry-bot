@@ -42,6 +42,9 @@ struct Options {
     extras: Vec<Value>,
     /// Write the process argv (JSON array) to this path at startup.
     argv_marker: Option<String>,
+    /// Copy the content of the `--extension <file>` given to Pi into this
+    /// path at startup (the file itself is removed when the turn is over).
+    extension_marker: Option<String>,
     /// Session id reported by `get_state` when `--session` was not passed.
     session_id: String,
     /// `--session <id>` value (resumed session id) when passed.
@@ -175,6 +178,7 @@ fn parse_args() -> Options {
         abort_marker: None,
         extras: Vec::new(),
         argv_marker: None,
+        extension_marker: None,
         session_id: "mock-pi-session-1".to_string(),
         resumed_session: None,
     };
@@ -191,6 +195,9 @@ fn parse_args() -> Options {
             }
             "--argv-marker" => {
                 options.argv_marker = args.next();
+            }
+            "--extension-marker" => {
+                options.extension_marker = args.next();
             }
             "--session" => {
                 options.resumed_session = args.next();
@@ -211,6 +218,8 @@ fn parse_args() -> Options {
                     options.abort_marker = Some(v.to_string());
                 } else if let Some(v) = other.strip_prefix("--argv-marker=") {
                     options.argv_marker = Some(v.to_string());
+                } else if let Some(v) = other.strip_prefix("--extension-marker=") {
+                    options.extension_marker = Some(v.to_string());
                 } else if let Some(v) = other.strip_prefix("--session=") {
                     options.resumed_session = Some(v.to_string());
                 } else if let Some(v) = other.strip_prefix("--session-id=") {
@@ -338,6 +347,17 @@ async fn main() {
         let argv: Vec<String> = std::env::args().skip(1).collect();
         if let Ok(text) = serde_json::to_string(&argv) {
             let _ = std::fs::write(marker, text);
+        }
+    }
+    if let Some(marker) = options.extension_marker.as_deref() {
+        let argv: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(path) = argv
+            .iter()
+            .position(|arg| arg == "--extension")
+            .and_then(|pos| argv.get(pos + 1))
+            && let Ok(content) = std::fs::read_to_string(path)
+        {
+            let _ = std::fs::write(marker, content);
         }
     }
     let reported_session_id = options

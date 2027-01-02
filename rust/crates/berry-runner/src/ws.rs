@@ -702,11 +702,11 @@ async fn run_once_inner(
     shutdown: Option<&CancellationToken>,
     shared: &Arc<Shared>,
 ) -> Result<(), String> {
-    // A bot's tools, and an ordinary session's own, call the hub's REST API
-    // from this machine's bridge. Said here, where every way of running the
-    // runner passes — `run_forever` included: said only in `run_once` it was
-    // never said in production, and no bridge was ever served (2026-12-29).
-    crate::bot_launch::set_hub_url(&config.hub_url);
+    // The turn-scoped ToolTransport calls the hub's tool API from this
+    // machine. Said here, where every way of running the runner passes —
+    // `run_forever` included — so every turn sees the origin of the hub this
+    // connection actually reached.
+    crate::tool_transport::set_hub_url(&config.hub_url);
     let url = build_url(config);
     let mut request = url
         .as_str()

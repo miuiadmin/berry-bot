@@ -141,60 +141,6 @@ pub(super) fn suffix_prefix_overlap(base: &str, next: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// The ACP MCP server list for a session: Berry's stdio bridge
-/// (`skill_lookup`, `display_image`, and a bot's tools on its home chat) for
-/// **every** ACP flavor — DSH, Copilot and the generic ACP agents alike, so
-/// any of them can operate the platform. The bridge serves its local tools
-/// without a token; `change_title` is Claude's (the ACP agents hand their own
-/// title up as `session.title.changed`). A bot's home chat is given its token
-/// as a bot instead.
-pub(super) fn mcp_servers_for(flavor: Option<&'static str>, cwd: &str, ctx: &TurnContext) -> Value {
-    let Ok(exe) = std::env::current_exe() else {
-        return json!([]);
-    };
-    if !exe.is_absolute() {
-        return json!([]);
-    }
-    let mut args = vec![
-        "mcp-bridge".to_string(),
-        "--cwd".to_string(),
-        cwd.to_string(),
-        "--session".to_string(),
-        ctx.session_id.clone(),
-    ];
-    let mut env: Vec<Value> = vec![json!({
-        "name": "BERRY_AGENT",
-        "value": flavor.unwrap_or("acp"),
-    })];
-    if let Some(bot) = ctx.bot.as_ref() {
-        args.push("--bot".to_string());
-        args.push(bot.id.clone());
-        if let Some(origin) = crate::bot_launch::hub_url() {
-            env.push(json!({"name": "BERRY_API_URL", "value": origin}));
-            for (key, value) in crate::bot_launch::agent_env(bot, &ctx.session_id) {
-                env.push(json!({"name": key, "value": value}));
-            }
-            env.push(json!({"name": "BERRY_SESSION_TOKEN", "value": bot.tool_token}));
-        }
-    } else if let Some(tools) = ctx.tools.as_ref() {
-        // An ordinary ACP session the hub gave its token: the peer / self
-        // tools reach the hub. change_title is Claude's (BERRY_TITLE_TOOL=0).
-        if let Some(origin) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
-            env.push(json!({"name": "BERRY_API_URL", "value": origin}));
-            env.push(json!({"name": "BERRY_SESSION_ID", "value": ctx.session_id}));
-            env.push(json!({"name": "BERRY_SESSION_TOKEN", "value": tools.tool_token}));
-            env.push(json!({"name": "BERRY_TITLE_PER_TURN", "value": if tools.title_per_turn { "1" } else { "0" }}));
-            env.push(json!({"name": "BERRY_TITLE_TOOL", "value": if tools.title_tool { "1" } else { "0" }}));
-        }
-    }
-    json!([{
-        "name": crate::session_tools::MCP_SERVER,
-        "command": exe.to_string_lossy(),
-        "args": args,
-        "env": env
-    }])
-}
-
 pub(super) fn id_key(id: &Value) -> String {
     match id {
         Value::String(s) => s.clone(),
@@ -254,8 +200,13 @@ pub(super) fn prompt_content(
     attachments: &[crate::attachments::PromptAttachment],
     images_ok: bool,
     events: &crate::adapter::EventSink,
+    guidance: Option<&str>,
 ) -> Vec<Value> {
     let told = crate::history::with_history(prompt, history);
+    let told = match guidance.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(guidance) => format!("{guidance}\n\n{told}"),
+        None => told,
+    };
     let text = crate::attachments::prompt_with_references(&told, attachments, images_ok);
     let mut content = vec![json!({"type": "text", "text": text})];
     if !images_ok {

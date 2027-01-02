@@ -485,7 +485,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "berry-domain",
- "berry-mcp",
  "berry-probe",
  "berry-protocol",
  "berry-store",
@@ -532,17 +531,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "berry-mcp"
-version = "0.2.87"
-dependencies = [
- "berry-tools",
-]
-
-[[package]]
 name = "berry-plugin"
 version = "0.2.87"
 dependencies = [
- "berry-mcp",
+ "berry-tools",
  "hex",
  "serde",
  "serde_json",
@@ -582,7 +574,6 @@ dependencies = [
  "base64 0.22.1",
  "berry-client-core",
  "berry-domain",
- "berry-mcp",
  "berry-probe",
  "berry-protocol",
  "berry-tools",

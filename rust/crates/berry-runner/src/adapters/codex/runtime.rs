@@ -4,158 +4,19 @@ use super::*;
 // Adapter
 // ---------------------------------------------------------------------------
 
-/// The berry MCP bridge as Codex `-c mcp_servers.berry.*` config overrides.
-/// The app-server reads the same `-c` overrides the CLI does, so the bridge
-/// rides along without taking over the user's `CODEX_HOME` (auth and model
-/// stay theirs). The local tools (`skill_lookup`, `display_image`) are always
-/// served and auto-approved (benign); when the hub gave the session its token,
-/// the bridge env carries it so the peer / self tools reach the hub too.
-/// `change_title` is Claude's — `BERRY_TITLE_TOOL=0` suppresses it here.
-pub(super) fn mcp_bridge_config_args(
-    cwd: &str,
-    session_id: &str,
-    tools: Option<&berry_protocol::SessionTools>,
-    bot: Option<&berry_protocol::BotLaunch>,
-) -> Vec<String> {
-    let Ok(exe) = std::env::current_exe() else {
-        return Vec::new();
-    };
-    if !exe.is_absolute() {
-        return Vec::new();
-    }
-    let server = crate::session_tools::MCP_SERVER;
-    let command = toml_basic_string(&exe.to_string_lossy());
-    let mut bridge_args = vec!["mcp-bridge", "--cwd", cwd, "--session", session_id];
-    if let Some(bot) = bot {
-        bridge_args.push("--bot");
-        bridge_args.push(&bot.id);
-    }
-    let args = bridge_args
-        .iter()
-        .map(|arg| toml_string(arg))
-        .collect::<Vec<_>>()
-        .join(",");
-    let mut out = vec![
-        "-c".to_string(),
-        format!("mcp_servers.{server}.command={command}"),
-        "-c".to_string(),
-        format!("mcp_servers.{server}.args=[{args}]"),
-        "-c".to_string(),
-        format!("mcp_servers.{server}.tools.skill_lookup.approval_mode=\"auto\""),
-        "-c".to_string(),
-        format!("mcp_servers.{server}.tools.skill_list.approval_mode=\"auto\""),
-        "-c".to_string(),
-        format!("mcp_servers.{server}.env.BERRY_AGENT=\"codex\""),
-    ];
-    // P0 S-02 (A-02) / Berry 2.2 `2.2-W2-01`: derive Codex approval modes
-    // from the single `berry-tools` catalog instead of a second hand list.
-    let ordered: Vec<&'static berry_tools::ToolSpec> = if bot.is_some() {
-        berry_tools::specs_in_order(berry_tools::BOT_TOOL_ORDER)
-    } else {
-        let mut specs = berry_tools::specs_in_order(berry_tools::CORE_LOCAL_TOOL_ORDER);
-        specs.extend(berry_tools::specs_in_order(berry_tools::SESSION_TOOL_ORDER));
-        specs
-    };
-    let kind = if bot.is_some() {
-        berry_tools::SessionKind::BotHome
-    } else {
-        berry_tools::SessionKind::Ordinary
-    };
-    for spec in &ordered {
-        if spec.approval_for(kind) == berry_tools::ApprovalPolicy::Auto {
-            // change_title is Claude's; skill_lookup/skill_list are emitted above.
-            if spec.name == berry_tools::names::CHANGE_TITLE
-                || spec.name == berry_tools::names::SKILL_LOOKUP
-                || spec.name == berry_tools::names::SKILL_LIST
-            {
-                continue;
-            }
-            out.push("-c".to_string());
-            out.push(format!(
-                "mcp_servers.{server}.tools.{}.approval_mode=\"auto\"",
-                spec.name
-            ));
-        }
-    }
-    if bot.is_none() {
-        for spec in &ordered {
-            if matches!(
-                spec.approval_for(kind),
-                berry_tools::ApprovalPolicy::Prompt
-                    | berry_tools::ApprovalPolicy::HubEnforcedPrompt
-            ) {
-                out.push("-c".to_string());
-                out.push(format!(
-                    "mcp_servers.{server}.tools.{}.approval_mode=\"approve\"",
-                    spec.name
-                ));
-            }
-        }
-    }
-    if let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
-        let hub: &str = hub;
-        let mut env: Vec<(&str, &str)> =
-            vec![("BERRY_API_URL", hub), ("BERRY_SESSION_ID", session_id)];
-        let mut has_secret_token = false;
-        if let Some(bot) = bot {
-            env.push(("BERRY_BOT_ID", &bot.id));
-            env.push(("BERRY_BOT_NAME", &bot.name));
-            has_secret_token = !bot.tool_token.is_empty();
-        } else if let Some(tools) = tools {
-            has_secret_token = !tools.tool_token.is_empty();
-            env.push((
-                "BERRY_TITLE_PER_TURN",
-                if tools.title_per_turn { "1" } else { "0" },
-            ));
-            env.push(("BERRY_TITLE_TOOL", if tools.title_tool { "1" } else { "0" }));
-        }
-        for (key, value) in env {
-            out.push("-c".to_string());
-            out.push(format!(
-                "mcp_servers.{server}.env.{key}={}",
-                toml_basic_string(value)
-            ));
-        }
-        // P1 A-07 (S-10): never place `BERRY_SESSION_TOKEN` on CLI argv
-        // (visible via `ps`); forward it via `env_vars` from the child process env.
-        if has_secret_token {
-            out.push("-c".to_string());
-            out.push(format!(
-                "mcp_servers.{server}.env_vars=[\"BERRY_SESSION_TOKEN\"]"
-            ));
-        }
-    }
-    out
-}
-
-/// A TOML basic string: quoted, with backslashes, quotes and control
-/// characters escaped.
-pub(super) fn toml_basic_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04X}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// A TOML string: a literal string (single quotes) when the value has no
-/// single quote or control character — no escaping, no shell mangling —
-/// else a basic string.
-pub(super) fn toml_string(value: &str) -> String {
-    if !value.contains('\'') && !value.chars().any(|c| (c as u32) < 0x20) {
-        format!("'{value}'")
-    } else {
-        toml_basic_string(value)
+/// Merge the session's operator-configured developer instructions with the
+/// Berry CLI guidance injected for this turn (`2.2-W3-01`).
+pub(super) fn merge_developer_instructions(
+    operator: Option<&str>,
+    guidance: Option<&str>,
+) -> Option<String> {
+    let operator = operator.map(str::trim).filter(|text| !text.is_empty());
+    let guidance = guidance.map(str::trim).filter(|text| !text.is_empty());
+    match (operator, guidance) {
+        (Some(operator), Some(guidance)) => Some(format!("{operator}\n\n{guidance}")),
+        (Some(operator), None) => Some(operator.to_string()),
+        (None, Some(guidance)) => Some(guidance.to_string()),
+        (None, None) => None,
     }
 }
 
@@ -213,21 +74,15 @@ impl AgentAdapter for CodexAdapter {
             emit_error(&events, &ctx.turn_id, &message);
             return AdapterOutcome::failed(message);
         }
-        // The berry bridge rides along as `-c mcp_servers.berry.*` overrides
-        // after `app-server`, so every Codex session can look up skills and
-        // show images without the user's CODEX_HOME being touched.
-        let mut argv = self.command.clone();
-        let cwd = ctx
-            .cwd
-            .as_deref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| ".".to_string());
-        argv.extend(mcp_bridge_config_args(
-            &cwd,
-            &ctx.session_id,
-            ctx.tools.as_ref(),
-            ctx.bot.as_ref(),
-        ));
+        // CLI-First (2.2-W3-01): the turn's tools are the `berry` CLI over a
+        // short-path local ToolTransport socket; the child gets no token.
+        let tool_transport = crate::tool_transport::maybe_spawn_for_turn_with_events(
+            &ctx,
+            Some(events.clone()),
+            "codex",
+        );
+        let tool_guidance = crate::tool_guidance::session_guidance(&ctx, tool_transport.is_some());
+        let argv = self.command.clone();
         let codex_relay = crate::codex_launch::build_codex_injection(
             ctx.model_launch.as_ref(),
             ctx.relay.as_ref(),
@@ -250,23 +105,10 @@ impl AgentAdapter for CodexAdapter {
         if let Some(inj) = &codex_relay {
             cmd.envs(&inj.env);
         }
-        // P1 A-07 (S-10): supply session/bot MCP token only through process
-        // environment (matched by `mcp_servers.berry.env_vars`), never argv.
-        if let Some(token) = ctx
-            .bot
-            .as_ref()
-            .map(|b| b.tool_token.as_str())
-            .or_else(|| ctx.tools.as_ref().map(|t| t.tool_token.as_str()))
-            .filter(|t| !t.is_empty())
-        {
-            cmd.env("BERRY_SESSION_TOKEN", token);
-        }
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
-        let _tool_transport =
-            crate::tool_transport::maybe_spawn_for_turn_with_events(&ctx, Some(events.clone()));
-        crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
+        crate::tool_transport::attach_env(&mut cmd, &tool_transport);
         let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {
@@ -568,13 +410,11 @@ impl AgentAdapter for CodexAdapter {
         {
             turn_params["personality"] = json!(personality);
         }
-        if let Some(dev_inst) = ctx
-            .session_config
-            .developer_instructions
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        let developer_instructions = merge_developer_instructions(
+            ctx.session_config.developer_instructions.as_deref(),
+            tool_guidance.as_deref(),
+        );
+        if let Some(dev_inst) = &developer_instructions {
             turn_params["developerInstructions"] = json!(dev_inst);
         }
         if let Some(effort) = ctx
@@ -601,7 +441,7 @@ impl AgentAdapter for CodexAdapter {
                             crate::commands::codex_collaboration_mode_params_with_instructions(
                                 mode,
                                 &model,
-                                ctx.session_config.developer_instructions.as_deref(),
+                                developer_instructions.as_deref(),
                             );
                         tracing::info!(
                             session_id = %ctx.session_id,

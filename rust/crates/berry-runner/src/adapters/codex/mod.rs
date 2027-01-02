@@ -1187,92 +1187,24 @@ use turn::*;
 pub use turn::*;
 
 #[cfg(test)]
-mod mcp_config_tests {
-    use super::runtime::{mcp_bridge_config_args, toml_basic_string, toml_string};
+mod cli_guidance_tests {
+    use super::runtime::merge_developer_instructions;
 
     #[test]
-    fn the_berry_bridge_rides_as_codex_config_overrides() {
-        let args = mcp_bridge_config_args("/work/proj", "sess-9", None, None);
-        // Pairs of `-c` and a `mcp_servers.berry.*` override.
-        assert_eq!(args.len() % 2, 0, "{args:?}");
-        for pair in args.chunks(2) {
-            assert_eq!(pair[0], "-c");
-            assert!(pair[1].starts_with("mcp_servers.berry."), "{}", pair[1]);
-        }
-        let joined = args.join(" ");
-        assert!(joined.contains("mcp_servers.berry.command=\""), "{joined}");
-        assert!(joined.contains("'mcp-bridge'"), "{joined}");
-        assert!(joined.contains("'--cwd'"), "{joined}");
-        assert!(joined.contains("'/work/proj'"), "{joined}");
-        assert!(joined.contains("'--session'"), "{joined}");
-        assert!(joined.contains("'sess-9'"), "{joined}");
-        assert!(
-            joined.contains("tools.skill_lookup.approval_mode=\"auto\""),
-            "{joined}"
+    fn developer_instructions_merge_operator_text_with_berry_cli_guidance() {
+        let guidance = crate::tool_guidance::ordinary_guidance(true);
+        assert_eq!(
+            merge_developer_instructions(None, Some(guidance.as_str())),
+            Some(guidance.clone())
         );
-        assert!(
-            joined.contains("tools.display_image.approval_mode=\"approve\""),
-            "{joined}"
+        assert_eq!(
+            merge_developer_instructions(Some("  operator rules  "), None),
+            Some("operator rules".to_string())
         );
-        assert!(
-            joined.contains("tools.inspect_peer.approval_mode=\"approve\""),
-            "{joined}"
-        );
-        assert!(
-            joined.contains("tools.ping_peer.approval_mode=\"approve\""),
-            "{joined}"
-        );
-        assert!(
-            joined.contains("tools.spawn_peer.approval_mode=\"approve\""),
-            "{joined}"
-        );
-        // No session token: change_title is Claude's, not advertised here.
-        assert!(!joined.contains("change_title"), "{joined}");
-    }
-
-    #[test]
-    fn a_bot_home_chat_on_codex_gets_the_bot_tools() {
-        let bot = berry_protocol::BotLaunch {
-            id: "bot-7".to_string(),
-            name: "Ledger Bot".to_string(),
-            tool_token: "b0t-t0k3n".to_string(),
-        };
-        let args = mcp_bridge_config_args("/work/proj", "sess-9", None, Some(&bot));
-        let joined = args.join(" ");
-        // P1 A-07 (S-10): secret tool token MUST NEVER appear on CLI argv.
-        assert!(
-            !joined.contains("b0t-t0k3n"),
-            "token leaked into argv: {joined}"
-        );
-        // The bridge is told it serves a bot's home chat.
-        assert!(joined.contains("'--bot'"), "{joined}");
-        assert!(joined.contains("'bot-7'"), "{joined}");
-        // Bot ledger/schedules and the peer tools are pre-approved here.
-        assert!(
-            joined.contains("tools.bot_item.approval_mode=\"auto\""),
-            "{joined}"
-        );
-        assert!(
-            joined.contains("tools.bot_task.approval_mode=\"auto\""),
-            "{joined}"
-        );
-        assert!(
-            joined.contains("tools.answer_peer.approval_mode=\"auto\""),
-            "{joined}"
-        );
-        assert!(
-            joined.contains("tools.spawn_peer.approval_mode=\"auto\""),
-            "{joined}"
-        );
-    }
-
-    #[test]
-    fn toml_strings_escape_only_when_they_must() {
-        assert_eq!(toml_string("plain"), "'plain'");
-        assert_eq!(toml_string("/a/b"), "'/a/b'");
-        // A single quote cannot live in a literal string: basic string.
-        assert_eq!(toml_string("it's"), "\"it's\"");
-        assert_eq!(toml_basic_string("a\\b\"c"), "\"a\\\\b\\\"c\"");
-        assert_eq!(toml_basic_string("line\n"), "\"line\\n\"");
+        let merged = merge_developer_instructions(Some("operator rules"), Some(&guidance))
+            .expect("merged instructions");
+        assert!(merged.starts_with("operator rules\n\n"), "{merged}");
+        assert!(merged.contains("`berry catalog`"), "{merged}");
+        assert_eq!(merge_developer_instructions(None, None), None);
     }
 }

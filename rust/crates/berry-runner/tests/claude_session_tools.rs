@@ -1,9 +1,9 @@
-//! B-07: a Claude session the hub gave its tools is started on the runner's
-//! MCP bridge, with `change_title` allowed without a prompt and the words
-//! that point the agent to it; an operator's own system prompt is left alone;
-//! a session without the tools is started as before.
+//! Berry 2.2 `2.2-W3-01` / B-07: a Claude session the hub gave its tools
+//! gets the `berry` CLI system guidance (with the hub's title steer) and the
+//! `Bash(berry:*)` allow rule over the turn's `BERRY_TOOL_SOCK` transport.
+//! The retired MCP config / token file is gone; an operator's own system
+//! prompt is left alone; a session without tools is started as before.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,9 +28,13 @@ fn write_fake_claude(script_body: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("fake-claude.sh");
     std::fs::write(&path, script_body).unwrap();
-    let mut perms = std::fs::metadata(&path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+    }
     path
 }
 
@@ -50,18 +54,12 @@ fn tools(per_turn: bool) -> SessionTools {
 }
 
 #[tokio::test]
-async fn a_session_with_its_tools_is_started_on_the_bridge_with_the_title_steer() {
-    // The fake CLI keeps its arguments and a copy of the MCP config it was
-    // given (the file itself goes when the turn is over).
+async fn a_session_with_its_tools_is_started_with_cli_guidance_and_no_tool_server_config() {
+    // The fake CLI keeps its arguments and environment for assertions.
     let script = r#"#!/bin/sh
 d="$(dirname "$0")"
-printf '%s\n' "$@" > "$d/args.txt"
-rm -f "$d/mcp.json"
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "--mcp-config" ]; then cp "$a" "$d/mcp.json"; fi
-  prev="$a"
-done
+for a in "$@"; do printf '%s\0' "$a"; done > "$d/args.nul"
+env > "$d/env.txt"
 cat <<'JSON'
 {"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":1}
 JSON
@@ -94,75 +92,79 @@ JSON
         assert_eq!(outcome.outcome, "completed");
     };
     let args = || {
-        std::fs::read_to_string(dir.join("args.txt"))
-            .expect("args written by the fake claude")
-            .lines()
-            .map(String::from)
-            .collect::<Vec<String>>()
+        let raw = std::fs::read(dir.join("args.nul")).expect("args written by the fake claude");
+        let mut raw = raw
+            .split(|byte| *byte == 0)
+            .map(|part| String::from_utf8_lossy(part).to_string())
+            .collect::<Vec<String>>();
+        if raw.last().is_some_and(String::is_empty) {
+            raw.pop();
+        }
+        raw
     };
-    let config = || -> serde_json::Value {
-        serde_json::from_str(&std::fs::read_to_string(dir.join("mcp.json")).expect("mcp config"))
-            .expect("json")
-    };
+    let env_dump = || std::fs::read_to_string(dir.join("env.txt")).expect("env written");
 
-    // Where the runner reaches the hub from — set once for the process.
-    berry_runner::bot_launch::set_hub_url("wss://hub.example/ws/v1/runner?token=x");
-    let hub_origin = berry_runner::bot_launch::hub_url().expect("the hub's origin");
-    let tool = berry_runner::session_tools::change_title_tool();
+    // Where the runner reaches the hub from — set for the process.
+    berry_runner::tool_transport::set_hub_url("wss://hub.example/ws/v1/runner");
 
     // With the tools, under the hub's per-turn rule.
     run(make_runner(Some(tools(true)), "")).await;
     let stated = args();
-    let config_path = after("--mcp-config", &stated)
-        .expect("the bridge's config on the command line")
-        .to_string();
-    assert_eq!(
-        after("--allowedTools", &stated),
-        Some(
-            berry_runner::session_tools::auto_allowed_tools(true)
-                .join(",")
-                .as_str()
-        ),
-        "a rename and the peer / self tools never need a prompt: {stated:?}"
-    );
-    // Spawning a session is gated: it is not on the auto allow-list.
     assert!(
-        !after("--allowedTools", &stated)
-            .unwrap()
-            .contains("spawn_peer"),
-        "spawn_peer is gated: {stated:?}"
+        after("--mcp-config", &stated).is_none(),
+        "the old MCP config is gone: {stated:?}"
     );
-    assert_eq!(
-        after("--append-system-prompt", &stated),
-        Some(berry_runner::session_tools::title_steer(&tool, true).as_str()),
-        "{stated:?}"
-    );
-    let server = &config()["mcpServers"]["berry"];
-    assert_eq!(server["type"], "stdio");
-    assert_eq!(server["args"][0], "mcp-bridge");
-    assert_eq!(server["args"][1], "--cwd");
-    assert_eq!(server["args"][3], "--session");
-    assert_eq!(server["args"][4], "sess-title");
-    assert_eq!(server["env"]["BERRY_API_URL"], hub_origin);
-    assert_eq!(server["env"]["BERRY_SESSION_ID"], "sess-title");
-    assert_eq!(server["env"]["BERRY_SESSION_TOKEN"], "t0k3n");
-    assert_eq!(server["env"]["BERRY_TITLE_PER_TURN"], "1");
     assert!(
-        !std::path::Path::new(&config_path).exists(),
-        "the file goes with the turn"
+        after("--allowedTools", &stated) == Some("Bash(berry:*)"),
+        "the berry CLI may run without a Claude prompt; Hub enforces approvals: {stated:?}"
+    );
+    let appended = after("--append-system-prompt", &stated).expect("CLI guidance appended");
+    let per_turn_title = berry_runner::tool_guidance::title_steer(true);
+    for expected in [
+        "berry catalog",
+        "berry call <tool> --args '<json>'",
+        "berry session title \"<title>\"",
+        "berry peer spawn",
+        per_turn_title.as_str(),
+    ] {
+        assert!(
+            appended.contains(expected),
+            "missing {expected}: {appended}"
+        );
+    }
+    assert!(!appended.contains("mcp__berry"), "{appended}");
+
+    // The child learns the socket and session, never the session token.
+    let dump = env_dump();
+    assert!(
+        dump.lines()
+            .any(|line| line.starts_with("BERRY_TOOL_SOCK=")),
+        "expected BERRY_TOOL_SOCK in child env: {dump}"
+    );
+    assert!(
+        dump.lines()
+            .any(|line| line == "BERRY_SESSION_ID=sess-title"),
+        "expected safe BERRY_SESSION_ID in child env: {dump}"
+    );
+    assert!(
+        !stated.join(" ").contains("t0k3n") && !dump.contains("t0k3n"),
+        "session token leaked into args or env: {stated:?}"
+    );
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.starts_with("BERRY_") && line.contains("TOKEN")),
+        "no Berry token env may reach the child: {dump}"
     );
 
-    // The stock rule: said so in the steer and to the bridge.
+    // The stock rule: said so in the steer and in the guidance.
     run(make_runner(Some(tools(false)), "")).await;
     let stated = args();
-    assert!(after("--mcp-config", &stated).is_some());
-    assert_eq!(
-        after("--append-system-prompt", &stated),
-        Some(berry_runner::session_tools::title_steer(&tool, false).as_str())
-    );
-    assert_eq!(
-        config()["mcpServers"]["berry"]["env"]["BERRY_TITLE_PER_TURN"],
-        "0"
+    let stock_title = berry_runner::tool_guidance::title_steer(false);
+    assert!(
+        after("--append-system-prompt", &stated)
+            .is_some_and(|text| text.contains(stock_title.as_str())),
+        "{stated:?}"
     );
 
     // An operator's own system prompt is theirs: kept once, not added to.
@@ -181,9 +183,8 @@ JSON
         appends[0].as_str(),
         "--append-system-prompt=operator-s-words"
     );
-    assert!(after("--mcp-config", &stated).is_some(), "{stated:?}");
 
-    // Without the tools the launch is as it was.
+    // Without the tools the launch is as it was: no guidance, no MCP config.
     run(make_runner(None, "")).await;
     let stated = args();
     assert!(after("--mcp-config", &stated).is_none(), "{stated:?}");

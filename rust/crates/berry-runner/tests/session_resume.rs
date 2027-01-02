@@ -428,7 +428,7 @@ async fn warm_dsh_turn_two_berry_ask_is_attributed_to_turn_two() {
         title_per_turn: false,
         title_tool: false,
     }));
-    berry_runner::bot_launch::set_hub_url("wss://hub.example/ws/v1/runner?token=x");
+    berry_runner::tool_transport::set_hub_url("wss://hub.example/ws/v1/runner?token=x");
 
     for (turn, prompt) in [("turn_1", "hi"), ("turn_2", "again")] {
         let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
