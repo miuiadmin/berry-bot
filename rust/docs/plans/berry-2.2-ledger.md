@@ -162,6 +162,14 @@
 
 ---
 
+**第十二轮增量（W0-01 permission/question + 真实 agent.notify 入 Outbox）**：
+
+- `c98e9c64`：`should_notify` 放行 `permission.requested`/`question.requested` 的 `Started` 生命周期（`Resolved` 仍 inline），planner 统一走 durable Outbox 与 `key_template` 去重；新增 domain 单测。
+- `ee783615`：`enqueue_agent_notify` 统一构造 `agent.notify` `NoticeRecord`（脱敏 + 10 分钟 hash 去重 + channels 分发出库 + `notice_wake`）；MCP `notify` 与 `session-tools/notify` 两个真实入口接入；旧 `notifier.notify_text_detached` 仅在 `notice_planner=false` 保留。
+- 验证：`notice_planner` 8 测、domain 新测、hub strict clippy 通过；剩余：turn.failed/turn.ended 入 Outbox、删 256 槽 mpsc/旧队列、SIGKILL 故障注入。
+
+---
+
 ## 3. 33 项任务进度台账
 
 > 图例：`完成` = 全部门禁与收据齐备；`部分` = 已交付部分并列出真实剩余；未列出的任务均为**未开工**（或仅原 2.1 遗留基底）。
@@ -169,7 +177,7 @@
 
 | 任务 | 状态 | 已交付提交 | 剩余出门口禁 |
 |---|---|---|---|
-| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367`/`08b0b0be` outbox claim `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 走 durable Outbox；`08b0b0be` 直接 Notice outbox 与 `append_events` 同事务、5xx 重试、500→200 与 held 租约恢复 E2E；`1b9e5be3` notice 水合不吞同批后续事件 + `DeliverySummary` 按消息判成败；`4b83043d` 启动回收 held 行、直接 Notice 唤醒 worker、`native_push` 全失败判错不抑制 webpush；本切片 `bd93d64f` 新增 `DedupeSpec::render_key` + `notice_policy::dedupe_key`（按 `key_template` 从 links/scope/params/model 渲染，缺字段回退 notice_id），planner 的 `notification_state_claim` 改按模板键（protocol/domain 单测 + hub notice_planner 8 测通过） | 其余 P0 告警（permission/question/turn.failed/turn.ended）入 Outbox 并删除 256 槽 mpsc；`agent.notify` 真实入口（REST/MCP）仍走 legacy；SIGKILL 生产故障注入与 `/metrics` 列名实查 |
+| `2.2-W0-01` | 部分 | `7626d0ea` 冷却改为送达成功后消费；`31acd367`/`08b0b0be` outbox claim `FOR UPDATE SKIP LOCKED`；`88677575` `agent.notify` 与 `turn.stalled` 走 durable Outbox；`08b0b0be` 直接 Notice outbox 与 `append_events` 同事务、5xx 重试、500→200 与 held 租约恢复 E2E；`1b9e5be3` notice 水合不吞同批后续事件 + `DeliverySummary` 按消息判成败；`4b83043d` 启动回收 held 行、直接 Notice 唤醒 worker、`native_push` 全失败判错不抑制 webpush；本切片 `bd93d64f` 新增 `DedupeSpec::render_key` + `notice_policy::dedupe_key`（按 `key_template` 从 links/scope/params/model 渲染，缺字段回退 notice_id），planner 的 `notification_state_claim` 改按模板键（protocol/domain 单测 + hub notice_planner 8 测通过）；`c98e9c64` permission/question 的 Started 记录转入 Outbox（Resolved 仅 inline），`owns_event` 让 legacy 路径跳过；`ee783615` 新增 `notice_planner::enqueue_agent_notify`（10 分钟 `agent-notify:{session}:{hash}` 去重、脱敏、outbox 唤醒），MCP `notify` 与 `/api/v1/session-tools/notify` 真实入口改走 durable outbox（仅 `notice_planner=false` 回退 legacy） | 其余 P0 告警（turn.failed/turn.ended）入 Outbox 并删除 256 槽 mpsc；SIGKILL 生产故障注入与 `/metrics` 列名实查 |
 | `2.2-W0-02` | 部分（查询串退场先落地） | `1464355e` | Hub 新增 `BERRY_ALLOW_QUERY_TOKEN` 策略（`allow`/`warn` 默认/`deny`）与 `http_guard::enforce_query_token`，覆盖 runner-ws/client-ws/terminal-ws/SSE HTTP 四类入口（Bearer 与 stream-ticket 不受影响）；`/metrics` 增 `berry_hub_query_token_warnings_total` / `berry_hub_query_token_denials_total`；Runner WS 不再把 token 拼进 URL（仅 `Authorization: Bearer`）；Runner MCP HTTP 只认 Bearer（`?token=` 返 401）；client-core 原生 WS 增加 `connect_split_with_token`（header Bearer），`loops`/`terminal` 改为 stream-ticket 优先、失败回落 Bearer（不再拼 `?token=`）；`ws_browser` 仅用 URL 中已签发的 ticket；env-vars.gen 更新（186 变量）；runner mcp_http 3 测、client-core 15 测、runner ws 5 测、strict clippy 通过 | `hub-smoke.py`/`load-smoke.ts` 已于 `f8819085` 迁 Bearer header；仍剩 `terminal.ts`/Web core-bridge/Android SseConnection 等自有客户端 `?token=`；`BERRY_RUNNER_AUTH_MODE=dual→per_machine` 与 `auth enroll`、4 类类型安全 Extractor、Legacy Admin 降级/撤离、子进程密钥白名单未接；生产先 `warn` 观测 24h 归零后切 `deny` |
 | `2.2-W0-03` | 部分 | `6b03fc77` `RunnerRelayOpenParams` 携带 `chunkCount+bodySha256`、缺片 502 `relay_chunks_incomplete`、30s TTL/64 MiB 上限、`out_rx` 优先 `relay_rx`；7 MiB E2E；`67a2fd41`/`7843aba4` `hub.ping` 发送等待直方图 + `hub-sla` p95≤50ms 门禁；本切片 `bd93d64f` 把 `ping_enqueued` 单槽改为 `VecDeque` 对齐发送顺序、`try_send` 失败记录 `berry_hub_runner_ping_send_dropped_total` 与 warn 日志（rpc_metrics 单测通过） | 满载中继压力下 `hub.ping` p99 实测留账；独立 `/ws/v1/runner-relay` 归 `W1-04` |
 | `2.2-W0-04` | 部分 | `02650706` `OnFailure=berry-rust-alert-unit@%n` + `restore-drill --hub-bin`；`bceee92e` Hub host-alert 兜底；`5643a521`/`e57cba97` 自愈 watchdog、冷却与告警窗口；本切片 `81bec513` `backup.sh` 增 `BERRY_OFFSITE_HOST`/`BERRY_OFFSITE_DIR`/`BERRY_AGE_RECIPIENT`/`BERRY_OFFSITE_KEEP`（默认 14）→ tar 流经 `age` 加密 + `rsync --partial` 异地同步 + 远端滚动保留；`mysqldump --no-tablespaces` 消除 PROCESS 警告；blobs tar 采用临时文件并只接受 `file changed as we read it` 等并发竞态 exit 1；`selftest.sh` 32 项通过（假 age/rsync/ssh 验证 AGE1 前缀、无明文 dump、KEEP 窗口命令） | 生产配置 `BERRY_OFFSITE_*` 到 AWS `47.130.2.49` 并实跑首次异地备份；`restore-drill --hub-bin` 生产实跑与 `/health 200` 留账 |
