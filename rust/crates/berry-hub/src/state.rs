@@ -475,34 +475,13 @@ impl AppState {
         let model_catalog = Arc::new(
             ModelCatalog::new(
                 store.clone(),
-                {
-                    let previous: Vec<String> = std::env::var("BERRY_SECRET_KEY_PREVIOUS")
-                        .ok()
-                        .map(|raw| {
-                            raw.split(',')
-                                .map(str::trim)
-                                .filter(|item| !item.is_empty())
-                                .map(str::to_string)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let write_v1 =
-                        std::env::var("BERRY_KEYRING_WRITE_V1")
-                            .ok()
-                            .is_some_and(|value| {
-                                matches!(
-                                    value.trim().to_ascii_lowercase().as_str(),
-                                    "1" | "true" | "on" | "yes"
-                                )
-                            });
-                    Arc::new(
-                        KeyCipher::from_secret_with_previous(
-                            config.secret_key.as_deref(),
-                            &previous,
-                        )
-                        .with_write_v1(write_v1),
+                Arc::new(
+                    KeyCipher::from_secret_with_previous(
+                        config.secret_key.as_deref(),
+                        &config.secret_key_previous,
                     )
-                },
+                    .with_write_v1(config.keyring_write_v1),
+                ),
                 config.public_url.clone(),
             )
             .map(|catalog| catalog.with_token_idle_ms(config.relay_token_idle_ms))

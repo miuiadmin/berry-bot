@@ -244,6 +244,30 @@ impl Store {
         Ok(())
     }
 
+    /// Set sealed keys for several gateways in one transaction (`2.2-W1-04`
+    /// key-ring rotation): either every row takes its new ciphertext or none
+    /// does.
+    pub async fn set_catalog_source_keys(&self, keys: &[(String, Vec<u8>)]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let now = now_ms();
+        let mut tx = self.pool.begin().await?;
+        for (id, key) in keys {
+            sqlx::query(
+                "UPDATE model_sources SET api_key_enc = ?, updated_at = ? WHERE id = ? AND namespace = ?",
+            )
+            .bind(key.as_slice())
+            .bind(now)
+            .bind(id)
+            .bind(NAMESPACE)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn delete_catalog_source(&self, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM model_sources WHERE id = ? AND namespace = ?")
             .bind(id)

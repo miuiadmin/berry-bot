@@ -50,11 +50,13 @@ use crate::state::{AppState, RunnerHandle};
 
 mod body;
 pub(crate) mod breaker;
+mod failover;
 mod limits;
 mod machine;
 pub(crate) mod usage;
 
 use body::*;
+use failover::*;
 pub(crate) use limits::*;
 pub(crate) use machine::*;
 
@@ -157,31 +159,39 @@ impl CallRecord {
     /// Feed the circuit breaker with how the call went (synchronously, before
     /// the audit row is spawned).
     fn note_breaker(&self, row: &ModelCallAuditRow) {
-        if self.source_id.is_empty() {
+        self.note_breaker_for(&self.source_id, &row.outcome, &row.reason_code, row.status);
+    }
+
+    /// Feed the circuit breaker for one attempt at `source_id` (`2.2-W1-04`
+    /// failover): a failed primary is recorded before the call is handed to
+    /// its backup, without finalizing the call's single audit row.
+    fn note_breaker_for(
+        &self,
+        source_id: &str,
+        outcome: &str,
+        reason_code: &str,
+        status: Option<i64>,
+    ) {
+        if source_id.is_empty() {
             return;
         }
-        let code = row.reason_code.as_str();
         let is_failure = matches!(
-            code,
+            reason_code,
             "gateway-unreachable"
                 | "gateway-first-byte-timeout"
                 | "gateway-stream-idle-timeout"
                 | "gateway-stream-failed"
                 | "gateway-address"
-        ) || row
-            .status
-            .is_some_and(|status| status == 429 || status >= 500);
-        let is_success = row
-            .status
-            .is_some_and(|status| (200..500).contains(&status) && status != 429)
-            || row.outcome == "ok";
+        ) || status.is_some_and(|status| status == 429 || status >= 500);
+        let is_success = status.is_some_and(|status| (200..500).contains(&status) && status != 429)
+            || outcome == "ok";
         if is_failure {
             self.breaker
-                .record_failure(&self.source_id, code, crate::state::now_ms());
+                .record_failure(source_id, reason_code, crate::state::now_ms());
         } else if is_success {
-            self.breaker.record_success(&self.source_id);
-        } else if row.outcome != "refused" {
-            self.breaker.record_neutral(&self.source_id);
+            self.breaker.record_success(source_id);
+        } else if outcome != "refused" {
+            self.breaker.record_neutral(source_id);
         }
     }
 
@@ -788,7 +798,6 @@ async fn relay_inner(
         }
         entry
     };
-    let protocol = protocol_of(&agent, entry);
     if entry.source.disabled {
         record.finish(
             "refused",
@@ -804,340 +813,101 @@ async fn relay_inner(
         );
     }
     record.agent = agent.clone();
-    record.source_id = entry.source.id.clone();
-    if let Err(retry) = state.relay_breaker.check_at(&record.source_id, now) {
-        record.finish(
-            "refused",
-            Some("the gateway's circuit breaker is open".to_string()),
-            Some("gateway-circuit-open".to_string()),
-        );
-        return with_retry_after(
-            error_response_for_agent(
-                &agent,
-                StatusCode::SERVICE_UNAVAILABLE,
-                "api_error",
-                "the gateway's circuit breaker is open",
-                "gateway-circuit-open",
-            ),
-            retry,
-        );
-    }
     let budget_model = record.row.model.clone().unwrap_or_default();
-    match state
-        .model_catalog
-        .check_budgets(
-            &token_row.namespace,
-            &token_row.session_id,
-            &agent,
-            &record.source_id,
-            &budget_model,
-            now,
-        )
-        .await
-    {
-        Ok(Some(over)) => {
+    let chain = failover_candidates(&snap, &token_row, &agent, entry);
+    let primary_id = chain[0].source.id.clone();
+    let mut circuit_retry: Option<u64> = None;
+    let mut final_answer: Option<(MachineAnswer, String, String)> = None;
+    let mut final_failure: Option<(AttemptFailure, String)> = None;
+    for (index, candidate) in chain.iter().enumerate() {
+        let candidate_id = candidate.source.id.clone();
+        if let Err(retry) = state.relay_breaker.check_at(&candidate_id, now) {
+            if index + 1 < chain.len() {
+                circuit_retry.get_or_insert(retry);
+                continue;
+            }
+            record.source_id = primary_id.clone();
             record.finish(
                 "refused",
-                Some(format!(
-                    "model budget {} is exhausted ({} spent of {})",
-                    over.budget_id, over.spent_usd_micros, over.hard_usd_micros
-                )),
-                Some("budget-exceeded".to_string()),
+                Some("the gateway's circuit breaker is open".to_string()),
+                Some("gateway-circuit-open".to_string()),
             );
             return with_retry_after(
                 error_response_for_agent(
                     &agent,
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "rate_limit_error",
-                    "the model budget is exhausted",
-                    "budget-exceeded",
-                ),
-                over.retry_after_seconds,
-            );
-        }
-        Ok(None) => {}
-        Err(err) => {
-            tracing::warn!(error = %err, "model budget check failed");
-            record.finish(
-                "error",
-                Some("the model budget could not be checked".to_string()),
-                Some("budget-check-failed".to_string()),
-            );
-            return error_response_for_agent(
-                &agent,
-                StatusCode::SERVICE_UNAVAILABLE,
-                "api_error",
-                "the model budget could not be checked",
-                "budget-check-failed",
-            );
-        }
-    }
-    // dsh's Anthropic route is spelled without its `/v1` (the incoming path
-    // already has it); everything else is the address as catalogued.
-    let base = if agent == "dsh" {
-        dsh_route_address(&entry.source.base_url, Some(protocol))
-    } else {
-        entry
-            .source
-            .base_url
-            .trim()
-            .trim_end_matches('/')
-            .to_string()
-    };
-    let url = format!("{base}/{tail}{query}");
-    if reqwest::Url::parse(&url).is_err() {
-        record.finish(
-            "error",
-            Some("the gateway's address is not a URL".to_string()),
-            Some("gateway-address".to_string()),
-        );
-        return error_response(
-            StatusCode::BAD_GATEWAY,
-            "api_error",
-            "the gateway's address is not a URL",
-            "gateway-address",
-        );
-    }
-    let Some(key) = state.model_catalog.open_key(&snap, &entry.source.id) else {
-        record.finish(
-            "error",
-            Some("the hub holds no key for this gateway".to_string()),
-            Some("gateway-no-key".to_string()),
-        );
-        return error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "api_error",
-            "the hub holds no key for this gateway",
-            "gateway-no-key",
-        );
-    };
-    let key = String::from_utf8_lossy(&key).to_string();
-
-    // The request as it came, minus what the hop itself owns, with the key
-    // exactly where the token was.
-    let mut forward = HeaderMap::new();
-    for (name, value) in headers.iter() {
-        if HOP_BY_HOP.contains(&name.as_str())
-            || TOKEN_PLACES.contains(&name.as_str())
-            || name.as_str().starts_with(PRIVATE_PREFIX)
-        {
-            continue;
-        }
-        forward.insert(name.clone(), value.clone());
-    }
-    let key_value = if token_place == "authorization" {
-        format!("Bearer {key}")
-    } else {
-        key.clone()
-    };
-    let Ok(key_value) = key_value.parse() else {
-        record.finish(
-            "error",
-            Some("the gateway's key cannot be sent as it is".to_string()),
-            Some("gateway-key".to_string()),
-        );
-        return error_response(
-            StatusCode::BAD_GATEWAY,
-            "api_error",
-            "the gateway's key cannot be sent as it is",
-            "gateway-key",
-        );
-    };
-    forward.insert(token_place, key_value);
-
-    // The call is always made by a machine: the serving runtime's embedded
-    // gateway when it takes pushed routes, else a machine that can reach the
-    // gateway (the pinned one, the caller, or one that holds its key).
-    let source_id = entry.source.id.clone();
-    let pinned_machine = entry
-        .source
-        .relay_machine_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|machine| !machine.is_empty());
-    let holder = relay_holder(
-        &state,
-        &snap,
-        &source_id,
-        &token_row.machine_id,
-        pinned_machine,
-    )
-    .await;
-    let serving_runtime = crate::gateway_dispatch::effective_serving_runtime(&snap, &entry.source);
-    let runtime_handle: Option<(String, RunnerHandle)> = {
-        match serving_runtime.as_deref() {
-            Some(serving_id) => {
-                let runners = state.runners.read().await;
-                runners
-                    .get(serving_id)
-                    .filter(|handle| handle.relays && handle.gateway_routes)
-                    .cloned()
-                    .map(|handle| (serving_id.to_string(), handle))
-            }
-            None => None,
-        }
-    };
-    // A runtime that takes pushed routes (2.2-W1-08 / P10) serves every call
-    // itself: the hub hands the call to that runtime's embedded gateway on
-    // loopback and never dials the upstream gateway. A legacy engine source
-    // (its address is the embedded gateway itself) is called there with the
-    // key it was registered with; every other channel goes with the hub's
-    // relay token and its channel id (`x-berry-source-id`).
-    let opened = if let Some((serving_id, handle)) = runtime_handle {
-        let legacy_loopback =
-            crate::model_catalog::ModelCatalog::is_embedded_gateway_url(&entry.source.base_url);
-        let (target_url, target_forward) = if legacy_loopback {
-            (url.clone(), forward.clone())
-        } else {
-            let base = if agent == "dsh" {
-                dsh_route_address("http://127.0.0.1:18790", Some(protocol))
-            } else {
-                "http://127.0.0.1:18790".to_string()
-            };
-            let target_url = format!("{base}/{tail}{query}");
-            if reqwest::Url::parse(&target_url).is_err() {
-                record.finish(
-                    "error",
-                    Some("the runtime gateway's address is not a URL".to_string()),
-                    Some("gateway-address".to_string()),
-                );
-                return error_response(
-                    StatusCode::BAD_GATEWAY,
-                    "api_error",
-                    "the runtime gateway's address is not a URL",
-                    "gateway-address",
-                );
-            }
-            let Some(relay_token) = state.model_catalog.gateway_relay_token(&serving_id) else {
-                record.finish(
-                    "error",
-                    Some("the hub has no secret to authorize its relay to the runtime".to_string()),
-                    Some("gateway-no-secret".to_string()),
-                );
-                return error_response(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "api_error",
-                    "the hub has no secret to authorize its relay to the runtime",
-                    "gateway-no-secret",
-                );
-            };
-            let token_value = if token_place == "authorization" {
-                format!("Bearer {relay_token}")
-            } else {
-                relay_token
-            };
-            let Ok(token_value) = token_value.parse() else {
+                    "the gateway's circuit breaker is open",
+                    "gateway-circuit-open",
+                ),
+                circuit_retry.unwrap_or(retry),
+            );
+        }
+        record.source_id = candidate_id.clone();
+        let ctx = AttemptContext {
+            state: &state,
+            snap: &snap,
+            token: &token_row,
+            agent: &agent,
+            method: &method,
+            tail: &tail,
+            query: &query,
+            headers: &headers,
+            token_place,
+            body: &body_bytes,
+            model: &budget_model,
+            now,
+        };
+        match attempt_source(&ctx, candidate).await {
+            AttemptOutcome::Answer { answer, provider } => {
+                let status = answer.head.status;
+                if index + 1 < chain.len() && failover_status(status) {
+                    let code = format!("gateway-{status}");
+                    record.note_breaker_for(&candidate_id, "error", &code, Some(i64::from(status)));
+                    // The primary's answer is dropped (the machine is told to
+                    // stop) and never read by the caller: the same call goes
+                    // on to the backup, so nothing is billed or recorded twice.
+                    drop(answer);
+                    continue;
+                }
+                final_answer = Some((*answer, provider, candidate_id));
+                break;
+            }
+            AttemptOutcome::Failed(failure) => {
+                if index + 1 < chain.len() && failure.failover {
+                    record.note_breaker_for(&candidate_id, failure.outcome, &failure.code, None);
+                    continue;
+                }
+                final_failure = Some((failure, candidate_id));
+                break;
+            }
+        }
+    }
+    let (answer, provider, source_id) = match final_answer {
+        Some(found) => found,
+        None => {
+            let Some((failure, source_id)) = final_failure else {
+                record.source_id = primary_id;
                 record.finish(
-                    "error",
-                    Some("the gateway's key cannot be sent as it is".to_string()),
-                    Some("gateway-key".to_string()),
+                    "refused",
+                    Some("the gateway's circuit breaker is open".to_string()),
+                    Some("gateway-circuit-open".to_string()),
                 );
-                return error_response(
-                    StatusCode::BAD_GATEWAY,
+                return error_response_for_agent(
+                    &agent,
+                    StatusCode::SERVICE_UNAVAILABLE,
                     "api_error",
-                    "the gateway's key cannot be sent as it is",
-                    "gateway-key",
+                    "the gateway's circuit breaker is open",
+                    "gateway-circuit-open",
                 );
             };
-            let Ok(source_header) = entry.source.id.parse() else {
-                record.finish(
-                    "error",
-                    Some("the channel id cannot be sent as it is".to_string()),
-                    Some("gateway-channel".to_string()),
-                );
-                return error_response(
-                    StatusCode::BAD_GATEWAY,
-                    "api_error",
-                    "the channel id cannot be sent as it is",
-                    "gateway-channel",
-                );
-            };
-            let mut fwd = forward.clone();
-            fwd.insert(token_place, token_value);
-            fwd.insert(HeaderName::from_static("x-berry-source-id"), source_header);
-            (target_url, fwd)
-        };
-        open_via_machine(
-            &state,
-            &serving_id,
-            &handle,
-            &method,
-            &target_url,
-            &target_forward,
-            &body_bytes,
-            &mut record,
-        )
-        .await
-    } else if let Some(pinned) = pinned_machine {
-        // A pinned source never calls its address from the hub: every call
-        // goes through the pinned machine's runner. If that machine cannot
-        // take it, fail clearly rather than silently trying another path.
-        let Some((machine_id, handle)) = holder else {
-            let reason = format!(
-                "the machine pinned to relay this gateway ({pinned}) is not online or cannot relay"
-            );
-            record.finish(
-                "error",
-                Some(reason.clone()),
-                Some("pinned-machine-offline".to_string()),
-            );
-            return error_response_for_agent(
-                &agent,
-                StatusCode::BAD_GATEWAY,
-                "api_error",
-                &reason,
-                "pinned-machine-offline",
-            );
-        };
-        open_via_machine(
-            &state,
-            &machine_id,
-            &handle,
-            &method,
-            &url,
-            &forward,
-            &body_bytes,
-            &mut record,
-        )
-        .await
-    } else if let Some((machine_id, handle)) = holder {
-        // No runtime with pushed routes took the call: an older runner that
-        // can relay makes it on its machine, with the key where the token was.
-        open_via_machine(
-            &state,
-            &machine_id,
-            &handle,
-            &method,
-            &url,
-            &forward,
-            &body_bytes,
-            &mut record,
-        )
-        .await
-    } else {
-        let reason = match serving_runtime.as_deref() {
-            Some(runtime_id) => format!(
-                "the gateway's serving runtime ({runtime_id}) is offline or cannot make this call"
-            ),
-            None => "no machine is online that can reach this gateway".to_string(),
-        };
-        record.finish(
-            "error",
-            Some(reason.clone()),
-            Some("gateway-offline".to_string()),
-        );
-        return error_response_for_agent(
-            &agent,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "api_error",
-            &reason,
-            "gateway-offline",
-        );
+            record.source_id = source_id;
+            record.finish(failure.outcome, Some(failure.reason), Some(failure.code));
+            return failure.response;
+        }
     };
-    let answer = match opened {
-        Ok(answer) => answer,
-        Err(response) => return response,
-    };
+    record.source_id = source_id;
+    record.row.provider = Some(provider);
 
     let idle = stream_idle_timeout(&state);
     let MachineAnswer {

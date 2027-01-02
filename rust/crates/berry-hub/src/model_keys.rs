@@ -23,7 +23,6 @@ pub const KEY_FORMAT_V1: &[u8; 2] = b"v1";
 const KID_LEN: usize = 8;
 const V1_HEADER_LEN: usize = 2 + KID_LEN + 24;
 
-#[derive(Debug)]
 pub struct KeyCipher {
     key: Option<[u8; 32]>,
     kid: Option<String>,
@@ -42,6 +41,19 @@ pub enum KeyError {
     Open(String),
     #[error("cannot seal a gateway key: {0}")]
     Seal(String),
+}
+
+impl std::fmt::Debug for KeyCipher {
+    /// Never prints key bytes: only whether a key is configured, the active
+    /// `kid`, how many keys the ring holds, and the write format.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyCipher")
+            .field("configured", &self.key.is_some())
+            .field("active_kid", &self.kid)
+            .field("key_count", &self.key_count())
+            .field("write_v1", &self.write_v1)
+            .finish()
+    }
 }
 
 fn parse_secret(secret: &str) -> Option<[u8; 32]> {
@@ -120,6 +132,20 @@ impl KeyCipher {
 
     pub fn key_count(&self) -> usize {
         self.key.iter().len() + self.previous.len()
+    }
+
+    /// Whether a stored record still needs re-sealing under the active key
+    /// in the `v1 || kid` format: legacy records and `v1` records sealed
+    /// under an older kid do; a `v1` record already under the active kid
+    /// does not, which keeps `POST /keys/rotate` idempotent.
+    pub fn needs_rotation(&self, sealed: &[u8]) -> bool {
+        let Some(kid) = self.kid.as_deref() else {
+            return false;
+        };
+        match sealed.strip_prefix(KEY_FORMAT_V1.as_slice()) {
+            Some(rest) => rest.len() < KID_LEN || &rest[..KID_LEN] != kid.as_bytes(),
+            None => true,
+        }
     }
 
     fn key_for_kid(&self, kid: &str) -> Option<&[u8; 32]> {
@@ -324,5 +350,52 @@ mod tests {
         let legacy_cipher =
             KeyCipher::from_secret_with_previous(Some("new-secret"), &[STANDARD.encode([9u8; 32])]);
         assert_eq!(legacy_cipher.open(&legacy).unwrap(), b"legacy");
+    }
+
+    #[test]
+    fn rotation_needs_only_legacy_or_older_kid_records_and_is_idempotent() {
+        let old = KeyCipher::from_secret(Some("old-secret")).with_write_v1(false);
+        let legacy = old.seal(b"sk-old").unwrap();
+        assert!(!legacy.starts_with(KEY_FORMAT_V1));
+        assert!(old.needs_rotation(&legacy), "legacy records are re-sealed");
+
+        let new =
+            KeyCipher::from_secret_with_previous(Some("new-secret"), &["old-secret".to_string()]);
+        let v1_old_kid = KeyCipher::from_secret(Some("old-secret"))
+            .seal_v1(b"sk-old")
+            .unwrap();
+        assert!(new.needs_rotation(&legacy));
+        assert!(
+            new.needs_rotation(&v1_old_kid),
+            "a record sealed under the previous kid is re-sealed"
+        );
+        let rotated = new.seal_v1(&new.open(&legacy).unwrap()).unwrap();
+        assert!(
+            !new.needs_rotation(&rotated),
+            "a record under the active kid is left alone"
+        );
+        assert!(!new.needs_rotation(&new.seal_v1(&new.open(&v1_old_kid).unwrap()).unwrap()));
+        assert_eq!(new.open(&rotated).unwrap(), b"sk-old");
+        // New writes always use the active key, never a previous one.
+        let fresh = new.seal_v1(b"sk-new").unwrap();
+        assert!(fresh.starts_with(KEY_FORMAT_V1));
+        assert_eq!(new.open(&fresh).unwrap(), b"sk-new");
+        assert!(old.open(&fresh).is_err());
+        assert!(!new.needs_rotation(&fresh));
+    }
+
+    #[test]
+    fn debug_never_prints_key_material_or_previous_secrets() {
+        let cipher =
+            KeyCipher::from_secret_with_previous(Some("new-secret"), &["old-secret".to_string()]);
+        let rendered = format!("{cipher:?}");
+        assert!(rendered.contains("KeyCipher"), "{rendered}");
+        assert!(rendered.contains("key_count: 2"), "{rendered}");
+        assert!(rendered.contains("write_v1: true"), "{rendered}");
+        assert!(!rendered.contains("new-secret"), "{rendered}");
+        assert!(!rendered.contains("old-secret"), "{rendered}");
+        let raw = parse_secret("new-secret").unwrap();
+        assert!(!rendered.contains(&format!("{raw:?}")), "{rendered}");
+        assert!(!rendered.contains("key: Some"), "{rendered}");
     }
 }

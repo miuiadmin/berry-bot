@@ -82,31 +82,63 @@ pub(super) async fn relay_holder(
         .or_else(|| asked(caller))
 }
 
+/// What a call handed to a machine could not be answered: the response to
+/// answer the caller when no failover is left, plus what to write down and
+/// whether the call may be tried on a backup gateway (`2.2-W1-04`).
+pub(super) struct OpenFailure {
+    pub(super) response: Response,
+    pub(super) outcome: &'static str,
+    pub(super) reason: String,
+    pub(super) code: String,
+    /// Only a failure before the gateway was reached (a connection failure
+    /// with nothing sent) may be handed to a backup: a call that may already
+    /// have reached the gateway is never replayed.
+    pub(super) failover: bool,
+}
+
+impl OpenFailure {
+    fn refused(reason: &str, code: &str, response: Response) -> Self {
+        Self {
+            response,
+            outcome: "refused",
+            reason: reason.to_string(),
+            code: code.to_string(),
+            failover: false,
+        }
+    }
+
+    fn error(reason: String, code: &str, response: Response, failover: bool) -> Self {
+        Self {
+            response,
+            outcome: "error",
+            reason,
+            code: code.to_string(),
+            failover,
+        }
+    }
+}
+
 /// Hand the call to `handle` and wait for the gateway's head.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn open_via_machine(
     state: &AppState,
-    machine_id: &str,
     handle: &RunnerHandle,
     method: &Method,
     url: &str,
     forward: &HeaderMap,
     body: &[u8],
-    record: &mut CallRecord,
-) -> Result<MachineAnswer, Response> {
+) -> Result<MachineAnswer, OpenFailure> {
     let mut headers = BTreeMap::new();
     for (name, value) in forward.iter() {
         let Ok(value) = value.to_str() else {
-            record.finish(
-                "refused",
-                Some("a header of this call cannot be carried".to_string()),
-                Some("bad-request".to_string()),
-            );
-            return Err(error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_error",
+            return Err(OpenFailure::refused(
                 "a header of this call cannot be carried",
                 "bad-request",
+                error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    "a header of this call cannot be carried",
+                    "bad-request",
+                ),
             ));
         };
         headers.insert(name.as_str().to_string(), value.to_string());
@@ -158,31 +190,31 @@ pub(super) async fn open_via_machine(
             let val = match serde_json::to_value(&chunk_params) {
                 Ok(val) => val,
                 Err(err) => {
-                    record.finish(
-                        "error",
-                        Some(format!("a relay request chunk could not be written: {err}")),
-                        Some("internal".to_string()),
-                    );
-                    return Err(error_response(
-                        StatusCode::BAD_GATEWAY,
-                        "api_error",
-                        "a relay request chunk could not be written",
-                        "relay_chunks_encode_failed",
+                    return Err(OpenFailure::error(
+                        format!("a relay request chunk could not be written: {err}"),
+                        "internal",
+                        error_response(
+                            StatusCode::BAD_GATEWAY,
+                            "api_error",
+                            "a relay request chunk could not be written",
+                            "relay_chunks_encode_failed",
+                        ),
+                        false,
                     ));
                 }
             };
             let frame = crate::ws_util::notification(methods::HUB_RELAY_REQ_CHUNK, val);
             if lane.send(frame.to_string()).await.is_err() {
-                record.finish(
-                    "error",
-                    Some("runner disconnected while sending relay request chunks".to_string()),
-                    Some("machine-disconnected".to_string()),
-                );
-                return Err(error_response(
-                    StatusCode::BAD_GATEWAY,
-                    "api_error",
-                    "the machine disconnected while receiving request chunks",
+                return Err(OpenFailure::error(
+                    "runner disconnected while sending relay request chunks".to_string(),
                     "machine-disconnected",
+                    error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "api_error",
+                        "the machine disconnected while receiving request chunks",
+                        "machine-disconnected",
+                    ),
+                    false,
                 ));
             }
         }
@@ -208,16 +240,16 @@ pub(super) async fn open_via_machine(
         body_sha256,
     };
     let Ok(params) = serde_json::to_value(&params) else {
-        record.finish(
-            "error",
-            Some("the call could not be written".to_string()),
-            Some("internal".to_string()),
-        );
-        return Err(error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "api_error",
-            "the call could not be written",
+        return Err(OpenFailure::error(
+            "the call could not be written".to_string(),
             "internal",
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "api_error",
+                "the call could not be written",
+                "internal",
+            ),
+            false,
         ));
     };
     state
@@ -237,28 +269,28 @@ pub(super) async fn open_via_machine(
     let head = match answer {
         Ok(value) => serde_json::from_value::<RunnerRelayHead>(value).map_err(|err| {
             (
-                "machine-call-failed",
+                "machine-call-failed".to_string(),
                 format!("the machine's answer could not be read: {err}"),
             )
         }),
         Err(rpc) => Err(match rpc.code.as_str() {
             "gateway-unreachable" => (
-                "gateway-unreachable",
+                "gateway-unreachable".to_string(),
                 format!("the gateway could not be reached ({})", rpc.message),
             ),
             "gateway-first-byte-timeout" | "timeout" => (
-                "gateway-first-byte-timeout",
+                "gateway-first-byte-timeout".to_string(),
                 format!("the gateway did not answer in time ({})", rpc.message),
             ),
             "relay_chunks_incomplete" => (
-                "relay_chunks_incomplete",
+                "relay_chunks_incomplete".to_string(),
                 format!(
                     "the relay request body arrived incomplete ({})",
                     rpc.message
                 ),
             ),
             _ => (
-                "machine-went-away",
+                "machine-went-away".to_string(),
                 format!(
                     "the machine that was to make this call went away ({})",
                     rpc.message
@@ -266,20 +298,19 @@ pub(super) async fn open_via_machine(
             ),
         }),
     };
-    let head = match head {
-        Ok(head) => head,
+    match head {
+        Ok(head) => Ok(MachineAnswer {
+            head,
+            answer: buffer,
+            guard,
+        }),
         Err((code, reason)) => {
             drop(guard);
-            record.finish("error", Some(reason), Some(code.to_string()));
-            return Err(unreachable_response(code));
+            let failover = code == "gateway-unreachable";
+            let response = unreachable_response(&code);
+            Err(OpenFailure::error(reason, &code, response, failover))
         }
-    };
-    record.row.provider = Some(machine_id.to_string());
-    Ok(MachineAnswer {
-        head,
-        answer: buffer,
-        guard,
-    })
+    }
 }
 
 /// A call the hub handed to a machine, as long as the hub reads it: when

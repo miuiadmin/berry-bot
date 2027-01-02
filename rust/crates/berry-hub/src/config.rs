@@ -566,6 +566,14 @@ pub struct Config {
     /// machine itself holds); a hub started without it on a catalog that holds
     /// keys refuses to start.
     pub secret_key: Option<String>,
+    /// `BERRY_SECRET_KEY_PREVIOUS` (comma-separated, same format as
+    /// `BERRY_SECRET_KEY`): key-ring predecessors that only open records
+    /// sealed before a rotation; they never seal new keys or derive tokens.
+    pub secret_key_previous: Vec<String>,
+    /// `BERRY_KEYRING_WRITE_V1` (`1/true/on/yes`): seal new records in the
+    /// `v1||kid` format; off writes the legacy `nonce||ciphertext` format.
+    /// Reading always accepts both.
+    pub keyring_write_v1: bool,
     /// `BERRY_PUBLIC_URL` (optional): public base URL of this hub, used to
     /// build `bindUri` values (`berry://bind?hub=<url>&code=<code>`). Unset
     /// omits the `hub` parameter.
@@ -879,6 +887,21 @@ impl Config {
             DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
         );
         let secret_key = env_non_empty("BERRY_SECRET_KEY");
+        let secret_key_previous: Vec<String> = env_non_empty("BERRY_SECRET_KEY_PREVIOUS")
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let keyring_write_v1 = env_non_empty("BERRY_KEYRING_WRITE_V1").is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "on" | "yes"
+            )
+        });
         let public_url = env_non_empty("BERRY_PUBLIC_URL")
             .map(|value| value.trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty());
@@ -991,6 +1014,8 @@ impl Config {
             max_scratchlist_attachments,
             public_url,
             secret_key,
+            secret_key_previous,
+            keyring_write_v1,
             directory_roots,
             directory_max_entries,
             bind_code_ttl_ms,
@@ -1254,6 +1279,8 @@ mod tests {
             max_scratchlist_attachments: DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
             public_url: None,
             secret_key: None,
+            secret_key_previous: Vec::new(),
+            keyring_write_v1: false,
             directory_roots: Vec::new(),
             directory_max_entries: DEFAULT_DIRECTORY_MAX_ENTRIES,
             bind_code_ttl_ms: DEFAULT_BIND_CODE_TTL_MS,

@@ -137,9 +137,9 @@ fn catalog_error(err: CatalogError) -> ApiError {
 }
 
 /// The catalog's routes answer the owner's token only.
-async fn require_owner(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+async fn require_owner(state: &AppState, headers: &HeaderMap) -> Result<Caller, ApiError> {
     match require_client(state, headers).await? {
-        Caller::Admin => Ok(()),
+        Caller::Admin => Ok(Caller::Admin),
         Caller::User { .. } => Err(ApiError::forbidden(
             "owner_only",
             "the model catalog is the owner's to change",
@@ -380,11 +380,22 @@ async fn set_source_key(
 /// key under the active key (`v1 || kid`) after a `BERRY_SECRET_KEY` /
 /// `BERRY_SECRET_KEY_PREVIOUS` rotation. Owner only; all-or-nothing.
 async fn rotate_keys(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(err) = require_owner(&state, &headers).await {
-        return err.into_response();
-    }
+    let caller = match require_owner(&state, &headers).await {
+        Ok(caller) => caller,
+        Err(err) => return err.into_response(),
+    };
+    let actor = crate::bootstrap::actor_label(&caller).to_string();
     match state.model_catalog.rotate_key_encryption().await {
         Ok(report) => {
+            let _ = state
+                .store
+                .append_hub_audit(
+                    &actor,
+                    "model_catalog.keys.rotate",
+                    "model_catalog",
+                    Some(&report),
+                )
+                .await;
             tracing::info!(
                 rotated = report
                     .get("rotated")
@@ -398,7 +409,19 @@ async fn rotate_keys(State(state): State<AppState>, headers: HeaderMap) -> Respo
             );
             Json(report).into_response()
         }
-        Err(err) => catalog_error(err).into_response(),
+        Err(err) => {
+            let _ = state
+                .store
+                .append_hub_audit(
+                    &actor,
+                    "model_catalog.keys.rotate",
+                    "model_catalog",
+                    Some(&json!({"ok": false})),
+                )
+                .await;
+            tracing::warn!(error = %err, "model catalog gateway key rotation failed");
+            catalog_error(err).into_response()
+        }
     }
 }
 

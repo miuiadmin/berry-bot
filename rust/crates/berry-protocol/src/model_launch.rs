@@ -373,6 +373,12 @@ pub struct ModelCatalogSource {
     /// Whether the hub holds this gateway's key (never the key itself).
     #[serde(default)]
     pub has_key: bool,
+    /// Backup gateway (`2.2-W1-04`): when this gateway rejects a call with
+    /// 429/503 or cannot be reached, the hub retries the same call through
+    /// this gateway. The session's relay token must name both. Cleared when
+    /// the backup gateway is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_source_id: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -1257,6 +1263,9 @@ pub struct CreateModelCatalogSourceRequest {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub disabled: bool,
+    /// Backup gateway for failover (`2.2-W1-04`); absent = none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_source_id: Option<String>,
 }
 
 /// `PATCH /api/v1/model-catalog/sources/{id}`.
@@ -1293,6 +1302,15 @@ pub struct UpdateModelCatalogSourceRequest {
     /// switch is `DELETE /api/v1/model-catalog`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
+    /// Backup gateway for failover (`2.2-W1-04`): absent = unchanged,
+    /// `null` or `""` = clear, id = set to that gateway (must exist, not
+    /// self, and not form a backup loop).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub backup_source_id: Option<Option<String>>,
     /// Facet replacement: absent = unchanged, `null` = clear the facet,
     /// object = set/replace it. A source must keep at least one facet.
     #[serde(

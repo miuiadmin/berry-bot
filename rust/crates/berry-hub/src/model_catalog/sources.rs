@@ -13,7 +13,9 @@ use berry_protocol::{
 };
 use serde_json::json;
 
-use super::{CatalogError, ModelCatalog, SourceEntry, fresh_id, machines_holding, now_ms};
+use super::{
+    CatalogError, ModelCatalog, Snapshot, SourceEntry, fresh_id, machines_holding, now_ms,
+};
 
 impl ModelCatalog {
     /// `POST /api/v1/model-catalog/sources` (Track 3-C): create a gateway from
@@ -134,6 +136,7 @@ impl ModelCatalog {
                         .iter()
                         .any(|entry| entry.source.id == candidate)
                 });
+                let backup_source_id = resolve_backup(snap, None, req.backup_source_id.as_deref())?;
                 let sealed = key
                     .map(|key| cipher.seal(key.as_bytes()))
                     .transpose()
@@ -166,6 +169,7 @@ impl ModelCatalog {
                     disabled,
                     discovered_at: Some(now_ms()),
                     has_key: sealed.is_some(),
+                    backup_source_id,
                     extra: BTreeMap::new(),
                 };
                 snap.sources.push(SourceEntry {
@@ -301,6 +305,10 @@ impl ModelCatalog {
                         snap.sources[index].source.has_key = false;
                     }
                 }
+                let next_backup = match &req.backup_source_id {
+                    Some(raw) => Some(resolve_backup(snap, Some(id), raw.as_deref())?),
+                    None => None,
+                };
                 let entry = &mut snap.sources[index];
                 if let Some(name) = renamed {
                     entry.source.name = name;
@@ -322,6 +330,9 @@ impl ModelCatalog {
                 }
                 if let Some(next) = next_serving_runtime {
                     entry.source.serving_runtime_id = next;
+                }
+                if let Some(next) = next_backup {
+                    entry.source.backup_source_id = next;
                 }
                 if let Some(disabled) = req.disabled {
                     entry.source.disabled = disabled;
@@ -469,12 +480,64 @@ impl ModelCatalog {
                 .with_details(json!({ "machines": holders })));
             }
             snap.sources.retain(|entry| entry.source.id != id);
+            // A deleted backup leaves no dangling pointer: the gateways
+            // that named it simply have none until they are given another.
+            for entry in &mut snap.sources {
+                if entry.source.backup_source_id.as_deref() == Some(id) {
+                    entry.source.backup_source_id = None;
+                }
+            }
             snap.models.retain(|model| model.source_id != id);
             Ok(())
         })
         .await?;
         Ok(())
     }
+}
+
+/// Resolve a requested backup gateway id for `own` (`None` while creating):
+/// an empty value clears it; otherwise it must name an existing gateway,
+/// not the gateway itself, and not close a backup loop.
+fn resolve_backup(
+    snap: &Snapshot,
+    own: Option<&str>,
+    raw: Option<&str>,
+) -> Result<Option<String>, CatalogError> {
+    let Some(id) = raw.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    if !snap.sources.iter().any(|entry| entry.source.id == id) {
+        return Err(CatalogError::BadRequest(format!(
+            "backupSourceId {id} names no gateway in the catalog"
+        )));
+    }
+    if own == Some(id) {
+        return Err(CatalogError::BadRequest(
+            "a gateway cannot be its own backup".into(),
+        ));
+    }
+    if let Some(own) = own {
+        let mut cursor = Some(id);
+        let mut steps = 0usize;
+        let limit = snap.sources.len() + 1;
+        while let Some(current) = cursor {
+            if current == own {
+                return Err(CatalogError::BadRequest(
+                    "backupSourceId would create a backup loop".into(),
+                ));
+            }
+            steps += 1;
+            if steps > limit {
+                break;
+            }
+            cursor = snap
+                .sources
+                .iter()
+                .find(|entry| entry.source.id == current)
+                .and_then(|entry| entry.source.backup_source_id.as_deref());
+        }
+    }
+    Ok(Some(id.to_string()))
 }
 
 fn canonical_gateway_url(url: &str) -> Result<String, CatalogError> {
@@ -571,4 +634,63 @@ fn validate_codex_facet(
         None => None,
     };
     Ok(Some(facet))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot_with(specs: &[(&str, Option<&str>)]) -> Snapshot {
+        let sources = specs
+            .iter()
+            .map(|(id, backup)| SourceEntry {
+                source: ModelCatalogSource {
+                    id: (*id).to_string(),
+                    name: (*id).to_string(),
+                    base_url: "https://gw.example.com".to_string(),
+                    backup_source_id: backup.map(str::to_string),
+                    ..Default::default()
+                },
+                sealed_key: None,
+                created_at: 0,
+            })
+            .collect();
+        Snapshot {
+            sources,
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn backup_resolution_accepts_none_and_rejects_missing_self_and_loops() {
+        let snap = snapshot_with(&[
+            ("src_a", Some("src_b")),
+            ("src_b", Some("src_c")),
+            ("src_c", None),
+        ]);
+        assert_eq!(resolve_backup(&snap, Some("src_a"), None).unwrap(), None);
+        assert_eq!(
+            resolve_backup(&snap, Some("src_a"), Some("  ")).unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_backup(&snap, Some("src_a"), Some("src_c")).unwrap(),
+            Some("src_c".to_string())
+        );
+        assert_eq!(
+            resolve_backup(&snap, None, Some("src_a")).unwrap(),
+            Some("src_a".to_string())
+        );
+        for (own, raw, needle) in [
+            (Some("src_a"), "src_missing", "names no gateway"),
+            (Some("src_a"), "src_a", "its own backup"),
+            (Some("src_c"), "src_a", "backup loop"),
+        ] {
+            let err = resolve_backup(&snap, own, Some(raw)).unwrap_err();
+            assert!(
+                matches!(err, CatalogError::BadRequest(ref message) if message.contains(needle)),
+                "expected {needle} in {err}"
+            );
+        }
+    }
 }

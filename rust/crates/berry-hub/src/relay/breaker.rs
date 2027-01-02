@@ -98,6 +98,20 @@ impl RelayBreaker {
         }
     }
 
+    /// Whether `check_at` would let a call through right now, without taking
+    /// the half-open probe (`2.2-W1-04` failover selection peeks at the
+    /// backup before giving up the primary's answer).
+    pub fn would_allow(&self, source: &str, now: i64) -> bool {
+        if self.failures_threshold == 0 {
+            return true;
+        }
+        let entries = self.lock();
+        match entries.get(source) {
+            None => true,
+            Some(entry) => !entry.half_open && (entry.open_until == 0 || entry.open_until <= now),
+        }
+    }
+
     /// Health of every given source, in order (closed for ones never seen).
     pub fn snapshot(&self, sources: &[String]) -> Vec<ModelSourceHealth> {
         let entries = self.lock();
@@ -175,5 +189,19 @@ mod tests {
             disabled.record_failure("src_a", "gateway-unreachable", 0);
         }
         assert!(disabled.check_at("src_a", 0).is_ok());
+    }
+
+    #[test]
+    fn would_allow_peeks_without_taking_the_half_open_probe() {
+        let breaker = RelayBreaker::new(1, 1_000);
+        assert!(breaker.would_allow("src_a", 0));
+        breaker.record_failure("src_a", "gateway-503", 100);
+        assert!(!breaker.would_allow("src_a", 200));
+        assert!(breaker.would_allow("src_a", 1_100));
+        // The peek did not flip the breaker into half-open.
+        assert!(breaker.check_at("src_a", 1_100).is_ok());
+        assert!(!breaker.would_allow("src_a", 1_100));
+        assert!(breaker.check_at("src_a", 1_100).is_err());
+        assert!(RelayBreaker::new(0, 1_000).would_allow("src_a", 0));
     }
 }

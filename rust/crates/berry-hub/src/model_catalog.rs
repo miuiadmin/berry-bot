@@ -334,7 +334,9 @@ impl ModelCatalog {
 
     /// Re-seal every stored gateway key under the active key in the
     /// `v1 || kid` format (`POST /api/v1/model-catalog/keys/rotate`, W1-04).
-    /// Every key is opened first; if any fails nothing is written.
+    /// Every key is opened first; if any fails nothing is written. Records
+    /// already under the active kid are left untouched (the call is
+    /// idempotent), and the batch write is one transaction.
     pub async fn rotate_key_encryption(&self) -> Result<serde_json::Value, CatalogError> {
         if !self.cipher.is_configured() {
             return Err(CatalogError::Unavailable(
@@ -348,7 +350,9 @@ impl ModelCatalog {
             .iter()
             .filter(|row| row.api_key_enc.is_some())
             .count();
-        let mut updates: Vec<(String, Vec<u8>)> = Vec::new();
+        // Open every record first (active + previous keys): one unreadable
+        // record aborts the whole rotation before any write happens.
+        let mut opened: Vec<(&str, &[u8], Vec<u8>)> = Vec::with_capacity(with_key);
         for row in &data.sources {
             let Some(old) = row.api_key_enc.as_deref() else {
                 continue;
@@ -359,21 +363,19 @@ impl ModelCatalog {
                     row.source.id
                 ))
             })?;
-            let sealed = self.cipher.seal_v1(&plain).map_err(|err| {
-                CatalogError::Unavailable(format!(
-                    "gateway {} key cannot be re-sealed: {err}",
-                    row.source.id
-                ))
-            })?;
-            if sealed.as_slice() != old {
-                updates.push((row.source.id.clone(), sealed));
+            opened.push((row.source.id.as_str(), old, plain));
+        }
+        let mut updates: Vec<(String, Vec<u8>)> = Vec::new();
+        for (id, old, plain) in &opened {
+            if !self.cipher.needs_rotation(old) {
+                continue;
             }
+            let sealed = self.cipher.seal_v1(plain.as_slice()).map_err(|err| {
+                CatalogError::Unavailable(format!("gateway {} key cannot be re-sealed: {err}", id))
+            })?;
+            updates.push(((*id).to_string(), sealed));
         }
-        for (id, sealed) in &updates {
-            self.store
-                .set_catalog_source_key(id, Some(sealed.as_slice()))
-                .await?;
-        }
+        self.store.set_catalog_source_keys(&updates).await?;
         if !updates.is_empty() {
             let mut guard = self.inner.write().await;
             let mut snapshot = (**guard).clone();

@@ -78,7 +78,7 @@
 | `BERRY_IMPORTER_SETTINGS` | `rust/crates/berry-importer/src/cli.rs` | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
 | `BERRY_IMPORTER_SQLITE` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_IOS_PUSH` | `rust/crates/berry-hub/src/config.rs` | 原生推送（iOS）传输：`relay` / `apns` / `off`。 |
-| `BERRY_KEYRING_WRITE_V1` | `rust/crates/berry-hub/src/state.rs` | 密钥环扩展/收缩开关：`1/true/on/yes` 时新封存记录写 `v1\\|\\|kid\\|\\|nonce\\|\\|ciphertext`，否则写 legacy `nonce\\|\\|ciphertext`；无论取值，打开均兼容两种格式。全网 Runner 升级完成后再切 `1` 并轮换。 |
+| `BERRY_KEYRING_WRITE_V1` | `rust/crates/berry-hub/src/config.rs` | 密钥环扩展/收缩开关：`1/true/on/yes` 时新封存记录写 `v1\\|\\|kid\\|\\|nonce\\|\\|ciphertext`，否则写 legacy `nonce\\|\\|ciphertext`；无论取值，打开均兼容两种格式。全网 Runner 升级完成后再切 `1` 并轮换。 |
 | `BERRY_LEGACY_JWT_SECRET_FILE` | `rust/crates/berry-hub/src/auth.rs` | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 \| 2.2-W0-02 起旧 HS256 JWT 只映射为普通 `User`（`scopes=user`、按 `ns` 限定 namespace），不再获得 Admin 权限。 |
 | `BERRY_LOG_FORMAT` | `rust/crates/berry-hub/src/server.rs` | `json` 时 Hub 日志以 NDJSON 输出（带 current span 字段），供日志采集；默认纯文本。 |
 | `BERRY_MACHINE_ID` | `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/machine_id.rs` | `runner.hello` 中的稳定 machine id（或 `--machine-id`）。未配置时依次取本机旧安装的 `~/.berry-bot/settings.json` → `machineId`、`runner.state.json` → `startedWithMachineId`（兼容 `~/.hapi`），都没有才用主机名；这样迁移过来的会话仍属于本机。旧 Runner 还在同一机器 ID 下运行时拒绝启动（`BERRY_RUNNER_ALLOW_LEGACY_RUNNER=1` 可越过）。 |
@@ -165,7 +165,7 @@
 | `BERRY_RUNTIME_STATE_DIR` | `rust/crates/berry-shim/src/main.rs` | 数据根：会话状态、auth、spool、A/B runtime 根（`<state_dir>/runtime`）。旧名 `BERRY_RUNNER_STATE_DIR` 在 2.2-W0-12 迁移窗内作别名（`berry-protocol::env_compat` 启动时双向映射）。 |
 | `BERRY_RUNTIME_TOKEN` | `rust/crates/berry-runner/src/tool_transport.rs` | 机器接入 hub 的 runtime token；旧名 `BERRY_RUNNER_TOKEN` 迁移期别名。 |
 | `BERRY_SECRET_KEY` | `rust/crates/berry-hub/src/config.rs` | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
-| `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/state.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。开启 `BERRY_KEYRING_WRITE_V1=1` 后新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
+| `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/config.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。开启 `BERRY_KEYRING_WRITE_V1=1` 后新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
 | `BERRY_SERVERCHAN_API_BASE` | `rust/crates/berry-hub/src/notify.rs` | ServerChan API 基址。 |
 | `BERRY_SERVERCHAN_BACKGROUND_ONLY` | `rust/crates/berry-hub/src/notify.rs` | 设为 `1`/`true` 时，若当前 namespace 有前台可见网页客户端在线，则跳过 ServerChan 推送以节省每日 5 条免费额度（`2.1-W2-03`/`PS-P4`）。 |
 | `BERRY_SERVERCHAN_DAILY_CAP` | `rust/crates/berry-hub/src/notify.rs` | 中枢 ServerChan 日上限；免费档与主机共享每日 5 条，生产应设置（安全默认 2 待 D1）。 |

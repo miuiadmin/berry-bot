@@ -3160,3 +3160,810 @@ async fn clearing_a_source_key_survives_a_catalog_reload() {
     );
     db.cleanup().await;
 }
+
+/// A fake upstream gateway whose status is switched by the test and whose
+/// hits are counted: used by the failover tests.
+#[derive(Clone)]
+struct SwitchableGateway {
+    hits: Arc<std::sync::atomic::AtomicUsize>,
+    status: Arc<std::sync::atomic::AtomicU16>,
+}
+
+async fn switchable_respond(
+    State(state): State<SwitchableGateway>,
+    headers: HeaderMap,
+) -> Response {
+    use std::sync::atomic::Ordering;
+    // The catalog's own reachability probe is not a relay call; keep it out
+    // of the counters (and quick).
+    if headers
+        .get("user-agent")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|agent| agent.contains("berry-bot-model-probe"))
+    {
+        return Json(json!({"data": []})).into_response();
+    }
+    state.hits.fetch_add(1, Ordering::SeqCst);
+    let status = state.status.load(Ordering::SeqCst);
+    if status != 200 {
+        return (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+            Json(json!({"error": {"message": "switchable gateway failing", "status": status}})),
+        )
+            .into_response();
+    }
+    let event = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_f\",\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n\n";
+    Response::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
+        .body(Body::from(event))
+        .unwrap()
+}
+
+async fn spawn_switchable_gateway(
+    status: u16,
+) -> (
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
+    Arc<std::sync::atomic::AtomicU16>,
+) {
+    use std::sync::atomic::{AtomicU16, AtomicUsize};
+    let hits = Arc::new(AtomicUsize::new(0));
+    let status = Arc::new(AtomicU16::new(status));
+    let app = Router::new()
+        .route("/v1/responses", any(switchable_respond))
+        .with_state(SwitchableGateway {
+            hits: hits.clone(),
+            status: status.clone(),
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind switchable gateway");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://0.0.0.0:{}", addr.port()), hits, status)
+}
+
+async fn create_engine_source(
+    client: &reqwest::Client,
+    hub: &Hub,
+    name: &str,
+    gateway: &str,
+    backup_source_id: Option<&str>,
+) -> String {
+    let mut body = json!({
+        "name": name,
+        "baseUrl": format!("{gateway}/v1"),
+        "servingRuntimeId": RUNTIME,
+        "codex": {"protocol": "openai-responses"},
+        "models": ["gpt-6.3-astra"],
+        "key": GATEWAY_KEY,
+    });
+    if let Some(backup) = backup_source_id {
+        body["backupSourceId"] = json!(backup);
+    }
+    let resp = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&body)
+        .send()
+        .await
+        .expect("create source");
+    let status = resp.status();
+    let created: Value = resp.json().await.expect("source json");
+    assert_eq!(status, 200, "create source failed: {created}");
+    created["source"]["id"]
+        .as_str()
+        .or_else(|| {
+            created["catalog"]["sources"]
+                .as_array()
+                .and_then(|sources| {
+                    sources
+                        .iter()
+                        .find(|source| source["name"] == name)
+                        .and_then(|source| source["id"].as_str())
+                })
+        })
+        .expect("source id")
+        .to_string()
+}
+
+async fn create_session_with_relay_token(
+    client: &reqwest::Client,
+    hub: &Hub,
+    runner: &mut Ws,
+    model: &str,
+) -> (String, String) {
+    let session_id = create_session(client, hub, "codex", model).await;
+    let prompt = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "hello"}))
+        .send()
+        .await
+        .expect("POST /prompt");
+    assert_eq!(prompt.status(), 202);
+    let command = recv_until_method(runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt command");
+    let token = command["params"]["session"]["relay"]["token"]
+        .as_str()
+        .expect("relay token")
+        .to_string();
+    (session_id, token)
+}
+
+async fn source_health(client: &reqwest::Client, hub: &Hub, source_id: &str) -> Value {
+    let health: Value = client
+        .get(hub.url("/api/v1/model-catalog/health"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET health")
+        .json()
+        .await
+        .expect("health json");
+    health["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["sourceId"] == source_id)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+async fn usage_calls_for(client: &reqwest::Client, hub: &Hub, source_id: &str) -> (i64, i64) {
+    let usage: Value = client
+        .get(hub.url("/api/v1/model-catalog/usage?days=1"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET usage")
+        .json()
+        .await
+        .expect("usage json");
+    let rows = usage["rows"].as_array().cloned().unwrap_or_default();
+    let total: i64 = rows.iter().filter_map(|row| row["calls"].as_i64()).sum();
+    let matching: i64 = rows
+        .iter()
+        .filter(|row| row["sourceId"] == source_id)
+        .filter_map(|row| row["calls"].as_i64())
+        .sum();
+    (matching, total)
+}
+
+/// `2.2-W1-04`: a primary gateway answering 429/503 fails over to its backup
+/// gateway (the runtime receives the backup's `x-berry-source-id`), the
+/// breaker opens and skips the primary while cooling down, one logical call
+/// is audited/billed once on the gateway that answered, and the primary is
+/// used again once its half-open probe succeeds.
+#[tokio::test]
+async fn a_primary_failing_429_or_503_fails_over_to_its_backup_and_fails_back() {
+    use std::sync::atomic::Ordering;
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let (backup_gateway, backup_hits, _) = spawn_switchable_gateway(200).await;
+    let (primary_gateway, primary_hits, primary_status) = spawn_switchable_gateway(503).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    config.relay_breaker_failures = 2;
+    config.relay_breaker_cooldown_ms = 1_000;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let runtime = connect_fake_runtime(&hub).await;
+    let backup_id =
+        create_engine_source(&client, &hub, "backup-engine", &backup_gateway, None).await;
+    let primary_id = create_engine_source(
+        &client,
+        &hub,
+        "primary-engine",
+        &primary_gateway,
+        Some(&backup_id),
+    )
+    .await;
+    runtime.wait_route(&backup_id).await;
+    runtime.wait_route(&primary_id).await;
+    let status_json: Value = status(&client, &hub).await;
+    let listed_primary = status_json["catalog"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["id"] == primary_id.as_str())
+        .expect("primary listed");
+    assert_eq!(listed_primary["backupSourceId"], backup_id.as_str());
+
+    let mut runner = connect_runner(&hub, HOME).await;
+    let (_session_id, token) = create_session_with_relay_token(
+        &client,
+        &hub,
+        &mut runner,
+        &format!("{primary_id}:gpt-6.3-astra"),
+    )
+    .await;
+    let relay_url = hub.url(&format!("/api/v1/relay/codex/{primary_id}/responses"));
+    let call = || {
+        client
+            .post(relay_url.clone())
+            .bearer_auth(&token)
+            .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+            .send()
+    };
+
+    // 1) 503 from the primary is answered by the backup.
+    let first = call().await.expect("call 1");
+    assert_eq!(first.status(), 200);
+    let _ = first.text().await.unwrap();
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        source_health(&client, &hub, &primary_id).await["consecutiveFailures"],
+        1
+    );
+
+    // 2) 429 from the primary also fails over; the threshold (2) opens it.
+    primary_status.store(429, Ordering::SeqCst);
+    let second = call().await.expect("call 2");
+    assert_eq!(second.status(), 200);
+    let _ = second.text().await.unwrap();
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 2);
+    let health_primary = source_health(&client, &hub, &primary_id).await;
+    assert_eq!(health_primary["state"], "open");
+    let health_backup = source_health(&client, &hub, &backup_id).await;
+    assert_eq!(health_backup["state"], "closed");
+
+    // 3) An open primary is skipped without being touched.
+    let third = call().await.expect("call 3");
+    assert_eq!(third.status(), 200);
+    let _ = third.text().await.unwrap();
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 3);
+
+    // One call was made per logical request, billed once, on the gateway
+    // that actually answered (the backup); the failing primary is not billed.
+    poll_usage_calls(&client, &hub, 3).await;
+    let (backup_calls, total_calls) = usage_calls_for(&client, &hub, &backup_id).await;
+    assert_eq!(backup_calls, 3);
+    assert_eq!(total_calls, 3, "no duplicate billing for failed primaries");
+    let (primary_calls, _) = usage_calls_for(&client, &hub, &primary_id).await;
+    assert_eq!(primary_calls, 0);
+    let calls: Value = client
+        .get(hub.url("/api/v1/model-catalog/calls"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = calls["calls"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "one audit row per logical call: {rows:?}");
+    assert!(rows.iter().all(|row| row["status"] == 200));
+
+    // 4) After the cooldown the primary half-open probe succeeds and calls
+    // fail back to it.
+    primary_status.store(200, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1_150)).await;
+    let fourth = call().await.expect("call 4");
+    assert_eq!(fourth.status(), 200);
+    let _ = fourth.text().await.unwrap();
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 3);
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 3);
+    let health_primary = source_health(&client, &hub, &primary_id).await;
+    assert_eq!(health_primary["state"], "closed");
+    assert_eq!(health_primary["consecutiveFailures"], 0);
+
+    let fifth = call().await.expect("call 5");
+    assert_eq!(fifth.status(), 200);
+    let _ = fifth.text().await.unwrap();
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 4);
+    assert_eq!(
+        backup_hits.load(Ordering::SeqCst),
+        3,
+        "traffic stays on the recovered primary"
+    );
+    db.cleanup().await;
+}
+
+/// `2.2-W1-04`: a connection failure (`gateway-unreachable`) on the primary
+/// fails over to the backup with its `x-berry-source-id`, and the call is
+/// recorded/billed once on the backup.
+#[tokio::test]
+async fn a_primary_connection_failure_fails_over_to_its_backup() {
+    use std::sync::atomic::Ordering;
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let (backup_gateway, backup_hits, _) = spawn_switchable_gateway(200).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    config.relay_breaker_failures = 1;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let runtime = connect_fake_runtime(&hub).await;
+    let backup_id =
+        create_engine_source(&client, &hub, "backup-reachable", &backup_gateway, None).await;
+    // Nothing listens on http://0.0.0.0:9: the primary's connection fails.
+    let primary_id = create_engine_source(
+        &client,
+        &hub,
+        "primary-offline",
+        "http://0.0.0.0:9",
+        Some(&backup_id),
+    )
+    .await;
+    runtime.wait_route(&backup_id).await;
+    runtime.wait_route(&primary_id).await;
+    let mut runner = connect_runner(&hub, HOME).await;
+    let (_session_id, token) = create_session_with_relay_token(
+        &client,
+        &hub,
+        &mut runner,
+        &format!("{primary_id}:gpt-6.3-astra"),
+    )
+    .await;
+    let call = client
+        .post(hub.url(&format!("/api/v1/relay/codex/{primary_id}/responses")))
+        .bearer_auth(&token)
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("relay call");
+    assert_eq!(call.status(), 200);
+    let _ = call.text().await.unwrap();
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        source_health(&client, &hub, &primary_id).await["state"],
+        "open"
+    );
+    poll_usage_calls(&client, &hub, 1).await;
+    let (backup_calls, total_calls) = usage_calls_for(&client, &hub, &backup_id).await;
+    assert_eq!(backup_calls, 1);
+    assert_eq!(total_calls, 1);
+    db.cleanup().await;
+}
+
+/// `2.2-W1-04`: a backup gateway is only used when the session's relay
+/// token names it; a token minted before the backup was configured never
+/// reaches it, while a freshly minted token (plan includes the backup chain)
+/// fails over.
+#[tokio::test]
+async fn a_backup_is_only_reached_when_the_session_token_names_it() {
+    use std::sync::atomic::Ordering;
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let (backup_gateway, backup_hits, _) = spawn_switchable_gateway(200).await;
+    let (primary_gateway, primary_hits, _primary_status) = spawn_switchable_gateway(503).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    config.relay_breaker_failures = 100;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let runtime = connect_fake_runtime(&hub).await;
+    let backup_id =
+        create_engine_source(&client, &hub, "backup-later", &backup_gateway, None).await;
+    let primary_id =
+        create_engine_source(&client, &hub, "primary-first", &primary_gateway, None).await;
+    runtime.wait_route(&backup_id).await;
+    runtime.wait_route(&primary_id).await;
+    let mut runner = connect_runner(&hub, HOME).await;
+    let model = format!("{primary_id}:gpt-6.3-astra");
+    let (_session_id, old_token) =
+        create_session_with_relay_token(&client, &hub, &mut runner, &model).await;
+
+    // Now the owner configures the backup; the old token stays bound to the
+    // primary only.
+    let patched: Value = client
+        .patch(hub.url(&format!("/api/v1/model-catalog/sources/{primary_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"backupSourceId": backup_id}))
+        .send()
+        .await
+        .expect("PATCH backupSourceId")
+        .json()
+        .await
+        .expect("patch json");
+    assert_eq!(
+        patched["catalog"]["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| source["id"] == primary_id.as_str())
+            .unwrap()["backupSourceId"],
+        backup_id.as_str()
+    );
+    // The fake runtime receives the new route for the primary's backup.
+    runtime.wait_route(&backup_id).await;
+
+    let relay_url = hub.url(&format!("/api/v1/relay/codex/{primary_id}/responses"));
+    let old_call = client
+        .post(relay_url.clone())
+        .bearer_auth(&old_token)
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("old token call");
+    assert_eq!(
+        old_call.status(),
+        503,
+        "the unbound backup is never reached"
+    );
+    let _ = old_call.text().await.unwrap();
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 0);
+
+    // A token minted from the updated plan names both gateways and fails over.
+    let (_fresh_session, fresh_token) =
+        create_session_with_relay_token(&client, &hub, &mut runner, &model).await;
+    let fresh_call = client
+        .post(relay_url)
+        .bearer_auth(&fresh_token)
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("fresh token call");
+    assert_eq!(fresh_call.status(), 200);
+    let _ = fresh_call.text().await.unwrap();
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(primary_hits.load(Ordering::SeqCst), 2);
+    db.cleanup().await;
+}
+
+/// `2.2-W1-04`: legacy records sealed under an old secret stay readable via
+/// `BERRY_SECRET_KEY_PREVIOUS`; `POST /keys/rotate` re-seals all records in
+/// one transaction under the active `v1||kid`, is idempotent, fails closed
+/// (zero writes) on an unreadable record, audits the outcome with safe
+/// fields only, and new writes use the active key.
+#[tokio::test]
+async fn gateway_keys_rotate_to_active_key_idempotently_and_fail_closed() {
+    use berry_hub::model_keys::{KEY_FORMAT_V1, KeyCipher};
+    use berry_protocol::{CatalogSourceClaude, ModelCatalogSource};
+    use berry_store::{CatalogSourceRow, CatalogState};
+
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let old = KeyCipher::from_secret(Some("old-secret")).with_write_v1(false);
+    let old_a = old.seal(b"upstream-key-a").unwrap();
+    let old_b = old.seal(b"upstream-key-b").unwrap();
+    assert!(!old_a.starts_with(KEY_FORMAT_V1));
+    let source = |id: &str, name: &str| ModelCatalogSource {
+        id: id.to_string(),
+        name: name.to_string(),
+        base_url: "https://gw.example.com".to_string(),
+        claude: Some(CatalogSourceClaude::default()),
+        ..Default::default()
+    };
+    let stamp = db.store.next_catalog_stamp().await.expect("stamp");
+    db.store
+        .upsert_catalog_sources(&[
+            CatalogSourceRow {
+                source: source("src_a", "gateway a"),
+                api_key_enc: Some(old_a.clone()),
+                created_at: stamp,
+                updated_at: stamp,
+            },
+            CatalogSourceRow {
+                source: source("src_b", "gateway b"),
+                api_key_enc: Some(old_b.clone()),
+                created_at: stamp,
+                updated_at: stamp,
+            },
+        ])
+        .await
+        .expect("seed sources");
+    db.store
+        .save_catalog_state(&CatalogState {
+            revision: 7,
+            updated_at: stamp,
+            disabled: false,
+            ..Default::default()
+        })
+        .await
+        .expect("seed catalog state");
+
+    let mut config = test_config(None);
+    config.secret_key = Some("new-secret".to_string());
+    config.secret_key_previous = vec!["old-secret".to_string()];
+    config.keyring_write_v1 = true;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let cipher = hub.state.model_catalog.cipher();
+    assert!(cipher.writes_v1());
+    let active_kid = cipher.active_kid().expect("active kid").to_string();
+    assert_eq!(cipher.key_count(), 2);
+
+    let client = reqwest::Client::new();
+    // Old records are readable under the previous secret: the catalog loads
+    // intact and both gateways keep their keys.
+    let listed: Value = client
+        .get(hub.url("/api/v1/model-catalog"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(listed["broken"].is_null(), "{listed}");
+    let sources = listed["catalog"]["sources"].as_array().expect("sources");
+    assert_eq!(sources.len(), 2);
+    assert!(sources.iter().all(|source| source["hasKey"] == true));
+
+    // A record that cannot be opened aborts the whole rotation before any
+    // write: the other record is untouched on disk and the failure is audited.
+    let corrupt = b"this is not a sealed gateway key record".to_vec();
+    db.store
+        .set_catalog_source_key("src_b", Some(&corrupt))
+        .await
+        .expect("corrupt one record");
+    let failed = client
+        .post(hub.url("/api/v1/model-catalog/keys/rotate"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("rotate (failing)");
+    assert_eq!(failed.status(), 503);
+    let failed_text = failed.text().await.unwrap();
+    assert!(!failed_text.contains("upstream-key-a"));
+    assert!(!failed_text.contains("old-secret"));
+    assert!(!failed_text.contains("new-secret"));
+    let data = db.store.load_catalog().await.unwrap();
+    let row_a = data
+        .sources
+        .iter()
+        .find(|row| row.source.id == "src_a")
+        .unwrap();
+    assert_eq!(
+        row_a.api_key_enc.as_deref(),
+        Some(old_a.as_slice()),
+        "a failed rotation writes nothing"
+    );
+    let audits = hub.state.store.list_hub_audit(20).await.unwrap();
+    let failed_audit = audits
+        .iter()
+        .find(|row| row.action == "model_catalog.keys.rotate")
+        .expect("failure audit");
+    assert_eq!(failed_audit.detail.as_ref().unwrap()["ok"], false);
+
+    // Restore the record: rotation re-seals both under the active kid.
+    db.store
+        .set_catalog_source_key("src_b", Some(&old_b))
+        .await
+        .unwrap();
+    let rotated = client
+        .post(hub.url("/api/v1/model-catalog/keys/rotate"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("rotate");
+    assert_eq!(rotated.status(), 200);
+    let report: Value = rotated.json().await.unwrap();
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["total"], 2);
+    assert_eq!(report["withKey"], 2);
+    assert_eq!(report["rotated"], 2);
+    assert_eq!(report["unchanged"], 0);
+    assert_eq!(report["activeKid"], active_kid.as_str());
+    let report_keys: Vec<&str> = report
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    for key in report_keys {
+        assert!(
+            matches!(
+                key,
+                "ok" | "total" | "withKey" | "rotated" | "unchanged" | "activeKid"
+            ),
+            "unsafe field in rotate response: {key}"
+        );
+    }
+    let report_text = report.to_string();
+    assert!(!report_text.contains("upstream-key-a"));
+    assert!(!report_text.contains("old-secret"));
+    assert!(!report_text.contains("new-secret"));
+
+    let data = db.store.load_catalog().await.unwrap();
+    let sealed = |id: &str| {
+        data.sources
+            .iter()
+            .find(|row| row.source.id == id)
+            .and_then(|row| row.api_key_enc.clone())
+            .unwrap()
+    };
+    let sealed_a = sealed("src_a");
+    let sealed_b = sealed("src_b");
+    for (sealed, plain) in [
+        (sealed_a.as_slice(), b"upstream-key-a".as_slice()),
+        (sealed_b.as_slice(), b"upstream-key-b".as_slice()),
+    ] {
+        assert!(sealed.starts_with(KEY_FORMAT_V1));
+        assert_eq!(&sealed[2..10], active_kid.as_bytes());
+        assert_eq!(cipher.open(sealed).unwrap(), plain);
+        assert!(old.open(sealed).is_err(), "old key can no longer open it");
+    }
+
+    // Calling rotate again is a no-op: nothing is re-sealed.
+    let again = client
+        .post(hub.url("/api/v1/model-catalog/keys/rotate"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("rotate again");
+    assert_eq!(again.status(), 200);
+    let again_report: Value = again.json().await.unwrap();
+    assert_eq!(again_report["rotated"], 0);
+    assert_eq!(again_report["unchanged"], 2);
+    let data = db.store.load_catalog().await.unwrap();
+    let row_a = data
+        .sources
+        .iter()
+        .find(|row| row.source.id == "src_a")
+        .unwrap();
+    assert_eq!(row_a.api_key_enc.as_deref(), Some(sealed_a.as_slice()));
+
+    let audits = hub.state.store.list_hub_audit(50).await.unwrap();
+    let success = audits
+        .iter()
+        .find(|row| {
+            row.action == "model_catalog.keys.rotate"
+                && row
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| detail["ok"] == true && detail["rotated"] == 2)
+        })
+        .expect("success audit");
+    let detail = success.detail.as_ref().unwrap();
+    assert_eq!(detail["activeKid"], active_kid.as_str());
+    let detail_text = detail.to_string();
+    assert!(!detail_text.contains("upstream-key-a"));
+    assert!(!detail_text.contains("old-secret"));
+    assert!(!detail_text.contains("new-secret"));
+
+    // New writes seal with the active key in the v1 format.
+    let put = client
+        .put(hub.url("/api/v1/model-catalog/sources/src_a/key"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"key": "fresh-key"}))
+        .send()
+        .await
+        .expect("PUT key");
+    assert_eq!(put.status(), 200);
+    let data = db.store.load_catalog().await.unwrap();
+    let sealed_fresh = data
+        .sources
+        .iter()
+        .find(|row| row.source.id == "src_a")
+        .and_then(|row| row.api_key_enc.clone())
+        .unwrap();
+    assert!(sealed_fresh.starts_with(KEY_FORMAT_V1));
+    assert_eq!(&sealed_fresh[2..10], active_kid.as_bytes());
+    assert_eq!(cipher.open(&sealed_fresh).unwrap(), b"fresh-key");
+    db.cleanup().await;
+}
+
+/// `2.2-W1-04`: a source's backup selection is validated (exists, not self,
+/// no loop), can be cleared, and a deleted backup leaves no dangling pointer.
+#[tokio::test]
+async fn backup_source_selection_validates_targets_and_deleting_it_clears_the_pointer() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut ids = HashMap::new();
+    for name in ["alpha", "beta"] {
+        let created: Value = client
+            .post(hub.url("/api/v1/model-catalog/sources"))
+            .bearer_auth(CLIENT_TOKEN)
+            .json(&json!({
+                "name": name,
+                "baseUrl": format!("https://{name}.example.com"),
+                "codex": {"protocol": "openai-responses"},
+            }))
+            .send()
+            .await
+            .expect("create source")
+            .json()
+            .await
+            .expect("create json");
+        let id = created["catalog"]["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| source["name"] == name)
+            .and_then(|source| source["id"].as_str())
+            .expect("source id")
+            .to_string();
+        ids.insert(name, id);
+    }
+    let alpha = ids["alpha"].clone();
+    let beta = ids["beta"].clone();
+    let patch = |source: &str, backup: Value| {
+        let client = client.clone();
+        let url = hub.url(&format!("/api/v1/model-catalog/sources/{source}"));
+        async move {
+            client
+                .patch(url)
+                .bearer_auth(CLIENT_TOKEN)
+                .json(&json!({"backupSourceId": backup}))
+                .send()
+                .await
+                .expect("PATCH backup")
+        }
+    };
+    let backup_of = |status: Value, source: &str| {
+        status["catalog"]["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == source)
+            .and_then(|entry| entry["backupSourceId"].as_str().map(str::to_string))
+    };
+
+    // Unknown, self and loop are refused with 400.
+    let bad = patch(&alpha, json!("src_missing")).await;
+    assert_eq!(bad.status(), 400);
+    let self_ref = patch(&alpha, json!(alpha)).await;
+    assert_eq!(self_ref.status(), 400);
+    let linked: Value = patch(&alpha, json!(beta)).await.json().await.unwrap();
+    assert_eq!(backup_of(linked, &alpha).as_deref(), Some(beta.as_str()));
+    let looped = patch(&beta, json!(alpha)).await;
+    assert_eq!(looped.status(), 400, "a backup loop is refused");
+    let listed: Value = status(&client, &hub).await;
+    assert_eq!(backup_of(listed, &beta), None);
+
+    // Clearing with null works, and so does an empty string.
+    let cleared: Value = patch(&alpha, Value::Null).await.json().await.unwrap();
+    assert_eq!(backup_of(cleared, &alpha), None);
+    let _: Value = patch(&alpha, json!(beta)).await.json().await.unwrap();
+    let cleared: Value = patch(&alpha, json!("")).await.json().await.unwrap();
+    assert_eq!(backup_of(cleared, &alpha), None);
+    // Set it again and delete the backup: the pointer is dropped.
+    let _: Value = patch(&alpha, json!(beta)).await.json().await.unwrap();
+    let deleted = client
+        .delete(hub.url(&format!("/api/v1/model-catalog/sources/{beta}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("DELETE backup");
+    assert_eq!(deleted.status(), 200);
+    let listed: Value = status(&client, &hub).await;
+    assert_eq!(backup_of(listed, &alpha), None);
+    let stored = db.store.load_catalog().await.unwrap();
+    let stored_alpha = stored
+        .sources
+        .iter()
+        .find(|row| row.source.id == alpha)
+        .unwrap();
+    assert_eq!(
+        stored_alpha.source.backup_source_id, None,
+        "the cleared pointer is persisted"
+    );
+    db.cleanup().await;
+}

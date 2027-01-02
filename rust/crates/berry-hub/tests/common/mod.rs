@@ -267,6 +267,8 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         max_scratchlist_attachments: DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
         public_url: None,
         secret_key: None,
+        secret_key_previous: Vec::new(),
+        keyring_write_v1: false,
         directory_roots: Vec::new(),
         directory_max_entries: DEFAULT_DIRECTORY_MAX_ENTRIES,
         bind_code_ttl_ms: DEFAULT_BIND_CODE_TTL_MS,

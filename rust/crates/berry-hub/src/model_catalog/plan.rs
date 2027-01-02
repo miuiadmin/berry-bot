@@ -230,6 +230,36 @@ pub(super) fn is_off(snap: &Snapshot) -> bool {
     snap.disabled || snap.sources.is_empty()
 }
 
+/// The relay gateways a session token must name for `source_id` on `agent`:
+/// the gateway itself followed by its backup chain (`2.2-W1-04`), so a call
+/// that fails over can only reach a gateway the session's token was minted
+/// for. Only gateways that serve `agent` are named; the walk is bounded and
+/// stops on a loop or a missing backup.
+pub(super) fn relay_source_ids(snap: &Snapshot, agent: &str, source_id: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut visited: Vec<&str> = Vec::new();
+    let mut cursor = snap
+        .sources
+        .iter()
+        .find(|entry| entry.source.id == source_id);
+    while let Some(entry) = cursor {
+        let id = entry.source.id.as_str();
+        if visited.contains(&id) || visited.len() >= LIMIT_RELAY_SOURCES {
+            break;
+        }
+        visited.push(id);
+        if entry.source.serves(agent) {
+            out.push(format!("{agent}:{id}"));
+        }
+        cursor = entry
+            .source
+            .backup_source_id
+            .as_deref()
+            .and_then(|backup| snap.sources.iter().find(|next| next.source.id == backup));
+    }
+    out
+}
+
 /// Keep within what a plan may carry: the current entries, then the ticked
 /// ones, then the rest.
 pub(super) fn within_limit<T: Clone>(
@@ -813,7 +843,7 @@ fn claude_plan(snap: &Snapshot, input: &PlanInput) -> CatalogPlan {
         codex: None,
     });
     if how == Some(Reach::Relay) {
-        plan.relay_sources = vec![format!("claude:{}", target.source_id())];
+        plan.relay_sources = relay_source_ids(snap, "claude", target.source_id());
     }
     if resolved.fallback.is_some() || resolved.fallback_reason.is_some() {
         plan.fallback = Some((
@@ -1048,10 +1078,19 @@ pub(super) fn dsh_plan(snap: &Snapshot, input: &PlanInput) -> CatalogPlan {
             dsh: Some(dsh),
             codex: None,
         }),
-        relay_sources: elsewhere
-            .iter()
-            .map(|source| format!("dsh:{source}"))
-            .collect(),
+        relay_sources: {
+            let mut tokens: Vec<String> = Vec::new();
+            for source in &elsewhere {
+                for token in relay_source_ids(snap, "dsh", source) {
+                    if tokens.len() < LIMIT_RELAY_SOURCES
+                        && !tokens.iter().any(|known| known == &token)
+                    {
+                        tokens.push(token);
+                    }
+                }
+            }
+            tokens
+        },
         source_id: None,
         model: None,
         unavailable: None,
@@ -2079,6 +2118,53 @@ mod tests {
         assert_eq!(
             route.raw_models.as_ref().unwrap()["gpt-6.3-astra"],
             definition
+        );
+    }
+
+    #[test]
+    fn relay_source_ids_follows_the_backup_chain_and_skips_gaps_and_loops() {
+        let mut snap = snapshot(
+            vec![
+                source(
+                    "src_aaaaaaaa",
+                    "https://a.example.com",
+                    &["claude"],
+                    false,
+                    true,
+                ),
+                source(
+                    "src_bbbbbbbb",
+                    "https://b.example.com",
+                    &["claude"],
+                    false,
+                    true,
+                ),
+                source(
+                    "src_cccccccc",
+                    "https://c.example.com",
+                    &["dsh"],
+                    false,
+                    true,
+                ),
+            ],
+            vec![],
+            vec![],
+        );
+        snap.sources[0].source.backup_source_id = Some("src_bbbbbbbb".into());
+        snap.sources[1].source.backup_source_id = Some("src_cccccccc".into());
+        snap.sources[2].source.backup_source_id = Some("src_aaaaaaaa".into());
+        assert_eq!(
+            relay_source_ids(&snap, "claude", "src_aaaaaaaa"),
+            vec!["claude:src_aaaaaaaa", "claude:src_bbbbbbbb"]
+        );
+        assert_eq!(
+            relay_source_ids(&snap, "dsh", "src_aaaaaaaa"),
+            vec!["dsh:src_cccccccc"]
+        );
+        snap.sources[0].source.backup_source_id = Some("src_missing".into());
+        assert_eq!(
+            relay_source_ids(&snap, "claude", "src_aaaaaaaa"),
+            vec!["claude:src_aaaaaaaa"]
         );
     }
 }

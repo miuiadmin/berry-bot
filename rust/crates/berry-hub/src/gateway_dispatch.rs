@@ -322,6 +322,7 @@ mod tests {
             disabled: false,
             discovered_at: None,
             has_key: true,
+            backup_source_id: None,
             extra: Default::default(),
         }
     }

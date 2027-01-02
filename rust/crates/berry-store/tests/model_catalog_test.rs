@@ -37,6 +37,7 @@ fn source(id: &str, base_url: &str) -> ModelCatalogSource {
         disabled: false,
         discovered_at: Some(1_797_000_000_000),
         has_key: false,
+        backup_source_id: None,
         extra: BTreeMap::new(),
     }
 }

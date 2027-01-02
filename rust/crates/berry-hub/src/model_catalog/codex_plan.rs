@@ -17,6 +17,7 @@ use super::Snapshot;
 use super::SourceEntry;
 use super::plan::{
     CatalogPlan, PickerRow, PlanInput, Purpose, Reach, efforts_of, models_of, non_blank, reach,
+    relay_source_ids,
 };
 
 const CODEX_ALIASES: &[&str] = &["default", "auto"];
@@ -241,7 +242,7 @@ pub(crate) fn codex_plan(snap: &Snapshot, input: &PlanInput) -> CatalogPlan {
             key_here: false,
         }),
     });
-    plan.relay_sources = vec![format!("codex:{}", entry.source.id)];
+    plan.relay_sources = relay_source_ids(snap, "codex", &entry.source.id);
     plan
 }
 
