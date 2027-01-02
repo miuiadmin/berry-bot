@@ -52,6 +52,7 @@ import type {
     ClientHandle,
     LoadBerryClientModuleOptions
 } from '@/core/wasm'
+import { TimelinePresenterRegistry, type TimelinePresenterConsumer } from '@/core/presenter'
 import { recordSlowOperation, recordWebDiagnostic } from '@/lib/webDiagnostics'
 
 export * from './types'
@@ -112,6 +113,7 @@ export class BerryCoreBridge {
     private readonly now: () => number
 
     private client: ClientHandle | null = null
+    private readonly timelinePresenters = new TimelinePresenterRegistry()
     private initPromise: Promise<void> | null = null
     private disposed = false
 
@@ -194,6 +196,7 @@ export class BerryCoreBridge {
         wasm: LoadBerryClientModuleOptions
     ): Promise<ClientHandle> {
         const loaded = await loadBerryClientModule(wasm)
+        this.timelinePresenters.setModule(loaded.module)
         this.protocolVersion = loaded.protocolVersion
         this.apiVersion = loaded.apiVersion
         const config = {
@@ -324,6 +327,7 @@ export class BerryCoreBridge {
     dispose(): void {
         if (this.disposed) return
         this.disposed = true
+        this.timelinePresenters.disposeAll()
         this.wantConnected = false
         if (this.onDocumentVisibility && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
             document.removeEventListener('visibilitychange', this.onDocumentVisibility)
@@ -381,6 +385,8 @@ export class BerryCoreBridge {
         }
     }
 
+    timelinePresenterFor(sessionId: string, maxRows?: number | null): TimelinePresenterConsumer | null { return this.disposed ? null : this.timelinePresenters.presenterFor(this.client, sessionId, maxRows) }
+    dropTimelinePresenter(sessionId: string): void { this.timelinePresenters.drop(sessionId) }
     onConnectionChange(listener: ConnectionChangeListener): () => void {
         this.connectionListeners.add(listener)
         return () => {

@@ -171,9 +171,9 @@ import { deadlinePassed } from '@berry/protocol/wait'
 
 import { ApiError, ApiTimeoutError, MODEL_SWITCH_TIMEOUT_MS, SESSION_EXPIRED_MESSAGE, SESSION_RESTART_REQUEST_TIMEOUT_MS, WRITE_REQUEST_TIMEOUT_MS, beginWait, expiredSessionRestartRun, explicitCode, staleJobMetersOf } from './clientTypes'
 import type { RequestSignalOptions, RetryIndeterminateMessageResponse, SessionRestartAllRequest, SessionRestartPlanCounts, SessionRestartRequest, SessionRestartResponse, SessionRestartRun, SessionRestartRunStarted } from './clientTypes'
-import { ApiClientMessages } from './clientMessages'
+import { ApiClientCatalog } from './clientCatalog'
 
-export class ApiClientActions extends ApiClientMessages {
+export class ApiClientActions extends ApiClientCatalog {
     async readSessionFile(sessionId: string, path: string, maxBytes?: number, options?: { signal?: AbortSignal }): Promise<FileReadResponse> {
         if (this.usesNativeCoreRoutes()) {
             const { nativeReadSessionFile } = await import('./coreMachine')
@@ -364,6 +364,18 @@ export class ApiClientActions extends ApiClientMessages {
     protected async fetchCommandReceipt(
         scope: CommandScope, sessionId: string, commandId: string, kind?: SessionCommand['kind'], signal?: AbortSignal
     ): Promise<CommandReceipt> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetCommandReceipt } = await import('./coreSessionOps')
+            const answer = await nativeGetCommandReceipt(
+                this.nativeCore(), sessionId, validateCommandId(commandId), kind ?? 'send', { signal }
+            )
+            signal?.throwIfAborted()
+            if (!this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+            const receipt = await readReceipt(answer, sessionId, commandId, kind)
+            signal?.throwIfAborted()
+            if (!this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+            return receipt
+        }
         const path = `/api/sessions/${encodeURIComponent(sessionId)}/commands/${validateCommandId(commandId)}`
         const answer = await this.request<unknown>(path, {
             method: 'GET', cache: 'no-store', signal, commandIdentity: scope
@@ -477,6 +489,10 @@ export class ApiClientActions extends ApiClientMessages {
         sessionId: string,
         localIds: string[]
     ): Promise<{ verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'unknown'; invokedAt?: number }>; unsupported: boolean }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeVerifyDelivery } = await import('./coreSessionOps')
+            return await nativeVerifyDelivery(this.nativeCore(), sessionId, { localIds })
+        }
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/messages/verify-delivery`, {
             method: 'POST',
             body: JSON.stringify({ sid: sessionId, localIds }),
@@ -494,6 +510,10 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async listSessionTasks(sessionId: string, options?: { signal?: AbortSignal }): Promise<SessionTaskListResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListSessionTasks } = await import('./coreTasks')
+            return await nativeListSessionTasks(this.nativeCore(), sessionId, options)
+        }
         return await this.request<SessionTaskListResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
             options
@@ -501,6 +521,10 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async createSessionTask(sessionId: string, request: CreateSessionTaskRequest): Promise<SessionTaskResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeCreateSessionTask } = await import('./coreTasks')
+            return await nativeCreateSessionTask(this.nativeCore(), sessionId, request as unknown as Record<string, unknown>)
+        }
         return await this.request<SessionTaskResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/tasks`,
             {
@@ -515,6 +539,10 @@ export class ApiClientActions extends ApiClientMessages {
         taskId: string,
         request: UpdateSessionTaskRequest
     ): Promise<SessionTaskResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUpdateSessionTask } = await import('./coreTasks')
+            return await nativeUpdateSessionTask(this.nativeCore(), sessionId, taskId, request as unknown as Record<string, unknown>)
+        }
         return await this.request<SessionTaskResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}`,
             {
@@ -525,6 +553,10 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async deleteSessionTask(sessionId: string, taskId: string): Promise<SessionTaskDeleteResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeDeleteSessionTask } = await import('./coreTasks')
+            return await nativeDeleteSessionTask(this.nativeCore(), sessionId, taskId)
+        }
         return await this.request<SessionTaskDeleteResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}`,
             { method: 'DELETE' }
@@ -533,6 +565,10 @@ export class ApiClientActions extends ApiClientMessages {
 
     /** Sends the task's next prompt now. The hub answers 409 `prompt_pending` while one of its prompts waits. */
     async runSessionTask(sessionId: string, taskId: string): Promise<SessionTaskResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeRunSessionTask } = await import('./coreTasks')
+            return await nativeRunSessionTask(this.nativeCore(), sessionId, taskId)
+        }
         return await this.request<SessionTaskResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}/run`,
             { method: 'POST' }
@@ -541,6 +577,10 @@ export class ApiClientActions extends ApiClientMessages {
 
     /** The newest runs of a session's tasks first; at most `limit` (200 at most, 50 by the hub's default). */
     async listSessionTaskRuns(sessionId: string, limit?: number, options?: { signal?: AbortSignal }): Promise<SessionTaskRunListResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListSessionTaskRuns } = await import('./coreTasks')
+            return await nativeListSessionTaskRuns(this.nativeCore(), sessionId, limit, options)
+        }
         const query = limit !== undefined ? `?limit=${limit}` : ''
         return await this.request<SessionTaskRunListResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/tasks/history${query}`,
@@ -715,11 +755,19 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async retryIndeterminateMessage(sessionId: string, messageId: string, options?: CommandOptions): Promise<RetryIndeterminateMessageResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeRetryIndeterminateMessage } = await import('./coreSessionOps')
+            return await nativeRetryIndeterminateMessage(this.nativeCore(), sessionId, messageId, { signal: options?.signal }) as unknown as RetryIndeterminateMessageResponse
+        }
         return this.writeCommand(sessionId, { kind: 'retry', payload: { messageId } }, options)
     }
 
     /** Force re-deliver one queued row to the CLI ("send now" / ↑ affordance). */
     async deliverQueuedMessageNow(sessionId: string, messageId: string, options?: CommandOptions): Promise<DeliverQueuedMessageNowResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeDeliverQueuedMessageNow } = await import('./coreSessionOps')
+            return await nativeDeliverQueuedMessageNow(this.nativeCore(), sessionId, messageId, { signal: options?.signal }) as unknown as DeliverQueuedMessageNowResponse
+        }
         return this.writeCommand(sessionId, { kind: 'deliver-now', payload: { messageId } }, options)
     }
 
@@ -756,6 +804,11 @@ export class ApiClientActions extends ApiClientMessages {
         body: SessionRestartRequest = {},
         options?: { signal?: AbortSignal }
     ): Promise<SessionRestartResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            void body
+            const { nativeRestartSession } = await import('./coreSessionOps')
+            return await nativeRestartSession(this.nativeCore(), sessionId, { signal: options?.signal })
+        }
         return await this.request<SessionRestartResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/restart`,
             { method: 'POST', body: JSON.stringify(body), timeoutMs: SESSION_RESTART_REQUEST_TIMEOUT_MS, signal: options?.signal }
@@ -859,11 +912,20 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async clearConversation(sessionId: string): Promise<{ sessionId: string }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeClearConversation } = await import('./coreSessionOps')
+            return await nativeClearConversation(this.nativeCore(), sessionId)
+        }
         // The hub gives the agent 120s.
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/clear`, { method: 'POST', timeoutMs: null })
     }
 
     async implementCodexPlan(sessionId: string, planId: string): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeImplementCodexPlan } = await import('./coreSessions')
+            await nativeImplementCodexPlan(this.nativeCore(), sessionId, { planId })
+            return
+        }
         // The hub gives the agent 60s.
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/codex/plan/implement`, {
             method: 'POST', body: JSON.stringify({ planId }), timeoutMs: null
@@ -871,6 +933,10 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async branchConversation(sessionId: string, options: BranchConversationRequest): Promise<BranchConversationResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeBranchConversation } = await import('./coreSessionOps')
+            return await nativeBranchConversation(this.nativeCore(), sessionId, options as unknown as Record<string, unknown>) as unknown as BranchConversationResponse
+        }
         // A new session comes out of it: the hub waits up to 90s for the agent's own session to be bound to it.
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/branch`, {
             method: 'POST', body: JSON.stringify(options), timeoutMs: null
@@ -878,6 +944,14 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async forkConversation(sessionId: string, messageLocalId?: string, latestCompleted = false, boundary?: ForkBoundary): Promise<{ sessionId: string }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeForkConversation } = await import('./coreSessionOps')
+            return await nativeForkConversation(this.nativeCore(), sessionId, {
+                ...(latestCompleted ? { latestCompleted: true } : {}),
+                ...(messageLocalId ? { messageLocalId } : {}),
+                ...(boundary ? { boundary } : {})
+            })
+        }
         return await this.request<{ sessionId: string }>(
             `/api/sessions/${encodeURIComponent(sessionId)}/fork`,
             {
@@ -894,6 +968,13 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async forkPreview(sessionId: string, intent: 'current' | 'message' | 'rewind', messageLocalId?: string): Promise<ForkPreviewResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeForkPreview } = await import('./coreSessionOps')
+            return await nativeForkPreview(this.nativeCore(), sessionId, {
+                intent,
+                ...(messageLocalId ? { messageLocalId } : {})
+            })
+        }
         return await this.request<ForkPreviewResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/fork-preview`,
             {
@@ -906,6 +987,13 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async rewindConversation(sessionId: string, messageLocalId: string, boundary?: ForkBoundary): Promise<{ success: true }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeRewindConversation } = await import('./coreSessionOps')
+            return await nativeRewindConversation(this.nativeCore(), sessionId, {
+                messageLocalId,
+                ...(boundary ? { boundary } : {})
+            })
+        }
         return await this.request<{ success: true }>(
             `/api/sessions/${encodeURIComponent(sessionId)}/rewind`,
             {
@@ -928,6 +1016,11 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async acknowledgeModelError(sessionId: string, eventId: string): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeAcknowledgeModelError } = await import('./coreSessionOps')
+            await nativeAcknowledgeModelError(this.nativeCore(), sessionId, { eventId })
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/model-error/acknowledge`, {
             method: 'POST',
             body: JSON.stringify({ eventId })
@@ -1036,6 +1129,11 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async setModelErrorAutoBridge(sessionId: string, enabled: boolean): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetModelErrorAutoBridge } = await import('./coreSessionOps')
+            await nativeSetModelErrorAutoBridge(this.nativeCore(), sessionId, { enabled })
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/model-error/auto-bridge-setting`, {
             method: 'POST',
             body: JSON.stringify({ enabled })
@@ -1043,6 +1141,10 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async reopenSession(sessionId: string): Promise<ReopenSessionResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeReopenSession } = await import('./coreSessionOps')
+            return await nativeReopenSession(this.nativeCore(), sessionId)
+        }
         // A process has to start: the hub gives the spawn 30s (60s for Codex) and then up to 60s more for it to be ready.
         return await this.request<ReopenSessionResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/reopen`,
@@ -1144,6 +1246,11 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async switchSession(sessionId: string): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSwitchSession } = await import('./coreSessionOps')
+            await nativeSwitchSession(this.nativeCore(), sessionId, {})
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/switch`, {
             method: 'POST',
             body: JSON.stringify({})
@@ -1151,6 +1258,11 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetSessionPermissionMode } = await import('./coreSessions')
+            await nativeSetSessionPermissionMode(this.nativeCore(), sessionId, { mode })
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/permission-mode`, {
             method: 'POST',
             body: JSON.stringify({ mode })
@@ -1158,6 +1270,11 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async setCollaborationMode(sessionId: string, mode: CodexCollaborationMode): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetSessionCollaborationMode } = await import('./coreSessions')
+            await nativeSetSessionCollaborationMode(this.nativeCore(), sessionId, { mode })
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/collaboration-mode`, {
             method: 'POST',
             body: JSON.stringify({ mode })
@@ -1169,12 +1286,22 @@ export class ApiClientActions extends ApiClientMessages {
         model: { provider: string; modelId: string } | string | null,
         options?: CommandOptions & { effort?: string | null }
     ): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetSessionModel } = await import('./coreSessions')
+            await nativeSetSessionModel(this.nativeCore(), sessionId, { model, effort: options?.effort }, { signal: options?.signal })
+            return
+        }
         await this.writeCommand(sessionId, { kind: 'model', payload: { model, effort: options?.effort } }, options)
     }
 
     // Not a model pick: the hub sends this config to the session's process at once, waits for it as long as the page does
     // (`DEFAULT_RPC_TIMEOUT_MS` = `WRITE_REQUEST_TIMEOUT_MS`), and nothing is restarted for it.
     async setModelReasoningEffort(sessionId: string, modelReasoningEffort: string | null): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetSessionModelReasoningEffort } = await import('./coreSessions')
+            await nativeSetSessionModelReasoningEffort(this.nativeCore(), sessionId, { modelReasoningEffort })
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/model-reasoning-effort`, {
             method: 'POST',
             body: JSON.stringify({ modelReasoningEffort })
@@ -1183,6 +1310,11 @@ export class ApiClientActions extends ApiClientMessages {
 
     // Not a model pick either; see `setModelReasoningEffort`.
     async setEffort(sessionId: string, effort: string | null): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetSessionModelReasoningEffort } = await import('./coreSessions')
+            await nativeSetSessionModelReasoningEffort(this.nativeCore(), sessionId, { effort })
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/effort`, {
             method: 'POST',
             body: JSON.stringify({ effort })
@@ -1190,6 +1322,12 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async setServiceTier(sessionId: string, serviceTier: string | null): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            void sessionId
+            void serviceTier
+            await (await import('./coreSessions')).nativeSetSessionServiceTier()
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/service-tier`, {
             method: 'POST',
             body: JSON.stringify({ serviceTier })
@@ -1234,6 +1372,11 @@ export class ApiClientActions extends ApiClientMessages {
 
     /** Pass an empty string to clear the custom name and fall back to the hostname. */
     async renameMachine(machineId: string, displayName: string): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeRenameMachine } = await import('./coreSessionOps')
+            await nativeRenameMachine(this.nativeCore(), machineId, { displayName })
+            return
+        }
         await this.request(`/api/machines/${encodeURIComponent(machineId)}`, {
             method: 'PATCH',
             body: JSON.stringify({ displayName })
@@ -1309,60 +1452,4 @@ export class ApiClientActions extends ApiClientMessages {
             { method: 'POST' }
         )
     }
-
-    async getModelCatalog(options?: { signal?: AbortSignal }): Promise<ModelCatalogStatusResponse> {
-        if (this.usesNativeCoreRoutes()) {
-            return await this.coreCatalogStatus('GET', '/api/v1/model-catalog', options)
-        }
-        return await this.request<ModelCatalogStatusResponse>('/api/model-catalog', options)
-    }
-
-    /**
-     * The hub's record of the calls that went through its entry for one machine, newest first: the
-     * calls its sessions asked for and the ones it made for other machines. Never a key, a token,
-     * or anything that was said.
-     */
-    async getModelCatalogCalls(machineId: string, options?: { signal?: AbortSignal }): Promise<ModelCallAuditResponse> {
-        if (this.usesNativeCoreRoutes()) {
-            return await this.coreV1Request<ModelCallAuditResponse>('GET', '/api/v1/model-catalog/calls', {
-                query: { machineId },
-                ...(options?.signal ? { signal: options.signal } : {})
-            })
-        }
-        return await this.request<ModelCallAuditResponse>(
-            `/api/model-catalog/calls?machineId=${encodeURIComponent(machineId)}`,
-            options
-        )
-    }
-
-    async updateModelCatalogSource(
-        sourceId: string,
-        payload: UpdateModelCatalogSourceRequest
-    ): Promise<ModelCatalogStatusResponse> {
-        if (this.usesNativeCoreRoutes()) {
-            return await this.coreCatalogStatus(
-                'PATCH',
-                `/api/v1/model-catalog/sources/${encodeURIComponent(sourceId)}`,
-                { body: payload }
-            )
-        }
-        return await this.request<ModelCatalogStatusResponse>(
-            `/api/model-catalog/sources/${encodeURIComponent(sourceId)}`,
-            {
-                method: 'PATCH',
-                body: JSON.stringify(payload),
-            }
-        )
-    }
-
-    async addModelCatalogModel(payload: AddModelCatalogModelRequest): Promise<ModelCatalogStatusResponse> {
-        if (this.usesNativeCoreRoutes()) {
-            return await this.coreCatalogStatus('POST', '/api/v1/model-catalog/models', { body: payload })
-        }
-        return await this.request<ModelCatalogStatusResponse>('/api/model-catalog/models', {
-            method: 'POST',
-            body: JSON.stringify(payload),
-        })
-    }
-
 }

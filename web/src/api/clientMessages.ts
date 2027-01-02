@@ -310,6 +310,10 @@ export class ApiClientMessages extends ApiClientBase {
         sessionId: string,
         options?: { force?: boolean; signal?: AbortSignal; timeoutMs?: number | null }
     ): Promise<BerrySessionExportResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetSessionExport } = await import('./coreSessionOps')
+            return await nativeGetSessionExport(this.nativeCore(), sessionId, options)
+        }
         const query = options?.force ? '?force=true' : ''
         return await this.request<BerrySessionExportResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/export${query}`,
@@ -1128,6 +1132,10 @@ export class ApiClientMessages extends ApiClientBase {
         if (answer?.kind === 'around') {
             return answer.data
         }
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetMessageContext } = await import('./coreSessionOps')
+            return await nativeGetMessageContext(this.nativeCore(), sessionId, messageId, { signal: options.signal })
+        }
         return await this.request<MessageContextResponse | null>(
             `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/context`,
             { signal: options.signal }
@@ -1139,6 +1147,10 @@ export class ApiClientMessages extends ApiClientBase {
         messageId: string,
         options: { signal?: AbortSignal } = {}
     ): Promise<{ message: DecryptedMessage }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetMessage } = await import('./coreSearch')
+            return await nativeGetMessage(this.nativeCore(), sessionId, messageId, { signal: options.signal })
+        }
         return await this.request<{ message: DecryptedMessage }>(
             `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}`,
             { signal: options.signal }

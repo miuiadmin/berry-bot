@@ -1207,6 +1207,36 @@ export class ApiClientBase {
         sessionIds?: readonly string[]
     ): Promise<SessionContentSearchResponse> {
         const normalizedQuery = query.trim()
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSearchSessionContent } = await import('./coreSearch')
+            if (sessionIds !== undefined) {
+                const normalizedSessionIds = [...new Set(sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean))]
+                const chunks = chunkContentSearchSessionIds(normalizedSessionIds)
+                if (chunks.length <= 1) {
+                    return await nativeSearchSessionContent(this.nativeCore(), {
+                        method: 'POST',
+                        query: normalizedQuery,
+                        limit,
+                        sessionIds: normalizedSessionIds,
+                        signal
+                    })
+                }
+                const responses = await Promise.all(chunks.map((chunk) => nativeSearchSessionContent(this.nativeCore(), {
+                    method: 'POST',
+                    query: normalizedQuery,
+                    limit,
+                    sessionIds: chunk,
+                    signal
+                })))
+                return mergeContentSearchResponses(responses, limit)
+            }
+            return await nativeSearchSessionContent(this.nativeCore(), {
+                method: 'GET',
+                query: normalizedQuery,
+                limit,
+                signal
+            })
+        }
         if (sessionIds !== undefined) {
             const normalizedSessionIds = [...new Set(sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean))]
             const chunks = chunkContentSearchSessionIds(normalizedSessionIds)
@@ -1252,6 +1282,10 @@ export class ApiClientBase {
         limit: number = 500,
         signal?: AbortSignal
     ): Promise<SessionContentMatchesResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSearchSessionContentMatches } = await import('./coreSearch')
+            return await nativeSearchSessionContentMatches(this.nativeCore(), sessionId, query, limit, { signal })
+        }
         const params = new URLSearchParams({ query: query.trim(), limit: String(limit) })
         return await this.request<SessionContentMatchesResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/content-search?${params.toString()}`,

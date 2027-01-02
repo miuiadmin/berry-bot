@@ -6,10 +6,6 @@ import { publishBridgeEvent } from './events'
 import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { projectArtifactFile } from './projectionSession'
 import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
-import { searchRoutes } from './routes-search'
-import { sessionRoutes, setSessionEffort } from './routes-sessions'
-import { sessionOpsRoutes } from './routes-session-ops'
-import { taskRoutes } from './routes-tasks'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
 import {
     oneShotTaskBody,
@@ -123,13 +119,8 @@ export const routes: RouteDef[] = [
             return { body: { sessions: list.summaries ?? [] }, headers }
         }
     },
-    // W1.6 static session routes (content-search, scratchlist-status, …) must
-    // be matched before the generic `/api/sessions/:id` GET below.
-    // Session operations and what a session's machine does for the page
-    // (fork, rewind, restart, clear, receipts, skills, files, Git): before
-    // the generic `/api/sessions/:id` reads and before any degradation.
-    ...sessionOpsRoutes,
-    ...searchRoutes,
+    // W1.6 static session routes (scratchlist-status, …) must be matched
+    // before the generic `/api/sessions/:id` GET below.
     {
         method: 'GET',
         pattern: new RegExp(`^/api/sessions/${SESSION_ID}$`),
@@ -653,7 +644,18 @@ export const routes: RouteDef[] = [
         method: 'POST',
         pattern: new RegExp(`^/api/sessions/${SESSION_ID}/effort$`),
         name: 'setSessionEffort',
-        handler: async (ctx) => setSessionEffort(ctx, ctx.params[0] ?? '')
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0] ?? ''
+            const body = parseBodyObject(ctx.req)
+            const raw = body.modelReasoningEffort ?? body.effort
+            const effort = typeof raw === 'string' && raw.trim() ? raw.trim() : null
+            const res = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/model`, {
+                body: { effort },
+                timeoutMs: 40_000
+            })
+            if (isRecord(res) && isRecord(res.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(res.session)
+            return { body: { ok: true } }
+        }
     },
     {
         method: 'GET',
@@ -687,10 +689,6 @@ export const routes: RouteDef[] = [
             return { body }
         }
     },
-    // W1.6 session creation / model discovery / session setters.
-    ...sessionRoutes,
-    // Session tasks (C-06, H-14): the hub's scheduler behind the old routes.
-    ...taskRoutes
 ]
 
 export function matchRoute(method: string, pathname: string): { def: RouteDef; params: string[] } | null {

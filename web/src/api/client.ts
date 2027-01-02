@@ -581,6 +581,10 @@ export class ApiClient extends ApiClientActions {
     }
 
     async getMachineAgentAvailability(machineId: string, options?: { signal?: AbortSignal }): Promise<AgentAvailabilityResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetMachineAgentAvailability } = await import('./coreSessions')
+            return await nativeGetMachineAgentAvailability(this.nativeCore(), machineId, options)
+        }
         return await this.request<AgentAvailabilityResponse>(
             `/api/machines/${encodeURIComponent(machineId)}/agent-availability`,
             options
@@ -622,10 +626,12 @@ export class ApiClient extends ApiClientActions {
         const token = this.getAuthToken()
         if (!token) throw new Error('Authentication required')
         const identity = { token, origin: this.getActiveTransportOrigin() }
-        const result = await this.request<SpawnResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/spawn/${encodeURIComponent(requestId)}`,
-            { method: 'GET', cache: 'no-store', commandIdentity: identity }
-        )
+        const result = this.usesNativeCoreRoutes()
+            ? await (await import('./coreSessions')).nativeGetSpawnReceipt(this.nativeCore(), requestId)
+            : await this.request<SpawnResponse>(
+                `/api/machines/${encodeURIComponent(machineId)}/spawn/${encodeURIComponent(requestId)}`,
+                { method: 'GET', cache: 'no-store', commandIdentity: identity }
+            )
         if (!this.sameCommandIdentity(identity)) throw new Error('Account changed during session recovery')
         if (result?.type === 'success' && typeof result.sessionId === 'string' && result.sessionId.trim()) return result
         if (result?.type === 'error' && typeof result.message === 'string') return result
@@ -653,27 +659,30 @@ export class ApiClient extends ApiClientActions {
         const token = this.getAuthToken()
         if (!token) throw new Error('Authentication required')
         const identity = { token, origin: this.getActiveTransportOrigin() }
-        const result = await this.request<SpawnResponse>(`/api/machines/${encodeURIComponent(machineId)}/spawn`, {
-            method: 'POST',
-            timeoutMs: 90_000,
-            commandIdentity: identity,
-            body: JSON.stringify({
-                directory,
-                agent,
-                model,
-                modelReasoningEffort,
-                yolo,
-                sessionType,
-                worktreeName,
-                effort,
-                permissionMode,
-                serviceTier,
-                collaborationMode,
-                copilotAgentMode,
-                startingMode,
-                requestId
+        const body = {
+            directory,
+            agent,
+            model,
+            modelReasoningEffort,
+            yolo,
+            sessionType,
+            worktreeName,
+            effort,
+            permissionMode,
+            serviceTier,
+            collaborationMode,
+            copilotAgentMode,
+            startingMode,
+            requestId
+        }
+        const result = this.usesNativeCoreRoutes()
+            ? await (await import('./coreSessions')).nativeSpawnSession(this.nativeCore(), machineId, body)
+            : await this.request<SpawnResponse>(`/api/machines/${encodeURIComponent(machineId)}/spawn`, {
+                method: 'POST',
+                timeoutMs: 90_000,
+                commandIdentity: identity,
+                body: JSON.stringify(body)
             })
-        })
         if (!this.sameCommandIdentity(identity)) throw new Error('Account changed during session creation')
         return result
     }
@@ -734,6 +743,17 @@ export class ApiClient extends ApiClientActions {
     }
 
     private async readDirectory<T>(target: AgentDirectoryRequest, options?: DirectoryOptions): Promise<T> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetFlavorModels } = await import('./coreSessions')
+            return await nativeGetFlavorModels(
+                this.nativeCore(),
+                target.scope,
+                target.id,
+                target.flavor,
+                target.section,
+                { signal: options?.signal ?? undefined }
+            ) as T
+        }
         const generation = this.agentDirectoryGeneration()
         if (generation) {
             const directory = await this.getAgentDirectory(target, options)
@@ -890,6 +910,12 @@ export class ApiClient extends ApiClientActions {
     }
 
     async setCopilotAgentMode(sessionId: string, mode: CopilotAgentMode): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            void sessionId
+            void mode
+            await (await import('./coreSessions')).nativeSetSessionCopilotAgentMode()
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/copilot-agent-mode`, {
             method: 'POST',
             body: JSON.stringify({ mode })
@@ -951,6 +977,11 @@ export class ApiClient extends ApiClientActions {
     }
 
     async setSessionHistoryRetention(sessionId: string, historyRetention: SessionHistoryRetention): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetSessionHistoryRetention } = await import('./coreSessionOps')
+            await nativeSetSessionHistoryRetention(this.nativeCore(), sessionId, { historyRetention })
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/retention`, {
             method: 'PATCH',
             body: JSON.stringify({ historyRetention })
@@ -1052,6 +1083,10 @@ export class ApiClient extends ApiClientActions {
         sessionId: string,
         externalRefs: import('@/types/api').ExternalRef[]
     ): Promise<{ ok: true; externalRefs: import('@/types/api').ExternalRef[] }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSetSessionExternalRefs } = await import('./coreSessionOps')
+            return await nativeSetSessionExternalRefs(this.nativeCore(), sessionId, { externalRefs })
+        }
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/external-refs`, {
             method: 'PUT',
             body: JSON.stringify({ externalRefs })
@@ -1062,6 +1097,10 @@ export class ApiClient extends ApiClientActions {
         sessionId: string,
         ref: import('@/types/api').ExternalRef
     ): Promise<{ ok: true; externalRefs: import('@/types/api').ExternalRef[] }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUpsertSessionExternalRef } = await import('./coreSessionOps')
+            return await nativeUpsertSessionExternalRef(this.nativeCore(), sessionId, 'upsert', { ref })
+        }
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/external-refs/upsert`, {
             method: 'POST',
             body: JSON.stringify({ ref })
@@ -1071,12 +1110,20 @@ export class ApiClient extends ApiClientActions {
     async removePrimarySessionExternalRef(
         sessionId: string
     ): Promise<{ ok: true; externalRefs: import('@/types/api').ExternalRef[] }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUpsertSessionExternalRef } = await import('./coreSessionOps')
+            return await nativeUpsertSessionExternalRef(this.nativeCore(), sessionId, 'remove-primary', {})
+        }
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/external-refs/remove-primary`, {
             method: 'POST'
         })
     }
 
     async suggestSessionTitle(sessionId: string): Promise<SessionTitleSuggestionResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSuggestSessionTitle } = await import('./coreSessionOps')
+            return await nativeSuggestSessionTitle(this.nativeCore(), sessionId) as unknown as SessionTitleSuggestionResponse
+        }
         return await this.request<SessionTitleSuggestionResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/title-suggestion`,
             { method: 'POST' }
@@ -1098,6 +1145,12 @@ export class ApiClient extends ApiClientActions {
     }
 
     async clearStaleSessionJob(sessionId: string, job: SessionJobObservation): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            void sessionId
+            void job
+            await (await import('./coreSessionOps')).nativeClearStaleSessionJob()
+            return
+        }
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/jobs/${encodeURIComponent(job.key)}/clear-stale`, {
             method: 'POST', body: JSON.stringify({ runId: job.runId, startedAt: job.startedAt, heartbeatAt: job.heartbeatAt })
         })
@@ -1142,6 +1195,11 @@ export class ApiClient extends ApiClientActions {
     }
 
     async deleteSessionJob(sessionId: string, jobKey: string): Promise<{ ok: true }> {
+        if (this.usesNativeCoreRoutes()) {
+            void sessionId
+            void jobKey
+            return await (await import('./coreSessionOps')).nativeDeleteSessionJob()
+        }
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/jobs/${encodeURIComponent(jobKey)}`, {
             method: 'DELETE'
         })

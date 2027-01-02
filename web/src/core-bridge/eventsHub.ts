@@ -73,7 +73,7 @@ const ACTIVE_BACKGROUND_STATUSES = new Set(['running', 'monitoring', 'waiting', 
 
 export * from './eventsFormatters'
 import {
-    backgroundTasksFromView, epochSeconds, finiteNumber, formatErrorRecord, nonEmptyString,
+    backgroundTasksFromView, consumeTimelineChanges, epochSeconds, finiteNumber, formatErrorRecord, nonEmptyString,
     projectRateLimitEvent, streamDeltaTaken, streamKindOf, subagentEventData,
     subagentToolAgentId, subagentToolTraceRows, todoFromEntry, usageTokenCountEnvelope,
     type CoreEventHubDiagnostics, type CoreEventHubOptions, type EventListener, type GapListener, type StreamTrackerEntry,
@@ -115,9 +115,7 @@ export class CoreEventHub {
             this.bridge.onBerryEvent((sessionId, event, applied) => {
                 this.handleBerryEvent(sessionId, event, applied)
             }),
-            this.bridge.onStateChange((changes) => {
-                this.handleStateChanges(changes)
-            })
+            this.bridge.onStateChange((changes) => this.handleStateChanges(changes))
         ]
     }
 
@@ -150,6 +148,7 @@ export class CoreEventHub {
 
     markClosed(sessionId: string): void {
         this.openedSessions.delete(sessionId)
+        try { this.bridge.dropTimelinePresenter(sessionId) } catch { /* optional */ }
         this.streamGapEmittedAt.delete(sessionId)
         this.streamTexts.delete(sessionId)
         this.seenEvents.delete(sessionId)
@@ -362,6 +361,7 @@ export class CoreEventHub {
     // -----------------------------------------------------------------------
 
     handleStateChanges(changes: StateChange[]): void {
+        consumeTimelineChanges(this.bridge, this.openedSessions, changes)
         for (const change of changes) {
             const sessionId = typeof change.sessionId === 'string' ? change.sessionId : ''
             if (!sessionId) continue

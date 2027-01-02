@@ -321,3 +321,31 @@ export function subagentEventData(type: string, sub: Record<string, unknown>, ts
 
 // ---------------------------------------------------------------------------
 // Live subscription adapter used by useSSE's core branch
+
+/**
+ * W1-07: feed opened sessions' reducer changes into the Rust
+ * `TimelinePresenterWasm` (via the bridge). Failures never touch the legacy
+ * SyncEvent pipeline.
+ */
+export function consumeTimelineChanges(
+    bridge: { timelinePresenterFor(sessionId: string): { applyChanges(changes: readonly unknown[]): unknown } | null; dropTimelinePresenter(sessionId: string): void },
+    openedSessions: ReadonlySet<string>,
+    changes: readonly { sessionId?: unknown; type?: unknown }[]
+): void {
+    const bySession = new Map<string, Array<{ sessionId?: unknown; type?: unknown }>>()
+    for (const change of changes) {
+        const sid = typeof change.sessionId === 'string' ? change.sessionId : ''
+        if (!sid || !openedSessions.has(sid)) continue
+        const list = bySession.get(sid)
+        if (list) list.push(change)
+        else bySession.set(sid, [change])
+    }
+    for (const [sid, list] of bySession) {
+        try {
+            if (list.some((change) => change.type === 'snapshot_applied')) bridge.dropTimelinePresenter(sid)
+            bridge.timelinePresenterFor(sid)?.applyChanges(list)
+        } catch {
+            /* optional presenter: never breaks SyncEvent mapping */
+        }
+    }
+}

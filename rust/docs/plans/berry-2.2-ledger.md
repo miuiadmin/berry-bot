@@ -415,6 +415,14 @@
 
 
 
+**第四十五轮增量（W2-03/W3-02 Web 退场续 3：Legacy RouteDef 清零 + W1-07 TimelinePresenterWasm 消费接入）**：
+
+- 剩余 **44 条 Legacy RouteDef 全部迁到原生 `/api/v1`**：物理删除 `routes-sessions.ts`(11)、`routes-session-ops.ts`(23)、`routes-search.ts`(4)、`routes-tasks.ts`(6) 及 `facadeRoutes` 展开；新增 `web/src/api/coreSessions.ts` / `coreSessionOps.ts` / `coreSearch.ts` / `coreTasks.ts` 适配器，`ApiClient` 在 `usesNativeCoreRoutes()` 时直连 `/api/v1`（旧模式保留 legacy 路径；`setEffort` 同步改原生，`facadeRoutes` P0 `/effort` 内联）。`core-bridge` 生产代码 12,374 → **11,906 LOC**；`web-parity-baseline` 重生成 `44 → **0 routes**`（`--check` 通过）。
+- **W1-07 `TimelinePresenterWasm` 消费接入**：新增 `web/src/core/presenter.ts`（`TimelinePresenterConsumer` / `TimelinePresenterRegistry` + `createTimelinePresenterConsumer` / `presenterContractVersion`）；`core/wasm.ts` 扩展 `TimelinePresenterHandle` 与 `WasmClientModule.TimelinePresenterWasm` / presenter 自由函数类型；`BerryCoreBridge.timelinePresenterFor` / `dropTimelinePresenter` 按会话持有 wasm presenter，`CoreEventHub.markOpen/markClosed` 生命周期 + `handleStateChanges` 经 `eventsFormatters.consumeTimelineChanges` 喂 `StateChange[]` 并产出增量 `TimelinePatch`（旧 SyncEvent 管线零影响）。
+- 保持 A3≤1500：`clientActions.ts` 模型目录方法拆入 `web/src/api/clientCatalog.ts`（`ApiClientActions extends ApiClientCatalog`）；`eventsHub.ts`/`index.ts` 均在 1500 行上限内。
+- 测试：新增 `web/src/api/client.coreSessionRoutes.test.ts`（9 测覆盖 spawn/availability/flavor models/setters/search/context/getMessage/export/verify/retry/deliver-now/fork/rewind/branch/restart/reopen/clear/switch/settings/tasks/command receipts）；`web/src/core/presenter.test.ts`（3 测）；更新 `routes-w16`/`client-wiring`/`facade` 旧 facade 断言；typecheck/build/check:bundle-size（entry 161.80 KiB ≤ 350 KiB）/architecture/parity 全通过。
+- 剩余：`facadeRoutes` P0 表（health/features/bootstrap/sessions/messages/visibility 等）与 `useSSE`→`events`/`message-window-store`/chat reducers 影子状态清零（W3-02 终局）。
+
 **第四十四轮增量（W2-03/W3-02 Web 退场续：原生 `/api/v1` 路由迁移 + 入口 350 KiB 门禁）**：
 
 - 再迁 **58 条 Legacy RouteDef** 到原生 `/api/v1` REST：`routes-maintenance.ts`(16)、`routes-settings.ts`(10)、`routes-machine.ts`(10)、`routes-degrade.ts`(7)、`routes-drafts.ts`(7)、`routes-agent-sessions.ts`(8) 物理删除；`facadeRoutes` 去掉对应展开；新增 `web/src/api/coreNative.ts` / `coreMaintenance.ts` / `coreSettings.ts` / `coreSettingsSafe.ts` / `coreMachine.ts` / `coreDrafts.ts` / `coreAgentSessions.ts` 及 `ApiClientBase.coreV1Raw`/`nativeCore()`（raw 上传/分块上传/流式下载），核心模式 ApiClient 方法经 `usesNativeCoreRoutes()` 直连 `/api/v1`（旧模式保留 legacy 路径）；`routes-session-ops` 导出改用 `coreDrafts.nativeDraftEntry`。

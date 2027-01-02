@@ -63,6 +63,21 @@ export interface ClientHandle {
 
     sessionViewJsonSync(sessionId: string): string | null | undefined
     snapshotJsonSync(): string | null | undefined
+
+    // W1-07 presenters (optional: older wasm builds / test doubles omit them)
+    timelineModelJson?(sessionId: string, maxRows?: number | null): string | null | undefined
+    interactionJson?(sessionId: string): string | null | undefined
+    composerJson?(sessionId: string, modelsJson?: string | null, capabilitiesJson?: string | null): string | null | undefined
+    draftsOutboxJson?(sessionId: string, draftsJson?: string | null, outboxJson?: string | null, now?: number | null): string | null | undefined
+    turnViewJson?(sessionId: string, now?: number | null): string | null | undefined
+}
+
+/** Stateful incremental `TimelinePresenterWasm` handle (W1-07). */
+export interface TimelinePresenterHandle {
+    apply(changesJson: string): string
+    snapshotJson(): string
+    rowsJson(): string
+    free?(): void
 }
 
 /** Module constructor surface of `BerryClientWasm` (see pkg/*.d.ts). */
@@ -75,6 +90,15 @@ export interface WasmClientModule {
     protocolVersion: () => number
     apiVersion: () => number
     coreVersion: () => string
+    // W1-07 presenter exports (optional on older/fake modules)
+    TimelinePresenterWasm?: new (
+        client: ClientHandle,
+        sessionId: string,
+        maxRows?: number | null
+    ) => TimelinePresenterHandle
+    presenterContractVersion?: () => number
+    sidebarViewJson?: (rowsJson: string, paramsJson?: string | null) => string
+    pushRouteJson?: (url: string, sessionId?: string | null, requestId?: string | null) => string
 }
 
 export const WASM_GLUE_RELATIVE_PATH = '../../../rust/crates/berry-client-wasm/pkg/berry_client_wasm.js'

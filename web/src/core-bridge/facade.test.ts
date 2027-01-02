@@ -843,6 +843,22 @@ describe('legacy route table — writes and permissions', () => {
         const h = createHarness(tasks.handler)
         makeS1View(h.views)
         const { events, close } = await openEvents(h)
+        __setDefaultCoreFacadeForTests(h.facade)
+        const nativeTransport = {
+            owner: h.facade,
+            request: (method: string, path: string, init?: { query?: Record<string, string | number | boolean | null | undefined>; body?: unknown; signal?: AbortSignal; timeoutMs?: number | null }) =>
+                h.facade.getRestClient('tok-test').request(method, path, {
+                    query: init?.query,
+                    body: init?.body,
+                    signal: init?.signal,
+                    timeoutMs: init?.timeoutMs
+                }),
+            raw: async () => { throw new Error('unused') },
+            token: () => 'tok-test',
+            now: () => 1_111,
+            namespace: () => 'default'
+        }
+        const listTasks = async () => await (await import('@/api/coreTasks')).nativeListSessionTasks(nativeTransport as never, 's1')
 
         // The page's own optimistic copy goes, and the hub's pending row — under the hub's id — takes its place.
         const sent = await call(h.facade, 'POST', '/api/sessions/s1/messages', {
@@ -863,15 +879,18 @@ describe('legacy route table — writes and permissions', () => {
             oneShot({ id: 'task-paused', state: 'paused' }),
             { id: 'task-loop', sessionId: 's1', kind: 'repeat', state: 'active', items: ['again'], maxRuns: null, runCount: 0 }
         )
-        const listed = await call(h.facade, 'GET', '/api/sessions/s1/tasks')
-        expect((listed.json.tasks as Array<Record<string, unknown>>).map((task) => task.id)).toEqual(['task-paused', 'task-loop'])
+        window.history.replaceState(null, '', '/?core=rust')
+        sessionStorage.clear()
+        __setDefaultCoreFacadeForTests(h.facade)
+        const listed = await listTasks()
+        expect((listed.tasks as Array<Record<string, unknown>>).map((task) => task.id)).toEqual(['task-paused', 'task-loop'])
 
         // Served by a latest page; then cancelled from elsewhere, the hub left with no row under the id:
         // the next task list says so, in the word the old Web already drops a row by.
         await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
         tasks.list.splice(0, 1)
         events.length = 0
-        await call(h.facade, 'GET', '/api/sessions/s1/tasks')
+        await listTasks()
         await waitUntil(() => events.length > 0)
         expect(events).toEqual([{ type: 'message-cancelled', sessionId: 's1', messageId: 'berry-task:task-1:1' }])
 
@@ -881,9 +900,12 @@ describe('legacy route table — writes and permissions', () => {
         tasks.list.splice(tasks.list.findIndex((task) => (task as Record<string, unknown>).id === 'task-2'), 1)
         tasks.rows.set('berry-task:task-2:1', { localId: 'berry-task:task-2:1', createdAt: 1_000, invokedAt: null, deliveryState: 'queued' })
         events.length = 0
-        await call(h.facade, 'GET', '/api/sessions/s1/tasks')
+        await listTasks()
         await new Promise((resolve) => setTimeout(resolve, 30))
         expect(events).toEqual([])
+        __resetDefaultCoreFacadeForTests()
+        window.history.replaceState(null, '', '/')
+        sessionStorage.clear()
         close()
     })
 
@@ -1279,7 +1301,7 @@ describe('legacy route table — writes and permissions', () => {
         expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/messages?limit=20')).toBe(true)
         expect(h.facade.supportsLegacyRoute('POST', '/api/auth')).toBe(true)
         expect(h.facade.supportsLegacyRoute('GET', '/api/bots')).toBe(false)
-        expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/export')).toBe(true)
+        expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/messages')).toBe(true)
         expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/agent-directory')).toBe(false)
     })
 })

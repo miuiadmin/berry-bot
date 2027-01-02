@@ -1,13 +1,13 @@
 # 旧 Web 功能面基线（Legacy Web Parity Baseline，2.1-W0-06 冻结）
 
 > - **生成**：`python3 rust/scripts/gen-web-parity-baseline.py`（由 `web/src/core-bridge/routes-*.ts`、`shared/src/schemas.ts`、`shared/src/sse.ts`、`web/src/hooks/useSSE.ts` 解析）
-> - **源快照**：`b50d8bae`（最后触及上述源码的提交）· 生成时间见 JSON（`generatedAt`）
+> - **源快照**：`7650d619`（最后触及上述源码的提交）· 生成时间见 JSON（`generatedAt`）
 > - **用途**：Wave 2 `2.1-W2-04` 原生 v1 Web 的 **Web Parity 100% 门禁**（[`../plans/berry-2.1-parity-addendum.md`](../plans/berry-2.1-parity-addendum.md) §6）的旧面清单；`core-bridge` 被删除后本文件与两份 JSON 即冻结基线，**不要手改 JSON**（历史保留在 git）。
 > - **口径**：RouteDef 是旧 Web 经 `core-bridge` 打到 hub 的旧 `/api/*` 路由；`degrade` 模块 = 现在用安全空形状/占位答复的降级路由，其余 `bridge` = 转发/适配 Rust `/api/v1`（部分为桥接合成）。分类是**按模块**的静态口径，逐路由的「真生效 / 降级 / 待迁」以 parity addendum 的 `WB-*` 条目为准。
 
 ## 1. 总览
 
-- 路由模块 4 个，静态可枚举 RouteDef **44** 条（其中 `degrade` 0 条 / `bridge` 44 条）
+- 路由模块 0 个，静态可枚举 RouteDef **0** 条（其中 `degrade` 0 条 / `bridge` 0 条）
 - 动态路由族：原 `routes-agent-sessions.ts` 的 `GET /api/<flavor>/sessions` / `POST /api/<flavor>/import-sessions` 已迁至 ApiClient 原生 `coreAgentSessions` 适配器（W2-03/W3-02 切片）
 - 旧 SSE 事件契约：`SyncEventSchema` 21 种 + 流事件 3 种（见 §3 与 [`legacy-web-events.json`](legacy-web-events.json)）
 - 旧 Socket.IO 面：见 [`../plans/berry-2.1-parity-addendum.md`](../plans/berry-2.1-parity-addendum.md)——旧 `/socket.io` 终端通道与 `socket.io-client` 已由 `2.1-W2-04` 迁走；保留的终端走 `/ws/v1/terminal`。
@@ -16,10 +16,6 @@
 
 | 模块 | 条数 | 性质 | 路由（`METHOD pattern` — `name`） |
 |---|---:|---|---|
-| `routes-search.ts` | 4 | bridge | `GET ^/api/sessions/${SESSION_ID}/content-search$` — `searchSessionContentMatches`; `GET ^/api/sessions/${SESSION_ID}/messages/${MESSAGE_ID}$` — `getMessage`; `GET ^/api/sessions/content-search$` — `searchSessionContentGet`; `POST ^/api/sessions/content-search$` — `searchSessionContentPost` |
-| `routes-session-ops.ts` | 23 | bridge | `PATCH ^/api/machines/:id$` — `renameMachine`; `POST ^/api/sessions/:id/branch$` — `branchConversation`; `POST ^/api/sessions/:id/clear$` — `clearConversation`; `GET ^/api/sessions/:id/commands/([A-Za-z0-9_-]+)$` — `getCommandReceipt`; `GET ^/api/sessions/:id/export$` — `getSessionExport`; `PUT ^/api/sessions/:id/external-refs$` — `setSessionExternalRefs`; `POST ^/api/sessions/:id/external-refs/(upsert|remove-primary)$` — `upsertSessionExternalRef`; `POST ^/api/sessions/:id/fork$` — `forkConversation`; `POST ^/api/sessions/:id/fork-preview$` — `forkPreview`; `DELETE ^/api/sessions/:id/jobs/:id$` — `deleteSessionJob`; `POST ^/api/sessions/:id/jobs/:id/clear-stale$` — `clearStaleSessionJob`; `GET ^/api/sessions/:id/messages/:id/context$` — `getMessageContext`; `POST ^/api/sessions/:id/messages/:id/deliver-now$` — `deliverQueuedMessageNow`; `POST ^/api/sessions/:id/messages/:id/retry$` — `retryIndeterminateMessage`; `POST ^/api/sessions/:id/messages/verify-delivery$` — `verifyDelivery`; `POST ^/api/sessions/:id/model-error/acknowledge$` — `acknowledgeModelError`; `POST ^/api/sessions/:id/model-error/auto-bridge-setting$` — `setModelErrorAutoBridge`; `POST ^/api/sessions/:id/reopen$` — `reopenSession`; `POST ^/api/sessions/:id/restart$` — `restartSession`; `PATCH ^/api/sessions/:id/retention$` — `setSessionHistoryRetention`; `POST ^/api/sessions/:id/rewind$` — `rewindConversation`; `POST ^/api/sessions/:id/switch$` — `switchSession`; `POST ^/api/sessions/:id/title-suggestion$` — `suggestSessionTitle` |
-| `routes-sessions.ts` | 11 | bridge | `GET ^/api/(machines|sessions)/:id/(:flavor)-(models|reasoning-effort-options|model-variants)$` — `getFlavorModels`; `GET ^/api/machines/:id/agent-availability$` — `getMachineAgentAvailability`; `POST ^/api/machines/:id/spawn$` — `spawnSession`; `GET ^/api/machines/:id/spawn/:id$` — `getSpawnReceipt`; `POST ^/api/sessions/:id/codex/plan/implement$` — `implementCodexPlan`; `POST ^/api/sessions/:id/collaboration-mode$` — `setSessionCollaborationMode`; `POST ^/api/sessions/:id/copilot-agent-mode$` — `setSessionCopilotAgentMode`; `POST ^/api/sessions/:id/model$` — `setSessionModel`; `POST ^/api/sessions/:id/model-reasoning-effort$` — `setSessionModelReasoningEffort`; `POST ^/api/sessions/:id/permission-mode$` — `setSessionPermissionMode`; `POST ^/api/sessions/:id/service-tier$` — `setSessionServiceTier` |
-| `routes-tasks.ts` | 6 | bridge | `GET ^/api/sessions/:id/tasks$` — `listSessionTasks`; `POST ^/api/sessions/:id/tasks$` — `createSessionTask`; `DELETE ^/api/sessions/:id/tasks/:id$` — `deleteSessionTask`; `PATCH ^/api/sessions/:id/tasks/:id$` — `updateSessionTask`; `POST ^/api/sessions/:id/tasks/:id/run$` — `runSessionTask`; `GET ^/api/sessions/:id/tasks/history$` — `listSessionTaskRuns` |
 
 > 说明：`pattern` 中 `:id` = `([^/]+)`、`:flavor` = flavor 名（`FLAVOR_PATTERN`）；模板写法被归一化成符号名，可读优先。
 
