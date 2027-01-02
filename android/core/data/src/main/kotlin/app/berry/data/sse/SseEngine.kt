@@ -593,7 +593,6 @@ class SseEngine(
         val cursor = cursorFor(key)
         val url = buildEventsUrl(
             baseUrl = attemptBaseUrl,
-            token = token,
             subscription = key,
             visibility = if (foreground.value) "visible" else "hidden",
             lastEventId = cursor,
@@ -601,7 +600,7 @@ class SseEngine(
 
         val collector = launch {
             try {
-                transport.open(url, cursor).collect { transportEvent ->
+                transport.openAuthenticated(url, cursor, token).collect { transportEvent ->
                     when (transportEvent) {
                         TransportEvent.Connected -> state.lastActivityAtMs = nowMs()
                         is TransportEvent.Event -> {

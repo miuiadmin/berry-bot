@@ -59,6 +59,14 @@ interface SseTransport {
      *   `?lastEventId` query param that [buildEventsUrl] already appends).
      */
     fun open(url: String, lastEventId: String?): Flow<TransportEvent>
+
+    /**
+     * 2.2-W0-02: authenticate with `Authorization: Bearer` instead of a
+     * `?token=` query parameter. Transports that cannot set headers (test
+     * doubles) may keep the legacy [open] behavior via this default.
+     */
+    fun openAuthenticated(url: String, lastEventId: String?, token: String?): Flow<TransportEvent> =
+        open(url, lastEventId)
 }
 
 /** Which events a connection subscribes to; maps 1:1 onto the engine's key. */
@@ -78,17 +86,17 @@ sealed interface SseSubscriptionKey {
 }
 
 /**
- * Builds `GET {base}/api/events?token=…&visibility=…&all=true|sessionId=…[&streamDelta=1][&lastEventId=…][&hold=true]`
- * (`docs/api/client-contract/sse.md#endpoint`). `visibility` must be the
- * literal `visible` to count as visible; anything else is hidden. When [hold]
- * is true, the hub ends the connection once the client has been hidden for
- * ~10 s so nothing queues behind a suspended mobile socket. Single-session
+ * Builds `GET {base}/api/events?visibility=…&all=true|sessionId=…[&streamDelta=1][&lastEventId=…][&hold=true]`
+ * (`docs/api/client-contract/sse.md#endpoint`). The bearer token travels in
+ * the `Authorization` header (2.2-W0-02), never in the URL. `visibility` must
+ * be the literal `visible` to count as visible; anything else is hidden. When
+ * [hold] is true, the hub ends the connection once the client has been hidden
+ * for ~10 s so nothing queues behind a suspended mobile socket. Single-session
  * subscriptions opt into `streamDelta=1` (`R3-08`) by default so the hub
  * streams compact delta chunks instead of full snapshots.
  */
 fun buildEventsUrl(
     baseUrl: String,
-    token: String,
     subscription: SseSubscriptionKey,
     visibility: String,
     lastEventId: String?,
@@ -96,7 +104,6 @@ fun buildEventsUrl(
     streamDelta: Boolean = subscription is SseSubscriptionKey.Session,
 ): String {
     val params = buildList {
-        add("token" to token)
         add("visibility" to visibility)
         when (subscription) {
             is SseSubscriptionKey.Global -> add("all" to "true")
@@ -163,10 +170,20 @@ class OkHttpSseTransport(
         const val PING_INTERVAL_SECONDS = 20L
     }
 
-    override fun open(url: String, lastEventId: String?): Flow<TransportEvent> = callbackFlow {
+    override fun open(url: String, lastEventId: String?): Flow<TransportEvent> =
+        openAuthenticated(url, lastEventId, null)
+
+    override fun openAuthenticated(
+        url: String,
+        lastEventId: String?,
+        token: String?,
+    ): Flow<TransportEvent> = callbackFlow {
         val request = Request.Builder()
             .url(url)
             .apply {
+                if (!token.isNullOrBlank()) {
+                    header("Authorization", "Bearer ${token.trim()}")
+                }
                 if (lastEventId != null) {
                     header("Last-Event-ID", lastEventId)
                 }

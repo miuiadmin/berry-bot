@@ -93,14 +93,15 @@ class OkHttpSseTransportTest {
         )
         val url = buildEventsUrl(
             baseUrl = server.url("/").toString(),
-            token = "jwt-1",
             subscription = SseSubscriptionKey.Session("s-1"),
             visibility = "visible",
             lastEventId = "cur:1:aa",
         )
 
         runBlocking {
-            withTimeout(10_000) { OkHttpSseTransport().open(url, "cur:1:aa").toList() }
+            withTimeout(10_000) {
+                OkHttpSseTransport().openAuthenticated(url, "cur:1:aa", "jwt-1").toList()
+            }
         }
 
         val request = server.takeRequest()
@@ -108,7 +109,8 @@ class OkHttpSseTransportTest {
         val path = requireNotNull(request.path)
         assertTrue(path.contains("lastEventId=cur%3A1%3Aaa"), path)
         assertTrue(path.contains("sessionId=s-1"), path)
-        assertTrue(path.contains("token=jwt-1"), path)
+        assertEquals("Bearer jwt-1", request.getHeader("Authorization"))
+        assertTrue(!path.contains("token="), path)
     }
 
     @Test
