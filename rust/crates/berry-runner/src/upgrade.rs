@@ -654,6 +654,11 @@ fn apply_staged_at(target: &Path) -> Result<bool, String> {
                 discard_staged(target);
                 return Ok(false);
             }
+            // The staged build was verified when it arrived; verify again at
+            // swap time (covers binaries placed beside the executable by an
+            // older process) and require the stable macOS certificate identity
+            // (`2.2-W0-12`).
+            crate::ota_verify::verify_darwin_codesign(&staged)?;
             std::fs::copy(target, beside(target, ".prev"))
                 .map_err(|err| format!("the executable as it is could not be kept: {err}"))?;
             std::fs::rename(&staged, target).map_err(|err| {

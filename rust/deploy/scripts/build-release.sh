@@ -71,7 +71,7 @@ copy_bins() {
   local src_dir="$1" dest_dir="$2" label="$3"
   mkdir -p "$dest_dir"
   local found=0
-  for b in berry-hub berry-runner berry-importer berry berry-shim; do
+  for b in berry-bot berry-hub berry-runner berry-importer berry berry-shim; do
     if [ -x "$src_dir/$b" ]; then
       cp "$src_dir/$b" "$dest_dir/$b"
       chmod +x "$dest_dir/$b"
@@ -81,7 +81,7 @@ copy_bins() {
     fi
   done
   [ "$found" -gt 0 ] || return 1
-  ( cd "$dest_dir" && for b in berry-hub berry-runner berry-importer berry berry-shim; do
+  ( cd "$dest_dir" && for b in berry-bot berry-hub berry-runner berry-importer berry berry-shim; do
       [ -f "$b" ] && sha_cmd "$b"
     done > SHA256SUMS )
   echo "  → $dest_dir ($(du -sh "$dest_dir" | awk '{print $1}'))"
@@ -91,7 +91,12 @@ build_host() {
   local dest="$OUT_DIR/host-$HOST_TARGET"
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 构建本机 release ($HOST_TARGET) =="
-    (cd "$RUST_DIR" && cargo build --locked --release -p berry-hub -p berry-runner -p berry-importer -p berry-cli -p berry-shim --bins)
+    (cd "$RUST_DIR" && cargo build --locked --release -p berry-bot -p berry-hub -p berry-runner -p berry-importer -p berry-cli -p berry-shim --bins)
+  fi
+  if [ "$(uname -s)" = "Darwin" ] && [ -n "${BERRY_MACOS_SIGN_IDENTITY:-}" ] && [ -x "$RUST_DIR/deploy/scripts/sign-macos.sh" ]; then
+    for b in berry-bot berry-runner berry berry-shim; do
+      [ -f "$TARGET_DIR/release/$b" ] && bash "$RUST_DIR/deploy/scripts/sign-macos.sh" "$TARGET_DIR/release/$b"
+    done
   fi
   copy_bins "$TARGET_DIR/release" "$dest" "host"
 }
@@ -105,7 +110,7 @@ build_cross() {
   fi
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 交叉构建 release ($triple) =="
-    (cd "$RUST_DIR" && cargo zigbuild --locked --release --target "$triple" -p berry-hub -p berry-runner -p berry-importer -p berry-cli -p berry-shim --bins)
+    (cd "$RUST_DIR" && cargo zigbuild --locked --release --target "$triple" -p berry-bot -p berry-hub -p berry-runner -p berry-importer -p berry-cli -p berry-shim --bins)
   fi
   copy_bins "$TARGET_DIR/$triple/release" "$dest" "$name"
 }

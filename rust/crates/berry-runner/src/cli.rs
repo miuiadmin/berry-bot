@@ -280,12 +280,12 @@ fn execute_version(args: VersionArgs) -> i32 {
         println!(
             "{}",
             serde_json::json!({
-                "name": "berry-runner",
+                "name": "berry-bot-runtime",
                 "version": env!("CARGO_PKG_VERSION"),
             })
         );
     } else {
-        println!("berry-runner {}", env!("CARGO_PKG_VERSION"));
+        println!("berry-bot runtime {}", env!("CARGO_PKG_VERSION"));
     }
     0
 }

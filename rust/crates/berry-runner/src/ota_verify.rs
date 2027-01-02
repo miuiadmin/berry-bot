@@ -210,13 +210,76 @@ pub fn verify_darwin_codesign(path: &std::path::Path) -> Result<(), String> {
         .arg(path)
         .output();
     match status {
-        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) if out.status.success() => {}
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            Err(format!("darwin codesign verify failed: {}", stderr.trim()))
+            return Err(format!("darwin codesign verify failed: {}", stderr.trim()));
         }
-        Err(err) => Err(format!("could not invoke codesign: {err}")),
+        Err(err) => return Err(format!("could not invoke codesign: {err}")),
     }
+    // A stable certificate requirement (`identifier "berry-bot" and
+    // certificate leaf = ...`) survives updates and A/B slot switches; an
+    // ad-hoc/linker-signed binary's requirement is its cdhash and makes macOS
+    // TCC re-prompt for protected folders on every update (`2.2-W0-12`).
+    let requirement = std::process::Command::new("codesign")
+        .args(["-d", "-r-"])
+        .arg(path)
+        .output();
+    let requirement_text = match requirement {
+        Ok(out) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+            text
+        }
+        Err(err) => return Err(format!("could not read codesign requirement: {err}")),
+    };
+    let expected_identifier = std::env::var("BERRY_MACOS_SIGN_IDENTIFIER")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "berry-bot".to_string());
+    if requirement_is_stable(&requirement_text, expected_identifier.trim()) {
+        return Ok(());
+    }
+    let allow_adhoc = std::env::var("BERRY_ALLOW_ADHOC_CODE_SIGNATURE")
+        .ok()
+        .map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false);
+    if allow_adhoc {
+        return Ok(());
+    }
+    Err(format!(
+        "darwin binary lacks a stable certificate requirement for identifier {expected_identifier:?}: {} (ad-hoc cdhash signatures invalidate macOS TCC grants on every update; set BERRY_MACOS_SIGN_IDENTITY when building/releasing, or BERRY_ALLOW_ADHOC_CODE_SIGNATURE=1 only for local dev)",
+        requirement_text.trim()
+    ))
+}
+
+/// Whether a `codesign -d -r-` requirement is a stable certificate identity:
+/// the designated requirement must name the expected identifier and a
+/// certificate/Apple anchor, and must not be a cdhash requirement.
+pub fn requirement_is_stable(requirement_text: &str, expected_identifier: &str) -> bool {
+    let line = requirement_text
+        .lines()
+        .find(|line| line.contains("designated =>"))
+        .unwrap_or(requirement_text)
+        .split("designated =>")
+        .nth(1)
+        .unwrap_or("")
+        .trim();
+    if line.is_empty() || line.contains("cdhash") {
+        return false;
+    }
+    let ident_quoted = format!("identifier \"{expected_identifier}\"");
+    let ident_bare = format!("identifier {expected_identifier} ");
+    let has_identifier = line.contains(&ident_quoted)
+        || line.contains(&ident_bare)
+        || line.ends_with(&format!("identifier {expected_identifier}"));
+    let has_certificate = line.contains("certificate leaf") || line.contains("anchor apple");
+    has_identifier && has_certificate
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -318,5 +381,29 @@ mod tests {
         })
         .to_string();
         assert!(verify_signed_manifest_with_key(envelope.as_bytes(), &pubkey).is_err());
+    }
+
+    #[test]
+    fn stable_requirement_requires_certificate_identity_not_cdhash() {
+        assert!(requirement_is_stable(
+            "designated => identifier \"berry-bot\" and certificate leaf = H\"dd67d6ba\"",
+            "berry-bot"
+        ));
+        assert!(requirement_is_stable(
+            "designated => identifier berry-bot and certificate leaf = H\"dd67d6ba\"",
+            "berry-bot"
+        ));
+        assert!(requirement_is_stable(
+            "designated => identifier \"berry-bot\" and anchor apple generic and certificate leaf[subject.OU] = \"TEAMID\"",
+            "berry-bot"
+        ));
+        assert!(!requirement_is_stable(
+            "# designated => cdhash H\"591034ceede1f0821c0e8cdaedf29bd498798186bf\"",
+            "berry-bot"
+        ));
+        assert!(!requirement_is_stable(
+            "designated => identifier \"hapi\" and certificate leaf = H\"dd67d6ba\"",
+            "berry-bot"
+        ));
     }
 }

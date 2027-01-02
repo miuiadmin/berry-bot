@@ -373,6 +373,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "berry-bot"
+version = "0.2.87"
+dependencies = [
+ "berry-cli",
+ "berry-hub",
+ "berry-importer",
+ "berry-protocol",
+ "berry-runner",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "berry-cli"
 version = "0.2.87"
 dependencies = [

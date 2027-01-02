@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/berry-bot",
     "crates/berry-cli",
     "crates/berry-client-core",
     "crates/berry-client-uniffi",
@@ -20,6 +21,7 @@ members = [
     "crates/berry-tools",
 ]
 default-members = [
+    "crates/berry-bot",
     "crates/berry-cli",
     "crates/berry-client-core",
     "crates/berry-client-uniffi",

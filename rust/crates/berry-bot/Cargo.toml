@@ -1,0 +1,19 @@
+[package]
+name = "berry-bot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "berry-bot"
+path = "src/main.rs"
+
+[dependencies]
+berry-cli = { path = "../berry-cli" }
+berry-hub = { path = "../berry-hub" }
+berry-importer = { path = "../berry-importer" }
+berry-protocol = { path = "../berry-protocol" }
+berry-runner = { path = "../berry-runner" }
+serde_json.workspace = true
+tokio = { workspace = true }

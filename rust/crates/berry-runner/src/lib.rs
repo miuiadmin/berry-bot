@@ -100,3 +100,36 @@ pub use ws::{run_forever, run_once};
 pub async fn run(config: RunnerConfig) -> Result<(), String> {
     run_forever(config, tokio_util::sync::CancellationToken::new()).await
 }
+
+/// Entry for the runtime CLI (`berry-bot runtime ...` and legacy `berry-runner`).
+///
+/// `args` are the arguments after the program name (runner subcommand first;
+/// `mcp-bridge` is the hidden stdio bridge entry spawned with `current_exe()`).
+pub async fn run_entry(args: Vec<String>) -> i32 {
+    if args.first().map(String::as_str) == Some("mcp-bridge") {
+        if let Err(err) = mcp_bridge::run(&args).await {
+            eprintln!("berry mcp-bridge: {err}");
+            return 1;
+        }
+        return 0;
+    }
+    // Berry 2.1 (`RC-P4`): apply any staged OTA binary at the earliest point
+    // in process startup before heavy initialization or CLI execution.
+    if let Ok(true) = upgrade::apply_staged_at_start() {
+        return 0;
+    }
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+
+    let mut argv = vec!["berry-bot".to_string()];
+    argv.extend(args);
+    let cli = match <config::Cli as clap::Parser>::try_parse_from(argv) {
+        Ok(cli) => cli,
+        Err(err) => {
+            let _ = err.print();
+            return if err.use_stderr() { 2 } else { 0 };
+        }
+    };
+    cli::execute(cli).await
+}

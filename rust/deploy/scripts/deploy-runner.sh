@@ -84,6 +84,12 @@ fi
 grep -E '→|✔' "$OUT/build.log" | sed 's/^/  /' || true
 BIN="$OUT/dist/host-$HOST_TRIPLE/berry-runner"
 [ -x "$BIN" ] || { tail -20 "$OUT/build.log"; die "产物里没有 berry-runner"; }
+if [ "$(uname -s)" = "Darwin" ]; then
+  # Fixed certificate identity keeps the macOS TCC designated requirement
+  # stable across updates (ad-hoc cdhash changes every build -> re-prompt).
+  bash "$WT/rust/deploy/scripts/sign-macos.sh" "$BIN" \
+    || die "macOS runner signing failed (set BERRY_MACOS_SIGN_IDENTITY; see 2.2-W0-12)"
+fi
 SHA=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum "$BIN" || shasum -a 256 "$BIN") | awk '{print $1}')
 SIZE=$( (command -v stat >/dev/null 2>&1 && { stat -c%s "$BIN" 2>/dev/null || stat -f%z "$BIN"; }) || wc -c < "$BIN" | tr -d ' ')
 printf 'commit=%s\nlabel=%s\nplatform=%s\nsha256=%s\nsize=%s\nbuilt=%s\n' \

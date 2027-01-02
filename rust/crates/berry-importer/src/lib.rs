@@ -46,6 +46,7 @@
 pub mod bots;
 pub mod catalog;
 pub mod claude_transcript;
+pub mod cli;
 pub mod codex_transcript;
 pub mod cursor_transcript;
 pub mod decode;

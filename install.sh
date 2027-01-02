@@ -80,8 +80,15 @@ install_bin() {
   local src="$1" name="$2"
   chmod +x "$src"
   if [ "$(uname -s)" = "Darwin" ]; then
-    codesign --force --sign - "$src" 2>/dev/null || true
     xattr -c "$src" 2>/dev/null || true
+    # Preserve the release's stable certificate signature; never re-sign
+    # ad-hoc (that resets macOS TCC grants on every update, 2.2-W0-12).
+    if [ -n "${BERRY_MACOS_SIGN_IDENTITY:-}" ]; then
+      codesign --force --sign "$BERRY_MACOS_SIGN_IDENTITY" \
+        --identifier "${BERRY_MACOS_SIGN_IDENTIFIER:-berry-bot}" "$src"
+    fi
+    codesign --verify --no-strict "$src" 2>/dev/null || \
+      note "warning: $name is not signed; macOS will ask for file permissions after updates"
   fi
   mv "$src" "$INSTALL_DIR/$name"
   note "installed → $INSTALL_DIR/$name"
