@@ -419,6 +419,7 @@ impl SessionState {
             self.prompts
                 .insert(entry.key.clone(), entry.to_prompt_state());
         }
+        self.rebuild_projection_from_mirrors();
         self.rebuild_status_state();
     }
 

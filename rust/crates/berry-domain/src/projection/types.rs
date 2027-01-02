@@ -1,17 +1,30 @@
-//! Session state projection data types extracted from `projection.rs`
-//! under Berry 2.0 monolith decomposition (graduating `projection.rs` < 1,500 lines).
+//! Shared session projection data types (`2.2-W1-01`).
+//!
+//! These records are the single set of DTOs consumed by `berry-store`
+//! (persisted `session_state` rows / snapshot `state`) and `berry-client-core`
+//! (live client projection mirrors + `SessionView`). Keeping one definition
+//! here removes the duplicated store/client record families.
+
+use std::collections::BTreeMap;
 
 use berry_protocol::{
     BackgroundTaskRecord, CommandRunRecord, ErrorRecord, GoalRecord, PermissionRequestRecord,
-    PlanRecord, QuestionRecord, SessionCatalogRecord, SessionConfigRecord, SubagentRecord,
-    ToolCallRecord, UsageRecord, WorkflowRecord,
+    PlanRecord, PromptWaitReason, QuestionRecord, ScheduledTaskView, SessionCatalogRecord,
+    SessionConfigRecord, SubagentRecord, ToolCallRecord, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-// ---------------------------------------------------------------------------
-// Projection sub-records
-// ---------------------------------------------------------------------------
+/// Upper bounds for folded/unbounded event families in the shared projection.
+pub const MAX_PROJECTED_ERRORS: usize = 50;
+pub const MAX_PROJECTED_NOTICES: usize = 50;
+pub const MAX_PROJECTED_COMPACTIONS: usize = 50;
+pub const MAX_PROJECTED_GOAL_COMMANDS: usize = 50;
+pub const MAX_PROJECTED_USAGE_ROUND_SUMMARIES: usize = 100;
+pub const MAX_PROJECTED_TURNS: usize = 100;
+pub const MAX_PROJECTED_THREADS: usize = 200;
+pub const MAX_PROJECTED_ARTIFACTS: usize = 100;
+pub const MAX_PROJECTED_COMMANDS: usize = 100;
 
 /// Session mode snapshot (`mode` / `permissionMode` / `interactionMode`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -26,7 +39,7 @@ pub struct SessionModeState {
 }
 
 impl SessionModeState {
-    pub(crate) fn merge(
+    pub fn merge(
         &mut self,
         mode: Option<&String>,
         permission_mode: Option<&String>,
@@ -57,7 +70,7 @@ pub struct GoalCommandEntry {
     pub timestamp: Option<i64>,
     #[serde(default)]
     pub seq: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_id: Option<String>,
 }
 
@@ -153,7 +166,7 @@ pub struct CompactionEntry {
     pub seq: Option<i64>,
 }
 
-/// One turn (active or ended), mirroring the client-core `TurnState`.
+/// One turn (active or ended), shared by store projection and client state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnEntry {
@@ -186,7 +199,82 @@ pub struct TurnEntry {
     pub data: Option<Value>,
 }
 
+impl TurnEntry {
+    pub fn new(turn_id: impl Into<String>) -> Self {
+        Self {
+            turn_id: turn_id.into(),
+            ..Default::default()
+        }
+    }
+}
+
 /// Optimistic prompt delivery state (`prompt.*` events).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PromptStatus {
+    Queued,
+    Consumed,
+    Steered,
+    Cancelled,
+    Requeued,
+    #[default]
+    Indeterminate,
+    DeliveryVerified,
+    #[serde(other)]
+    Unknown,
+}
+
+impl PromptStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PromptStatus::Queued => "queued",
+            PromptStatus::Consumed => "consumed",
+            PromptStatus::Steered => "steered",
+            PromptStatus::Cancelled => "cancelled",
+            PromptStatus::Requeued => "requeued",
+            PromptStatus::Indeterminate => "indeterminate",
+            PromptStatus::DeliveryVerified => "delivery_verified",
+            PromptStatus::Unknown => "unknown",
+        }
+    }
+
+    /// Parse the snake_case wire status string (e.g. the hub snapshot
+    /// projection's `prompts[].status`). Returns `None` for unknown values.
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "queued" => Some(PromptStatus::Queued),
+            "consumed" => Some(PromptStatus::Consumed),
+            "steered" => Some(PromptStatus::Steered),
+            "cancelled" => Some(PromptStatus::Cancelled),
+            "requeued" => Some(PromptStatus::Requeued),
+            "indeterminate" => Some(PromptStatus::Indeterminate),
+            "delivery_verified" => Some(PromptStatus::DeliveryVerified),
+            _ => None,
+        }
+    }
+}
+
+impl From<&str> for PromptStatus {
+    fn from(value: &str) -> Self {
+        PromptStatus::from_wire(value).unwrap_or(PromptStatus::Unknown)
+    }
+}
+
+impl PartialEq<&str> for PromptStatus {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for PromptStatus {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+/// Optimistic delivery state for a user prompt, keyed by `clientMessageId`
+/// (or `localId` when only that is present).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptEntry {
@@ -197,7 +285,8 @@ pub struct PromptEntry {
     pub local_id: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
-    pub status: String,
+    #[serde(default)]
+    pub status: PromptStatus,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
@@ -215,7 +304,7 @@ pub struct WaitEntry {
     #[serde(default)]
     pub waiting: bool,
     #[serde(default)]
-    pub reason: Option<berry_protocol::PromptWaitReason>,
+    pub reason: Option<PromptWaitReason>,
     #[serde(default)]
     pub since: Option<i64>,
     #[serde(default)]
@@ -297,13 +386,165 @@ pub struct FileEntry {
     pub turn_id: Option<String>,
 }
 
-/// The full persisted projection of one session's current-epoch event log.
-///
-/// Field names mirror the client-core `SessionView` so a client can overlay a
-/// hub snapshot `state` onto its derived view.
+/// Semantic mutation produced by one event fold. Store ignores it (it only
+/// needs the state); client-core maps it 1:1 onto `StateChange` plus its
+/// client-only timeline/log fields.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+#[allow(clippy::large_enum_variant)]
+pub enum ProjectionChange {
+    SessionStateChanged {
+        state: String,
+    },
+    SessionModeChanged {
+        mode: Option<String>,
+        permission_mode: Option<String>,
+        interaction_mode: Option<String>,
+    },
+    SessionConfigChanged {
+        config: SessionConfigRecord,
+    },
+    SessionCommandsChanged,
+    CommandUpdated {
+        command_id: String,
+    },
+    ToolUpdated {
+        call_id: String,
+        status: berry_protocol::ToolStatus,
+        record: Box<ToolCallRecord>,
+    },
+    TurnStarted {
+        turn_id: String,
+        trigger: Option<String>,
+        model: Option<String>,
+    },
+    TurnUpdated {
+        turn_id: String,
+        status: Option<String>,
+    },
+    TurnEnded {
+        turn_id: String,
+        outcome: String,
+    },
+    PermissionRequested {
+        request_id: String,
+    },
+    PermissionResolved {
+        request_id: String,
+        option_id: Option<String>,
+        outcome: String,
+        resolved_by: Option<String>,
+    },
+    PermissionCancelled {
+        request_id: String,
+        reason: Option<String>,
+    },
+    QuestionRequested {
+        request_id: String,
+    },
+    QuestionResolved {
+        request_id: String,
+        answers: Option<Value>,
+    },
+    QuestionCancelled {
+        request_id: String,
+        reason: Option<String>,
+    },
+    PlanChanged {
+        plan_id: String,
+    },
+    PlanRemoved {
+        plan_id: String,
+    },
+    GoalChanged {
+        goal_id: String,
+        status: berry_protocol::GoalStatus,
+    },
+    GoalCleared {
+        goal_id: Option<String>,
+        reason: Option<String>,
+    },
+    GoalCommand {
+        action: String,
+    },
+    WorkflowChanged {
+        workflow_id: String,
+        status: String,
+    },
+    WorkflowRemoved {
+        workflow_id: String,
+    },
+    BackgroundChanged {
+        task_id: String,
+        status: String,
+    },
+    BackgroundSnapshot {
+        count: usize,
+    },
+    BackgroundLost {
+        task_id: String,
+        reason: Option<String>,
+    },
+    SubagentChanged {
+        agent_id: String,
+        status: String,
+    },
+    UsageChanged,
+    UsageRoundSummary {
+        summary: Value,
+    },
+    RateLimitChanged {
+        info: Value,
+    },
+    ErrorOccurred {
+        error_id: String,
+        kind: String,
+        message: String,
+    },
+    ErrorRetry {
+        error_id: Option<String>,
+        attempt: Option<u32>,
+        max_attempts: Option<u32>,
+        retry_after_ms: Option<i64>,
+        orphan: bool,
+    },
+    ErrorResolved {
+        error_id: Option<String>,
+        cleared_all: bool,
+    },
+    Notice {
+        notice: NoticeEntry,
+    },
+    CompactionChanged {
+        compaction_id: Option<String>,
+        status: String,
+    },
+    ArtifactImage {
+        image_id: String,
+    },
+    ArtifactDiff {
+        call_id: Option<String>,
+        path: Option<String>,
+    },
+    ArtifactFile {
+        file_id: String,
+    },
+    PromptUpdated {
+        key: String,
+        status: PromptStatus,
+    },
+    WaitChanged {
+        waiting: bool,
+        reason: Option<PromptWaitReason>,
+    },
+}
+
+/// The canonical session state projection folded from a session's
+/// current-epoch event log (`2.2-W1-01`). Shared by `berry-store` (SQL
+/// persistence) and `berry-client-core` (client mirror / status derivation).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionStateProjection {
+pub struct SessionProjection {
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
@@ -358,4 +599,14 @@ pub struct SessionStateProjection {
     pub diffs: Vec<DiffEntry>,
     #[serde(default)]
     pub files: Vec<FileEntry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scheduled_tasks: BTreeMap<String, ScheduledTaskView>,
+    /// Client clock bookkeeping (not persisted in the store's SQL facets).
+    #[serde(skip)]
+    pub updated_at: i64,
+    #[serde(skip)]
+    pub last_visible_progress_at: Option<i64>,
 }
+/// Compatibility name used by `berry-store` (the SQL-persisted session state
+/// projection) and existing callers.
+pub type SessionStateProjection = SessionProjection;

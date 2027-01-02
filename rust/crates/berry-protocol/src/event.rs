@@ -1036,23 +1036,11 @@ impl BerryEventPayload {
     }
 
     /// Whether this event belongs to the visible transcript and advances a
-    /// session's `transcriptSeq` / unread watermark.
+    /// session's `transcriptSeq` / unread watermark. Delegates to the single
+    /// shared classification list ([`crate::event_class::is_content_event`])
+    /// so the wire predicate and SQL `IN (...)` list cannot diverge (`2.2-W1-01`).
     pub fn affects_transcript(&self) -> bool {
-        let kind = self.type_name();
-        matches!(
-            self,
-            BerryEventPayload::MessageSettled { .. } | BerryEventPayload::Notice { .. }
-        ) || kind.starts_with("artifact.")
-            || kind.starts_with("error.")
-            || kind.starts_with("context.compaction.")
-            || kind.starts_with("plan.")
-            || kind.starts_with("goal.")
-            || (kind.starts_with("background.") && kind != "background.snapshot")
-            || kind.starts_with("subagent.")
-            || kind.starts_with("workflow.")
-            || kind.starts_with("permission.")
-            || kind.starts_with("question.")
-            || kind == "command.completed"
+        crate::event_class::is_content_event(self.type_name())
     }
 
     /// Stable native entity identity carried by this payload, when it has
@@ -1436,5 +1424,75 @@ mod tests {
         let back: SessionConfigRecord = serde_json::from_value(value).unwrap();
         assert_eq!(back.model.as_deref(), Some("m"));
         assert_eq!(back.extra.get("vendorFlag"), Some(&serde_json::json!(true)));
+    }
+    #[test]
+    fn affects_transcript_delegates_to_the_shared_content_event_list() {
+        use crate::event_class::is_content_event;
+        let payloads = vec![
+            BerryEventPayload::MessageSettled {
+                stream: StreamRef::text("s1"),
+                item_id: None,
+                final_text: "hi".into(),
+                supersedes_stream_id: None,
+            },
+            BerryEventPayload::Notice {
+                severity: None,
+                title: None,
+                description: None,
+                message: Some("m".into()),
+                code: None,
+                source: None,
+                data: None,
+                in_transcript: None,
+            },
+            BerryEventPayload::CommandCompleted {
+                command_id: "c1".into(),
+                name: None,
+                outcome: "success".into(),
+                output: None,
+                source_event_seq: None,
+            },
+            BerryEventPayload::BackgroundStarted {
+                task: BackgroundTaskRecord::default(),
+            },
+            BerryEventPayload::SubagentStarted {
+                subagent: SubagentRecord::default(),
+            },
+            BerryEventPayload::WorkflowUpdated {
+                workflow: WorkflowRecord::default(),
+            },
+            BerryEventPayload::SessionConfigChanged {
+                config: SessionConfigRecord::default(),
+            },
+            BerryEventPayload::TurnStarted {
+                trigger: None,
+                started_modes: None,
+                model: None,
+                attempt: None,
+            },
+        ];
+        for payload in payloads {
+            assert_eq!(
+                payload.affects_transcript(),
+                is_content_event(payload.type_name()),
+                "{} must use the single shared content list",
+                payload.type_name()
+            );
+        }
+        // New status/progress families are not transcript content even though
+        // they change session state.
+        for payload in [
+            BerryEventPayload::BackgroundUpdated {
+                task: BackgroundTaskRecord::default(),
+            },
+            BerryEventPayload::SubagentUpdated {
+                subagent: SubagentRecord::default(),
+            },
+            BerryEventPayload::WorkflowStarted {
+                workflow: WorkflowRecord::default(),
+            },
+        ] {
+            assert!(!payload.affects_transcript());
+        }
     }
 }

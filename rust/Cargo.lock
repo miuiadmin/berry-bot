@@ -440,7 +440,9 @@ name = "berry-client-wasm"
 version = "0.2.87"
 dependencies = [
  "berry-client-core",
+ "berry-domain",
  "berry-protocol",
+ "berry-store",
  "berry-testkit",
  "js-sys",
  "serde",

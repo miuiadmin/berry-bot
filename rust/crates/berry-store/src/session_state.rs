@@ -198,6 +198,7 @@ fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
         images: parse_vec(row, "images")?,
         diffs: parse_vec(row, "diffs")?,
         files: Vec::new(),
+        ..Default::default()
     };
     Ok(projection)
 }

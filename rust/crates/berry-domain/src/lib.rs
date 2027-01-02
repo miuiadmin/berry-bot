@@ -11,15 +11,19 @@ pub mod effects;
 pub mod handshake;
 pub mod notice;
 pub mod notice_policy;
+pub mod projection;
 pub mod status;
 pub mod turn;
 
-pub use admission::{apply_turn_job, queued_blocker};
+pub use admission::{
+    apply_steer_supersede, apply_turn_job, expire_lease_on_timeout, lease_expired, queued_blocker,
+};
 pub use effects::{DomainEffect, OutboxIntent, SessionCheckpoint, fold_delta};
 pub use handshake::{
     HandshakeAction, HandshakeEvent, HandshakeState, ResumePromptRef, transition_handshake,
 };
 pub use notice::NoticeState;
+pub use projection::{ProjectionChange, SessionProjection, SessionStateProjection, status_summary};
 pub use status::{SessionStatusState, background_phase, is_mirrored_background};
 pub use turn::{
     CommutativeTurnEndReading, TurnActivityAxes, TurnLifecycle, TurnOutcome, TurnPhase,

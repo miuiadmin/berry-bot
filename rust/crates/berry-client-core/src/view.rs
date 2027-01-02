@@ -123,6 +123,15 @@ pub struct ClientSnapshot {
 impl SessionState {
     /// Build the read-only view of this session.
     pub fn to_view(&self) -> SessionView {
+        let rebuilt_projection;
+        let projection = if self.projection_ready {
+            &self.projection
+        } else {
+            let mut rebuilt = self.clone();
+            rebuilt.rebuild_projection_from_mirrors();
+            rebuilt_projection = rebuilt.projection;
+            &rebuilt_projection
+        };
         let mut streams: Vec<StreamBuffer> = self.streams.values().cloned().collect();
         streams.sort_by(|a, b| a.stream_id.cmp(&b.stream_id));
 
@@ -205,7 +214,18 @@ impl SessionState {
             images: self.images.clone(),
             diffs: self.diffs.clone(),
             files: self.files.clone(),
-            status: self.status_state.snapshot(),
+            status: {
+                let mut derived = projection.status_state(
+                    Some(self.session_id.clone()),
+                    Some(self.epoch),
+                    self.status_state.notices.clone(),
+                );
+                derived.updated_at = derived.updated_at.max(self.status_state.updated_at);
+                derived.last_visible_progress_at = derived
+                    .last_visible_progress_at
+                    .or(self.status_state.last_visible_progress_at);
+                derived.snapshot()
+            },
             notice_records: {
                 let mut records = self.status_state.notices.all_records();
                 records.sort_by(|a, b| {

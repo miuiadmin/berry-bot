@@ -660,7 +660,7 @@ fn build_status_line(
     line
 }
 
-fn is_visible_progress(payload: &BerryEventPayload) -> bool {
+pub(crate) fn is_visible_progress(payload: &BerryEventPayload) -> bool {
     use BerryEventPayload as P;
     matches!(
         payload,

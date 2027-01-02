@@ -30,7 +30,6 @@ mod models;
 mod notices;
 mod observations;
 mod projection;
-mod projection_types;
 mod push;
 mod queue;
 mod read_state;
@@ -78,7 +77,7 @@ pub use projection::{
     MAX_PROJECTED_ARTIFACTS, MAX_PROJECTED_COMPACTIONS, MAX_PROJECTED_ERRORS,
     MAX_PROJECTED_GOAL_COMMANDS, MAX_PROJECTED_NOTICES, MAX_PROJECTED_THREADS, MAX_PROJECTED_TURNS,
     MAX_PROJECTED_USAGE_ROUND_SUMMARIES, NoticeEntry, PromptEntry, SessionModeState,
-    SessionStateProjection, TurnEntry, WaitEntry, status_summary,
+    SessionProjection, SessionStateProjection, TurnEntry, WaitEntry, status_summary,
 };
 pub use push::PushSubscriptionRow;
 pub use relay::{NewRelayToken, RelayTokenRow};

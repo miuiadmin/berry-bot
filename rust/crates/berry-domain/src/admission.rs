@@ -332,6 +332,73 @@ pub fn queued_blocker(job: &TurnJob) -> Option<BlockedBy> {
     }
 }
 
+/// Whether the job's current lease deadline has passed at hub-clock `now_ms`.
+/// Queued/ended jobs have no lease (`false`). The check is strict (`<`) so a
+/// command at the exact deadline still sees a live lease.
+pub fn lease_expired(job: &TurnJob, now_ms: i64) -> bool {
+    job.state
+        .lease_expires_at_ms()
+        .is_some_and(|expires| expires < now_ms)
+}
+
+/// Retire an in-flight job whose prompt was superseded by a steered prompt
+/// (`hub.steer` or the cancel+dispatch fallback): `End(Cancelled,
+/// "superseded")` with the same lease fence, preserving the start clock when
+/// the old turn had already started.
+pub fn apply_steer_supersede(
+    job: &TurnJob,
+    command: &TurnJobCommand,
+    now_ms: i64,
+) -> TurnJobDecision {
+    let mut command = command.clone();
+    command.action = TurnJobAction::End {
+        outcome: TurnJobOutcome::Cancelled,
+        error_code: Some("superseded".to_string()),
+    };
+    apply_turn_job(job, &command, now_ms)
+}
+
+/// Timeout sweep for a lease held by an old runner connection (reconnect /
+/// P12 generation move): when a `Leased`/`Accepted` lease has expired and its
+/// recorded `conn_id` is not the machine's current live connection, close it
+/// as `Interrupted(lease_expired)` so single-flight can recover. `Running`,
+/// queued, unexpired or same-connection jobs return `None` (the caller renews
+/// live jobs instead).
+pub fn expire_lease_on_timeout(
+    job: &TurnJob,
+    live_conn_id: Option<u64>,
+    now_ms: i64,
+) -> Option<TurnJobDecision> {
+    if !lease_expired(job, now_ms) {
+        return None;
+    }
+    if !matches!(
+        job.state,
+        TurnJobState::Leased { .. } | TurnJobState::Accepted { .. }
+    ) {
+        return None;
+    }
+    let lease_id = job.state.lease_id()?.to_string();
+    let conn_matches = job
+        .state
+        .lease_conn_id()
+        .is_none_or(|current| Some(current) == live_conn_id);
+    if conn_matches {
+        return None;
+    }
+    let command = TurnJobCommand {
+        job_id: job.job_id.clone(),
+        expected_revision: job.revision,
+        expected_attempt: job.attempt,
+        lease_id: Some(lease_id),
+        action: TurnJobAction::End {
+            outcome: TurnJobOutcome::Interrupted,
+            error_code: Some("lease_expired".to_string()),
+        },
+    };
+    Some(apply_turn_job(job, &command, now_ms))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

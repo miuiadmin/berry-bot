@@ -283,44 +283,6 @@ impl SessionState {
         Some((local_id.to_string(), true))
     }
 
-    // -- tool helper --------------------------------------------------------
-
-    pub(super) fn apply_tool_record(
-        &mut self,
-        _event: &BerryEvent,
-        record: &ToolCallRecord,
-        implied: Option<ToolStatus>,
-        changes: &mut Vec<StateChange>,
-    ) {
-        let call_id = record.call_id.clone();
-        let existed = self.tools.contains_key(&call_id);
-        let mut merged = self.tools.get(&call_id).cloned().unwrap_or_default();
-        let mut reading = record.clone();
-        if reading.status == ToolStatus::Pending {
-            reading.status = match implied {
-                Some(s) if s.is_terminal() => s,
-                Some(s) if !existed || merged.status == ToolStatus::Pending => s,
-                Some(_) => merged.status,
-                None if !existed || merged.status == ToolStatus::Pending => ToolStatus::InProgress,
-                None => merged.status,
-            };
-        }
-        merged.merge_from(&reading);
-        merged.call_id = call_id.clone();
-        let status = merged.status;
-        let record = merged.clone();
-        self.tools.insert(call_id.clone(), merged);
-        if !existed {
-            self.tools_order.push(call_id.clone());
-        }
-        changes.push(StateChange::ToolUpdated {
-            session_id: self.session_id.clone(),
-            call_id,
-            status,
-            record,
-        });
-    }
-
     // -- permission / question helpers -------------------------------------
 
     pub(super) fn upsert_resolved_permission(&mut self, outcome: ResolvedPermission) {
@@ -347,341 +309,125 @@ impl SessionState {
         }
     }
 
-    // -- workflow / background / subagent helpers --------------------------
+    // -- shared projection bookkeeping -------------------------------------
 
-    pub(super) fn apply_workflow(
-        &mut self,
-        event: &BerryEvent,
-        incoming: &WorkflowRecord,
-        implied_status: &str,
-        changes: &mut Vec<StateChange>,
-    ) {
-        let workflow_id = incoming.workflow_id.clone();
-        let existed = self.workflows.contains_key(&workflow_id);
-        let mut merged = self
+    /// Rebuild the canonical shared projection from the persisted mirror
+    /// fields (used after deserialization / snapshot overlay).
+    pub fn rebuild_projection_from_mirrors(&mut self) {
+        let scheduled = std::mem::take(&mut self.projection.scheduled_tasks);
+        let updated_at = self.projection.updated_at;
+        let last_progress = self.projection.last_visible_progress_at;
+        let mut workflows: Vec<WorkflowRecord> = self.workflows.values().cloned().collect();
+        workflows.sort_by(|a, b| {
+            a.started_at
+                .unwrap_or(i64::MAX)
+                .cmp(&b.started_at.unwrap_or(i64::MAX))
+                .then_with(|| a.workflow_id.cmp(&b.workflow_id))
+        });
+        let mut background: Vec<BackgroundTaskRecord> = self.background.values().cloned().collect();
+        background.sort_by(|a, b| a.task_id.cmp(&b.task_id));
+        let mut subagents: Vec<SubagentRecord> = self.subagents.values().cloned().collect();
+        subagents.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+        let mut pending_permissions: Vec<PermissionRequestRecord> =
+            self.permissions.values().cloned().collect();
+        pending_permissions.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+        let mut questions: Vec<QuestionRecord> = self.questions.values().cloned().collect();
+        questions.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+        let mut prompts: Vec<PromptState> = self.prompts.values().cloned().collect();
+        prompts.sort_by(|a, b| a.key.cmp(&b.key));
+        let mut tools: Vec<ToolCallRecord> = Vec::with_capacity(self.tools.len());
+        let mut seen: HashSet<&str> = HashSet::new();
+        for id in &self.tools_order {
+            if let Some(tool) = self.tools.get(id)
+                && seen.insert(id.as_str())
+            {
+                tools.push(tool.clone());
+            }
+        }
+        let mut leftovers: Vec<&ToolCallRecord> = self
+            .tools
+            .iter()
+            .filter(|(id, _)| !seen.contains(id.as_str()))
+            .map(|(_, tool)| tool)
+            .collect();
+        leftovers.sort_by(|a, b| a.call_id.cmp(&b.call_id));
+        tools.extend(leftovers.into_iter().cloned());
+
+        self.projection = berry_domain::SessionProjection {
+            state: self.state.clone(),
+            mode: self.mode.clone(),
+            config: self.config.clone(),
+            catalog: self.catalog.clone(),
+            commands: self.commands.clone(),
+            goal: self.goal.clone(),
+            goal_commands: self.goal_commands.clone(),
+            plan: self.plan.clone(),
+            workflows,
+            background,
+            subagents,
+            pending_permissions,
+            questions,
+            usage: self.usage.clone(),
+            usage_round_summaries: self.usage_round_summaries.clone(),
+            rate_limit: self.rate_limit.clone(),
+            active_turn: self.active_turn.clone(),
+            turns: self.turns.clone(),
+            errors: self.errors.clone(),
+            notices: self.notices.clone(),
+            compactions: self.compactions.clone(),
+            prompts,
+            waiting: self.waiting.clone(),
+            tools,
+            images: self.images.clone(),
+            diffs: self.diffs.clone(),
+            files: self.files.clone(),
+            scheduled_tasks: scheduled,
+            updated_at,
+            last_visible_progress_at: last_progress,
+        };
+        self.projection_ready = true;
+    }
+
+    pub(crate) fn ensure_projection(&mut self) {
+        if !self.projection_ready {
+            self.rebuild_projection_from_mirrors();
+        }
+    }
+
+    pub(super) fn sync_workflows(&mut self) {
+        self.workflows = self
+            .projection
             .workflows
-            .get(&workflow_id)
-            .cloned()
-            .unwrap_or_default();
-        let mut reading = incoming.clone();
-        if reading.status.is_empty() {
-            if !implied_status.is_empty() {
-                reading.status = implied_status.to_string();
-            } else if !existed {
-                reading.status = "unknown".to_string();
-            }
-        }
-        merged.merge_from(&reading);
-        berry_protocol::sanitize_workflow_record(&mut merged);
-        merged.workflow_id = workflow_id.clone();
-        if reading.updated_at.is_none() && event.timestamp != 0 {
-            merged.updated_at = Some(event.timestamp);
-        }
-        self.workflows.insert(workflow_id.clone(), merged.clone());
-        changes.push(StateChange::WorkflowChanged {
-            session_id: self.session_id.clone(),
-            workflow_id,
-            status: merged.status,
-        });
+            .iter()
+            .map(|workflow| (workflow.workflow_id.clone(), workflow.clone()))
+            .collect();
     }
 
-    pub(super) fn apply_background(
-        &mut self,
-        event: &BerryEvent,
-        incoming: &BackgroundTaskRecord,
-        implied_status: Option<&str>,
-        mark_attention: bool,
-        changes: &mut Vec<StateChange>,
-    ) {
-        let task_id = incoming.task_id.clone();
-        let existed = self.background.contains_key(&task_id);
-        let mut merged = self.background.get(&task_id).cloned().unwrap_or_default();
-        let mut reading = incoming.clone();
-        if reading.status.is_empty() {
-            if let Some(status) = implied_status {
-                reading.status = status.to_string();
-            } else if !existed {
-                reading.status = "unknown".to_string();
-            }
-        }
-        merged.merge_from(&reading);
-        merged.task_id = task_id.clone();
-        match event.payload.type_name() {
-            "background.attention" => {
-                merged.needs_user_action = Some(true);
-            }
-            "background.finished" => {
-                if merged.settled_at.is_none() {
-                    merged.settled_at = ts_opt(event.timestamp);
-                }
-                merged.needs_user_action = Some(false);
-            }
-            "background.updated" => {
-                if incoming.needs_user_action != Some(true)
-                    && matches!(merged.status.as_str(), "running" | "monitoring")
-                {
-                    merged.needs_user_action = Some(false);
-                }
-            }
-            _ => {
-                if mark_attention && merged.needs_user_action.is_none() {
-                    merged.needs_user_action = Some(true);
-                }
-            }
-        }
-        self.background.insert(task_id.clone(), merged.clone());
-        changes.push(StateChange::BackgroundChanged {
-            session_id: self.session_id.clone(),
-            task_id,
-            status: merged.status,
-        });
+    pub(super) fn sync_background(&mut self) {
+        self.background = self
+            .projection
+            .background
+            .iter()
+            .map(|task| (task.task_id.clone(), task.clone()))
+            .collect();
     }
 
-    pub(super) fn apply_subagent(
-        &mut self,
-        _event: &BerryEvent,
-        incoming: &SubagentRecord,
-        implied_status: &str,
-        changes: &mut Vec<StateChange>,
-    ) {
-        let agent_id = incoming.agent_id.clone();
-        let mut merged = self.subagents.get(&agent_id).cloned().unwrap_or_default();
-        merged.merge_from(incoming, implied_status);
-        berry_protocol::sanitize_subagent_record(&mut merged);
-        self.subagents.insert(agent_id.clone(), merged.clone());
-        changes.push(StateChange::SubagentChanged {
-            session_id: self.session_id.clone(),
-            agent_id,
-            status: merged.status,
-        });
+    pub(super) fn sync_subagents(&mut self) {
+        self.subagents = self
+            .projection
+            .subagents
+            .iter()
+            .map(|subagent| (subagent.agent_id.clone(), subagent.clone()))
+            .collect();
     }
 
-    // -- error helpers ------------------------------------------------------
-
-    pub(super) fn upsert_error_entry(&mut self, error: &ErrorRecord, event: &BerryEvent) {
-        if !error.id.is_empty()
-            && let Some(entry) = self.errors.iter_mut().find(|e| e.error.id == error.id)
-        {
-            entry.error = error.clone();
-            entry.resolved = false;
-            entry.timestamp = ts_opt(event.timestamp);
-            entry.seq = event.seq;
-            return;
-        }
-        self.errors.push(ErrorEntry {
-            error: error.clone(),
-            resolved: false,
-            retry: None,
-            timestamp: ts_opt(event.timestamp),
-            seq: event.seq,
-        });
-    }
-
-    pub(super) fn apply_error_retry(
-        &mut self,
-        event: &BerryEvent,
-        error: Option<&ErrorRecord>,
-        attempt: Option<u32>,
-        max_attempts: Option<u32>,
-        retry_after_ms: Option<i64>,
-        changes: &mut Vec<StateChange>,
-    ) {
-        let mut error_id = error.map(|e| e.id.clone()).filter(|id| !id.is_empty());
-        if let Some(err) = error {
-            self.upsert_error_entry(err, event);
-            if error_id.is_none() {
-                // Error record had no id: attach to the entry we just made.
-                error_id = self
-                    .errors
-                    .iter()
-                    .rev()
-                    .find(|e| !e.resolved)
-                    .map(|e| e.error.id.clone())
-                    .filter(|id| !id.is_empty());
-            }
-        }
-        let info = ErrorRetryInfo {
-            error_id: error_id.clone(),
-            attempt,
-            max_attempts,
-            retry_after_ms,
-            message: error.map(|e| e.message.clone()),
-            timestamp: ts_opt(event.timestamp),
-        };
-        let target_index = match &error_id {
-            Some(id) if !id.is_empty() => self.errors.iter().position(|e| e.error.id == *id),
-            _ => self.errors.iter().rposition(|e| !e.resolved),
-        };
-        match target_index {
-            Some(idx) => {
-                let entry = &mut self.errors[idx];
-                if error.is_some() {
-                    if entry.error.attempt.is_none() {
-                        entry.error.attempt = attempt;
-                    }
-                    if entry.error.max_attempts.is_none() {
-                        entry.error.max_attempts = max_attempts;
-                    }
-                }
-                entry.retry = Some(info);
-                if error_id.is_none() && !entry.error.id.is_empty() {
-                    error_id = Some(entry.error.id.clone());
-                }
-            }
-            None => {
-                self.last_error_retry = Some(info);
-            }
-        }
-        changes.push(StateChange::ErrorRetry {
-            session_id: self.session_id.clone(),
-            error_id,
-            attempt,
-            max_attempts,
-            retry_after_ms,
-        });
-    }
-
-    // -- compaction helper --------------------------------------------------
-
-    /// Find the compaction item for this event, creating a new one when
-    /// needed. Items are matched by `compactionId`; when absent, the latest
-    /// in-progress (`started` / `summary`) item is reused.
-    pub(super) fn compaction_slot(
-        &mut self,
-        compaction_id: Option<&str>,
-        event: &BerryEvent,
-    ) -> usize {
-        let existing = match compaction_id {
-            Some(cid) => self
-                .compactions
-                .iter()
-                .position(|c| c.compaction_id.as_deref() == Some(cid)),
-            None => self
-                .compactions
-                .iter()
-                .rposition(|c| matches!(c.status.as_str(), "started" | "summary")),
-        };
-        match existing {
-            Some(idx) => idx,
-            None => {
-                let id = compaction_id
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("compaction_{}", event.event_id));
-                self.compactions.push(CompactionItem {
-                    id,
-                    compaction_id: compaction_id.map(str::to_string),
-                    status: "started".to_string(),
-                    trigger: None,
-                    summary: None,
-                    tokens_before: None,
-                    tokens_after: None,
-                    error: None,
-                    started_at: None,
-                    completed_at: None,
-                    duration_ms: None,
-                    timestamp: None,
-                    seq: None,
-                });
-                self.compactions.len() - 1
-            }
-        }
-    }
-
-    // -- prompt helpers -----------------------------------------------------
-
-    pub(super) fn prompt_key_for(
-        &self,
-        client_message_id: Option<&str>,
-        local_id: Option<&str>,
-    ) -> Option<String> {
-        for (key, prompt) in &self.prompts {
-            if client_message_id.is_some()
-                && client_message_id.is_some_and(|id| {
-                    prompt.client_message_id.as_deref() == Some(id)
-                        || prompt.local_id.as_deref() == Some(id)
-                })
-            {
-                return Some(key.clone());
-            }
-            if local_id.is_some()
-                && local_id.is_some_and(|id| {
-                    prompt.local_id.as_deref() == Some(id)
-                        || prompt.client_message_id.as_deref() == Some(id)
-                })
-            {
-                return Some(key.clone());
-            }
-        }
-        client_message_id.or(local_id).map(str::to_string)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn upsert_prompt(
-        &mut self,
-        event: &BerryEvent,
-        client_message_id: Option<&str>,
-        local_id: Option<&str>,
-        status: PromptStatus,
-        text: Option<&str>,
-        reason: Option<&str>,
-        verdict: Option<&str>,
-        changes: &mut Vec<StateChange>,
-    ) {
-        let Some(key) = self.prompt_key_for(client_message_id, local_id) else {
-            return;
-        };
-        let entry = self
+    pub(super) fn sync_prompts(&mut self) {
+        self.prompts = self
+            .projection
             .prompts
-            .entry(key.clone())
-            .or_insert_with(|| PromptState {
-                key: key.clone(),
-                client_message_id: client_message_id.map(str::to_string),
-                local_id: local_id.map(str::to_string),
-                text: text.map(str::to_string),
-                status,
-                reason: reason.map(str::to_string),
-                verdict: verdict.map(str::to_string),
-                timestamp: ts_opt(event.timestamp),
-                seq: event.seq,
-            });
-        if entry.client_message_id.is_none() {
-            entry.client_message_id = client_message_id.map(str::to_string);
-        }
-        if entry.local_id.is_none() {
-            entry.local_id = local_id.map(str::to_string);
-        }
-        if let Some(text) = text {
-            entry.text = Some(text.to_string());
-        }
-        if let Some(reason) = reason {
-            entry.reason = Some(reason.to_string());
-        }
-        if let Some(verdict) = verdict {
-            entry.verdict = Some(verdict.to_string());
-        }
-        entry.status = status;
-        entry.timestamp = ts_opt(event.timestamp);
-        entry.seq = event.seq;
-        changes.push(StateChange::PromptUpdated {
-            session_id: self.session_id.clone(),
-            key,
-            status,
-        });
-    }
-}
-
-pub(super) fn upsert_command_run(commands: &mut Vec<CommandRunRecord>, record: CommandRunRecord) {
-    if let Some(existing) = commands
-        .iter_mut()
-        .find(|item| item.command_id == record.command_id)
-    {
-        *existing = record;
-    } else {
-        commands.push(record);
-    }
-    if commands.len() > 100 {
-        let excess = commands.len() - 100;
-        commands.drain(0..excess);
+            .iter()
+            .map(|prompt| (prompt.key.clone(), prompt.clone()))
+            .collect();
     }
 }
 
@@ -1098,6 +844,7 @@ pub fn apply_snapshot(state: &mut ClientState, snapshot: &SessionSnapshot) -> Ve
     session.compactions = snapshot.compactions.clone();
     session.needs_resync = false;
     session.resync_reason = None;
+    session.rebuild_projection_from_mirrors();
 
     let session_id = snapshot.session_id.clone();
     let epoch = snapshot.epoch;

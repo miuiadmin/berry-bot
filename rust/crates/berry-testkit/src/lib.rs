@@ -12,10 +12,12 @@
 //! This crate is a development-only dependency. It must never be linked by a
 //! production binary.
 
+pub mod all_events;
 pub mod clock;
 pub mod fault;
 pub mod trace;
 
+pub use all_events::{ALL_EVENTS_EPOCH, ALL_EVENTS_SESSION_ID, all_events_trace};
 pub use clock::FakeClock;
 pub use fault::{FaultControl, apply_faults};
 pub use trace::{
