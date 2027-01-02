@@ -39,6 +39,7 @@ fn offer(job: &TurnJob, lease_id: &str, turn_id: &str) -> TurnJobCommand {
             lease_id: lease_id.to_string(),
             turn_id: turn_id.to_string(),
             lease_ttl_ms: 10_000,
+            conn_id: None,
         },
     )
 }
@@ -141,8 +142,10 @@ async fn every_accepted_transition_is_fenced_and_persisted() {
         stored.state,
         TurnJobState::Running {
             lease_id: "lease_1".into(),
+            conn_id: None,
             started_at_ms: 1_300,
-            last_progress_at_ms: Some(1_400)
+            last_progress_at_ms: Some(1_400),
+            lease_expires_at_ms: 11_100
         }
     );
 
@@ -171,6 +174,95 @@ async fn every_accepted_transition_is_fenced_and_persisted() {
             ended_at_ms: 1_500,
             started_at_ms: Some(1_300),
             error_code: None
+        }
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn lease_connection_and_expiry_survive_accept_start_and_renew() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let job = queued_job("job_lease", "sess_lease", "msg_lease");
+    store.insert_turn_job(&job, 1_000).await.unwrap();
+    let offered = store
+        .apply_turn_job_command(
+            "job_lease",
+            &command(
+                &job,
+                None,
+                TurnJobAction::Offer {
+                    lease_id: "lease_1".into(),
+                    turn_id: "turn_1".into(),
+                    lease_ttl_ms: 10_000,
+                    conn_id: Some(7),
+                },
+            ),
+            1_100,
+        )
+        .await
+        .unwrap();
+    assert!(offered.accepted);
+    let accepted = store
+        .apply_turn_job_command(
+            "job_lease",
+            &command(&offered.job, Some("lease_1"), TurnJobAction::Accept),
+            1_200,
+        )
+        .await
+        .unwrap();
+    assert!(accepted.accepted);
+    let stored = store.get_turn_job("job_lease").await.unwrap().unwrap();
+    assert_eq!(
+        stored.state,
+        TurnJobState::Accepted {
+            lease_id: "lease_1".into(),
+            conn_id: Some(7),
+            accepted_at_ms: 1_200,
+            lease_expires_at_ms: 11_100,
+        }
+    );
+    let renewed = store
+        .apply_turn_job_command(
+            "job_lease",
+            &command(
+                &stored,
+                Some("lease_1"),
+                TurnJobAction::Renew {
+                    lease_ttl_ms: 20_000,
+                    conn_id: Some(8),
+                },
+            ),
+            2_000,
+        )
+        .await
+        .unwrap();
+    assert!(renewed.accepted);
+    assert_eq!(
+        renewed.job.revision, stored.revision,
+        "renew keeps revision"
+    );
+    let started = store
+        .apply_turn_job_command(
+            "job_lease",
+            &command(&renewed.job, Some("lease_1"), TurnJobAction::Start),
+            2_100,
+        )
+        .await
+        .unwrap();
+    assert!(started.accepted);
+    let stored = store.get_turn_job("job_lease").await.unwrap().unwrap();
+    assert_eq!(
+        stored.state,
+        TurnJobState::Running {
+            lease_id: "lease_1".into(),
+            conn_id: Some(8),
+            started_at_ms: 2_100,
+            last_progress_at_ms: None,
+            lease_expires_at_ms: 22_000,
         }
     );
     db.cleanup().await;

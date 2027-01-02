@@ -157,6 +157,14 @@ async fn direct_and_queued_prompts_mirror_into_turn_jobs() {
     let session = create_session(&client, &hub, json!({"machineId": "m-ledger"})).await;
     let session_id = session["id"].as_str().unwrap().to_string();
     let mut runner = connect_runner(&hub, "m-ledger").await;
+    let live_conn = hub
+        .state
+        .runners
+        .read()
+        .await
+        .get("m-ledger")
+        .expect("runner handle")
+        .conn_id;
 
     // First prompt takes the direct dispatch path: queued -> offered (Leased)
     // in the same request, carrying the hub-assigned turn id.
@@ -176,6 +184,8 @@ async fn direct_and_queued_prompts_mirror_into_turn_jobs() {
         "{:?}",
         job1.state
     );
+    assert_eq!(job1.state.lease_conn_id(), Some(live_conn));
+    let offered_expiry = job1.state.lease_expires_at_ms().expect("lease expiry");
     assert!(job1.first_leased_at_ms.unwrap_or(0) >= job1.queued_at_ms);
 
     // The runner's accepted receipt moves Leased -> Accepted under the same lease.
@@ -194,6 +204,8 @@ async fn direct_and_queued_prompts_mirror_into_turn_jobs() {
     assert_eq!(accepted.revision, 2);
     assert_eq!(accepted.attempt, 1);
     assert_eq!(accepted.command_id.as_deref(), Some(command1.as_str()));
+    assert_eq!(accepted.state.lease_conn_id(), Some(live_conn));
+    assert!(accepted.state.lease_expires_at_ms().unwrap_or(0) >= offered_expiry);
 
     runner_send_event(
         &mut runner,
@@ -212,6 +224,11 @@ async fn direct_and_queued_prompts_mirror_into_turn_jobs() {
     .await;
     assert_eq!(job1.started_at_ms(), Some(1_700_000_000_100));
     assert_eq!(job1.revision, 3);
+    assert_eq!(job1.state.lease_conn_id(), Some(live_conn));
+    assert!(
+        job1.state.lease_expires_at_ms().unwrap_or(0) >= berry_hub::state::now_ms() + 60_000,
+        "turn start renews the lease on the hub clock"
+    );
 
     // Second prompt queues behind the active turn and is a durable Queued job.
     let body = prompt(&client, &hub, &session_id, "second", "cm-second").await;
@@ -446,6 +463,78 @@ async fn duplicate_receipt_ends_the_ledger_job_without_a_turn() {
             assert_eq!(error_code.as_deref(), Some("duplicate_prompt"));
         }
         other => panic!("duplicate receipt should end the job, got {other:?}"),
+    }
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn lease_renewal_sweep_renews_live_lease_and_expires_stale_connection() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping lease_renewal_sweep_renews_live_lease_and_expires_stale_connection: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m-sweep"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m-sweep").await;
+    let live_conn = hub
+        .state
+        .runners
+        .read()
+        .await
+        .get("m-sweep")
+        .expect("runner handle")
+        .conn_id;
+
+    let body = prompt(&client, &hub, &session_id, "sweep", "cm-sweep").await;
+    assert_eq!(body["state"], "dispatched", "{body}");
+    let _cmd = recv_prompt_command(&mut runner).await;
+    let job = job_for_prompt(&hub, &session_id, "cm-sweep").await;
+    assert_eq!(job.state.lease_conn_id(), Some(live_conn));
+    let revision = job.revision;
+
+    // Force the lease deadline into the past, then run the maintenance pass:
+    // the online connection's lease is renewed without bumping revision.
+    sqlx::query("UPDATE turn_jobs SET lease_expires_at_ms = 1 WHERE job_id = ?")
+        .bind(&job.job_id)
+        .execute(hub.state.store.pool())
+        .await
+        .expect("shorten lease");
+    berry_hub::turn_ledger::renew_online_machine_leases(&hub.state).await;
+    let renewed = job_for_prompt(&hub, &session_id, "cm-sweep").await;
+    assert_eq!(renewed.revision, revision);
+    assert_eq!(renewed.state.lease_conn_id(), Some(live_conn));
+    assert!(
+        renewed.state.lease_expires_at_ms().unwrap_or(0) > berry_hub::state::now_ms(),
+        "renewed lease is in the future: {:?}",
+        renewed.state
+    );
+
+    // An expired lease held by a connection that is no longer the machine's
+    // cannot block the session single-flight: the sweep closes it.
+    sqlx::query("UPDATE turn_jobs SET conn_id = ?, lease_expires_at_ms = 1 WHERE job_id = ?")
+        .bind((live_conn as i64) + 1000)
+        .bind(&job.job_id)
+        .execute(hub.state.store.pool())
+        .await
+        .expect("simulate stale connection lease");
+    berry_hub::turn_ledger::renew_online_machine_leases(&hub.state).await;
+    let ended = wait_job_state(&hub, &session_id, "cm-sweep", |job| job.state.is_terminal()).await;
+    match ended.state {
+        TurnJobState::Ended {
+            outcome,
+            started_at_ms,
+            error_code,
+            ..
+        } => {
+            assert_eq!(outcome, TurnJobOutcome::Interrupted);
+            assert_eq!(started_at_ms, None);
+            assert_eq!(error_code.as_deref(), Some("lease_expired"));
+        }
+        other => panic!("stale lease should be closed, got {other:?}"),
     }
     db.cleanup().await;
 }

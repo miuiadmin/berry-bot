@@ -100,20 +100,30 @@ pub enum TurnJobState {
     /// the turn (attachments/process) and has not started it yet.
     Accepted {
         lease_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conn_id: Option<u64>,
         accepted_at_ms: i64,
+        lease_expires_at_ms: i64,
     },
     /// The runner emitted `turn.started` for this attempt.
     Running {
         lease_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conn_id: Option<u64>,
         started_at_ms: i64,
         last_progress_at_ms: Option<i64>,
+        lease_expires_at_ms: i64,
     },
     /// A person (or a hub deadline) asked for cancellation; the runner has
     /// not confirmed the turn ended yet.
     Cancelling {
         lease_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conn_id: Option<u64>,
         requested_at_ms: i64,
         started_at_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lease_expires_at_ms: Option<i64>,
     },
     /// Absorbing terminal state. First legal terminal wins.
     Ended {
@@ -151,6 +161,42 @@ impl TurnJobState {
                 *started_at_ms
             }
             Self::Queued { .. } | Self::Leased { .. } | Self::Accepted { .. } => None,
+        }
+    }
+
+    /// The runner connection that holds this lease, when the lease carries
+    /// one (the offer / renewal path records it).
+    pub fn lease_conn_id(&self) -> Option<u64> {
+        match self {
+            Self::Leased { conn_id, .. }
+            | Self::Accepted { conn_id, .. }
+            | Self::Running { conn_id, .. }
+            | Self::Cancelling { conn_id, .. } => *conn_id,
+            Self::Queued { .. } | Self::Ended { .. } => None,
+        }
+    }
+
+    /// Hub-clock ms when this lease must be renewed (or the job reaped), when
+    /// the state carries a lease deadline.
+    pub fn lease_expires_at_ms(&self) -> Option<i64> {
+        match self {
+            Self::Leased {
+                lease_expires_at_ms,
+                ..
+            }
+            | Self::Accepted {
+                lease_expires_at_ms,
+                ..
+            }
+            | Self::Running {
+                lease_expires_at_ms,
+                ..
+            } => Some(*lease_expires_at_ms),
+            Self::Cancelling {
+                lease_expires_at_ms,
+                ..
+            } => *lease_expires_at_ms,
+            Self::Queued { .. } | Self::Ended { .. } => None,
         }
     }
 }
@@ -240,6 +286,17 @@ pub enum TurnJobAction {
         lease_id: String,
         turn_id: String,
         lease_ttl_ms: u64,
+        /// Runner connection that receives the offered prompt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conn_id: Option<u64>,
+    },
+    /// Renew an in-flight lease (hub sweep / reconnect adoption) and optionally
+    /// move it to the runner connection now serving the machine. Never bumps
+    /// `revision` (like progress: periodic, coalesced).
+    Renew {
+        lease_ttl_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conn_id: Option<u64>,
     },
     /// The runner's `accepted` receipt (or a receipt lost but start observed).
     Accept,
@@ -395,23 +452,29 @@ mod tests {
             (
                 TurnJobState::Accepted {
                     lease_id: "l1".into(),
+                    conn_id: Some(9),
                     accepted_at_ms: 1,
+                    lease_expires_at_ms: 2,
                 },
                 None,
             ),
             (
                 TurnJobState::Running {
                     lease_id: "l1".into(),
+                    conn_id: Some(9),
                     started_at_ms: 5,
                     last_progress_at_ms: None,
+                    lease_expires_at_ms: 2,
                 },
                 Some(5),
             ),
             (
                 TurnJobState::Cancelling {
                     lease_id: Some("l1".into()),
+                    conn_id: Some(9),
                     requested_at_ms: 6,
                     started_at_ms: Some(5),
+                    lease_expires_at_ms: Some(2),
                 },
                 Some(5),
             ),

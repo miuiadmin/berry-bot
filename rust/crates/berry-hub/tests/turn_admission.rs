@@ -569,6 +569,7 @@ async fn ledger_in_flight_job_occupies_the_slot_without_an_active_turn_mirror() 
                     lease_id: "lease_fake".into(),
                     turn_id: "turn_fake".into(),
                     lease_ttl_ms: 30_000,
+                    conn_id: None,
                 },
             },
             1_700_000_000_001,

@@ -17,9 +17,10 @@ use berry_store::StoreError;
 use crate::queue_reconcile::TASK_PROMPT_PREFIX;
 use crate::state::AppState;
 
-/// Lease TTL used while the legacy dispatcher is still the one sending the
-/// prompt. Expiry sweep/lease renewal move here with the authoritative cut.
-const LEASE_TTL_MS: u64 = 30_000;
+/// Lease TTL for an in-flight job. Online machines renew in-flight leases on
+/// every queue-reconciler pass (30s), so three periods of slack keep a live
+/// lease fresh while an offline machine's lease expires visibly in `/metrics`.
+const LEASE_TTL_MS: u64 = 90_000;
 
 fn class_for_prompt(prompt_message_id: &str) -> TurnJobClass {
     if prompt_message_id.starts_with(TASK_PROMPT_PREFIX) {
@@ -178,6 +179,7 @@ pub(crate) struct OfferPrompt<'a> {
     command_id: &'a str,
     turn_id: &'a str,
     lease_id: &'a str,
+    conn_id: Option<u64>,
     blocked_by: BlockedBy,
     now_ms: i64,
 }
@@ -192,6 +194,7 @@ pub(crate) async fn offer_prompt_best_effort(
         command_id,
         turn_id,
         lease_id,
+        conn_id,
         blocked_by,
         now_ms,
     } = offer;
@@ -224,6 +227,7 @@ pub(crate) async fn offer_prompt_best_effort(
         lease_id: lease_id.to_string(),
         turn_id: turn_id.to_string(),
         lease_ttl_ms: LEASE_TTL_MS,
+        conn_id,
     };
     apply_command(state, "offer", &job, None, action, now_ms)
         .await
@@ -411,6 +415,7 @@ pub(crate) async fn offer_direct(
     prompt_message_id: &str,
     command_id: &str,
     turn_id: &str,
+    conn_id: u64,
     now_ms: i64,
 ) {
     let lease_id = state.gen_id("lease");
@@ -422,6 +427,7 @@ pub(crate) async fn offer_direct(
             command_id,
             turn_id,
             lease_id: &lease_id,
+            conn_id: Some(conn_id),
             blocked_by: BlockedBy::PriorityWait,
             now_ms,
         },
@@ -433,19 +439,20 @@ pub(crate) async fn offer_direct(
 pub(crate) async fn offer_queued(
     state: &AppState,
     session_id: &str,
-    prompt_message_id: &str,
-    command_id: &str,
+    item: &berry_store::QueuedPromptRow,
     turn_id: &str,
+    conn_id: u64,
 ) {
     let lease_id = state.gen_id("lease");
     offer_prompt_best_effort(
         state,
         OfferPrompt {
             session_id,
-            prompt_message_id,
-            command_id,
+            prompt_message_id: &item.client_message_id,
+            command_id: &item.command_id,
             turn_id,
             lease_id: &lease_id,
+            conn_id: Some(conn_id),
             blocked_by: BlockedBy::PriorityWait,
             now_ms: crate::state::now_ms(),
         },
@@ -497,6 +504,125 @@ pub(crate) async fn on_prompt_requeued(
         .await;
 }
 
+async fn current_conn_id_for_session(state: &AppState, session_id: &str) -> Option<u64> {
+    let machine_id = state
+        .store
+        .get_session(session_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|session| session.machine_id)
+        .filter(|machine| !machine.trim().is_empty())?;
+    state
+        .runners
+        .read()
+        .await
+        .get(&machine_id)
+        .map(|handle| handle.conn_id)
+}
+
+/// Extend an in-flight lease (and optionally adopt the runner connection now
+/// serving the machine) without bumping revision. Best-effort, like the
+/// surrounding expand-window hooks.
+async fn renew_lease(
+    state: &AppState,
+    label: &str,
+    job: &TurnJob,
+    conn_id: Option<u64>,
+    now_ms: i64,
+) -> Option<TurnJob> {
+    let lease_id = job.state.lease_id()?.to_string();
+    apply_command(
+        state,
+        label,
+        job,
+        Some(&lease_id),
+        TurnJobAction::Renew {
+            lease_ttl_ms: LEASE_TTL_MS,
+            conn_id,
+        },
+        now_ms,
+    )
+    .await
+    .map(|decision| decision.job)
+}
+
+/// Periodic lease maintenance for online machines: renew every in-flight
+/// lease so a live turn never shows as expired, adopting the current runner
+/// connection (reconnect / P12 generation moves). A lease from an old
+/// connection that already expired while still `leased`/`accepted` is closed
+/// as `lease_expired` so it cannot block the session's single-flight forever.
+pub async fn renew_online_machine_leases(state: &AppState) {
+    let machines: Vec<(String, u64)> = state
+        .runners
+        .read()
+        .await
+        .iter()
+        .map(|(machine_id, handle)| (machine_id.clone(), handle.conn_id))
+        .collect();
+    for (machine_id, conn_id) in machines {
+        let jobs = match state
+            .store
+            .list_in_flight_turn_jobs_for_machine(&machine_id)
+            .await
+        {
+            Ok(jobs) => jobs,
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    machine_id,
+                    "turn ledger in-flight lookup for lease renewal failed"
+                );
+                continue;
+            }
+        };
+        let now = crate::state::now_ms();
+        for job in jobs {
+            let Some(lease_id) = job.state.lease_id().map(str::to_string) else {
+                continue;
+            };
+            let expired = job.state.lease_expires_at_ms().is_some_and(|at| at < now);
+            let conn_matches = job
+                .state
+                .lease_conn_id()
+                .is_none_or(|current| current == conn_id);
+            if expired
+                && !conn_matches
+                && matches!(
+                    job.state,
+                    TurnJobState::Leased { .. } | TurnJobState::Accepted { .. }
+                )
+            {
+                apply_command(
+                    state,
+                    "lease:expire",
+                    &job,
+                    Some(&lease_id),
+                    TurnJobAction::End {
+                        outcome: TurnJobOutcome::Interrupted,
+                        error_code: Some("lease_expired".to_string()),
+                    },
+                    now,
+                )
+                .await;
+                continue;
+            }
+            apply_command(
+                state,
+                "lease:renew",
+                &job,
+                Some(&lease_id),
+                TurnJobAction::Renew {
+                    lease_ttl_ms: LEASE_TTL_MS,
+                    conn_id: Some(conn_id),
+                },
+                now,
+            )
+            .await;
+        }
+    }
+}
+
 /// A matching `turn.started` was observed. If the offer hook was skipped
 /// (for example a steered prompt or a replayed turn), queue+offer is created
 /// first so the ledger still converges on `Running`.
@@ -512,6 +638,7 @@ pub(crate) async fn on_turn_started_best_effort(
     } else {
         crate::state::now_ms()
     };
+    let conn_id = current_conn_id_for_session(state, session_id).await;
     let mut found = None;
     if let Some(turn_id) = turn_id {
         match state
@@ -615,6 +742,7 @@ pub(crate) async fn on_turn_started_best_effort(
                 lease_id,
                 turn_id: turn_id.to_string(),
                 lease_ttl_ms: LEASE_TTL_MS,
+                conn_id,
             },
             now,
         )
@@ -628,12 +756,13 @@ pub(crate) async fn on_turn_started_best_effort(
         job.state,
         TurnJobState::Running { .. } | TurnJobState::Cancelling { .. }
     ) {
+        renew_lease(state, "start:adopt", &job, conn_id, crate::state::now_ms()).await;
         return;
     }
     let Some(lease_id) = job.state.lease_id().map(str::to_string) else {
         return;
     };
-    apply_command(
+    if let Some(decision) = apply_command(
         state,
         "start",
         &job,
@@ -641,7 +770,19 @@ pub(crate) async fn on_turn_started_best_effort(
         TurnJobAction::Start,
         now,
     )
-    .await;
+    .await
+    {
+        // Lease deadlines are hub-clock values; the runner's event timestamp
+        // may be old or skewed, so renewal always uses the hub clock.
+        renew_lease(
+            state,
+            "start:renew",
+            &decision.job,
+            conn_id,
+            crate::state::now_ms(),
+        )
+        .await;
+    }
 }
 
 fn outcome_from_wire(raw: &str) -> TurnJobOutcome {
@@ -848,15 +989,19 @@ pub(crate) async fn on_command_accepted(state: &AppState, command_id: &str) {
         return;
     }
     let lease_id = job.state.lease_id().map(str::to_string);
-    apply_command(
+    let now = crate::state::now_ms();
+    if let Some(decision) = apply_command(
         state,
         "command:accepted",
         &job,
         lease_id.as_deref(),
         TurnJobAction::Accept,
-        crate::state::now_ms(),
+        now,
     )
-    .await;
+    .await
+    {
+        renew_lease(state, "command:accepted:renew", &decision.job, None, now).await;
+    }
 }
 
 /// A runner answered a prompt it had already completed earlier (`duplicate`

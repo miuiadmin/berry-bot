@@ -130,28 +130,40 @@ fn job_columns(job: &TurnJob) -> Result<JobColumns> {
         }
         TurnJobState::Accepted {
             lease_id,
+            conn_id,
             accepted_at_ms,
+            lease_expires_at_ms,
         } => {
             columns.lease_id = Some(lease_id.clone());
+            columns.conn_id = optional_i64(*conn_id, "conn_id")?;
             columns.accepted_at_ms = Some(*accepted_at_ms);
+            columns.lease_expires_at_ms = Some(*lease_expires_at_ms);
         }
         TurnJobState::Running {
             lease_id,
+            conn_id,
             started_at_ms,
             last_progress_at_ms,
+            lease_expires_at_ms,
         } => {
             columns.lease_id = Some(lease_id.clone());
+            columns.conn_id = optional_i64(*conn_id, "conn_id")?;
             columns.started_at_ms = Some(*started_at_ms);
             columns.last_progress_at_ms = *last_progress_at_ms;
+            columns.lease_expires_at_ms = Some(*lease_expires_at_ms);
         }
         TurnJobState::Cancelling {
             lease_id,
+            conn_id,
             requested_at_ms,
             started_at_ms,
+            lease_expires_at_ms,
         } => {
             columns.lease_id = lease_id.clone();
+            columns.conn_id = optional_i64(*conn_id, "conn_id")?;
             columns.cancel_requested_at_ms = Some(*requested_at_ms);
             columns.started_at_ms = *started_at_ms;
+            columns.lease_expires_at_ms = *lease_expires_at_ms;
         }
         TurnJobState::Ended {
             outcome,
@@ -226,17 +238,23 @@ fn row_to_job(row: &MySqlRow) -> Result<TurnJob> {
         },
         "accepted" => TurnJobState::Accepted {
             lease_id: required(lease_id, "lease_id")?,
+            conn_id,
             accepted_at_ms: required(accepted_at_ms, "accepted_at_ms")?,
+            lease_expires_at_ms: required(lease_expires_at_ms, "lease_expires_at_ms")?,
         },
         "running" => TurnJobState::Running {
             lease_id: required(lease_id, "lease_id")?,
+            conn_id,
             started_at_ms: required(started_at_ms, "started_at_ms")?,
             last_progress_at_ms,
+            lease_expires_at_ms: required(lease_expires_at_ms, "lease_expires_at_ms")?,
         },
         "cancelling" => TurnJobState::Cancelling {
             lease_id,
+            conn_id,
             requested_at_ms: required(cancel_requested_at_ms, "cancel_requested_at_ms")?,
             started_at_ms,
+            lease_expires_at_ms,
         },
         "ended" => TurnJobState::Ended {
             outcome: parse_token(&required(outcome, "outcome")?, "outcome")?,

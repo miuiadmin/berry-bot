@@ -54,6 +54,7 @@ pub fn apply_turn_job(job: &TurnJob, command: &TurnJobCommand, now_ms: i64) -> T
             lease_id,
             turn_id,
             lease_ttl_ms,
+            conn_id,
         } => {
             if !matches!(job.state, TurnJobState::Queued { .. }) {
                 return reject(job, TurnJobRejection::InvalidTransition);
@@ -71,7 +72,7 @@ pub fn apply_turn_job(job: &TurnJob, command: &TurnJobCommand, now_ms: i64) -> T
             next.revision = job.revision.saturating_add(1);
             next.state = TurnJobState::Leased {
                 lease_id: lease_id.clone(),
-                conn_id: None,
+                conn_id: *conn_id,
                 leased_at_ms: now_ms,
                 lease_expires_at_ms: now_ms.saturating_add(*lease_ttl_ms as i64),
             };
@@ -93,19 +94,32 @@ pub fn apply_turn_job(job: &TurnJob, command: &TurnJobCommand, now_ms: i64) -> T
                 return reject(job, rejection);
             }
             let lease_id = command.lease_id.clone().unwrap_or_default();
+            let conn_id = job.state.lease_conn_id();
+            let lease_expires_at_ms = job.state.lease_expires_at_ms().unwrap_or(now_ms);
             let mut next = job.clone();
             next.revision = job.revision.saturating_add(1);
             next.state = TurnJobState::Accepted {
                 lease_id,
+                conn_id,
                 accepted_at_ms: now_ms,
+                lease_expires_at_ms,
             };
             TurnJobDecision::accepted(next, Vec::new())
         }
         TurnJobAction::Start => {
-            let lease_id = match &job.state {
-                TurnJobState::Leased { lease_id, .. } | TurnJobState::Accepted { lease_id, .. } => {
-                    lease_id.clone()
+            let (lease_id, conn_id, lease_expires_at_ms) = match &job.state {
+                TurnJobState::Leased {
+                    lease_id,
+                    conn_id,
+                    lease_expires_at_ms,
+                    ..
                 }
+                | TurnJobState::Accepted {
+                    lease_id,
+                    conn_id,
+                    lease_expires_at_ms,
+                    ..
+                } => (lease_id.clone(), *conn_id, *lease_expires_at_ms),
                 _ => return reject(job, TurnJobRejection::InvalidTransition),
             };
             if let Err(rejection) = check_lease(job, command) {
@@ -115,14 +129,27 @@ pub fn apply_turn_job(job: &TurnJob, command: &TurnJobCommand, now_ms: i64) -> T
             next.revision = job.revision.saturating_add(1);
             next.state = TurnJobState::Running {
                 lease_id,
+                conn_id,
                 started_at_ms: now_ms,
                 last_progress_at_ms: None,
+                lease_expires_at_ms,
             };
             TurnJobDecision::accepted(next, Vec::new())
         }
         TurnJobAction::Progress => {
-            let lease_id = match &job.state {
-                TurnJobState::Running { lease_id, .. } => lease_id.clone(),
+            let (lease_id, conn_id, lease_expires_at_ms, started_at_ms) = match &job.state {
+                TurnJobState::Running {
+                    lease_id,
+                    conn_id,
+                    started_at_ms,
+                    lease_expires_at_ms,
+                    ..
+                } => (
+                    lease_id.clone(),
+                    *conn_id,
+                    *lease_expires_at_ms,
+                    *started_at_ms,
+                ),
                 _ => return reject(job, TurnJobRejection::InvalidTransition),
             };
             if let Err(rejection) = check_lease(job, command) {
@@ -133,9 +160,70 @@ pub fn apply_turn_job(job: &TurnJob, command: &TurnJobCommand, now_ms: i64) -> T
             // revision (no per-token CAS churn).
             next.state = TurnJobState::Running {
                 lease_id,
-                started_at_ms: job.state.starts_at_ms().unwrap_or(now_ms),
+                conn_id,
+                started_at_ms: started_at_ms.max(0),
                 last_progress_at_ms: Some(now_ms),
+                lease_expires_at_ms,
             };
+            TurnJobDecision::accepted(next, Vec::new())
+        }
+        TurnJobAction::Renew {
+            lease_ttl_ms,
+            conn_id,
+        } => {
+            let renewable = matches!(
+                job.state,
+                TurnJobState::Leased { .. }
+                    | TurnJobState::Accepted { .. }
+                    | TurnJobState::Running { .. }
+                    | TurnJobState::Cancelling {
+                        lease_id: Some(_),
+                        ..
+                    }
+            );
+            if !renewable {
+                return reject(job, TurnJobRejection::InvalidTransition);
+            }
+            if let Err(rejection) = check_lease(job, command) {
+                return reject(job, rejection);
+            }
+            let expires = now_ms.saturating_add(*lease_ttl_ms as i64);
+            let mut next = job.clone();
+            match &mut next.state {
+                TurnJobState::Leased {
+                    conn_id: current,
+                    lease_expires_at_ms,
+                    ..
+                }
+                | TurnJobState::Accepted {
+                    conn_id: current,
+                    lease_expires_at_ms,
+                    ..
+                }
+                | TurnJobState::Running {
+                    conn_id: current,
+                    lease_expires_at_ms,
+                    ..
+                } => {
+                    if conn_id.is_some() {
+                        *current = *conn_id;
+                    }
+                    *lease_expires_at_ms = expires;
+                }
+                TurnJobState::Cancelling {
+                    conn_id: current,
+                    lease_expires_at_ms,
+                    ..
+                } => {
+                    if conn_id.is_some() {
+                        *current = *conn_id;
+                    }
+                    *lease_expires_at_ms = Some(expires);
+                }
+                _ => return reject(job, TurnJobRejection::InvalidTransition),
+            }
+            // Lease renewal never bumps revision: it is periodic maintenance
+            // like progress, fenced by the same lease id and attempt.
             TurnJobDecision::accepted(next, Vec::new())
         }
         TurnJobAction::Requeue { blocked_by } => {
@@ -177,12 +265,16 @@ pub fn apply_turn_job(job: &TurnJob, command: &TurnJobCommand, now_ms: i64) -> T
                 }
                 let lease_id = command.lease_id.clone();
                 let started_at_ms = job.state.starts_at_ms();
+                let conn_id = job.state.lease_conn_id();
+                let lease_expires_at_ms = job.state.lease_expires_at_ms();
                 let mut next = job.clone();
                 next.revision = job.revision.saturating_add(1);
                 next.state = TurnJobState::Cancelling {
                     lease_id: lease_id.clone(),
+                    conn_id,
                     requested_at_ms: now_ms,
                     started_at_ms,
+                    lease_expires_at_ms,
                 };
                 TurnJobDecision::accepted(
                     next,
@@ -273,6 +365,7 @@ mod tests {
                     lease_id: lease.into(),
                     turn_id: turn_id.into(),
                     lease_ttl_ms: 10_000,
+                    conn_id: None,
                 },
             ),
             1_100,
@@ -318,7 +411,9 @@ mod tests {
             d.job.state,
             TurnJobState::Accepted {
                 lease_id: "lease_1".into(),
-                accepted_at_ms: 1_200
+                conn_id: None,
+                accepted_at_ms: 1_200,
+                lease_expires_at_ms: 11_100
             }
         );
 
@@ -332,8 +427,10 @@ mod tests {
             d.job.state,
             TurnJobState::Running {
                 lease_id: "lease_1".into(),
+                conn_id: None,
                 started_at_ms: 1_300,
-                last_progress_at_ms: None
+                last_progress_at_ms: None,
+                lease_expires_at_ms: 11_100
             }
         );
 
@@ -348,8 +445,10 @@ mod tests {
             d.job.state,
             TurnJobState::Running {
                 lease_id: "lease_1".into(),
+                conn_id: None,
                 started_at_ms: 1_300,
-                last_progress_at_ms: Some(1_400)
+                last_progress_at_ms: Some(1_400),
+                lease_expires_at_ms: 11_100
             }
         );
 
@@ -572,8 +671,10 @@ mod tests {
             d.job.state,
             TurnJobState::Cancelling {
                 lease_id: Some("lease_1".into()),
+                conn_id: None,
                 requested_at_ms: 1_300,
-                started_at_ms: Some(1_200)
+                started_at_ms: Some(1_200),
+                lease_expires_at_ms: Some(11_100)
             }
         );
         assert_eq!(
@@ -607,6 +708,78 @@ mod tests {
                 started_at_ms: Some(1_200),
                 error_code: None
             }
+        );
+    }
+
+    #[test]
+    fn renew_extends_lease_and_adopts_connection_without_bumping_revision() {
+        let job = queued_job();
+        let leased = apply_turn_job(
+            &job,
+            &cmd(
+                &job,
+                None,
+                TurnJobAction::Offer {
+                    lease_id: "lease_1".into(),
+                    turn_id: "turn_1".into(),
+                    lease_ttl_ms: 10_000,
+                    conn_id: Some(7),
+                },
+            ),
+            1_100,
+        )
+        .job;
+        assert_eq!(leased.state.lease_conn_id(), Some(7));
+        assert_eq!(leased.state.lease_expires_at_ms(), Some(11_100));
+
+        let renewed = apply_turn_job(
+            &leased,
+            &cmd(
+                &leased,
+                Some("lease_1"),
+                TurnJobAction::Renew {
+                    lease_ttl_ms: 5_000,
+                    conn_id: Some(8),
+                },
+            ),
+            10_000,
+        );
+        assert!(renewed.accepted);
+        assert_eq!(renewed.job.revision, leased.revision);
+        assert_eq!(renewed.job.state.lease_conn_id(), Some(8));
+        assert_eq!(renewed.job.state.lease_expires_at_ms(), Some(15_000));
+        assert!(renewed.effects.is_empty());
+
+        let stale = apply_turn_job(
+            &renewed.job,
+            &cmd(
+                &renewed.job,
+                Some("lease_old"),
+                TurnJobAction::Renew {
+                    lease_ttl_ms: 5_000,
+                    conn_id: Some(8),
+                },
+            ),
+            10_100,
+        );
+        assert_eq!(stale.rejection, Some(TurnJobRejection::StaleLease));
+        assert_eq!(stale.job, renewed.job);
+
+        let queued_renew = apply_turn_job(
+            &job,
+            &cmd(
+                &job,
+                None,
+                TurnJobAction::Renew {
+                    lease_ttl_ms: 5_000,
+                    conn_id: Some(8),
+                },
+            ),
+            1_200,
+        );
+        assert_eq!(
+            queued_renew.rejection,
+            Some(TurnJobRejection::InvalidTransition)
         );
     }
 

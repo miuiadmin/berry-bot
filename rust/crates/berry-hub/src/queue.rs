@@ -780,6 +780,7 @@ pub fn spawn_queue_reconciler(state: AppState) {
                     continue;
                 }
             };
+            crate::turn_ledger::renew_online_machine_leases(&state).await;
             for session_id in sessions {
                 if active_turn(&state, &session_id).await.is_none() {
                     dispatch_next_queued(&state, &session_id).await;
@@ -991,14 +992,7 @@ pub(crate) async fn dispatch_session_head_locked(
 
         // Durable ledger expand window: offer the queued job under a fresh
         // lease alongside the legacy ActiveTurn placeholder.
-        ledger::offer_queued(
-            state,
-            session_id,
-            &item.client_message_id,
-            &item.command_id,
-            &turn_id,
-        )
-        .await;
+        ledger::offer_queued(state, session_id, &item, &turn_id, runner.conn_id).await;
         // Remembered past the placeholder: should its connection go and the
         // prompt come back as never accepted, the turn's `turn.started` —
         // heard later, in a replay — still says which prompt it runs.

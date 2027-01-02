@@ -49214,6 +49214,18 @@
                   "format": "int64",
                   "type": "integer"
                 },
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
                 "lease_id": {
                   "type": "string"
                 },
@@ -49225,19 +49237,32 @@
               "required": [
                 "phase",
                 "lease_id",
-                "accepted_at_ms"
+                "accepted_at_ms",
+                "lease_expires_at_ms"
               ],
               "type": "object"
             },
             {
               "description": "The runner emitted `turn.started` for this attempt.",
               "properties": {
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "last_progress_at_ms": {
                   "format": "int64",
                   "type": [
                     "integer",
                     "null"
                   ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
                 },
                 "lease_id": {
                   "type": "string"
@@ -49254,13 +49279,29 @@
               "required": [
                 "phase",
                 "lease_id",
-                "started_at_ms"
+                "started_at_ms",
+                "lease_expires_at_ms"
               ],
               "type": "object"
             },
             {
               "description": "A person (or a hub deadline) asked for cancellation; the runner has\nnot confirmed the turn ended yet.",
               "properties": {
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "lease_id": {
                   "type": [
                     "string",
@@ -49486,6 +49527,15 @@
               "const": "offer",
               "type": "string"
             },
+            "conn_id": {
+              "description": "Runner connection that receives the offered prompt.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "lease_id": {
               "type": "string"
             },
@@ -49502,6 +49552,33 @@
             "action",
             "lease_id",
             "turn_id",
+            "lease_ttl_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Renew an in-flight lease (hub sweep / reconnect adoption) and optionally\nmove it to the runner connection now serving the machine. Never bumps\n`revision` (like progress: periodic, coalesced).",
+          "properties": {
+            "action": {
+              "const": "renew",
+              "type": "string"
+            },
+            "conn_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lease_ttl_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "action",
             "lease_ttl_ms"
           ],
           "type": "object"
@@ -49689,6 +49766,15 @@
                   "const": "offer",
                   "type": "string"
                 },
+                "conn_id": {
+                  "description": "Runner connection that receives the offered prompt.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "lease_id": {
                   "type": "string"
                 },
@@ -49705,6 +49791,33 @@
                 "action",
                 "lease_id",
                 "turn_id",
+                "lease_ttl_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Renew an in-flight lease (hub sweep / reconnect adoption) and optionally\nmove it to the runner connection now serving the machine. Never bumps\n`revision` (like progress: periodic, coalesced).",
+              "properties": {
+                "action": {
+                  "const": "renew",
+                  "type": "string"
+                },
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_ttl_ms": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "action",
                 "lease_ttl_ms"
               ],
               "type": "object"
@@ -50168,6 +50281,18 @@
                   "format": "int64",
                   "type": "integer"
                 },
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
                 "lease_id": {
                   "type": "string"
                 },
@@ -50179,19 +50304,32 @@
               "required": [
                 "phase",
                 "lease_id",
-                "accepted_at_ms"
+                "accepted_at_ms",
+                "lease_expires_at_ms"
               ],
               "type": "object"
             },
             {
               "description": "The runner emitted `turn.started` for this attempt.",
               "properties": {
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "last_progress_at_ms": {
                   "format": "int64",
                   "type": [
                     "integer",
                     "null"
                   ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": "integer"
                 },
                 "lease_id": {
                   "type": "string"
@@ -50208,13 +50346,29 @@
               "required": [
                 "phase",
                 "lease_id",
-                "started_at_ms"
+                "started_at_ms",
+                "lease_expires_at_ms"
               ],
               "type": "object"
             },
             {
               "description": "A person (or a hub deadline) asked for cancellation; the runner has\nnot confirmed the turn ended yet.",
               "properties": {
+                "conn_id": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lease_expires_at_ms": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "lease_id": {
                   "type": [
                     "string",
@@ -50563,6 +50717,18 @@
               "format": "int64",
               "type": "integer"
             },
+            "conn_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lease_expires_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
             "lease_id": {
               "type": "string"
             },
@@ -50574,19 +50740,32 @@
           "required": [
             "phase",
             "lease_id",
-            "accepted_at_ms"
+            "accepted_at_ms",
+            "lease_expires_at_ms"
           ],
           "type": "object"
         },
         {
           "description": "The runner emitted `turn.started` for this attempt.",
           "properties": {
+            "conn_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "last_progress_at_ms": {
               "format": "int64",
               "type": [
                 "integer",
                 "null"
               ]
+            },
+            "lease_expires_at_ms": {
+              "format": "int64",
+              "type": "integer"
             },
             "lease_id": {
               "type": "string"
@@ -50603,13 +50782,29 @@
           "required": [
             "phase",
             "lease_id",
-            "started_at_ms"
+            "started_at_ms",
+            "lease_expires_at_ms"
           ],
           "type": "object"
         },
         {
           "description": "A person (or a hub deadline) asked for cancellation; the runner has\nnot confirmed the turn ended yet.",
           "properties": {
+            "conn_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lease_expires_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "lease_id": {
               "type": [
                 "string",
