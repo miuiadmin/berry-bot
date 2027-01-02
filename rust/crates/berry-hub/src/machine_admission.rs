@@ -28,9 +28,19 @@
 
 use std::collections::HashSet;
 
+use berry_protocol::{TurnJob, TurnJobClass};
+
 use crate::host_pressure::effective_capacity;
 use crate::queue_reconcile::TASK_PROMPT_PREFIX;
 use crate::state::{AppState, RunnerHandle, now_ms};
+
+/// How long a background prompt may wait before aging out of its low priority
+/// tier and being ordered by arrival alongside interactive prompts.
+pub(crate) const BACKGROUND_AGING_MS: i64 = 60_000;
+/// How long the last slot stays reserved for interactive prompts on a machine
+/// with at least two effective slots before an unaged background prompt may
+/// take it when no interactive prompt is waiting.
+pub(crate) const BACKGROUND_RESERVE_GRACE_MS: i64 = 10_000;
 
 /// Number of active or dispatched-pending turns the hub mirrors for
 /// `machine_id` (the expand-window read cache).
@@ -106,6 +116,24 @@ pub(crate) async fn machine_can_admit(state: &AppState, machine_id: &str) -> boo
     }
 }
 
+/// Class-aware direct admission: interactive prompts may use any free slot,
+/// while a freshly posted background prompt may not take the last slot of a
+/// multi-slot machine — that slot is reserved for interactive prompts (the
+/// queued path applies aging/grace through `background_may_take_reserved_slot`).
+pub(crate) async fn machine_can_admit_prompt(
+    state: &AppState,
+    machine_id: &str,
+    client_message_id: Option<&str>,
+) -> bool {
+    let background = client_message_id.is_some_and(|id| id.starts_with(TASK_PROMPT_PREFIX));
+    match capacity_snapshot(state, machine_id).await {
+        Some((busy, capacity)) => {
+            busy < capacity && !(background && capacity >= 2 && busy + 1 >= capacity)
+        }
+        None => true,
+    }
+}
+
 /// A host-health change can free slots (pressure eased) or take them away
 /// (pressure rose): re-run admission and refresh the wait states the machine's
 /// queued sessions show. Called on `runner.heartbeat` after the handle's
@@ -120,6 +148,44 @@ pub(crate) async fn reschedule_after_host_health_change(state: &AppState, machin
 
 fn is_background(row: &berry_store::QueuedPromptRow) -> bool {
     row.client_message_id.starts_with(TASK_PROMPT_PREFIX)
+}
+
+/// Order schedulable ledger jobs for admission: aged background jobs first,
+/// interactive jobs next, fresh background jobs last; inside a tier, oldest
+/// `queued_at_ms` first (stable over the ledger's `job_seq` order on ties).
+pub(crate) fn order_jobs_for_admission(jobs: Vec<TurnJob>, now_ms: i64) -> Vec<TurnJob> {
+    let mut ordered = jobs;
+    ordered.sort_by_key(|job| {
+        let background = job.class == TurnJobClass::Background;
+        let aged = background && now_ms.saturating_sub(job.queued_at_ms) >= BACKGROUND_AGING_MS;
+        let tier = if aged {
+            0
+        } else if background {
+            2
+        } else {
+            1
+        };
+        (tier, job.queued_at_ms)
+    });
+    ordered
+}
+
+/// Whether this background job may take the last reserved slot right now.
+/// It may when it has aged out of its tier, or when no interactive job is
+/// queued for the machine and the short reserve grace has elapsed.
+pub(crate) fn background_may_take_reserved_slot(
+    job: &TurnJob,
+    jobs: &[TurnJob],
+    now_ms: i64,
+) -> bool {
+    let waited = now_ms.saturating_sub(job.queued_at_ms).max(0);
+    if waited >= BACKGROUND_AGING_MS {
+        return true;
+    }
+    let interactive_pending = jobs
+        .iter()
+        .any(|other| other.class == TurnJobClass::Interactive && other.state.is_queued());
+    !interactive_pending && waited >= BACKGROUND_RESERVE_GRACE_MS
 }
 
 /// Dispatch as many of the queued heads on `machine_id` as its free slots allow.
@@ -160,14 +226,26 @@ pub(crate) async fn schedule_machine_locked(state: &AppState, machine_id: &str) 
             return;
         }
     };
+    let now = now_ms();
+    let jobs = order_jobs_for_admission(jobs, now);
 
     let mut attempted: HashSet<String> = HashSet::new();
-    for job in jobs {
+    for job in &jobs {
         if let Some(capacity) = base_capacity {
-            let effective = effective_capacity(capacity, host_health.as_ref(), now_ms());
+            let effective = effective_capacity(capacity, host_health.as_ref(), now);
             let busy = busy_turns_for_machine(state, machine_id).await;
             if busy >= effective {
                 break;
+            }
+            // Reserve the last slot of a multi-slot machine for interactive
+            // prompts: background work only takes it after aging out, or
+            // after a short grace with no interactive prompt waiting.
+            if effective >= 2
+                && busy + 1 >= effective
+                && job.class == TurnJobClass::Background
+                && !background_may_take_reserved_slot(job, &jobs, now)
+            {
+                continue;
             }
         }
         if attempted.contains(&job.session_id) {
@@ -242,4 +320,87 @@ async fn schedule_machine_legacy_locked(state: &AppState, machine_id: &str, hand
 /// prompt took the last free slot on a turn end).
 pub(crate) fn note_machine_slot_changed(state: &AppState, machine_id: &str) {
     crate::queue_wait::spawn_prompt_wait_sync_for_machine(state, machine_id.to_string());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use berry_protocol::BlockedBy;
+
+    fn job(id: &str, class: TurnJobClass, queued_at_ms: i64) -> TurnJob {
+        TurnJob::queued(
+            id,
+            "sess",
+            Some(format!("msg_{id}")),
+            class,
+            queued_at_ms,
+            BlockedBy::PriorityWait,
+        )
+    }
+
+    #[test]
+    fn aged_background_jobs_move_ahead_of_interactive_then_fresh_background() {
+        let now = 100_000;
+        let jobs = vec![
+            job("fresh_bg", TurnJobClass::Background, 50_000),
+            job("interactive", TurnJobClass::Interactive, 10_000),
+            job("aged_bg", TurnJobClass::Background, 0),
+            job("interactive_late", TurnJobClass::Interactive, 15_000),
+        ];
+        let ordered = order_jobs_for_admission(jobs, now);
+        let ids: Vec<&str> = ordered.iter().map(|job| job.job_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["aged_bg", "interactive", "interactive_late", "fresh_bg"]
+        );
+    }
+
+    #[test]
+    fn admission_order_is_stable_for_same_timestamp() {
+        let now = 1_000;
+        let jobs = vec![
+            job("first", TurnJobClass::Interactive, 500),
+            job("second", TurnJobClass::Interactive, 500),
+        ];
+        let ordered = order_jobs_for_admission(jobs, now);
+        let ids: Vec<&str> = ordered.iter().map(|job| job.job_id.as_str()).collect();
+        assert_eq!(ids, vec!["first", "second"]);
+    }
+
+    #[test]
+    fn reserved_last_slot_waits_for_interactive_then_grace_or_aging() {
+        let background = job("bg", TurnJobClass::Background, 50_000);
+        let interactive = job("ui", TurnJobClass::Interactive, 60_000);
+        let jobs = vec![background.clone(), interactive];
+        // 5s waited, interactive pending: reserved.
+        assert!(!background_may_take_reserved_slot(
+            &background,
+            &jobs,
+            55_000
+        ));
+        // 15s waited, still interactive pending: still reserved until aging.
+        assert!(!background_may_take_reserved_slot(
+            &background,
+            &jobs,
+            65_000
+        ));
+        // No interactive pending: grace has elapsed, it may take the slot.
+        assert!(background_may_take_reserved_slot(
+            &background,
+            std::slice::from_ref(&background),
+            65_000
+        ));
+        // Grace has not elapsed yet with nobody waiting.
+        assert!(!background_may_take_reserved_slot(
+            &background,
+            std::slice::from_ref(&background),
+            55_000
+        ));
+        // Aged out: promoted regardless of pending interactive.
+        assert!(background_may_take_reserved_slot(
+            &background,
+            &jobs,
+            50_000 + BACKGROUND_AGING_MS
+        ));
+    }
 }

@@ -606,3 +606,108 @@ async fn ledger_in_flight_job_occupies_the_slot_without_an_active_turn_mirror() 
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn reserved_last_slot_admits_interactive_before_queued_background() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping reserved_last_slot_admits_interactive_before_queued_background: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let task_a = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let task_b = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let user = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let task_a_id = task_a["id"].as_str().unwrap().to_string();
+    let task_b_id = task_b["id"].as_str().unwrap().to_string();
+    let user_id = user["id"].as_str().unwrap().to_string();
+
+    let mut runner = connect_runner_with_capacity(&hub, "m1", 2).await;
+
+    // First background prompt takes slot 1 of 2.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{task_a_id}/prompt"),
+        json!({"prompt": "task a", "commandId": "cmd-ta", "clientMessageId": "berry-task:t1:1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "dispatched", "{body}");
+    let prompt_a = recv_prompt_command(&mut runner).await;
+    assert_eq!(prompt_a["clientMessageId"], "berry-task:t1:1");
+    let turn_a = prompt_a["turnId"].as_str().expect("turnId").to_string();
+
+    // The second background prompt may not take the reserved last slot yet.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{task_b_id}/prompt"),
+        json!({"prompt": "task b", "commandId": "cmd-tb", "clientMessageId": "berry-task:t2:1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "queued", "{body}");
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(250))
+            .await
+            .is_none(),
+        "background must leave the last slot for interactive work"
+    );
+
+    // A person's prompt takes the reserved slot directly.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{user_id}/prompt"),
+        json!({"prompt": "user", "commandId": "cmd-user-reserve", "clientMessageId": "cm-user-reserve"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "dispatched", "{body}");
+    let prompt_user = recv_prompt_command(&mut runner).await;
+    assert_eq!(prompt_user["clientMessageId"], "cm-user-reserve");
+    let turn_user = prompt_user["turnId"].as_str().expect("turnId").to_string();
+
+    // The interactive turn ends: background still waits out the short reserve
+    // grace because a slot stays open for the next interactive prompt.
+    runner_send_event(
+        &mut runner,
+        "end-user",
+        vec![turn_ended(
+            "evt-end-user",
+            &user_id,
+            &turn_user,
+            1_700_000_000_500,
+        )],
+    )
+    .await;
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(250))
+            .await
+            .is_none(),
+        "background waits for reserve grace before taking the last slot"
+    );
+
+    // When the other slot frees, background can take the first of two slots.
+    runner_send_event(
+        &mut runner,
+        "end-task-a",
+        vec![turn_ended(
+            "evt-end-task-a",
+            &task_a_id,
+            &turn_a,
+            1_700_000_000_600,
+        )],
+    )
+    .await;
+    let prompt_b = recv_prompt_command(&mut runner).await;
+    assert_eq!(prompt_b["clientMessageId"], "berry-task:t2:1");
+
+    db.cleanup().await;
+}

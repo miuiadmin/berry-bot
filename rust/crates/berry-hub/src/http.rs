@@ -1161,7 +1161,8 @@ pub(crate) async fn dispatch_prompt_in(
     };
     let machine_has_slot = match machine_id {
         Some(machine_id) if online_runner.is_some() => {
-            crate::machine_admission::machine_can_admit(state, machine_id).await
+            crate::machine_admission::machine_can_admit_prompt(state, machine_id, client_message_id)
+                .await
         }
         _ => false,
     };
