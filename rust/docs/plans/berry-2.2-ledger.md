@@ -327,6 +327,12 @@
 
 ---
 
+**第三十五轮增量（W1-06 Turn Admission 指标补齐，`760c2730`）**：
+
+- `/metrics` 新增 turn admission 指标（best-effort 1s DB 查询，DB 不可用回退 -1/空）：`berry_hub_turn_jobs{phase=...}`、`berry_hub_turn_queue_depth`、`berry_hub_turn_accepted_not_started`、`berry_hub_turn_lease_expired`、`berry_hub_turn_wait_ms`（平均 queued→first_leased）、`berry_hub_turn_wait_ms_count`、`berry_hub_turn_slots_capacity`（在线 runner 宣称槽位和）、`berry_hub_turn_slots_occupied`（active_turns 数）；hub strict clippy 通过。
+
+---
+
 ## 3. 33 项任务进度台账
 
 > 图例：`完成` = 全部门禁与收据齐备；`部分` = 已交付部分并列出真实剩余；未列出的任务均为**未开工**（或仅原 2.1 遗留基底）。
