@@ -314,12 +314,23 @@ async fn compute_prompt_wait(
         }
     }
     let turn = active_turn(state, session_id).await;
-    let session_turn_held = active && turn.is_some();
-    let turn_started = active && turn.as_ref().is_some_and(|turn| turn.started);
+    let ledger_job = if turn.is_none() {
+        crate::turn_ledger::in_flight_job_for_session(state, session_id).await
+    } else {
+        None
+    };
+    let ledger_started_at = ledger_job
+        .as_ref()
+        .and_then(|job| job.started_at_ms())
+        .filter(|started| *started > 0);
+    let session_turn_held = active && (turn.is_some() || ledger_job.is_some());
+    let turn_started =
+        active && (turn.as_ref().is_some_and(|turn| turn.started) || ledger_started_at.is_some());
     let turn_started_at = if turn_started {
         turn.as_ref()
             .map(|turn| turn.started_at_ms)
             .filter(|started| *started > 0)
+            .or(ledger_started_at)
     } else {
         None
     };

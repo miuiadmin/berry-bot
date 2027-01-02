@@ -778,3 +778,96 @@ async fn machine_capacity_is_isolated_per_machine() {
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn ledger_running_job_blocks_a_second_prompt_and_reports_agent_turn_wait() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping ledger_running_job_blocks_a_second_prompt_and_reports_agent_turn_wait: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner_with_capacity(&hub, "m1", 2).await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // A durable Running job owns this session, but the in-memory mirror has
+    // no active turn (e.g. a hub restarted before hydration).
+    let fake = TurnJob::queued(
+        "job_fake_running",
+        &session_id,
+        Some("msg-fake-running".to_string()),
+        TurnJobClass::Interactive,
+        1_700_000_000_000,
+        BlockedBy::PriorityWait,
+    );
+    db.store
+        .insert_turn_job(&fake, 1_700_000_000_000)
+        .await
+        .unwrap();
+    let mut current = fake.clone();
+    for (action, at) in [
+        (
+            TurnJobAction::Offer {
+                lease_id: "lease_fake".into(),
+                turn_id: "turn_fake".into(),
+                lease_ttl_ms: 30_000,
+                conn_id: None,
+            },
+            1_700_000_000_001,
+        ),
+        (TurnJobAction::Accept, 1_700_000_000_002),
+        (TurnJobAction::Start, 1_700_000_000_005),
+    ] {
+        let lease = current.state.lease_id().map(str::to_string);
+        let decision = db
+            .store
+            .apply_turn_job_command(
+                &fake.job_id,
+                &TurnJobCommand {
+                    job_id: fake.job_id.clone(),
+                    expected_revision: current.revision,
+                    expected_attempt: current.attempt,
+                    lease_id: lease,
+                    action,
+                },
+                at,
+            )
+            .await
+            .unwrap();
+        assert!(decision.accepted, "{decision:?}");
+        current = decision.job;
+    }
+    assert!(
+        hub.state.active_turns.read().await.is_empty(),
+        "no active-turn mirror entry"
+    );
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "second", "commandId": "cmd-second", "clientMessageId": "cm-second"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "queued", "{body}");
+    let _queued = recv_event(&mut client_ws, "prompt.queued").await;
+    let wait = recv_event(&mut client_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["reason"], "agent_turn", "{wait}");
+    assert_eq!(
+        wait["payload"]["turnStartedAt"], 1_700_000_000_005i64,
+        "{wait}"
+    );
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(200))
+            .await
+            .is_none(),
+        "the ledger single-flight must keep the second prompt queued"
+    );
+    db.cleanup().await;
+}

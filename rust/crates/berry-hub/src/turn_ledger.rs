@@ -244,7 +244,9 @@ pub(crate) async fn enqueue_for_session(
     command_id: &str,
     now_ms: i64,
 ) {
-    let blocked_by = if crate::queue::active_turn(state, session_id).await.is_some() {
+    let blocked_by = if crate::queue::active_turn(state, session_id).await.is_some()
+        || has_in_flight_job(state, session_id).await
+    {
         BlockedBy::SessionTurn
     } else if let Some(machine_id) = machine_id.map(str::trim).filter(|m| !m.is_empty()) {
         if state.runners.read().await.contains_key(machine_id) {
@@ -270,6 +272,36 @@ pub(crate) async fn enqueue_for_session(
         now_ms,
     )
     .await;
+}
+
+/// The session's in-flight ledger job, if any (leased, accepted, running or
+/// cancelling). Used by admission/wait paths so the ledger's session
+/// single-flight holds even when the legacy `active_turns` mirror has no
+/// entry (for example before hydration after a hub restart).
+pub(crate) async fn in_flight_job_for_session(
+    state: &AppState,
+    session_id: &str,
+) -> Option<TurnJob> {
+    match state
+        .store
+        .find_in_flight_turn_job_for_session(session_id)
+        .await
+    {
+        Ok(job) => job,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                session_id,
+                "turn ledger in-flight lookup for session failed"
+            );
+            None
+        }
+    }
+}
+
+/// Whether the session already has an in-flight ledger job.
+pub(crate) async fn has_in_flight_job(state: &AppState, session_id: &str) -> bool {
+    in_flight_job_for_session(state, session_id).await.is_some()
 }
 
 /// Make sure every durable queue head on `machine_id` has a queued ledger

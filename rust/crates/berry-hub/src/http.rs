@@ -1166,10 +1166,9 @@ pub(crate) async fn dispatch_prompt_in(
         }
         _ => false,
     };
-    let queued = !ready
-        || queue_has_waiting
-        || !machine_has_slot
-        || crate::queue::active_turn(state, session_id).await.is_some();
+    let session_turn_held = crate::queue::active_turn(state, session_id).await.is_some()
+        || ledger::has_in_flight_job(state, session_id).await;
+    let queued = !ready || queue_has_waiting || !machine_has_slot || session_turn_held;
     let response = if queued {
         let response = crate::queue::enqueue_prompt_locked(
             state,
