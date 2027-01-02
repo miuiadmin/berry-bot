@@ -16,15 +16,16 @@ Web (wasm-bindgen) 绑定：把 `berry-client-core` 的完整客户端（**`Berr
 
 ## 构建
 
-`pkg/` 是**提交在仓库里的构建产物**：旧 `web/` 壳经 `web/src/core-bridge/` 加载它，Web 部署
-（`deploy-web.sh`）不会重建它。所以进了 wasm 的源码一变——本 crate、`berry-client-core`、
-`berry-protocol`、`berry-domain` 的 `src/` 与 `Cargo.toml`，工作区 `Cargo.toml`、`Cargo.lock`——
-就必须重建并一起提交；`scripts/check-wasm-fresh.sh` 比对产物记下的源码指纹
-（`pkg.source-hash`），`check.sh` 与 `deploy-web.sh` 都过这一道。2026-12-30 的事故就是产物落后了源码
-一天（存储层 D9 的修复在源码里、不在发出的 wasm 里），每次 Web 部署都把旧 wasm 发了出去。
+`pkg/` 与 `pkg.source-hash` **不再提交进 git**（Berry 2.2 `2.2-W0-07`）：`web/` 经
+`web/src/core-bridge/` 加载它，构建链按源码指纹（本 crate、`berry-client-core`、
+`berry-protocol`、`berry-domain` 的 `src/` 与 `Cargo.toml`，工作区 `Cargo.toml`、`Cargo.lock`）
+命中内容寻址缓存后物化 `pkg/`。`check.sh`、`deploy-web.sh`、`rust-check.yml`、`webapp.yml`
+都先跑 `build-wasm-pkg.sh --ensure`，再以 `check-wasm-fresh.sh`/`check-wasm-size.sh` 核对。
+2026-12-30 的事故就是产物落后了源码一天（存储层 D9 的修复在源码里、不在发出的 wasm 里）。
 
 ```sh
-bash rust/scripts/build-wasm-pkg.sh            # 重建 pkg/，写 pkg.source-hash，过体积门禁；然后把两者一起提交
+bash rust/scripts/build-wasm-pkg.sh            # 按源码指纹命中/填充内容寻址缓存并物化 pkg/
+bash rust/scripts/build-wasm-pkg.sh --ensure   # 已有 pkg/ 且指纹一致则跳过，否则命中缓存或重建
 bash rust/scripts/build-wasm-pkg.sh --verify   # 不动 pkg/：按当前源码重建到临时目录，与 pkg/ 逐字节比对
 bash rust/scripts/check-wasm-fresh.sh          # 只核对：pkg/ 与源码同步（check.sh / deploy-web.sh 跑的就是它）
 ```
@@ -50,7 +51,7 @@ bash scripts/check-wasm-size.sh && bash scripts/check-wasm-fresh.sh --print > cr
 - `pkg/berry_client_wasm_bg.wasm`
 - `pkg/berry_client_wasm.d.ts`
 - `pkg/berry_client_wasm_bg.wasm.d.ts`
-- `pkg.source-hash`（产物的源码指纹，脚本写下；不手改）
+- `pkg.source-hash`（产物的源码指纹，脚本本地写下；已 gitignore，不进仓库）
 
 native 单测（纯 `BerryCore`）：
 

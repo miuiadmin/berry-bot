@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 浏览器 wasm 产物（rust/crates/berry-client-wasm/pkg/）是否与它的源码同步。
 #
-# pkg/ 是提交在仓库里的构建产物，旧 Web 壳经由 web/src/core-bridge/ 加载它；部署不会重建它。
+# 2.2-W0-07 起 pkg/ 不入 git，由 build-wasm-pkg.sh 按源码指纹从内容寻址缓存生成；
+# 本脚本验证生成的 pkg/ 与当前源码指纹一致，防止旧 wasm 被部署出去。
 # 2026-12-30 的事故：client-wasm 的存储层在源码里改好了（D9，03:56），pkg/ 却还是前一晚的——
 # 之后每一次 Web 部署都把旧 wasm 发了出去，它继续把每个打开的会话整份写进 localStorage，手机的
 # 配额被占满，发件箱写不进去，消息发不出去（07:38）；直到 07:49 有人顺手重建了 pkg/ 才停。
@@ -47,7 +48,7 @@ fi
 NOW="$(source_hash)"
 if [ ! -f "$STAMP" ]; then
   echo "FAIL: [wasm-fresh] $STAMP 不存在——pkg/ 没有带着它对应源码的指纹。" >&2
-  echo "       运行 bash rust/scripts/build-wasm-pkg.sh 重建，并把 pkg/ 与 pkg.source-hash 一起提交。" >&2
+  echo "       运行 bash rust/scripts/build-wasm-pkg.sh --ensure 从内容寻址缓存生成 pkg/。" >&2
   exit 1
 fi
 HAVE="$(tr -d '[:space:]' < "$STAMP")"
@@ -55,7 +56,7 @@ HAVE="${HAVE#sha256:}"
 if [ "$HAVE" != "$NOW" ]; then
   echo "FAIL: [wasm-fresh] 浏览器 wasm 产物落后于源码（pkg.source-hash 记 ${HAVE:0:12}…，当前源码是 ${NOW:0:12}…）。" >&2
   echo "       进 wasm 的源码（client-wasm / client-core / protocol / domain 的 src、Cargo.toml、Cargo.lock）变了，pkg/ 没重建。" >&2
-  echo "       运行 bash rust/scripts/build-wasm-pkg.sh 重建，并把 pkg/ 与 pkg.source-hash 一起提交——" >&2
+  echo "       运行 bash rust/scripts/build-wasm-pkg.sh --ensure 从内容寻址缓存生成 pkg/——" >&2
   echo "       部署旧产物正是 2026-12-30 手机 localStorage 被写满、消息发不出去的原因。" >&2
   exit 1
 fi

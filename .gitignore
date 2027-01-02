@@ -93,3 +93,8 @@ android/app/google-services.json
 # Python bytecode
 __pycache__/
 *.pyc
+
+# 2.2-W0-07: browser wasm is built on demand from a content-addressed cache
+# (rust/scripts/build-wasm-pkg.sh); no binary artifacts in git.
+rust/crates/berry-client-wasm/pkg/
+rust/crates/berry-client-wasm/pkg.source-hash

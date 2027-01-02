@@ -51,7 +51,7 @@ git worktree prune
 | 架构宪法机械核验 | `bash rust/scripts/check-architecture.sh`（支持 `--staged`） |
 | 重生成协议 JSON Schema | `cd rust && cargo run -q --locked -p berry-protocol --bin berry-schema > schema/berry-protocol.schema.json` |
 | 检查 wasm32 编译 | `cd rust && cargo check --target wasm32-unknown-unknown -p berry-client-core -p berry-client-wasm` |
-| 重建 wasm pkg | `bash rust/scripts/build-wasm-pkg.sh`（重建 `pkg/` 并写下源码指纹 `pkg.source-hash`，两者一起提交）。进 wasm 的源码（client-wasm / client-core / protocol / domain 的 `src/`、`Cargo.toml`、`Cargo.lock`）一变就要重建：`check.sh` 与 `deploy-web.sh` 以 `check-wasm-fresh.sh` 核对，不同步就不过。详见 `rust/crates/berry-client-wasm/README.md` |
+| 生成 wasm pkg | `bash rust/scripts/build-wasm-pkg.sh --ensure`（按源码指纹命中内容寻址缓存并物化 `pkg/`；`pkg/` 与 `pkg.source-hash` 已 gitignore，不进 git）。`check.sh`、CI、`deploy-web.sh` 都会按需生成，再以 `check-wasm-fresh.sh`/`check-wasm-size.sh` 核对。详见 `rust/crates/berry-client-wasm/README.md` |
 | Web 类型检查 + 单测 | `cd web && bun run typecheck && bun run test`（或 `npx tsc --noEmit && npx vitest run`） |
 | 部署 Hub | `bash rust/deploy/scripts/deploy-hub.sh --label <label>`（先 `--check-only` 预检迁移） |
 | 回滚 Hub | `bash rust/deploy/scripts/deploy-hub.sh --rollback` |

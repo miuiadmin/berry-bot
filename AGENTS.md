@@ -145,7 +145,7 @@
 
 - Workspace 在 `rust/Cargo.toml`：`berry-protocol`、`berry-store`、`berry-hub`、`berry-runner`、`berry-client-core`、`berry-client-wasm`、`berry-client-uniffi`、`berry-importer`、`berry-probe`、`berry-e2e`。依赖方向见 `rust/docs/architecture.md` §2。
 - 旧 TS/Bun 工作区（`cli/`、`hub/`、`shared/`、`relay/`、`web/` 的旧脚本等）保留为历史/壳；`web/` 仍是当前产品前端（Vite + React + core-bridge）；Android/iOS 旧壳暂停。
-- 不手改生成物：`rust/schema/berry-protocol.schema.json`（`berry-schema`）、`rust/crates/berry-client-wasm/pkg/**` 与它的源码指纹 `pkg.source-hash`（`bash rust/scripts/build-wasm-pkg.sh`——进了 wasm 的源码一变就重建并一起提交，`check.sh` / `deploy-web.sh` 以 `check-wasm-fresh.sh` 核对）、`shared/fixtures/**`（`bun run gen:fixtures`）、`shared/tokens|icons`（`gen:tokens`/`gen:icons`）。
+- 不手改生成物：`rust/schema/berry-protocol.schema.json`（`berry-schema`）、`rust/crates/berry-client-wasm/pkg/**` 与 `pkg.source-hash`（已 gitignore、不进 git；`bash rust/scripts/build-wasm-pkg.sh --ensure` 按源码指纹从内容寻址缓存物化，`check.sh` / `deploy-web.sh` / CI 自动生成后以 `check-wasm-fresh.sh` 核对）、`shared/fixtures/**`（`bun run gen:fixtures`）、`shared/tokens|icons`（`gen:tokens`/`gen:icons`）。
 - 命名：产品名 Berry Core / Berry Agent / AI Agent；crate、二进制、协议前缀（`hub.*`/`runner.*`）、MySQL 表名保持历史名（`berry-hub`/`runner`/`machine`）。Android applicationId `com.berry.bot`，不恢复旧 `Berry-HAPI` 命名。
 - Cargo.lock 受跟踪，release 构建 `--locked`；小磁盘：不要随手 `cargo clean` 清共享 `~/.cargo-target`（见 `rust/README.md`）。
 - Session-attached jobs（跨回合进程）用 `berry-bot job run ...` / MCP `session_job` 的 update/clear/list；默认不挂，细节见 `docs/guide/session-jobs.md`（旧栈指南，行为仍适用时）。

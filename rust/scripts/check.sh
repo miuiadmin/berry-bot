@@ -140,13 +140,12 @@ if ! bash "$SCRIPT_DIR/check-env-docs.sh" --self-test || ! bash "$SCRIPT_DIR/che
 fi
 
 # ---------------------------------------------------------------------------
-# 4c. 浏览器 wasm 产物新鲜度（pkg/ 是提交在仓库里的构建产物，部署不会重建它）
+# 4c. 浏览器 wasm 产物：按源码指纹从内容寻址缓存生成 pkg/（2.2-W0-07）
 # ---------------------------------------------------------------------------
-step "4c/7 browser wasm 产物（源码指纹 + D10 体积）"
-if ! bash "$SCRIPT_DIR/check-wasm-fresh.sh"; then
+step "4c/7 browser wasm 产物（内容寻址缓存生成 + D10 体积）"
+if ! bash "$SCRIPT_DIR/build-wasm-pkg.sh" --ensure; then
     echo "" >&2
-    echo "FAIL: 旧 Web 壳加载的 wasm 产物与它的源码不同步。重建：" >&2
-    echo "  bash rust/scripts/build-wasm-pkg.sh   # 然后把 pkg/ 与 pkg.source-hash 一起提交" >&2
+    echo "FAIL: browser wasm 产物缺失或与当前源码不一致（缓存未命中且重建失败）。" >&2
     exit 1
 fi
 if ! bash "$SCRIPT_DIR/check-wasm-size.sh"; then

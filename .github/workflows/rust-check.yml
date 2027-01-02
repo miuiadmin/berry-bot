@@ -58,6 +58,21 @@ jobs:
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
               with:
                   workspaces: rust
+            - name: wasm source fingerprint (cache key)
+              id: wasm_hash
+              run: echo "hash=$(bash rust/scripts/check-wasm-fresh.sh --print)" >> "$GITHUB_OUTPUT"
+            - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+              with:
+                  path: ~/.cache/berry/wasm
+                  key: berry-wasm-${{ steps.wasm_hash.outputs.hash }}
+            - name: Install pinned wasm-bindgen CLI
+              run: |
+                  PIN="$(sed -nE 's/^wasm-bindgen = "=([0-9.]+)".*/\1/p' rust/crates/berry-client-wasm/Cargo.toml | head -1)"
+                  if [ -x "$HOME/.cargo/bin/wasm-bindgen" ] && [ "$($HOME/.cargo/bin/wasm-bindgen --version | awk '{print $2}')" = "$PIN" ]; then
+                    echo "wasm-bindgen $PIN already installed"
+                  else
+                    cargo install wasm-bindgen-cli --version "$PIN" --locked
+                  fi
             # Berry 2.1 `2.1-W3-03`: parallel workspace test acceleration via cargo-nextest.
             - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
               with:
@@ -70,7 +85,10 @@ jobs:
             - name: wasm32 compile & D10 size budget gate (berry-client-core + berry-client-wasm)
               run: |
                   cd rust && cargo check --locked --target wasm32-unknown-unknown -p berry-domain -p berry-client-core -p berry-client-wasm
-                  cd .. && bash rust/scripts/check-wasm-size.sh
+                  cd ..
+                  bash rust/scripts/build-wasm-pkg.sh --ensure
+                  bash rust/scripts/check-wasm-fresh.sh
+                  bash rust/scripts/check-wasm-size.sh
             # 迁移只增不改的历史检查（K3-6）：相对 HEAD^1 没有已提交的迁移被修改/删除/改名；自带自检。
             - name: migrations are add-only (committed migration files unmodified)
               run: |
