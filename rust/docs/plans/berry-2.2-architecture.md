@@ -2,7 +2,7 @@
 
 > - **实测基线快照**：`db87af0a`（2026-12-31 生产 Hub `08e57b97` / Web `db87af0a` / Runner `db87af0a` 三端在线实测）——**§2 与 §5 的「实测列」以此冻结为准**。
 > - **执行基线（2027-01-01 计划重整快照 `4c330808`）**：仓库 `main == origin/main == origin/rust-rewrite`（生产实测与逐任务收据见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §1；基线指针不重写 §5 实测列）。
-> - **评审方式**：六轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀机械铁律，现累计 **17 条** L-01–L-17 见 §1）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱）与 **2027-01-01 日间实战/Workflow 复盘**（§1.3）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent，独立文档 [`berry-2.2-web-layout-zcode.md`](berry-2.2-web-layout-zcode.md)，排入 Berry 2.3）；⑤ **Agent Runtime A/B 零停机双活排水架构定稿**（独立文档 [`berry-2.2-runtime-ab-upgrade.md`](berry-2.2-runtime-ab-upgrade.md)，Phase 1 并入 `W2-02`、Phase 2/3 排入 Berry 2.3）；⑥ **2027-01-01 计划重整复核**：拆 4 份文档、消 6 组硬冲突、按 2.2 / 2.3 / 2.4 发布火车重排 DAG（重整记录见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §5）。当前规模：**12 大架构支柱（P1–P12）/ 33 项编号任务（Wave 0–3）/ 27 项硬指标（§5）/ 11 条已确认 Owner 决策（§6）**；配套文档：`berry-2.2-ledger.md`（基线+台账）、`berry-2.2-web-layout-zcode.md`（§8 布局专项）、`berry-2.2-runtime-ab-upgrade.md`（§9 A/B 升级）、`berry-2.2-file-relay-and-delivery.md`（P11 详设）。
+> - **评审方式**：六轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀机械铁律，现累计 **18 条** L-01–L-18 见 §1）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱）与 **2027-01-01 日间实战/Workflow 复盘**（§1.3）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent，独立文档 [`berry-2.2-web-layout-zcode.md`](berry-2.2-web-layout-zcode.md)，排入 Berry 2.3）；⑤ **Agent Runtime A/B 零停机双活排水架构定稿**（独立文档 [`berry-2.2-runtime-ab-upgrade.md`](berry-2.2-runtime-ab-upgrade.md)，Phase 1 并入 `W2-02`、Phase 2/3 排入 Berry 2.3）；⑥ **2027-01-01 计划重整复核**：拆 4 份文档、消 6 组硬冲突、按 2.2 / 2.3 / 2.4 发布火车重排 DAG（重整记录见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §5）。当前规模：**12 大架构支柱（P1–P12）/ 33 项编号任务（Wave 0–3）/ 27 项硬指标（§5）/ 11 条已确认 Owner 决策（§6）**；配套文档：`berry-2.2-ledger.md`（基线+台账）、`berry-2.2-web-layout-zcode.md`（§8 布局专项）、`berry-2.2-runtime-ab-upgrade.md`（§9 A/B 升级）、`berry-2.2-file-relay-and-delivery.md`（P11 详设）。
 > - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
 > - **首要目标（Owner 2027-01-01 指定 · G0 零踩坑复发）**：把 12-29~01-01 全部弯路与铁律固化为 2.2 所有任务共用的验收前提（证据化闭环 / 基线单一 / 契约单一 / 计划可实施），详见 §0.0 与 §4.4 机械门禁。
 >
@@ -14,7 +14,7 @@
 
 ### 0.0 2.2 目标体系（验收终态；含 Owner 2027-01-01 指定的 **目标 G0 · 零踩坑复发**）
 
-**目标 G0 · 零踩坑复发（Zero-Regression / Evidence-First Delivery）**：把 12-29~01-01 实战中踩过的全部弯路（D-01–D-17）与铁律（L-01–L-17）制度化，成为 2.2 所有任务共用的验收前提——**同一类坑不在 2.2 实施中复发；没有证据不得宣布完成**。G0 不是“去写文档”，而是四个可判定目标：
+**目标 G0 · 零踩坑复发（Zero-Regression / Evidence-First Delivery）**：把 12-29~01-01 实战中踩过的全部弯路（D-01–D-19）与铁律（L-01–L-18）制度化，成为 2.2 所有任务共用的验收前提——**同一类坑不在 2.2 实施中复发；没有证据不得宣布完成**。G0 不是“去写文档”，而是四个可判定目标：
 1. **证据化闭环**：任何任务/条目只有同时具备「代码提交 + 门禁实跑结果 +（涉及运行面）部署收据/BuildStamp」才可标 `完成`；缺一项只能记 `部分` 并在 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) 列出剩余门禁。计划、README、协议/Env 文档与实现同提交；过期声明与假闭环按缺陷处理。
 2. **基线单一**：`main = origin/main = origin/rust-rewrite`；hub / web / runner / CLI 的 `/health`、`/version`、`/version.json` 与 `runner.hello.runtimeBuild` 指向同一提交；部署只从干净 tip 构建、拒 `-dirty`；落后机器/未部署组件在 ledger §1 显式标红。
 3. **契约与状态单一**：一个业务事实只有一个 Rust 类型/枚举/状态机来源；`W0–W2` 过渡期经生成或严格校验贯通 schema → `shared` zod/严格解析 → Web/移动端 UI → CLI → 测试，`W3-04` 删除 `shared/` 后改为 `berry-protocol` 生成的无 Zod 轻量 TS 契约单源；破坏性历史操作只有一条写栅栏；禁止“改一处漏三处”和“半修复当闭环”。
@@ -51,7 +51,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 > 执行基线（仓库 tip / 生产 BuildStamp / 迁移水位）、2.1 收尾交付、计划外已交付（连接池重构、思考档位统一、2 档预加载秒开、滚动陷阱修复等）与 33 项任务逐条进度台账，统一见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md)（append-only，避免总纲随部署滚动漂移）。基线纪律：每次部署必须从干净 tip 构建，台账落 `/opt/berry-rust/deploys.log`，hub/runner/web 版本不一致必须显式标红。
 
-## 1. 实战复盘（12-29 ~ 01-01）→ 17 大真实弯路与 17 条「永不再犯」2.2 铁律
+## 1. 实战复盘（12-29 ~ 01-01）→ 19 大真实弯路与 18 条「永不再犯」2.2 铁律
 
 在 `2026-12-29 00:00` 至 `2027-01-01 02:50`（`062d07ff..a83f6c28`）短短 75 小时内，团队完成了 **415 次线性提交**（`12-29: 166` / `12-30: 124` / `12-31: 110` / `01-01: 15`，69% 触及 Rust）。高速交付的同时，最高频搅动文件精确暴露了系统的架构摩擦磁铁：`http.rs`（45 次）、`state.rs`（35 次）、`architecture.md`（33 次）、`pkg.source-hash`（31 次）、`ws_runner.rs`（28 次）、`ws.rs`（27 次）、`berry_client_wasm_bg.wasm`（27 次，累计写入 **71.1 MB** 未压缩 git blob）、`architecture-limits.json`（26 次）与 4 份 ~3K 行 Locale（各 17 次 = 68 文件次）。
 
@@ -68,7 +68,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **D-07** | **权限「先放行后堵洞」、Map 三轮补帽与旧栈乱序删 23h 余震** | 权限 7 连补（`c068a1d3→6707092d→cd5b6d93→ccf8a6a5`）；Map 3 轮补帽；旧栈乱序删（`3d63cce9` 早于 `262af62f` 7.5h → `bed34ffc`）；`architecture.md` 33 次改表；Rust 1.101 clippy 4 连红 | 曾现 bot-tools token 直连宿主 PTY 与 4 适配器漏 8 宿主密钥 env；`check-pitfalls.test.ts` 坏 **10.5h**；7 笔死引用善后；`architecture.md` 成全仓第 2 冲突热点。 | 鉴权与内存靠人工黑名单而非默认拒绝类型系统；未锁死「先冻结清引用再删目录」；本地/CI 工具链漂移；Env 文档手工维护。 |
 | **D-08** | **Web 滚动/Style 1.0 盲调连环返工 + `core-bridge` 漏水 + Locale 68 次双写** | `HappyThread` 8h 6 档盲调 + 44h 全删（`94c23782→c317e4c5`）；Style 1.0 25h 15 连急救（`0cc4ddf4→a83f6c28`）；`core-bridge` 53 笔修复；4 份 Locale 68 文件次 | 自造 2 起手机 800 行全挂回归；Composer 5 坑（early-return Hook 整页白屏、10s **206 次 POST `/model` 洪泛**、4 浮层被 `overflow-hidden` 全裁、unlayered CSS 破气泡）；`core-bridge` 吞 Blob 致 400 死循环。 | 瓶颈未测即上线且留旧监听；jsdom 看不见 CSS `@layer`/视口裁切且缺 `react-hooks` lint；16.4K 垫片与 4 份无 fallback 大翻译表双轨税。 |
 
-### 1.2 消化为 Berry 2.2 的 17 条「永不再犯」工程与架构铁律（全焊机械门禁）
+### 1.2 消化为 Berry 2.2 的 18 条「永不再犯」工程与架构铁律（全焊机械门禁）
 
 | 铁律 ID | 铁律内容 | 封堵弯路 | 机械化 CI / 编译 / 测试门禁 |
 |---|---|---|---|
@@ -89,6 +89,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **L-15** | **局部修复≠任务闭环（不伪造部分完成）**：任何只修了症状/一部分路径的改动只能标 `部分` 并保留在 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) 台账；所有剩余门禁（如全 P0 告警入 Outbox、同事务、故障注入、真实入口）全部满足才可标 `完成`；健康/缺失/未知值不得伪造为 0/绿。 | `D-13` | 台账状态机：`未开始→部分→完成` 只能由门禁清单全绿推进；CI/评审抽查 `完成` 行逐条附件；outbox 500→200/SIGKILL/同事务故障注入 E2E；health metrics 缺项显示 null/未知不显示 0。 |
 | **L-16** | **文档/部署脚本即可执行契约**：迁移文档、README、部署/救援脚本与代码同 PR 更新；路径/命令/二进制名必须指向当前栈；shell 脚本除语法检查外须有临时 HOME/假依赖干跑验证；禁止保留旧 1Panel/openresty/Bun/berry-bot 路径假装可用。 | `D-14` | `check-architecture` A4；`bash -n` 全脚本；关键脚本（rescue/backup/swap）在 selftest 的隔离 HOME/假 curl 等夹具下执行并断言退出码与日志；退役路径 0 命中扫描。 |
 | **L-17** | **并行实施纪律与计划整合**：持久工作树不在 `/tmp` 留未提交改动；小步提交+私有 target；部署/门禁必须在回合内等到结束行；冻结兼容壳禁止继续扩写；2.2 计划按「总纲（本文）+ `berry-2.2-ledger.md` + 两份专项文档（Web 布局 / A/B 升级）」整合，计数与引用随改随校，不堆积重复账；**全局 WIP ≤ 3**（现有 `部分` 任务未结清前不开新坑）。 | `D-15`, `D-16` | 工作树位于持久目录且 `git status` 干净开/收；CI 计划 lint（§4.4）校验标题计数、任务/指标数量、链接与台账提交；合流检查拒绝未声明删除与 compat 目录净增。 |
+| **L-18** | **UI 语义单一形态 + 审计只补不删**：同一个语义元素（如 `ReasoningGroup` 思考行）在全站只能有一种父容器/视觉层级，禁止由相邻内容（文本/单工具/多工具/工具组块）或工具分组设置改变其形态；工作区折叠只折叠自己的子项，禁止跨语义吞并（工具摘要组不得包思考行）。审计/重构/对齐 ZCode 时不得以“口径不严谨”为由删除已有用户可见功能/信息块，只能改准确标签、标来源/时间窗口或降级；测试必须锁“功能仍在 + 形态唯一”的不变量，禁止写断言某功能已删除的通过测试。 | `D-18`, `D-19` | `AssistantMessageContent.test.tsx` 固定思考行在邻接文本/单工具/多工具/`ToolGroupBlock`/continuation 下父容器一致且不在 `work-summary-group` 内；`ContextUsagePopover.test.tsx` 锁上下文组成/缓存命中率存在；AGENTS.md §3.10 审计只补不删；UI PR 对照既有可见功能清单评审。 |
 
 ### 1.3 2027-01-01 日间踩坑复盘（02:50 之后 · 实施期新增）
 
@@ -103,6 +104,8 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **D-15** | **临时工作树丢未提交改动 + 长任务随回合被杀** | `/tmp/berry-wt-wt` 被清理丢失未提交的 worktree 改动，被迫在持久 `/Users/.../berry-wt-105wt` 重做；后台长任务/部署在回合结束后被终止，须回合内跑到结束行并读结果 | 用 `/tmp` 放持久工作；未先 commit 再长跑；对后台任务生命周期误判 | L-17 |
 | **D-16** | **兼容壳回潮 / 计划膨胀不整合** | Android 侧出现 5,953 LOC `compat` 兼容路由，被红队 `FIX-02` 立即冻结（只许删不许扩）；2.2 文档一天内增补 P8–P11 / W0-10/W1-07/W1-08/W2-07 / §8 后，标题“十大支柱（P1–P10）”“三轮复盘”“20 项指标”与实际不符，需人工发现 | 旧套路“先留兼容壳再换核”回潮；新增内容只追加不回扫结构/计数/引用 | L-17 / L-14 |
 | **D-17** | **版本号/构建身份不可观测，反复部署却看不见变化** | 全端写死 `0.2.87`、无构建号/构建日期/短 SHA；`/version.json` 缺失或返回 SPA HTML；Web 无更新感知，部署多次版本号仍不变（P9 / `2.2-W0-10` 因此立项） | 版本只在编译期常量/手写 package.json，三端独立发布无同源 BuildStamp；缺部署后一致性校验 | L-12 |
+| **D-18** | **UI 审计把已有上下文详情删掉** | 2027-01-01 样式 1.0 审计（`e7bdca73`）把 composer 上下文弹窗的「上下文组成（缓存读取/缓存写入/新增输入 + 占比）+ 缓存命中率」整块删除，理由只是最近一次请求不是“平均命中率”；还写了断言它不存在的测试；用户发现后问“为什么审计了功能会丢掉” | 把“口径不严谨”误当成删除功能的理由；没有“审计只补不删”的硬约束，测试锁住了删减结果 | 已恢复详情并改标签为「缓存命中率」，补回归测试；写入 AGENTS.md §3.10 | L-18 |
+| **D-19** | **同一个思考折叠区出现两种形态** | 2027-01-02 截图：`思考 持续了几秒` 有时直接挂在 `已工作 34 秒` 下（裸 `ReasoningGroup`），有时缩进+竖线挂在 `已执行 1 命令`/`已查阅 8 项，工具 1` 的 `WorkSummaryGroup` 里；同一轮里两种形态并存 | 两层分组叠加：`buildVisibleChatBlocks` 按 2+ 连续工具打 `ToolGroupBlock`，`renderWorkRegion` 又把「reasoning + standalone tools」整段包进 `WorkSummaryGroup`，且只在 `segTools.length > 0` 时包组 → reasoning 是否被包取决于相邻工具数量/中间文本/用户工具显示模式；现有测试只锁“混合段有 work-summary-group”没锁思考形态唯一 | 已解耦：`ReasoningGroup` 永远直接挂在工作区列表（不再进 `WorkSummaryGroup`），`WorkSummaryGroup` 只包 standalone 工具行；补不变量测试 | L-18 |
 
 ---
 
@@ -299,11 +302,14 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 - **详设文档**：`rust/docs/plans/berry-2.2-file-relay-and-delivery.md`（迁移 `0044_file_relay_and_delivery.sql` 已合入并上线；后续新迁移由 `scripts/next-migration.sh` 分配 ≥ `0047`；API/事件/CLI 契约与三阶段验收清单）。
 - **目标设计**：
-  1. **全链流式传输 + 短效下载票据（✅ 已交付 `e8899978`）**：原 1,449 行 `berry-hub/src/files.rs` 已拆为子模块目录 `files/`（6 文件，满足 A3 ≤ 1,500 LOC）；`GET /api/v1/files/{id}/content` 已改真流式（`ReaderStream` + HTTP 206 `Range` 断点续传）；已新增 `POST /api/v1/files/{id}/download-ticket`（120s 短效单文件票据）；Runner `attachments.rs` 已升级流式下载 + SHA-256。
-  2. **Agent → 人原生文件交付（`send_file` + `artifact.file`）**：新增 `BerryEventPayload::ArtifactFile` 与 `RenderItem::FileCard`；Runner 提供 `local/send_file`（`berry send-file`，**必须走拆分后的「凭据防外泄黑名单」而非整个 `$HOME` 目录限制**，否则与 `W0-09` 任意目录工作区冲突 + 流式分块上传），Web 已落 `DeliveredFileCard`；iOS/Android 原生文件卡片在 `W1-07`/`W2-05`/`W3-03` 换核时一次实现（一键下载/预览/系统分享/永久保留钉住）。
+  1. **全链流式传输 + 短效下载/流媒体票据（✅ 已交付 `e8899978`）**：原 1,449 行 `berry-hub/src/files.rs` 已拆为子模块目录 `files/`（6 文件，满足 A3 ≤ 1,500 LOC）；`GET /api/v1/files/{id}/content` 已改真流式（`ReaderStream` + HTTP 206 `Range` 断点续传）；已新增 `POST /api/v1/files/{id}/download-ticket`（下载 120s 短效单文件票据，流媒体 `?stream=1` 或音视频签发 30 分钟播放票据支撑长视频 Range 拖拽）；Runner `attachments.rs` 已升级流式下载 + SHA-256。
+  2. **统一媒体与文件投放 CLI + `artifact.file` 时间线单一事实源（Owner 2027-01-02 拍板）**：
+     - **唯一投放入口 `berry send <path...>`**（兼容保留 `berry send-file` / `berry display-image`）：支持视频（MP4/WebM/MOV）、图片/动图（PNG/JPEG/WebP/GIF）、音频（MP3/M4A/WAV/OGG）、文档/压缩包/安装包（PDF/Excel/ZIP/APK/IPA）及 `-` stdin 管道；`--as auto|inline|card|relay`（默认 `auto`：图片/视频/音频内嵌渲染，其余展示文件卡）；自动嗅探真实 MIME、提取图片/视频宽高与时长、有 `ffmpeg` 时零配置自动截封面缩略图（`posterFileId`）；
+     - **双通道传输**：在 Runner 回合内自动经 `BERRY_TOOL_SOCK` 交 Runner 代传（零明文 Token 暴露给 Agent，**走拆分后的「凭据防外泄黑名单」而非整个 `$HOME` 限制**）；脱离回合（本机终端/脚本/外部 Agent）时由 `berry` CLI 直接流式/分块上传至 Hub 并调 `POST /api/v1/sessions/{id}/files/deliver`；Runner 伴生安装 `berry` CLI 并前置注入子进程 `PATH`，`display_image` 底层收口到统一 `send_file(displayMode="inline")`；
+     - **Hub `/timeline` 与全端渲染闭环**：`BerryEventPayload::ArtifactFile` 携带 `displayMode`/`width`/`height`/`durationMs`/`posterFileId`（全可选向后兼容）；`berry-hub/src/timeline.rs` 的 `TimelineRow` 新增 `ArtifactFile` 变体并与实时事件同构，彻底消灭刷新/重进会话后视频与文件卡片消失的问题；Web（内嵌 `<video controls>`/`<img>`/`<audio>` + 灯箱/下载/永久保留）、Android（复用原生视频播放器/图片查看/系统打开与分享）、iOS（`AVPlayer`/QuickLook/ShareSheet）三端统一渲染。
   3. **跨 Runtime / 跨机器文件中转**：在 `berry-tools` + `berry` CLI 注册 `file_put` / `file_get` / `file_ls`（4 家 Runtime 通用），并扩展 `ping_peer` / `spawn_peer` 携带 `attachments` 自动投递至目标机器工作区，天然穿透内网/隧道。
-  4. **生命周期与容量治理**：`files` 已增 `purpose`/`expires_at`/`pinned` 并接入 `maintenance/prune` 自动回收（`0044` 已上线）；**剩余**：`BERRY_BLOB_MAX_TOTAL_BYTES` 磁盘硬帽（507）与 `/metrics`；Phase 3（排 Berry 2.4）可撤销限时分享外链 `file_share_links` 与 `trait BlobBackend`（预留 R2/S3）。
-- **硬指标**：并发 5 路下载 200 MiB 文件 Hub RSS 增量 `< 30 MiB`；手机端点击文件卡片一键原生下载中文名完整、支持 Range 206；跨机器 `ping_peer` 附件投递与 `berry file put/get` SHA-256 100% 一致；**凭据防外泄黑名单必须生效且不得误杀 `$HOME` 外任意目录工作区产物**；`0044` 迁移保留对老 Hub 二进制的无损回滚兼容设计（回滚演练留账）。
+  4. **生命周期与容量治理**：`files` 已增 `purpose`/`expires_at`/`pinned` 并接入 `maintenance/prune` 自动回收（`0044` 已上线）与 `BERRY_BLOB_MAX_TOTAL_BYTES` 磁盘硬帽（507）及 `/metrics`；Phase 3（排 Berry 2.4）可撤销限时分享外链 `file_share_links` 与 `trait BlobBackend`（预留 R2/S3）。
+- **硬指标**：并发 5 路下载 200 MiB 文件 Hub RSS 增量 `< 30 MiB`；智能体执行 `berry send demo.mp4` 后，Web/Android/iOS 均可在聊天内直接内嵌播放视频/查看图片且刷新会话走 `/timeline` 100% 持久可见、支持 HTTP 206 Range 拖拽进度条；独立终端不带 `BERRY_TOOL_SOCK` 也可通过 `berry send --session <id>` 直投；跨机器 `ping_peer` 附件投递与 `berry file put/get` SHA-256 100% 一致；**凭据防外泄黑名单必须生效且不得误杀 `$HOME` 外任意目录工作区产物**；`0044` 迁移保留对老 Hub 二进制的无损回滚兼容设计（回滚演练留账）。
 - **明确非目标**：不搭建网盘目录树 UI，也不复用无鉴权静态目录（如 `/var/www/hapi-diag/dl-*`）。
 
 ### P12 · Agent Runtime A/B 槽位与双活排水零停机升级架构（Owner 2027-01-01 新增 · `2.2-W2-08` · 详设见 [`berry-2.2-runtime-ab-upgrade.md`](berry-2.2-runtime-ab-upgrade.md)）

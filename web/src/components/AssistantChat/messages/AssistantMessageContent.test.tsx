@@ -181,14 +181,17 @@ describe('AssistantMessageContent part window', () => {
         ]
 
         // While the turn is running (no final answer yet): only ONE turn clock
-        // header renders, and the post-event thinking/tool rows still wrap inside
-        // a collapsible WorkSummaryGroup with a guide rail instead of spilling raw.
+        // header renders; each standalone tool run folds into its own summary
+        // group while every thinking row stays a direct work-list row.
         const view = render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
         expect(screen.getAllByTestId('turn-work-header')).toHaveLength(1)
         expect(screen.getByTestId('turn-work-continuation')).toBeTruthy()
         const toggles = screen.getAllByTestId('work-summary-toggle')
-        expect(toggles).toHaveLength(2)
+        expect(toggles).toHaveLength(3)
         expect(toggles[1]).toHaveAttribute('aria-expanded', 'true')
+        for (const trigger of screen.getAllByTestId('reasoning-trigger')) {
+            expect(trigger.closest('[data-testid="work-summary-group"]')).toBeNull()
+        }
         // Reader can collapse the continuation work group at any time.
         fireEvent.click(toggles[1]!)
         expect(toggles[1]).toHaveAttribute('aria-expanded', 'false')
@@ -205,6 +208,95 @@ describe('AssistantMessageContent part window', () => {
         const doneContinuationToggle = screen.getByTestId('turn-work-continuation').querySelector('[data-testid="work-summary-toggle"]')
         expect(doneContinuationToggle).toHaveAttribute('aria-expanded', 'false')
         expect(screen.getByText('all finished')).toBeTruthy()
+    })
+
+    it('renders thinking rows in one form regardless of neighbouring tools, text or grouped tool blocks', () => {
+        const makeBash = (id: string, createdAt: number, command: string) => ({
+            kind: 'tool-call',
+            id,
+            localId: 'L1',
+            createdAt,
+            invokedAt: 1_000,
+            tool: {
+                id,
+                name: 'Bash',
+                state: 'completed',
+                input: { command },
+                createdAt,
+                startedAt: createdAt,
+                completedAt: createdAt + 50,
+                execStartedAt: null,
+                execCompletedAt: null,
+                description: null,
+                result: 'ok',
+            },
+            children: [],
+        })
+        const makeReasoning = (id: string, createdAt: number, text: string) => ({
+            kind: 'agent-reasoning',
+            id,
+            localId: null,
+            createdAt,
+            invokedAt: 1_000,
+            text,
+        })
+        const groupTool = makeBash('g1', 2_100, 'echo hi')
+        const blocks = [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            // Thinking alone before text.
+            makeReasoning('r-alone', 1_100, 'alone thought'),
+            { kind: 'agent-text', id: 'mid', localId: null, createdAt: 1_150, invokedAt: 1_000, text: 'Let me check.' },
+            // Thinking next to one standalone tool.
+            makeReasoning('r-single', 1_200, 'single-tool thought'),
+            makeBash('b1', 1_250, 'ls'),
+            // Thinking next to several standalone tools.
+            makeReasoning('r-many', 1_300, 'many-tools thought'),
+            makeBash('b2', 1_350, 'pwd'),
+            makeBash('b3', 1_400, 'whoami'),
+            // Thinking next to an already grouped tool block.
+            makeReasoning('r-grouped', 1_500, 'grouped-tools thought'),
+            {
+                kind: 'tool-group',
+                id: 'tg-1',
+                createdAt: 1_600,
+                invokedAt: 1_000,
+                firstToolId: 'g1',
+                lastToolId: 'g1',
+                tools: [groupTool],
+                defaultOpen: false,
+                historyState: 'complete',
+                needsOlderHistory: false,
+                summary: {
+                    totalTools: 1,
+                    countsByKind: { read: 0, search: 0, command: 1, mutation: 0, web: 0, other: 0 },
+                    fileTargets: [],
+                    commandTargets: ['echo hi'],
+                    searchTargets: [],
+                    urlTargets: [],
+                    otherTargets: [],
+                    errorCount: 0,
+                    runningCount: 0,
+                    pendingCount: 0,
+                },
+            },
+        ]
+        render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
+        const triggers = screen.getAllByTestId('reasoning-trigger')
+        expect(triggers).toHaveLength(4)
+        for (const trigger of triggers) {
+            // Never nested under a tool summary group / its indented guide body.
+            expect(trigger.closest('[data-testid="work-summary-group"]')).toBeNull()
+            // Every thinking row sits directly in the work list, at the same level.
+            const group = trigger.closest('.aui-reasoning-group')
+            expect(group?.parentElement?.className).toContain('zcode-work-list')
+            expect(group?.parentElement?.className).not.toContain('before:border-l')
+        }
+        // The tool summary groups still wrap only their tool rows.
+        const summaryGroups = screen.getAllByTestId('work-summary-group')
+        expect(summaryGroups.length).toBeGreaterThan(0)
+        for (const group of summaryGroups) {
+            expect(group.querySelector('[data-testid="reasoning-trigger"]')).toBeNull()
+        }
     })
 
     it('wraps standalone interleaved tool rows even when the same run also contains a ToolGroupBlock', () => {

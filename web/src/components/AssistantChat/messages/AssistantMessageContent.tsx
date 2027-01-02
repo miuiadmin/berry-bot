@@ -76,11 +76,15 @@ function WorkSummaryIcon({ tool, metadata }: { tool?: ToolCallBlock; metadata: S
 }
 
 /**
- * ZCode-style work summary group for standalone (non-grouped) work rows:
+ * ZCode-style work summary group for standalone (non-grouped) tool rows:
  * one summary line ("已查阅 N 项，已执行 N 命令，已修改 N 文件") above the
  * rows, with a guide line and a collapsible body. It opens by default (this
  * workspace's earlier behaviour) and remembers a reader's toggle in
  * session-scoped memory across remounts/session switches.
+ *
+ * Thinking rows are never children here: `ReasoningGroup` is always a direct
+ * row of the work list, so the same thought has one visual form regardless of
+ * whether a tool happens to sit next to it (2027-01-02 two-forms defect).
  */
 function WorkSummaryGroup({
     tools,
@@ -312,64 +316,72 @@ export function AssistantMessageContent(props: {
     }
 
     /**
-     * Partition `[0, workEnd)` into contiguous foldable work segments
-     * (`reasoning` + standalone `tool-call` rows) separated by already-grouped
-     * `ToolGroupBlock`s, deliverables (`generated-image` / `delivered-file`),
-     * or intermediate `text` parts. Any segment that carries standalone tools
-     * wraps cleanly in `WorkSummaryGroup`, even when the same run also contains
-     * a `ToolGroupBlock` or intermediate text, or when this run is a
-     * continuation run (`showClock === false`) after a system/workflow card.
+     * Render `[0, workEnd)` as an ordered work list with one visual grammar:
+     * - contiguous standalone `tool-call` rows fold into a `WorkSummaryGroup`
+     *   (tool rows only);
+     * - `reasoning` rows always render directly in the work list as
+     *   `ReasoningGroup`, never inside a tool summary group;
+     * - everything else (`text`, grouped `ToolGroupBlock`s, deliverables)
+     *   renders as its own part.
+     *
+     * The old implementation wrapped `reasoning + standalone tools` together
+     * and only created the wrapper when the segment held at least one tool,
+     * so the same thinking row appeared either bare or indented under a tool
+     * summary depending on its neighbours. Keeping the two kinds independent
+     * gives thinking one form in every run (including continuation runs,
+     * `showClock === false`, after a system/workflow card).
      */
     const renderWorkRegion = (from: number, to: number, continuationMode: boolean): ReactNode[] => {
         const standaloneToolAt = (partIndex: number): ToolCallBlock | null => standaloneToolOf(parts[partIndex])
-        const isFoldableWorkPart = (partIndex: number): boolean => {
-            const part = parts[partIndex]
-            if (!part) return false
-            if (part.type === 'reasoning') return true
-            return standaloneToolAt(partIndex) !== null
-        }
-
         const rendered: ReactNode[] = []
         let cursor = from
-        let segmentIndex = 0
+        let toolGroupIndex = 0
         while (cursor < to) {
-            if (isFoldableWorkPart(cursor)) {
+            if (standaloneToolAt(cursor)) {
                 const segStart = cursor
                 const segTools: ToolCallBlock[] = []
-                while (cursor < to && isFoldableWorkPart(cursor)) {
+                while (cursor < to) {
                     const tool = standaloneToolAt(cursor)
-                    if (tool) segTools.push(tool)
+                    if (!tool) break
+                    segTools.push(tool)
                     cursor += 1
                 }
                 const segEnd = cursor
-                if (segTools.length > 0) {
-                    const segMemoryKey = workMemoryKey
-                        ? (segmentIndex === 0 ? `${workMemoryKey}:summary` : `${workMemoryKey}:summary:${segmentIndex}`)
-                        : null
-                    const segDefaultOpen = continuationMode
-                        ? (running || !hasFinalText || Boolean(props.expandForTarget))
-                        : true
-                    rendered.push(
-                        <WorkSummaryGroup
-                            key={`work-seg-${segStart}`}
-                            tools={segTools}
-                            metadata={chatContext?.metadata ?? null}
-                            memoryKey={segMemoryKey}
-                            defaultOpen={segDefaultOpen}
-                            autoCollapse={continuationMode}
-                        >
-                            {renderRange(segStart, segEnd)}
-                        </WorkSummaryGroup>,
-                    )
-                    segmentIndex += 1
-                } else {
-                    rendered.push(...renderRange(segStart, segEnd))
-                }
-            } else {
-                const plainStart = cursor
-                while (cursor < to && !isFoldableWorkPart(cursor)) cursor += 1
-                rendered.push(...renderRange(plainStart, cursor))
+                const segMemoryKey = workMemoryKey
+                    ? (toolGroupIndex === 0 ? `${workMemoryKey}:summary` : `${workMemoryKey}:summary:${toolGroupIndex}`)
+                    : null
+                const segDefaultOpen = continuationMode
+                    ? (running || !hasFinalText || Boolean(props.expandForTarget))
+                    : true
+                rendered.push(
+                    <WorkSummaryGroup
+                        key={`work-seg-${segStart}`}
+                        tools={segTools}
+                        metadata={chatContext?.metadata ?? null}
+                        memoryKey={segMemoryKey}
+                        defaultOpen={segDefaultOpen}
+                        autoCollapse={continuationMode}
+                    >
+                        {renderRange(segStart, segEnd)}
+                    </WorkSummaryGroup>,
+                )
+                toolGroupIndex += 1
+                continue
             }
+            if (parts[cursor]?.type === 'reasoning') {
+                const segStart = cursor
+                while (cursor < to && parts[cursor]?.type === 'reasoning') cursor += 1
+                rendered.push(...renderRange(segStart, cursor))
+                continue
+            }
+            rendered.push(
+                <MessagePrimitive.PartByIndex
+                    key={`part-${cursor}`}
+                    index={cursor}
+                    components={props.components}
+                />,
+            )
+            cursor += 1
         }
         return rendered
     }
