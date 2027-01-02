@@ -2082,6 +2082,7 @@ export default {
   'settings.health.refreshHint': '約 20 秒ごとに自動更新',
   'settings.health.empty': '登録されたマシンはまだありません。',
   'settings.health.noData': 'このマシンはまだ状態データを報告していません。runner を更新すると CPU・メモリ・ディスク使用率が表示されます。',
+  'settings.health.stale': 'ヘルスデータが古くなっています',
   'settings.hub.health.summary': '各マシンの CPU・メモリ・ディスク',
   'settings.machines.title': 'マシン',
   'settings.machines.description': 'マシンに好きな名前を付けられます。現在オンラインのマシンのみ表示されます。',

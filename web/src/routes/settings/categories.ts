@@ -5,7 +5,6 @@ export const settingsCategories = [
     { id: 'shortcuts', path: '/settings/shortcuts', titleKey: 'settings.shortcuts.title' },
     { id: 'voice', path: '/settings/voice', titleKey: 'settings.voice.title' },
     { id: 'machines', path: '/settings/machines', titleKey: 'settings.machines.title' },
-    { id: 'health', path: '/settings/health', titleKey: 'settings.health.title' },
     { id: 'models', path: '/settings/models', titleKey: 'settings.models.title' },
     { id: 'storage', path: '/settings/storage', titleKey: 'settings.storage.title' },
     { id: 'usage', path: '/settings/usage', titleKey: 'settings.usage.title' },

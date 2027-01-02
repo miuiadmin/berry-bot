@@ -75,7 +75,6 @@ const SettingsVoicePage = lazyWithRetry(() => import('@/routes/settings/voice'))
 const SettingsVoiceVoicesPage = lazyWithRetry(() => import('@/routes/settings/voice-voices'))
 const SettingsVoiceAdvancedPage = lazyWithRetry(() => import('@/routes/settings/voice-advanced'))
 const SettingsMachinesPage = lazyWithRetry(() => import('@/routes/settings/machines'))
-const SettingsHealthPage = lazyWithRetry(() => import('@/routes/settings/health'))
 const SettingsModelsPage = lazyWithRetry(() => import('@/routes/settings/models'))
 const SettingsAboutPage = lazyWithRetry(() => import('@/routes/settings/about'))
 const SettingsStoragePage = lazyWithRetry(() => import('@/routes/settings/storage'))
@@ -1011,12 +1010,6 @@ const settingsMachinesRoute = createRoute({
     component: lazyRoute(SettingsMachinesPage),
 })
 
-const settingsHealthRoute = createRoute({
-    getParentRoute: () => settingsRoute,
-    path: 'health',
-    component: lazyRoute(SettingsHealthPage),
-})
-
 const settingsAboutRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: 'about',
@@ -1085,7 +1078,6 @@ export const routeTree = rootRoute.addChildren([
         settingsVoiceVoicesRoute,
         settingsVoiceAdvancedRoute,
         settingsMachinesRoute,
-        settingsHealthRoute,
         settingsModelsRoute,
         settingsModelsAdvancedRoute,
         settingsStorageRoute,

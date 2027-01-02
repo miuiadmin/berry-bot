@@ -76,6 +76,21 @@ grep -q "$NEW_ENTRY" <<< "$BODY" || REASONS+=("公网首页里没有 $NEW_ENTRY"
 CODE=$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "$URL/$NEW_ENTRY" 2>/dev/null || echo 000)
 [ "$CODE" = 200 ] || REASONS+=("公网 $NEW_ENTRY 回 $CODE")
 cmp -s "$LIVE/index.html" "$LIVE/404.html" || REASONS+=("404.html 与 index.html 不一致")
+VER_JSON=$(curl -fsS -m 10 "$URL/version.json" 2>/dev/null || true)
+VER_HDR=$(curl -fsSI -m 10 "$URL/version.json" 2>/dev/null | tr -d '\r' || true)
+if [ -z "$VER_JSON" ]; then
+  REASONS+=("公网 version.json 不可读")
+else
+  grep -qiE '^cache-control:.*no-store' <<< "$VER_HDR" || REASONS+=("version.json 缺 Cache-Control: no-store")
+  VER_SHA=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("gitSha","") if isinstance(d,dict) and isinstance(d.get("gitSha"),str) else "")' "$VER_JSON" 2>/dev/null || true)
+  [ -n "$VER_SHA" ] || REASONS+=("version.json 缺 gitSha")
+  if [ -n "$COMMIT" ] && [ -n "$VER_SHA" ]; then
+    case "$COMMIT" in
+      "$VER_SHA"*) ;;
+      *) case "$VER_SHA" in "$COMMIT"*) ;; *) REASONS+=("version.json gitSha=$VER_SHA 与部署 commit=${COMMIT:0:8} 不一致") ;; esac ;;
+    esac
+  fi
+fi
 
 if [ ${#REASONS[@]} -eq 0 ]; then
   ledger ok

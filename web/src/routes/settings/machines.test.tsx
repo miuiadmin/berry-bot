@@ -98,6 +98,47 @@ function startEditing(name: string) {
 }
 
 describe('SettingsMachinesPage', () => {
+    it('renders each runtime health card with metrics, no-data and stale states', () => {
+        vi.clearAllMocks()
+        renameMachineMock.mockResolvedValue(undefined)
+        getMachineRecoveryMock.mockResolvedValue({ items: [] })
+        getAttendedUpgradesMock.mockResolvedValue({ targetVersion: '0.2.8', machines: [] })
+        machinesMock.mockReturnValue([
+            makeMachine({
+                health: {
+                    collectedAt: Date.now(),
+                    cpuCount: 8,
+                    load1m: 2.4,
+                    cpuPercent: 18,
+                    memoryPercent: 64,
+                    uptimeSeconds: 6540,
+                    diskTotalBytes: 200 * 1024 ** 3,
+                    diskUsedBytes: 150 * 1024 ** 3,
+                    diskAvailableBytes: 50 * 1024 ** 3,
+                },
+            } as Partial<Machine>),
+            makeMachine({ id: 'machine-2', health: null }),
+            makeMachine({
+                id: 'machine-3',
+                health: {
+                    collectedAt: Date.now() - 10 * 60_000,
+                    cpuPercent: 5,
+                    memoryPercent: 20,
+                    uptimeSeconds: 120,
+                },
+            } as Partial<Machine>),
+        ])
+        sessionsMock.mockReturnValue([])
+        renderPage()
+        const first = screen.getByTestId('machine-health-card-machine-1')
+        expect(first.textContent).toContain('18%')
+        expect(first.textContent).toContain('64%')
+        expect(first.textContent).toContain('75%')
+        expect(first.textContent).toContain('up 1h 49m')
+        expect(screen.getByTestId('machine-health-card-machine-2').textContent).toContain('has not reported health data yet')
+        expect(screen.getByTestId('machine-health-stale').textContent).toContain('stale')
+    })
+
     beforeEach(() => {
         vi.clearAllMocks()
         extraContext.token = undefined

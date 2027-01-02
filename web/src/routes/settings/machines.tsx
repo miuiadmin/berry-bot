@@ -22,6 +22,7 @@ import { getMachineTitle } from '@/hooks/useMachineLabels'
 import { useSessionRestartAll } from '@/hooks/useSessionRestartAll'
 import { queryKeys } from '@/lib/query-keys'
 import { getSessionTitle } from '@/lib/sessionTitle'
+import { cn } from '@/lib/utils'
 import { stateLabel } from '@/components/settings/agentModelConfigLabels'
 import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import { RestartSessionsDialog } from '@/components/settings/RestartSessionsDialog'
@@ -29,6 +30,7 @@ import { Button } from '@/components/ui/button'
 import { RunnerUpgradeModeSelect, type RunnerUpgradeMode } from '@/components/RunnerUpgradeModeSelect'
 import { RefreshIcon } from '@/components/icons'
 import { SettingsPageContent, SettingsRow, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
+import { MachineHealthCard } from '@/components/settings/MachineHealthCard'
 
 const MACHINES_COPIED_FEEDBACK_MS = 2_000
 
@@ -562,6 +564,7 @@ function MachineRow(props: {
                     ) : null}
                 </div>
             ) : null}
+            <MachineHealthCard machine={props.machine} />
             <MachineRecoveryReport
                 api={props.api}
                 machineId={props.machine.id}
@@ -575,7 +578,16 @@ function MachineRow(props: {
 export default function SettingsMachinesPage() {
     const { t, locale } = useTranslation()
     const { api, token } = useAppContext()
-    const { machines } = useMachines(api, true)
+    const { machines, refetch } = useMachines(api, true)
+    const [refreshing, setRefreshing] = useState(false)
+    async function refreshMachines() {
+        setRefreshing(true)
+        try {
+            await refetch()
+        } finally {
+            setRefreshing(false)
+        }
+    }
     // The same list the session list holds: the online ones are what a restart of everything takes.
     const { sessions } = useSessions(api)
     const restart = useSessionRestartAll(api)
@@ -691,6 +703,19 @@ export default function SettingsMachinesPage() {
                 <HubUpgradeCard controller={hubUpgrade} />
             ) : null}
             <SettingsSection title={t('settings.machines.section')}>
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--app-divider)] px-3 py-2">
+                    <span className="text-xs text-[var(--app-hint)]">{t('settings.health.refreshHint')}</span>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={refreshing}
+                        onClick={() => void refreshMachines()}
+                    >
+                        <RefreshIcon className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
+                        {t('settings.health.refresh')}
+                    </Button>
+                </div>
                 {machines.length === 0 ? (
                     <div className="px-3 py-3 text-sm text-[var(--app-hint)]">{t('settings.machines.empty')}</div>
                 ) : (

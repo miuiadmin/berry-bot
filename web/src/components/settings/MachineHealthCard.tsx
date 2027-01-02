@@ -1,8 +1,5 @@
-import { useMemo, useState } from 'react'
 import type { Machine, MachineHealth } from '@/types/api'
-import { useAppContext } from '@/lib/app-context'
 import { useTranslation } from '@/lib/use-translation'
-import { useMachines } from '@/hooks/queries/useMachines'
 import { getMachineTitle } from '@/hooks/useMachineLabels'
 import {
     MACHINE_HEALTH_BAR_FILL_CLASS,
@@ -14,10 +11,55 @@ import {
     type MachineHealthPresentation,
     type MachineHealthTone,
 } from '@/lib/machineHealth'
-import { SettingsPageContent, SettingsSection } from '@/components/settings/SettingsPrimitives'
-import { Button } from '@/components/ui/button'
-import { RefreshIcon } from '@/components/icons'
 import { cn } from '@/lib/utils'
+
+/** The build/health/slot pieces one machine card reads — defined once so the
+ *  upcoming P12 A/B slot state does not need a second card rewrite. */
+export type MachineSlotStatus = {
+    slot: string | null
+    generation: number | null
+    role: string | null
+}
+
+export type MachineCardViewModel = {
+    id: string
+    title: string
+    platform: string | null
+    online: boolean
+    cliVersion: string | null
+    runnerBuild: string | null
+    health: MachineHealthPresentation | null
+    healthRaw: MachineHealth | null
+    slot: MachineSlotStatus
+}
+
+function slotStatusOf(machine: Machine): MachineSlotStatus {
+    const meta = machine.metadata as (Machine['metadata'] & {
+        slot?: string | null
+        generation?: number | null
+        role?: string | null
+    }) | null
+    return {
+        slot: typeof meta?.slot === 'string' && meta.slot ? meta.slot : null,
+        generation: typeof meta?.generation === 'number' && Number.isFinite(meta.generation) ? meta.generation : null,
+        role: typeof meta?.role === 'string' && meta.role ? meta.role : null,
+    }
+}
+
+export function buildMachineCardViewModel(machine: Machine): MachineCardViewModel {
+    const platform = getMachinePlatform(machine)
+    return {
+        id: machine.id,
+        title: getMachineTitle(machine),
+        platform,
+        online: Boolean(machine.active),
+        cliVersion: machine.metadata?.happyCliVersion ?? null,
+        runnerBuild: machine.metadata?.runnerBuild ?? null,
+        health: presentMachineHealth(machine.health, platform),
+        healthRaw: (machine.health as MachineHealth | null | undefined) ?? null,
+        slot: slotStatusOf(machine),
+    }
+}
 
 function formatCollectedAt(collectedAt: number, locale: string): string | null {
     if (!Number.isFinite(collectedAt) || collectedAt <= 0) return null
@@ -75,52 +117,52 @@ function MetricCard(props: {
     )
 }
 
-function statusToneClass(presentation: MachineHealthPresentation): string {
-    return MACHINE_HEALTH_CHIP_CLASS[presentation.overallTone]
-}
+export const MACHINE_HEALTH_STALE_AFTER_MS = 120_000
 
-function MachineHealthCard(props: { machine: Machine }) {
+export function MachineHealthCard(props: { machine: Machine }) {
     const { t, locale } = useTranslation()
     const { machine } = props
-    const platform = getMachinePlatform(machine)
-    const title = getMachineTitle(machine)
-    const presentation = presentMachineHealth(machine.health, platform)
-    const health = machine.health as MachineHealth | null | undefined
+    const vm = buildMachineCardViewModel(machine)
+    const presentation = vm.health
+    const health = vm.healthRaw
     const updatedAt = formatCollectedAt(health?.collectedAt ?? 0, locale)
     const cpuMetric = presentation?.metrics.find((metric) => metric.id === 'cpu')
     const ramMetric = presentation?.metrics.find((metric) => metric.id === 'ram')
     const statusKey = presentation ? `machine.health.status.${presentation.status}` as const : 'machine.health.status.unknown'
     const uptimeDetail = presentation?.uptimeDetail ?? (health?.uptimeSeconds !== undefined ? formatMachineUptimeSeconds(health.uptimeSeconds) : null)
     const hasMetrics = Boolean(cpuMetric || ramMetric || presentation?.disk)
+    const isStale = vm.online && health !== null && health.collectedAt > 0
+        && Date.now() - health.collectedAt > MACHINE_HEALTH_STALE_AFTER_MS
 
     return (
         <div className="px-3 py-3.5" data-testid={`machine-health-card-${machine.id}`}>
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
                 <div className="min-w-0">
-                    <h3 className="truncate text-sm font-semibold text-[var(--app-fg)]">{title}</h3>
+                    <h3 className="truncate text-sm font-semibold text-[var(--app-fg)]">{vm.title}</h3>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--app-hint)]">
                         <span className="inline-flex items-center gap-1">
                             <span
                                 className={cn(
                                     'inline-block h-1.5 w-1.5 rounded-full',
-                                    machine.active ? 'bg-emerald-500' : 'bg-[var(--app-hint)]/50'
+                                    vm.online ? 'bg-emerald-500' : 'bg-[var(--app-hint)]/50'
                                 )}
                                 aria-hidden="true"
                             />
-                            {t(machine.active ? 'settings.health.online' : 'settings.health.offline')}
+                            {t(vm.online ? 'settings.health.online' : 'settings.health.offline')}
                         </span>
-                        {platform ? <span>{platform}</span> : null}
+                        {vm.platform ? <span>{vm.platform}</span> : null}
                         {updatedAt ? <span>{t('settings.health.updatedAt', { time: updatedAt })}</span> : null}
+                        {isStale ? <span data-testid="machine-health-stale">{t('settings.health.stale')}</span> : null}
                     </div>
                 </div>
                 <span
                     className={cn(
                         'inline-flex max-w-full shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium text-[var(--app-fg)]',
-                        statusToneClass(presentation ?? {
+                        MACHINE_HEALTH_CHIP_CLASS[(presentation ?? {
                             metrics: [],
                             overallTone: 'unknown',
                             status: 'unknown',
-                        })
+                        }).overallTone]
                     )}
                 >
                     {t(statusKey)}
@@ -178,66 +220,5 @@ function MachineHealthCard(props: { machine: Machine }) {
                 </div>
             )}
         </div>
-    )
-}
-
-export default function SettingsHealthPage() {
-    const { t } = useTranslation()
-    const { api } = useAppContext()
-    const { machines, isLoading, error, refetch } = useMachines(api, true)
-    const [refreshing, setRefreshing] = useState(false)
-
-    const sortedMachines = useMemo(() => {
-        return machines.slice().sort((a, b) => {
-            if (a.active !== b.active) return a.active ? -1 : 1
-            return getMachineTitle(a).localeCompare(getMachineTitle(b))
-        })
-    }, [machines])
-
-    async function refresh() {
-        setRefreshing(true)
-        try {
-            await refetch()
-        } finally {
-            setRefreshing(false)
-        }
-    }
-
-    return (
-        <SettingsPageContent description={t('settings.health.description')}>
-            <SettingsSection
-                title={t('settings.health.section')}
-            >
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--app-divider)] px-3 py-2">
-                    <span className="text-xs text-[var(--app-hint)]">{t('settings.health.refreshHint')}</span>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={refreshing}
-                        onClick={() => void refresh()}
-                    >
-                        <RefreshIcon className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
-                        {t('settings.health.refresh')}
-                    </Button>
-                </div>
-                {error ? (
-                    <div role="alert" className="px-3 py-3 text-sm text-red-600 dark:text-red-400">
-                        {error}
-                    </div>
-                ) : null}
-                {isLoading && sortedMachines.length === 0 ? (
-                    <div className="px-3 py-4 text-sm text-[var(--app-hint)]">{t('loading.machines')}</div>
-                ) : sortedMachines.length === 0 ? (
-                    <div className="px-3 py-4 text-sm text-[var(--app-hint)]">{t('settings.health.empty')}</div>
-                ) : (
-                    <div className="divide-y divide-[var(--app-divider)]">
-                        {sortedMachines.map((machine) => (
-                            <MachineHealthCard key={machine.id} machine={machine} />
-                        ))}
-                    </div>
-                )}
-            </SettingsSection>
-        </SettingsPageContent>
     )
 }

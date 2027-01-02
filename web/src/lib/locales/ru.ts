@@ -2199,6 +2199,7 @@ export default {
   'settings.health.refreshHint': 'Обновляется примерно каждые 20 секунд',
   'settings.health.empty': 'Машины ещё не зарегистрированы.',
   'settings.health.noData': 'Эта машина ещё не сообщала данные о состоянии. Обновите runner, чтобы увидеть CPU, память и диск.',
+  'settings.health.stale': 'Данные о состоянии устарели',
   'settings.hub.health.summary': 'CPU, память и диск каждой машины',
   'settings.machines.title': 'Машины',
   'settings.machines.description': 'Дайте своим машинам собственные имена. Отображаются только машины, которые сейчас онлайн.',

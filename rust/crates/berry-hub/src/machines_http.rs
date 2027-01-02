@@ -55,6 +55,9 @@ pub(crate) struct MachineDto {
     /// runner is away, named no hash, or runs a build the hub keeps no longer.
     #[serde(skip_serializing_if = "Option::is_none")]
     runner_build: Option<MachineBuildDto>,
+    /// Runner host health snapshot (`capabilities.hostHealth`), or null when
+    /// the runner has not reported it — never fabricated zeros (`2.2-W0-11`).
+    health: Option<Value>,
     /// A `drain` upgrade holds the machine's new prompts for a moment so its
     /// runner can run dry (2026-12-30: the hold had no end, and a machine
     /// with one long turn took no message for an hour and a half). `true`
@@ -75,6 +78,14 @@ pub(crate) struct MachineBuildDto {
     sha256: String,
 }
 
+fn host_health_from_capabilities(capabilities: &Option<Value>) -> Option<Value> {
+    capabilities
+        .as_ref()
+        .and_then(|caps| caps.get("hostHealth"))
+        .filter(|health| health.is_object())
+        .cloned()
+}
+
 impl From<RunnerBuildRow> for MachineBuildDto {
     fn from(row: RunnerBuildRow) -> Self {
         Self {
@@ -88,6 +99,7 @@ impl From<RunnerBuildRow> for MachineBuildDto {
 
 impl From<MachineRow> for MachineDto {
     fn from(row: MachineRow) -> Self {
+        let health = host_health_from_capabilities(&row.capabilities);
         Self {
             id: row.id,
             namespace: row.namespace,
@@ -99,6 +111,7 @@ impl From<MachineRow> for MachineDto {
             created_at: row.created_at,
             updated_at: row.updated_at,
             runner_build: None,
+            health,
             draining: false,
             draining_until: None,
         }
@@ -418,4 +431,41 @@ async fn get_machine_recovery(
         })
         .collect();
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn row(capabilities: Option<Value>) -> MachineRow {
+        MachineRow {
+            id: "m1".into(),
+            namespace: "default".into(),
+            name: Some("host".into()),
+            runner_version: Some("0.2.87".into()),
+            capabilities,
+            online_state: "online".into(),
+            last_seen_at: Some(1),
+            metadata: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    #[test]
+    fn machine_dto_projects_host_health_and_keeps_null_when_absent() {
+        let with_health = serde_json::to_value(MachineDto::from(row(Some(json!({
+            "hostHealth": { "capturedAt": 42, "cpuPercent": 18, "memoryPercent": 64 }
+        })))))
+        .unwrap();
+        assert_eq!(with_health["health"]["capturedAt"], 42);
+        assert_eq!(with_health["health"]["cpuPercent"], 18);
+
+        let without =
+            serde_json::to_value(MachineDto::from(row(Some(json!({"hostHealth": "bad"})))))
+                .unwrap();
+        assert!(without.as_object().unwrap().contains_key("health"));
+        assert!(without["health"].is_null());
+    }
 }

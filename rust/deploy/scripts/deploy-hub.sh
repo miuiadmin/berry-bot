@@ -117,6 +117,8 @@ fi
 # ---------- --check-only：只看 tip 的迁移能不能上生产 ----------
 if [ "$CHECK_ONLY" = 1 ]; then
   git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1
+  case "$LABEL" in *-dirty*) die "dirty build rejected: label=$LABEL（拒绝 -dirty 构建部署）" ;; esac
+  if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ]; then die "dirty build rejected: 构建工作树 $WT 有未提交改动"; fi
   hub_ssh_setup
   STAGE="/root/berry-stage/check-$LABEL-$STAMP"
   hub_tar_to "$WT/rust/crates/berry-store/migrations" "$STAGE/migrations"
@@ -135,6 +137,8 @@ fi
 # ---------- 构建只从 tip 的干净工作树出 ----------
 echo "== tip：$TIP（$LABEL）"
 git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1 || die "开工作树失败：$WT"
+case "$LABEL" in *-dirty*) die "dirty build rejected: label=$LABEL（拒绝 -dirty 构建部署）" ;; esac
+if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ]; then die "dirty build rejected: 构建工作树 $WT 有未提交改动"; fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cargo-target-deploy}"
 echo "== 构建 x86_64-unknown-linux-musl（工作树 $WT，产物 $OUT/dist，CARGO_TARGET_DIR=$CARGO_TARGET_DIR）"
 build() { ( cd "$WT" && bash rust/deploy/scripts/build-release.sh --linux-x64 --no-web --out "$OUT/dist" ); }

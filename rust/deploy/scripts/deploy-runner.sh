@@ -68,6 +68,8 @@ esac
 
 echo "== tip：$TIP（$LABEL，平台 $PLATFORM）"
 git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1 || die "开工作树失败：$WT"
+case "$LABEL" in *-dirty*) die "dirty build rejected: label=$LABEL（拒绝 -dirty 构建部署）" ;; esac
+if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ]; then die "dirty build rejected: 构建工作树 $WT 有未提交改动"; fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cargo-target-deploy}"
 echo "== 构建 host runner（工作树 $WT，产物 $OUT/dist，CARGO_TARGET_DIR=$CARGO_TARGET_DIR）"
 if ! ( cd "$WT" && BERRY_BUILD_LABEL="$LABEL" bash rust/deploy/scripts/build-release.sh --host --no-web --out "$OUT/dist" ) > "$OUT/build.log" 2>&1; then

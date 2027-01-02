@@ -59,6 +59,8 @@ echo "== tip：$TIP（$LABEL）；线上入口：${EXPECT_ENTRY:-<读不到>}"
 
 echo "== 构建 web（工作树 $WT）"
 git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1 || die "开工作树失败：$WT"
+case "$LABEL" in *-dirty*) die "dirty build rejected: label=$LABEL（拒绝 -dirty 构建部署）" ;; esac
+if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ]; then die "dirty build rejected: 构建工作树 $WT 有未提交改动"; fi
 bash "$WT/rust/scripts/build-wasm-pkg.sh" --ensure || die "browser wasm 产物无法按当前源码指纹从缓存生成（wasm32/wasm-bindgen 缺失或源码构建失败）"
 bash "$WT/rust/scripts/check-wasm-size.sh" || die "browser wasm 产物未通过 D10 体积门禁（见 rust/scripts/check-wasm-size.sh）"
 ln -s "$REPO_DIR/web/node_modules" "$WT/web/node_modules"

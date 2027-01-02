@@ -2,22 +2,11 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
 import type { Machine } from '@/types/api'
-import SettingsHealthPage from './health'
+import { MachineHealthCard } from '@/components/settings/MachineHealthCard'
 
-const machinesMock = vi.fn()
-const refetchMock = vi.fn()
 
 vi.mock('@/lib/app-context', () => ({
     useAppContext: () => ({ api: null, token: undefined }),
-}))
-
-vi.mock('@/hooks/queries/useMachines', () => ({
-    useMachines: () => ({
-        machines: machinesMock(),
-        isLoading: false,
-        error: null,
-        refetch: refetchMock,
-    }),
 }))
 
 function makeMachine(overrides?: Partial<Machine>): Machine {
@@ -52,25 +41,23 @@ function makeMachine(overrides?: Partial<Machine>): Machine {
     } as Machine
 }
 
-function renderPage() {
+function renderCard(machine = makeMachine()) {
     return render(
         <I18nProvider>
-            <SettingsHealthPage />
+            <MachineHealthCard machine={machine} />
         </I18nProvider>
     )
 }
 
-describe('SettingsHealthPage', () => {
+describe('MachineHealthCard', () => {
     beforeEach(() => {
         vi.clearAllMocks()
-        machinesMock.mockReturnValue([makeMachine()])
-        refetchMock.mockResolvedValue(undefined)
     })
 
     afterEach(() => cleanup())
 
     it('shows CPU, memory, disk, load and uptime for each machine', () => {
-        renderPage()
+        renderCard()
 
         const card = screen.getByTestId('machine-health-card-machine-1')
         expect(within(card).getByText('workstation.local')).toBeTruthy()
@@ -83,20 +70,11 @@ describe('SettingsHealthPage', () => {
     })
 
     it('shows a no-data hint when a machine has not reported health yet', () => {
-        machinesMock.mockReturnValue([makeMachine({ health: null, metadata: { host: 'old.local', platform: 'linux' } as Machine['metadata'] })])
-
-        renderPage()
+        renderCard(makeMachine({ health: null, metadata: { host: 'old.local', platform: 'linux' } as Machine['metadata'] }))
 
         const card = screen.getByTestId('machine-health-card-machine-1')
         expect(card.textContent).toContain('has not reported health data yet')
     })
 
-    it('renders an empty state and refreshes on demand', () => {
-        machinesMock.mockReturnValue([])
-        renderPage()
-        expect(screen.getByText('No machines registered yet.')).toBeTruthy()
 
-        fireEvent.click(screen.getByRole('button', { name: /Refresh/ }))
-        expect(refetchMock).toHaveBeenCalledTimes(1)
-    })
 })

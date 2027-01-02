@@ -49,6 +49,8 @@ import app.berry.companion.ui.components.BerryTextFieldSize
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
+import app.berry.companion.feature.sessions.MachineHealthUi
+import app.berry.companion.feature.sessions.machineHealthInline
 import app.berry.companion.feature.agentupgrade.AgentUpgradeNote
 import app.berry.companion.feature.agentupgrade.AgentUpgradeView
 import app.berry.companion.feature.agentupgrade.res
@@ -584,6 +586,17 @@ internal fun MachineRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                // Same MachineDto.health source as Web's machines page; unknown/old runners show no line.
+                MachineHealthUi.present(machine.health, machine.metadata?.platform)?.let { health ->
+                    Text(
+                        text = machineHealthInline(health, stringResource(R.string.sessions_machine_health_disk_inline)),
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.5.sp),
+                        color = MaterialTheme.berry.hint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp).testTag("machine-health-inline"),
                     )
                 }
                 // A device no OTA can reach: the release it should take and the one command that does it. The web's

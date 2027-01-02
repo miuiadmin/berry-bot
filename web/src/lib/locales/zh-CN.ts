@@ -2205,6 +2205,7 @@ export default {
   'settings.health.refreshHint': '约每 20 秒自动刷新',
   'settings.health.empty': '还没有已注册的机器。',
   'settings.health.noData': '这台机器还没有上报健康数据。升级它上面的 runner 后即可看到 CPU、内存和磁盘占用。',
+  'settings.health.stale': '健康数据已过期',
   'settings.hub.health.summary': '各机器的 CPU、内存和磁盘占用',
   'settings.machines.title': '设备',
   'settings.machines.description': '给设备起自己的名字。这里只列出当前在线的设备。',

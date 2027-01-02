@@ -6,6 +6,7 @@ import {
     PWA_UPDATE_VISIBILITY_COOLDOWN_MS,
     requestPwaUpdateReload,
     setupRegistrationUpdateChecks,
+    setupShellVersionUpdateChecks,
     usePwaUpdate,
 } from '@/hooks/usePwaUpdate'
 
@@ -313,5 +314,40 @@ describe('usePwaUpdate', () => {
         expect(registration.update).toHaveBeenCalledTimes(2)
 
         vi.useRealTimers()
+    })
+})
+
+describe('setupShellVersionUpdateChecks', () => {
+    it('asks the service worker to update when /version.json reports another build', async () => {
+        const registration = { update: vi.fn().mockResolvedValue(undefined) } as unknown as ServiceWorkerRegistration
+        const fetchFn = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({ gitSha: 'news1234', buildNumber: 99 }),
+        })
+        const cleanup = setupShellVersionUpdateChecks(registration, {
+            fetchFn: fetchFn as unknown as typeof fetch,
+            runningStamp: { gitSha: 'old12345', buildNumber: 98 },
+            intervalMs: 60_000,
+        })
+        await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledWith('/version.json', expect.objectContaining({ cache: 'no-store' })))
+        await vi.waitFor(() => expect(registration.update).toHaveBeenCalledTimes(1))
+        cleanup()
+    })
+
+    it('does not ask for a worker update when the deployed build matches and ignores failures', async () => {
+        const registration = { update: vi.fn().mockResolvedValue(undefined) } as unknown as ServiceWorkerRegistration
+        const fetchFn = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({ gitSha: 'same1234', buildNumber: 7 }),
+        })
+        const cleanup = setupShellVersionUpdateChecks(registration, {
+            fetchFn: fetchFn as unknown as typeof fetch,
+            runningStamp: { gitSha: 'same1234', buildNumber: 7 },
+            intervalMs: 60_000,
+        })
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(registration.update).not.toHaveBeenCalled()
+        cleanup()
     })
 })

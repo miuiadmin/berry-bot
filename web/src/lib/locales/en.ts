@@ -2201,6 +2201,7 @@ export default {
   'settings.health.refreshHint': 'Refreshes about every 20 seconds',
   'settings.health.empty': 'No machines registered yet.',
   'settings.health.noData': 'This machine has not reported health data yet. Upgrade its runner to see CPU, memory and disk usage.',
+  'settings.health.stale': 'Health data is stale',
   'settings.hub.health.summary': 'CPU, memory and disk of each machine',
   'settings.machines.title': 'Machines',
   'settings.machines.description': 'Give your machines names of your own. Only machines that are currently online are listed.',

@@ -220,10 +220,28 @@ test_web_swap() {
   echo new2 > "$t/new2/assets/index-new2.js"
   cat > "$t/fake/curl" <<'EOF'
 #!/usr/bin/env bash
-url=""; has_w=0; is_post=0
+url=""; has_w=0; is_post=0; is_head=0
 for a in "$@"; do
-  case "$a" in http*) url="$a" ;; *http_code*) has_w=1 ;; POST) is_post=1 ;; esac
+  case "$a" in http*) url="$a" ;; *http_code*) has_w=1 ;; POST) is_post=1 ;; -I|--head) is_head=1 ;; esac
 done
+case "$url" in
+  */version.json)
+    if [ -n "${FAKE_WEB_BAD_VERSION:-}" ]; then
+      echo "FAIL version.json broken"
+      exit 1
+    fi
+    if [ "$is_head" = 1 ]; then
+      printf 'HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Type: application/json
+
+'
+    else
+      printf '{"gitSha":"%s","buildNumber":1}
+' "${FAKE_WEB_VERSION_SHA:-1234abcd}"
+    fi
+    exit 0 ;;
+esac
 if [ "$has_w" = 1 ]; then
   if [ -n "${FAKE_WEB_BROKEN:-}" ]; then echo 404; else echo 200; fi
 elif [ "$is_post" = 1 ]; then
@@ -234,7 +252,7 @@ fi
 EOF
   chmod +x "$t/fake/curl"
   ws() {
-    env PATH="$t/fake:$PATH" FAKE_WEB_LIVE="$t/root/web" FAKE_WEB_BROKEN="${FAKE_WEB_BROKEN:-}" \
+    env PATH="$t/fake:$PATH" FAKE_WEB_LIVE="$t/root/web" FAKE_WEB_BROKEN="${FAKE_WEB_BROKEN:-}" FAKE_WEB_VERSION_SHA="${FAKE_WEB_VERSION_SHA:-1234abcd}" FAKE_WEB_BAD_VERSION="${FAKE_WEB_BAD_VERSION:-}" \
       BERRY_WEB_ROOT="$t/root" BERRY_HUB_PUBLIC_URL="http://web.test" BERRY_WEB_LEDGER="$t/ledger" \
       BERRY_WEB_LOCK="$t/lock" bash "$SCRIPT_DIR/host/web-swap.sh" "$@"
   }

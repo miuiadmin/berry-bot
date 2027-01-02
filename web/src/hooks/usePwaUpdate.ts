@@ -18,6 +18,97 @@ import { flushWebDiagnostics, recordReloadDiagnostic, recordShellUpdateDiagnosti
 export const PWA_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000
 export const PWA_UPDATE_VISIBILITY_COOLDOWN_MS = 60 * 1000
 export const PWA_UPDATE_RELOAD_FALLBACK_MS = 2000
+export const SHELL_VERSION_POLL_INTERVAL_MS = 5 * 60 * 1000
+
+export type ShellVersionStamp = {
+    gitSha?: string
+    buildNumber?: number
+}
+
+export type ShellVersionFetchResult =
+    | { ok: true; stamp: ShellVersionStamp }
+    | { ok: false }
+
+/** Read `/version.json` with no-store; the deploy's own build identity only decides
+ *  whether to ask the service worker to check for a new shell. It never reloads. */
+export async function fetchShellVersion(
+    fetchFn: typeof fetch = globalThis.fetch,
+): Promise<ShellVersionFetchResult> {
+    if (typeof fetchFn !== 'function') return { ok: false }
+    try {
+        const response = await fetchFn('/version.json', {
+            cache: 'no-store',
+            headers: { Accept: 'application/json' },
+        })
+        if (!response.ok) return { ok: false }
+        const body = await response.json() as unknown
+        if (!body || typeof body !== 'object') return { ok: false }
+        const row = body as Record<string, unknown>
+        const gitSha = typeof row.gitSha === 'string' && row.gitSha.trim() ? row.gitSha.trim() : undefined
+        const buildNumber = typeof row.buildNumber === 'number' && Number.isFinite(row.buildNumber)
+            ? row.buildNumber
+            : undefined
+        if (!gitSha && buildNumber === undefined) return { ok: false }
+        return { ok: true, stamp: { ...(gitSha ? { gitSha } : {}), ...(buildNumber !== undefined ? { buildNumber } : {}) } }
+    } catch {
+        return { ok: false }
+    }
+}
+
+function shellVersionKey(stamp: ShellVersionStamp | null | undefined): string | null {
+    if (!stamp) return null
+    const sha = stamp.gitSha?.trim() || ''
+    const build = stamp.buildNumber !== undefined ? String(stamp.buildNumber) : ''
+    if (!sha && !build) return null
+    return `${sha}:${build}`
+}
+
+export function setupShellVersionUpdateChecks(
+    registration: ServiceWorkerRegistration,
+    options: {
+        fetchFn?: typeof fetch
+        intervalMs?: number
+        runningStamp?: ShellVersionStamp | null
+    } = {},
+): () => void {
+    const runningKey = shellVersionKey(
+        options.runningStamp !== undefined
+            ? options.runningStamp
+            : (typeof __WEB_BUILD__ !== 'undefined' ? __WEB_BUILD__ : null)
+    )
+    let lastSeenKey: string | null = null
+    let checking = false
+    const check = async () => {
+        if (checking || !runningKey) return
+        checking = true
+        try {
+            const result = await fetchShellVersion(options.fetchFn)
+            if (!result.ok) return
+            const serverKey = shellVersionKey(result.stamp)
+            if (!serverKey || serverKey === lastSeenKey) return
+            lastSeenKey = serverKey
+            if (serverKey !== runningKey) {
+                try {
+                    await Promise.resolve(registration.update())
+                } catch {
+                    // Best effort; the next poll retries.
+                }
+            }
+        } finally {
+            checking = false
+        }
+    }
+    void check()
+    const intervalId = window.setInterval(() => void check(), options.intervalMs ?? SHELL_VERSION_POLL_INTERVAL_MS)
+    const onVisibility = () => {
+        if (document.visibilityState === 'visible') void check()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+        window.clearInterval(intervalId)
+        document.removeEventListener('visibilitychange', onVisibility)
+    }
+}
 /** sessionStorage stamp of the last idle auto-reload: one per ten minutes per tab. */
 const SHELL_IDLE_RELOAD_STORAGE_KEY = 'berry:shell-idle-reload-at'
 /** After the timer fires, wait for this much quiet before reloading a visible page. */
@@ -136,6 +227,7 @@ export function usePwaUpdate() {
     const [needRefresh, setNeedRefresh] = useState(false)
     const updateSWRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null)
     const cleanupRef = useRef<(() => void) | null>(null)
+    const versionCleanupRef = useRef<(() => void) | null>(null)
     /** The registration the browser gave us: what `checkForUpdate` asks, and what the interval in `setupRegistrationUpdateChecks` asks. */
     const registrationRef = useRef<ServiceWorkerRegistration | null>(null)
     const idleReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -164,6 +256,8 @@ export function usePwaUpdate() {
             onRegistered(registration) {
                 cleanupRef.current?.()
                 cleanupRef.current = null
+                versionCleanupRef.current?.()
+                versionCleanupRef.current = null
                 registrationRef.current = registration ?? null
 
                 if (!registration) {
@@ -171,6 +265,7 @@ export function usePwaUpdate() {
                 }
 
                 cleanupRef.current = setupRegistrationUpdateChecks(registration)
+                versionCleanupRef.current = setupShellVersionUpdateChecks(registration)
             },
             onRegisterError(error) {
                 console.error('SW registration error:', error)
@@ -182,6 +277,8 @@ export function usePwaUpdate() {
         return () => {
             cleanupRef.current?.()
             cleanupRef.current = null
+            versionCleanupRef.current?.()
+            versionCleanupRef.current = null
             updateSWRef.current = null
             registrationRef.current = null
         }
