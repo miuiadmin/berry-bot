@@ -1991,3 +1991,122 @@ async fn scratchlist_crud_attachments_and_isolation() {
     hub.abort();
     db.cleanup().await;
 }
+
+/// 2.2-W2-07 / P11: HTTP 206 Range download, short-lived download ticket and
+/// cross-namespace 404 isolation.
+#[tokio::test]
+async fn download_ticket_range_206_and_cross_namespace_404() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping download_ticket_range_206_and_cross_namespace_404: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let client = Client::new();
+    let mut config = test_config(None);
+    config.blob_dir = fresh_blob_dir("range_ticket");
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let token_a = "range-ticket-user-a";
+    let token_b = "range-ticket-user-b";
+    seed_user(&db, "ns-a", "alice", token_a).await;
+    seed_user(&db, "ns-b", "bob", token_b).await;
+
+    let payload: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+    let (status, dto) = upload_raw(
+        &client,
+        &hub,
+        Some(token_a),
+        "/api/v1/files",
+        "application/pdf",
+        Some("range.pdf"),
+        &payload,
+    )
+    .await;
+    assert_eq!(status, 201, "upload as ns-a: {dto}");
+    let file_id = dto["fileId"].as_str().expect("fileId").to_string();
+    let content_path = format!("/api/v1/files/{file_id}/content");
+
+    // Range: bytes=10-19 -> 206 + Content-Range + exact slice.
+    let resp = client
+        .get(hub.url(&content_path))
+        .bearer_auth(token_a)
+        .header("Range", "bytes=10-19")
+        .send()
+        .await
+        .expect("range request");
+    assert_eq!(resp.status().as_u16(), 206);
+    assert_eq!(resp.headers()["content-range"], "bytes 10-19/1024");
+    assert_eq!(resp.headers()["accept-ranges"], "bytes");
+    assert_eq!(resp.headers()["content-length"], "10");
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), &payload[10..20]);
+
+    // Open-ended range and unsatisfiable range.
+    let resp = client
+        .get(hub.url(&content_path))
+        .bearer_auth(token_a)
+        .header("Range", "bytes=1000-")
+        .send()
+        .await
+        .expect("open range request");
+    assert_eq!(resp.status().as_u16(), 206);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), &payload[1000..]);
+    let resp = client
+        .get(hub.url(&content_path))
+        .bearer_auth(token_a)
+        .header("Range", "bytes=5000-5001")
+        .send()
+        .await
+        .expect("bad range request");
+    assert_eq!(resp.status().as_u16(), 416);
+
+    // Cross-namespace bearer and ticket minting both see 404.
+    let (status, body) = get_json(&client, &hub, &content_path, Some(token_b)).await;
+    assert_error(status, &body, 404, "file_not_found");
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/files/{file_id}/download-ticket"),
+        json!({}),
+        Some(token_b),
+    )
+    .await;
+    assert_error(status, &body, 404, "file_not_found");
+
+    // Mint a short-lived ticket and stream without a bearer header.
+    let (status, ticket_body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/files/{file_id}/download-ticket"),
+        json!({}),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "ticket: {ticket_body}");
+    let ticket = ticket_body["ticket"].as_str().expect("ticket").to_string();
+    let download_url = ticket_body["downloadUrl"].as_str().expect("downloadUrl");
+    assert!(
+        download_url.contains(&format!("ticket={ticket}")),
+        "{ticket_body}"
+    );
+    let resp = client
+        .get(hub.url(download_url))
+        .send()
+        .await
+        .expect("ticket download");
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), payload.as_slice());
+    // Tampered/unknown ticket without bearer is 401.
+    let resp = client
+        .get(hub.url(&format!(
+            "/api/v1/files/{file_id}/content?ticket=dlk_tampered"
+        )))
+        .send()
+        .await
+        .expect("tampered ticket");
+    assert_eq!(resp.status().as_u16(), 401);
+
+    hub.abort();
+    db.cleanup().await;
+}

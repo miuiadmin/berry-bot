@@ -77,4 +77,10 @@ describe('MachineHealthCard', () => {
     })
 
 
+
+    it('labels an offline machine explicitly', () => {
+        renderCard(makeMachine({ active: false }))
+        const card = screen.getByTestId('machine-health-card-machine-1')
+        expect(card.textContent).toContain('Offline')
+    })
 })
