@@ -21,11 +21,11 @@
 
 ## 2. Workspace crate 地图与依赖方向
 
-实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 18 个 crate（含 2.2 新增）：
+实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 17 个 crate（含 2.2 新增）：
 
 | crate | 角色 | 一句话职责 |
 |---|---|---|
-| `berry-bot` | 统一产品可执行文件 bin | 单一 `berry-bot`：`hub`（Berry Core）/ `runtime`（Berry Bot Runtime，原 runner）/ `import` / CLI 子命令 / 隐藏 `mcp-bridge`；按 argv0 兼容旧 `berry-hub`/`berry-runner`/`berry-importer`/`berry` 别名；一个 BuildStamp、一套固定 macOS 签名身份（`2.2-W0-12`）。 |
+| `berry-bot` | 统一产品可执行文件 bin | 单一 `berry-bot`：`hub`（Berry Core）/ `runtime`（Berry Bot Runtime，原 runner）/ `import` / CLI 子命令；按 argv0 兼容旧 `berry-hub`/`berry-runner`/`berry-importer`/`berry` 别名；一个 BuildStamp、一套固定 macOS 签名身份（`2.2-W0-12`）。 |
 | `berry-shim` | 不可变 A/B 引导壳 | 极薄启动引导器（零业务逻辑）：读 `slot-state.json` 拉起 `slots/slot-a|b/berry-bot`，A/B 候选、确认窗、失败回滚；单元名 `berry-bot-runtime-ab.service` / `com.berry.bot.runtime`。 |
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
 | `berry-domain` | 零 I/O 纯领域核 | 代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffect`（覆盖全部事件类：turn/tool/subagent/workflow/goal/plan/background/error/notice/usage/outbox）、`SessionCheckpoint` 基线、顺序无关 `CommutativeTurnEndReading`。Hub、Store、Runner、Client-Core 共用；由 `check-architecture.sh` A1 守零 I/O 红线。 |
