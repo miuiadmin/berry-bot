@@ -97,6 +97,17 @@ public func projectChatBlock(_ block: ChatBlock) -> JSONValue {
         projected["fileName"] = .string(image.fileName)
         projected["mimeType"] = image.mimeType.map { JSONValue.string($0) } ?? .null
         return .object(projected)
+    case .deliveredFile(let file):
+        projected["localId"] = localIdValue(file.localId)
+        projected["fileId"] = .string(file.fileId)
+        projected["fileName"] = .string(file.fileName)
+        projected["mimeType"] = .string(file.mimeType)
+        projected["size"] = .number(Double(file.size))
+        if let sha256 = file.sha256 { projected["sha256"] = .string(sha256) }
+        if let title = file.title { projected["title"] = .string(title) }
+        if let caption = file.caption { projected["caption"] = .string(caption) }
+        if let expiresAt = file.expiresAt { projected["expiresAt"] = .number(Double(expiresAt)) }
+        return .object(projected)
     case .agentEvent(let eventBlock):
         // The normalized AgentEvent record is wire-semantic by construction:
         // carried verbatim.

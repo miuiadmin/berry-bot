@@ -95,6 +95,8 @@ struct ChatSubBlockView: View {
             CliOutputBlockView(block: value)
         case .generatedImage(let value):
             GeneratedImageBlockView(block: value)
+        case .deliveredFile(let value):
+            DeliveredFileCardView(block: value)
         case .codexReview(let value):
             CodexReviewBlockView(block: value)
         case .toolCall(let value):

@@ -416,6 +416,7 @@ struct ChatView: View {
             viewerRoute = FileViewerRoute(sessionId: sessionId, path: path, mode: .file)
         }
         .environment(\.chatMedia, model.mediaLoader)
+        .environment(\.deliveredFileService, model.deliveredFiles)
         .environment(\.chatPresentationState, model.presentationState)
         .environment(\.berryMarkdownCache, model.markdownCache)
         .environment(\.chatInteractions, model.interactor)

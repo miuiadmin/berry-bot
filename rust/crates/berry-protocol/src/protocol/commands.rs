@@ -132,6 +132,67 @@ pub struct FileListResponse {
     pub files: Vec<FileDto>,
 }
 
+/// `POST /api/v1/files/{id}/share` request body (P11 Phase 3 scope limits).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFileShareRequest {
+    /// Link lifetime in seconds. Defaults to 24h; the hub caps it at 7 days.
+    #[serde(default, alias = "ttlSeconds")]
+    pub expires_in_seconds: Option<i64>,
+    /// Optional download cap (`1..=100000`); unlimited when omitted.
+    #[serde(default)]
+    pub max_downloads: Option<i64>,
+}
+
+/// One file share link's metadata. Never carries the plaintext token or its
+/// stored hash: the token is returned exactly once at creation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileShareLinkDto {
+    pub id: String,
+    pub file_id: String,
+    pub expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_downloads: Option<i64>,
+    pub download_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<i64>,
+    pub created_at: i64,
+    /// `active` | `revoked` | `expired` | `exhausted`.
+    pub status: String,
+}
+
+/// `POST /api/v1/files/{id}/share` response: link metadata plus the one-time
+/// plaintext token and its relative public URL (`/s/{token}`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFileShareResponse {
+    pub share: FileShareLinkDto,
+    pub token: String,
+    pub url: String,
+}
+
+/// `DELETE /api/v1/files/{id}/share/{shareId}` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileShareLinkResponse {
+    pub share: FileShareLinkDto,
+}
+
+/// `GET /api/v1/files/{id}/shares` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileShareListResponse {
+    pub shares: Vec<FileShareLinkDto>,
+}
+
+/// `GET /api/v1/files/{id}/share-audit` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileShareAuditResponse {
+    pub entries: Vec<HubAuditDto>,
+}
+
 /// `POST /api/v1/files/uploads` body: initialize a chunked upload. `size` is
 /// optional (unknown size uploads accept chunks until `complete`); `sha256`
 /// optionally pins the expected whole-file checksum; `sessionId` optionally

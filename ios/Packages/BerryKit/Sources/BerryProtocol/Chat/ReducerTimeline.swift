@@ -841,6 +841,24 @@ func reduceTimeline(_ messages: [NormalizedMessage], context: ReducerContext) ->
                     ))))
                     continue
 
+                case .deliveredFile(let file):
+                    blocks.append(BlockBox(.deliveredFile(DeliveredFileBlock(
+                        id: "\(msg.id):\(idx)",
+                        localId: msg.localId,
+                        createdAt: msg.createdAt,
+                        invokedAt: msg.invokedAt,
+                        fileId: file.fileId,
+                        fileName: file.fileName,
+                        mimeType: file.mimeType,
+                        size: file.size,
+                        sha256: file.sha256,
+                        title: file.title,
+                        caption: file.caption,
+                        expiresAt: file.expiresAt,
+                        meta: msg.meta
+                    ))))
+                    continue
+
                 case .reasoning(let reasoningContent):
                     let streamId = nonBlankStreamId(reasoningContent.streamId)
                     if let streamId, let existingBox = reasoningBlocksByStreamId[streamId] {

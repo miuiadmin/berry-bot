@@ -2110,3 +2110,368 @@ async fn download_ticket_range_206_and_cross_namespace_404() {
     hub.abort();
     db.cleanup().await;
 }
+
+/// 2.2-W2-07 / P11 Phase 3: `file_share_links` lifecycle — scoped creation,
+/// one-time token (hash-only at rest), public streaming download with Range,
+/// download cap, revoke, expiry, cross-namespace 404 and audit trail.
+#[tokio::test]
+async fn file_share_links_lifecycle_scope_audit_and_public_download() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping file_share_links_lifecycle_scope_audit_and_public_download: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let client = Client::new();
+    let mut config = test_config(None);
+    config.blob_dir = fresh_blob_dir("share_links");
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let token_a = "share-user-a";
+    let token_b = "share-user-b";
+    seed_user(&db, "ns-a", "alice", token_a).await;
+    seed_user(&db, "ns-b", "bob", token_b).await;
+
+    let payload: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    let (status, dto) = upload_raw(
+        &client,
+        &hub,
+        Some(token_a),
+        "/api/v1/files",
+        "application/pdf",
+        Some("report.pdf"),
+        &payload,
+    )
+    .await;
+    assert_eq!(status, 201, "upload as ns-a: {dto}");
+    let file_id = dto["fileId"].as_str().expect("fileId").to_string();
+    let share_base = format!("/api/v1/files/{file_id}");
+
+    // Auth required and cross-namespace isolation (404, no existence leak).
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share"),
+        json!({}),
+        None,
+    )
+    .await;
+    assert_error(status, &body, 401, "unauthorized");
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share"),
+        json!({}),
+        Some(token_b),
+    )
+    .await;
+    assert_error(status, &body, 404, "file_not_found");
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        &format!("{share_base}/shares"),
+        Some(token_b),
+    )
+    .await;
+    assert_error(status, &body, 404, "file_not_found");
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share-audit"),
+        Some(token_b),
+    )
+    .await;
+    assert_error(status, &body, 404, "file_not_found");
+
+    // Scope limits rejected at creation.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share"),
+        json!({"expiresInSeconds": 0}),
+        Some(token_a),
+    )
+    .await;
+    assert_error(status, &body, 400, "invalid_share_ttl");
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share"),
+        json!({"expiresInSeconds": 7 * 24 * 60 * 60 + 1}),
+        Some(token_a),
+    )
+    .await;
+    assert_error(status, &body, 400, "invalid_share_ttl");
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share"),
+        json!({"maxDownloads": 0}),
+        Some(token_a),
+    )
+    .await;
+    assert_error(status, &body, 400, "invalid_max_downloads");
+
+    // Default TTL is 24h; the plaintext token is returned once and only its
+    // SHA-256 hash is persisted.
+    let before = berry_hub::state::now_ms();
+    let (status, created) = post_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share"),
+        json!({}),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "create share: {created}");
+    let default_share_id = created["share"]["id"]
+        .as_str()
+        .expect("share id")
+        .to_string();
+    assert!(default_share_id.starts_with("fshr_"), "{created}");
+    let default_expires = created["share"]["expiresAt"].as_i64().expect("expiresAt");
+    assert!(
+        default_expires >= before + 24 * 60 * 60 * 1000 - 5_000
+            && default_expires <= before + 24 * 60 * 60 * 1000 + 5_000,
+        "default share ttl should be 24h: {created}"
+    );
+    assert_eq!(created["share"]["status"], "active");
+    let stored = db
+        .store
+        .get_file_share_link(&default_share_id)
+        .await
+        .expect("store share")
+        .expect("share row");
+    let default_token = created["token"].as_str().expect("token").to_string();
+    assert!(default_token.starts_with("shr_"), "{created}");
+    assert_eq!(stored.token_hash, sha256_hex(&default_token));
+    assert_ne!(stored.token_hash, default_token);
+    assert_eq!(created["url"], format!("/s/{default_token}"));
+
+    // Listing never carries the token or its hash.
+    let (status, listed) = get_json(
+        &client,
+        &hub,
+        &format!("{share_base}/shares"),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "list shares: {listed}");
+    let shares = listed["shares"].as_array().expect("shares array");
+    assert_eq!(shares.len(), 1, "{listed}");
+    assert_eq!(shares[0]["id"], default_share_id);
+    assert!(shares[0].get("token").is_none(), "{listed}");
+    assert!(shares[0].get("tokenHash").is_none(), "{listed}");
+    assert!(!listed.to_string().contains(&default_token), "{listed}");
+    assert!(!listed.to_string().contains(&stored.token_hash), "{listed}");
+
+    // Public download (no bearer) streams bytes with attachment headers.
+    let resp = client
+        .get(hub.url(&format!("/s/{default_token}")))
+        .send()
+        .await
+        .expect("public share download");
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.headers()["accept-ranges"], "bytes");
+    let disposition = resp.headers()["content-disposition"].to_str().unwrap();
+    assert!(disposition.starts_with("attachment;"), "{disposition}");
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), payload.as_slice());
+
+    // Unknown/tampered token is 404.
+    let (status, body) = get_json(&client, &hub, "/s/shr_tampered", None).await;
+    assert_error(status, &body, 404, "share_not_found");
+
+    // Range 206 works through the public share link too.
+    let resp = client
+        .get(hub.url(&format!("/s/{default_token}")))
+        .header("Range", "bytes=10-19")
+        .send()
+        .await
+        .expect("share range download");
+    assert_eq!(resp.status().as_u16(), 206);
+    assert_eq!(resp.headers()["content-range"], "bytes 10-19/4096");
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), &payload[10..20]);
+
+    // Download cap: maxDownloads=2 allows two responses, the third is 410.
+    let (status, capped) = post_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share"),
+        json!({"expiresInSeconds": 3600, "maxDownloads": 2}),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "create capped share: {capped}");
+    assert_eq!(capped["share"]["maxDownloads"], 2);
+    let capped_id = capped["share"]["id"]
+        .as_str()
+        .expect("share id")
+        .to_string();
+    let capped_token = capped["token"].as_str().expect("token").to_string();
+    for attempt in 0..2 {
+        let resp = client
+            .get(hub.url(&format!("/s/{capped_token}")))
+            .send()
+            .await
+            .expect("capped download");
+        assert_eq!(resp.status().as_u16(), 200, "download attempt {attempt}");
+        assert_eq!(resp.bytes().await.unwrap().len(), payload.len());
+    }
+    let (status, body) = get_json(&client, &hub, &format!("/s/{capped_token}"), None).await;
+    assert_error(status, &body, 410, "share_exhausted");
+    let capped_row = db
+        .store
+        .get_file_share_link(&capped_id)
+        .await
+        .expect("fetch capped share")
+        .expect("capped share row");
+    assert_eq!(capped_row.download_count, 2);
+
+    // Revoke: 410 afterwards, idempotent repeat, wrong file/share -> 404.
+    let (status, revoked) = delete_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share/{capped_id}"),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "revoke share: {revoked}");
+    assert!(revoked["share"]["revokedAt"].is_number(), "{revoked}");
+    assert_eq!(revoked["share"]["status"], "revoked");
+    let (status, body) = get_json(&client, &hub, &format!("/s/{capped_token}"), None).await;
+    assert_error(status, &body, 410, "share_revoked");
+    let (status, again) = delete_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share/{capped_id}"),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "repeat revoke: {again}");
+    assert_eq!(again["share"]["revokedAt"], revoked["share"]["revokedAt"]);
+    let (status, body) = delete_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share/{capped_id}"),
+        Some(token_b),
+    )
+    .await;
+    assert_error(status, &body, 404, "file_not_found");
+    let (status, body) = delete_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share/fshr_missing"),
+        Some(token_a),
+    )
+    .await;
+    assert_error(status, &body, 404, "share_not_found");
+
+    // Expired share link (inserted directly) -> 410 share_expired.
+    let expired_token = "shr_expired_fixture";
+    db.store
+        .insert_file_share_link(berry_store::NewFileShareLink {
+            id: "fshr_expired_fixture".to_string(),
+            file_id: file_id.clone(),
+            namespace: "ns-a".to_string(),
+            created_by_user_id: None,
+            token_hash: sha256_hex(expired_token),
+            expires_at: berry_hub::state::now_ms() - 5_000,
+            max_downloads: None,
+        })
+        .await
+        .expect("insert expired share");
+    let (status, body) = get_json(&client, &hub, &format!("/s/{expired_token}"), None).await;
+    assert_error(status, &body, 410, "share_expired");
+
+    // A share never outlives the file's own expiry (`ttlSeconds=600`).
+    let (status, short_dto) = upload_raw(
+        &client,
+        &hub,
+        Some(token_a),
+        "/api/v1/files?ttlSeconds=600",
+        "text/plain",
+        Some("short.txt"),
+        b"short-lived",
+    )
+    .await;
+    assert_eq!(status, 201, "short-lived upload: {short_dto}");
+    let short_id = short_dto["fileId"].as_str().expect("fileId").to_string();
+    let (status, short_share) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/files/{short_id}/share"),
+        json!({}),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "short-lived share: {short_share}");
+    let file_expires = short_dto["expiresAt"].as_i64().expect("file expiresAt");
+    let share_expires = short_share["share"]["expiresAt"]
+        .as_i64()
+        .expect("share expiresAt");
+    assert!(
+        share_expires <= file_expires,
+        "share expiry {share_expires} must not exceed file expiry {file_expires}"
+    );
+
+    // Audit trail: create / download / revoke rows for this file, no token.
+    let (status, audit) = get_json(
+        &client,
+        &hub,
+        &format!("{share_base}/share-audit?limit=50"),
+        Some(token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "share audit: {audit}");
+    let entries = audit["entries"].as_array().expect("audit entries");
+    for action in [
+        "file.share.create",
+        "file.share.download",
+        "file.share.revoke",
+    ] {
+        assert!(
+            entries.iter().any(|entry| entry["action"] == action),
+            "missing audit action {action}: {audit}"
+        );
+    }
+    for entry in entries {
+        assert_eq!(entry["target"], format!("file:{file_id}"));
+    }
+    assert!(!audit.to_string().contains(&default_token), "{audit}");
+    assert!(!audit.to_string().contains(&capped_token), "{audit}");
+    // Admin hub audit endpoint sees the same share rows.
+    let (status, hub_audit) = get_json(
+        &client,
+        &hub,
+        "/api/v1/hub/audit?limit=200",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "hub audit: {hub_audit}");
+    let all = hub_audit["entries"].as_array().expect("hub audit entries");
+    assert!(
+        all.iter()
+            .any(|entry| entry["action"] == "file.share.create"
+                && entry["target"] == format!("file:{file_id}")),
+        "hub audit should include share create: {hub_audit}"
+    );
+
+    // Deleting the file makes its still-active links 404 file_not_found.
+    let (status, body) = delete_json(
+        &client,
+        &hub,
+        &format!("/api/v1/files/{file_id}"),
+        Some(token_a),
+    )
+    .await;
+    assert!(
+        status == 204 || status == 200,
+        "delete file: {status} {body}"
+    );
+    let (status, body) = get_json(&client, &hub, &format!("/s/{default_token}"), None).await;
+    assert_error(status, &body, 404, "file_not_found");
+
+    hub.abort();
+    db.cleanup().await;
+}

@@ -8,10 +8,13 @@
 //! - [`attachments`]: prompt/draft/scratchlist attachment resolution & runner `FileGrant`s
 //! - [`relay`]: file records CRUD, `PATCH /api/v1/files/{id}`, `POST /api/v1/session-tools/files/deliver`
 //!   (`artifact.file`), `grant` and session file listing
+//! - [`share`]: Phase 3 time-limited, revocable public share links
+//!   (`/api/v1/files/{id}/share`, `GET /s/{token}`) with audit trail
 
 mod attachments;
 mod download;
 mod relay;
+mod share;
 mod upload;
 mod validation;
 
@@ -114,15 +117,17 @@ pub use relay::{
     delete_file, deliver_file, deliver_session_file, get_file, grant_file, list_files,
     list_session_files, patch_file,
 };
+pub use share::{create_share, download_share, list_shares, revoke_share, share_audit};
 pub use upload::{abort_upload, complete_upload, init_upload, upload_chunk, upload_file};
 pub use validation::{
     check_mime_allowed, is_valid_file_id, normalize_mime, percent_decode, read_limited_body,
     validate_filename,
 };
 
-/// File / attachment / scratchlist / delivery routes (F-01..F-05, P11).
+/// File / attachment / scratchlist / share / delivery routes (F-01..F-05, P11).
 /// Registered without an axum `DefaultBodyLimit` because upload/chunk handlers
-/// enforce `BERRY_MAX_UPLOAD_BYTES` / `BERRY_UPLOAD_CHUNK_BYTES` directly.
+/// read the raw `Body` themselves with the configured `BERRY_MAX_UPLOAD_BYTES` /
+/// `BERRY_UPLOAD_CHUNK_BYTES` limits (mapping overflow to 413).
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -138,6 +143,11 @@ pub fn router() -> Router<AppState> {
             "/api/v1/files/{id}/download-ticket",
             post(create_download_ticket),
         )
+        .route("/api/v1/files/{id}/share", post(create_share))
+        .route("/api/v1/files/{id}/shares", get(list_shares))
+        .route("/api/v1/files/{id}/share/{share_id}", delete(revoke_share))
+        .route("/api/v1/files/{id}/share-audit", get(share_audit))
+        .route("/s/{token}", get(download_share))
         .route(berry_tools::routes::FILES_UPLOADS, post(init_upload))
         .route(berry_tools::routes::FILES_UPLOAD_CHUNK, put(upload_chunk))
         .route(

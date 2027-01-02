@@ -172,6 +172,17 @@ import { ApiError, ApiTimeoutError, FIRST_PAINT_MIN_CONVERSATION, GENERATED_IMAG
 import type { GeneratedImageRequestOptions, ListResponse, MessagesPageOptions, PrefetchedPage, RangePageIntent, TimelineRangeIntent, TimelineScope } from './clientTypes'
 import { ApiClientBase } from './clientBase'
 
+export type FileShareLinkDto = {
+    id: string
+    fileId: string
+    expiresAt: number
+    maxDownloads?: number | null
+    downloadCount: number
+    revokedAt?: number | null
+    createdAt: number
+    status: string
+}
+
 export class ApiClientMessages extends ApiClientBase {
     async importDshSessions(payload: { sessionIds: string[]; cwd?: string | null; machineId?: string | null; model?: string | null; modelReasoningEffort?: string | null; permissionMode?: PermissionMode }): Promise<DshImportSessionsResponse> {
         return await this.request<DshImportSessionsResponse>('/api/dsh/import-sessions', {
@@ -1282,6 +1293,87 @@ export class ApiClientMessages extends ApiClientBase {
             throw new ApiError(`HTTP ${res.status}`, res.status, code, body)
         }
         return await res.json() as { file: Record<string, unknown> }
+    }
+
+    /**
+     * Create a time-limited, revocable public share link for a delivered file
+     * (`POST /api/v1/files/{id}/share`, P11 Phase 3). The plaintext `token` is
+     * returned once; `url` is resolved to an absolute `/s/{token}` link.
+     */
+    async createFileShare(
+        fileId: string,
+        options: { expiresInSeconds?: number; maxDownloads?: number } = {}
+    ): Promise<{ share: FileShareLinkDto; token: string; url: string }> {
+        const headers = new Headers({ 'content-type': 'application/json' })
+        const liveToken = this.getToken ? this.getToken() : null
+        const authToken = liveToken ?? this.token
+        if (authToken) {
+            headers.set('authorization', `Bearer ${authToken}`)
+        }
+        const base = isCoreModeEnabled()
+            ? resolveCoreConfig().httpBase.replace(/\/+$/, '')
+            : (this.getActiveTransportOrigin() ?? '').replace(/\/+$/, '')
+        const payload: { expiresInSeconds?: number; maxDownloads?: number } = {}
+        if (options.expiresInSeconds !== undefined) payload.expiresInSeconds = options.expiresInSeconds
+        if (options.maxDownloads !== undefined) payload.maxDownloads = options.maxDownloads
+        const url = `${base}/api/v1/files/${encodeURIComponent(fileId)}/share`
+        const res = await fetchThroughAuthProxy(url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+        })
+        if (!res.ok) {
+            const body = await res.text().catch(() => undefined)
+            const code = body ? parseErrorCode(body) : undefined
+            throw new ApiError(`HTTP ${res.status}`, res.status, code, body)
+        }
+        const data = await res.json() as { share: FileShareLinkDto; token: string; url: string }
+        const resolveRel = (path: string) => (path.startsWith('http://') || path.startsWith('https://'))
+            ? path
+            : `${base}${path.startsWith('/') ? '' : '/'}${path}`
+        return { ...data, url: resolveRel(data.url) }
+    }
+
+    /** List share-link metadata for a file (`GET /api/v1/files/{id}/shares`). */
+    async listFileShares(fileId: string): Promise<{ shares: FileShareLinkDto[] }> {
+        const headers = new Headers()
+        const liveToken = this.getToken ? this.getToken() : null
+        const authToken = liveToken ?? this.token
+        if (authToken) {
+            headers.set('authorization', `Bearer ${authToken}`)
+        }
+        const base = isCoreModeEnabled()
+            ? resolveCoreConfig().httpBase.replace(/\/+$/, '')
+            : (this.getActiveTransportOrigin() ?? '').replace(/\/+$/, '')
+        const url = `${base}/api/v1/files/${encodeURIComponent(fileId)}/shares`
+        const res = await fetchThroughAuthProxy(url, { method: 'GET', headers })
+        if (!res.ok) {
+            const body = await res.text().catch(() => undefined)
+            const code = body ? parseErrorCode(body) : undefined
+            throw new ApiError(`HTTP ${res.status}`, res.status, code, body)
+        }
+        return await res.json() as { shares: FileShareLinkDto[] }
+    }
+
+    /** Revoke a share link (`DELETE /api/v1/files/{id}/share/{shareId}`). */
+    async revokeFileShare(fileId: string, shareId: string): Promise<{ share: FileShareLinkDto }> {
+        const headers = new Headers()
+        const liveToken = this.getToken ? this.getToken() : null
+        const authToken = liveToken ?? this.token
+        if (authToken) {
+            headers.set('authorization', `Bearer ${authToken}`)
+        }
+        const base = isCoreModeEnabled()
+            ? resolveCoreConfig().httpBase.replace(/\/+$/, '')
+            : (this.getActiveTransportOrigin() ?? '').replace(/\/+$/, '')
+        const url = `${base}/api/v1/files/${encodeURIComponent(fileId)}/share/${encodeURIComponent(shareId)}`
+        const res = await fetchThroughAuthProxy(url, { method: 'DELETE', headers })
+        if (!res.ok) {
+            const body = await res.text().catch(() => undefined)
+            const code = body ? parseErrorCode(body) : undefined
+            throw new ApiError(`HTTP ${res.status}`, res.status, code, body)
+        }
+        return await res.json() as { share: FileShareLinkDto }
     }
 
 }

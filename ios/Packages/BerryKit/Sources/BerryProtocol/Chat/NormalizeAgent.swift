@@ -1039,6 +1039,36 @@ func normalizeAgentRecord(
             )
         }
 
+        if dataType == "delivered-file" {
+            guard let fileId = asString(jsCoalesce(data["fileId"], data["file_id"])), !fileId.isEmpty else { return nil }
+            let uuid = asString(data["id"]) ?? messageId
+            let rawSize = data["size"]?.numberValue ?? 0
+            let size = Int64(max(0, rawSize.rounded(.towardZero)))
+            let rawExpires = asNumber(jsCoalesce(data["expiresAt"], data["expires_at"]))
+            let expiresAt = rawExpires.map { Int($0.rounded(.towardZero)) }
+            let fileName = asString(jsCoalesce(data["fileName"], data["file_name"], data["filename"])) ?? fileId
+            let mimeType = asString(jsCoalesce(data["mimeType"], data["mime_type"])) ?? "application/octet-stream"
+            return NormalizedMessage(
+                id: messageId,
+                localId: localId,
+                createdAt: createdAt,
+                content: .agent([.deliveredFile(DeliveredFileContent(
+                    fileId: fileId,
+                    fileName: fileName,
+                    mimeType: mimeType,
+                    size: size,
+                    sha256: asString(data["sha256"]),
+                    title: asString(data["title"]),
+                    caption: asString(data["caption"]),
+                    expiresAt: expiresAt,
+                    uuid: uuid,
+                    parentUUID: nil
+                ))]),
+                isSidechain: false,
+                meta: meta
+            )
+        }
+
         if dataType == "error", let message = data["message"]?.stringValue {
             return NormalizedMessage(
                 id: messageId,

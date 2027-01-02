@@ -182,6 +182,29 @@ impl Store {
         .await?;
         rows.iter().map(row_to_audit).collect()
     }
+
+    /// Newest-first audit rows for one `target` whose `action` starts with
+    /// `action_prefix` (used by the file-share audit listing).
+    pub async fn list_hub_audit_for_target(
+        &self,
+        target: &str,
+        action_prefix: &str,
+        limit: i64,
+    ) -> Result<Vec<HubAuditRow>> {
+        let limit = limit.clamp(1, 500);
+        let pattern = format!("{action_prefix}%");
+        let rows = sqlx::query(
+            "SELECT id, actor, action, target, detail, created_at FROM hub_audit \
+             WHERE target = ? AND action LIKE ? \
+             ORDER BY created_at DESC, id DESC LIMIT ?",
+        )
+        .bind(target)
+        .bind(&pattern)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(row_to_audit).collect()
+    }
 }
 
 async fn insert_audit_tx(

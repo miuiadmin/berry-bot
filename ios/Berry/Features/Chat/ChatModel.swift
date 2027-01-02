@@ -211,6 +211,7 @@ final class ChatModel {
     let dictation: DictationController
     @ObservationIgnored private let pipeline = ChatPipeline()
     @ObservationIgnored let mediaLoader: GeneratedMediaLoader
+    @ObservationIgnored let deliveredFiles: DeliveredFileService
     @ObservationIgnored let presentationState = ChatPresentationState()
     @ObservationIgnored let markdownCache = MarkdownRenderCache()
     @ObservationIgnored private var previousMarkdownSources: Set<String> = []
@@ -251,6 +252,7 @@ final class ChatModel {
             recorder: AVAudioRecorderDictation()
         )
         self.mediaLoader = GeneratedMediaLoader(api: session.api, sessionId: sessionId)
+        self.deliveredFiles = DeliveredFileService(api: session.api)
         self.scratchlistAttachments = ScratchlistAttachmentLoader(api: session.api, sessionId: sessionId)
         self.header = ChatHeaderUI(
             title: String(sessionId.prefix(8)),

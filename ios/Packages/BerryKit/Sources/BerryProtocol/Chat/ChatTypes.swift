@@ -466,6 +466,44 @@ public struct GeneratedImageContent: Equatable, Sendable {
     }
 }
 
+/// Port of `DeliveredFileContent` (`artifact.file` delivered file card, P11).
+public struct DeliveredFileContent: Equatable, Sendable {
+    public var fileId: String
+    public var fileName: String
+    public var mimeType: String
+    public var size: Int64
+    public var sha256: String?
+    public var title: String?
+    public var caption: String?
+    public var expiresAt: Int?
+    public var uuid: String
+    public var parentUUID: String?
+
+    public init(
+        fileId: String,
+        fileName: String,
+        mimeType: String,
+        size: Int64,
+        sha256: String? = nil,
+        title: String? = nil,
+        caption: String? = nil,
+        expiresAt: Int? = nil,
+        uuid: String,
+        parentUUID: String? = nil
+    ) {
+        self.fileId = fileId
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.size = size
+        self.sha256 = sha256
+        self.title = title
+        self.caption = caption
+        self.expiresAt = expiresAt
+        self.uuid = uuid
+        self.parentUUID = parentUUID
+    }
+}
+
 /// Port of `InlineMediaSource` (web/src/chat/inlineMediaSource.ts).
 public struct InlineMediaSource: Equatable, Sendable {
     public enum Ingress: String, Equatable, Sendable {
@@ -583,6 +621,7 @@ public enum NormalizedAgentContent: Equatable, Sendable {
     case toolCall(ToolUseContent)
     case toolResult(ToolResultContent)
     case generatedImage(GeneratedImageContent)
+    case deliveredFile(DeliveredFileContent)
     case codexReview(review: CodexReview, uuid: String, parentUUID: String?)
     case summary(String)
     case sidechain(SidechainContent)
@@ -620,6 +659,7 @@ public enum NormalizedAgentContent: Equatable, Sendable {
         case .toolCall(let value): return value.uuid
         case .toolResult(let value): return value.uuid
         case .generatedImage(let value): return value.uuid
+        case .deliveredFile(let value): return value.uuid
         case .codexReview(_, let uuid, _): return uuid
         case .summary: return nil
         case .sidechain(let value): return value.uuid
@@ -632,6 +672,7 @@ public enum NormalizedAgentContent: Equatable, Sendable {
         case .toolCall(let value): return value.parentUUID
         case .toolResult(let value): return value.parentUUID
         case .generatedImage(let value): return value.parentUUID
+        case .deliveredFile(let value): return value.parentUUID
         case .codexReview(_, _, let parentUUID): return parentUUID
         case .summary: return nil
         case .sidechain(let value): return value.parentUUID
@@ -865,6 +906,22 @@ public struct GeneratedImageBlock: Equatable, Sendable {
     public var meta: JSONValue?
 }
 
+public struct DeliveredFileBlock: Equatable, Sendable {
+    public var id: String
+    public var localId: String?
+    public var createdAt: Int
+    public var invokedAt: Int?
+    public var fileId: String
+    public var fileName: String
+    public var mimeType: String
+    public var size: Int64
+    public var sha256: String?
+    public var title: String?
+    public var caption: String?
+    public var expiresAt: Int?
+    public var meta: JSONValue?
+}
+
 public struct AgentEventBlock: Equatable, Sendable {
     public var id: String
     public var createdAt: Int
@@ -896,6 +953,7 @@ public enum ChatBlock: Equatable, Sendable {
     case cliOutput(CliOutputBlock)
     case toolCall(ToolCallBlock)
     case generatedImage(GeneratedImageBlock)
+    case deliveredFile(DeliveredFileBlock)
     case agentEvent(AgentEventBlock)
 
     /// The TS `kind` discriminator string.
@@ -908,6 +966,7 @@ public enum ChatBlock: Equatable, Sendable {
         case .cliOutput: return "cli-output"
         case .toolCall: return "tool-call"
         case .generatedImage: return "generated-image"
+        case .deliveredFile: return "delivered-file"
         case .agentEvent: return "agent-event"
         }
     }
@@ -921,6 +980,7 @@ public enum ChatBlock: Equatable, Sendable {
         case .cliOutput(let block): return block.id
         case .toolCall(let block): return block.id
         case .generatedImage(let block): return block.id
+        case .deliveredFile(let block): return block.id
         case .agentEvent(let block): return block.id
         }
     }
@@ -934,6 +994,7 @@ public enum ChatBlock: Equatable, Sendable {
         case .cliOutput(let block): return block.createdAt
         case .toolCall(let block): return block.createdAt
         case .generatedImage(let block): return block.createdAt
+        case .deliveredFile(let block): return block.createdAt
         case .agentEvent(let block): return block.createdAt
         }
     }
@@ -947,6 +1008,7 @@ public enum ChatBlock: Equatable, Sendable {
         case .cliOutput(let block): return block.invokedAt
         case .toolCall(let block): return block.invokedAt
         case .generatedImage(let block): return block.invokedAt
+        case .deliveredFile(let block): return block.invokedAt
         case .agentEvent(let block): return block.invokedAt
         }
     }

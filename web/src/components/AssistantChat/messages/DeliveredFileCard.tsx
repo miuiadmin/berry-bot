@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '@/api/client'
 import type { DeliveredFileBlock } from '@/chat/types'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
+import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 
 type MediaKind = 'video' | 'image' | 'audio' | 'file'
 
@@ -95,7 +96,7 @@ function formatExpiry(expiresAt: number | null, pinned: boolean): string | null 
 export function DeliveredFileCard(props: { block: DeliveredFileBlock }) {
     const ctx = useHappyChatContext()
     const { block } = props
-    const [busy, setBusy] = useState<'download' | 'preview' | 'pin' | null>(null)
+    const [busy, setBusy] = useState<'download' | 'preview' | 'pin' | 'share' | 'revoke' | null>(null)
     const [pinned, setPinned] = useState<boolean>(block.expiresAt === null)
     const [expired, setExpired] = useState<boolean>(
         block.expiresAt !== null && block.expiresAt <= Date.now()
@@ -108,6 +109,8 @@ export function DeliveredFileCard(props: { block: DeliveredFileBlock }) {
     const mediaRetryRef = useRef<number>(0)
     const apiRef = useRef(ctx.api)
     apiRef.current = ctx.api
+    const [share, setShare] = useState<{ id: string; url: string; expiresAt: number } | null>(null)
+    const { copied: linkCopied, copy: copyLink } = useCopyToClipboard()
 
     const mediaKind = resolveMediaKind(block)
     const isInlineMedia = mediaKind !== 'file'
@@ -229,6 +232,43 @@ export function DeliveredFileCard(props: { block: DeliveredFileBlock }) {
             setBusy(null)
         }
     }, [busy, expired, pinned, ctx.api, block.fileId])
+
+    const handleCreateShare = useCallback(async () => {
+        if (busy || expired) return
+        setBusy('share')
+        setErrorText(null)
+        try {
+            const created = await ctx.api.createFileShare(block.fileId)
+            setShare({ id: created.share.id, url: created.url, expiresAt: created.share.expiresAt })
+            const copiedUrl = await copyLink(created.url)
+            if (!copiedUrl) {
+                setErrorText('已生成限时链接，请手动复制')
+            }
+        } catch (err) {
+            if (err instanceof ApiError && err.status === 404) {
+                setExpired(true)
+                setErrorText('文件已过期或已被清理')
+            } else {
+                setErrorText(err instanceof Error ? err.message : '生成限时链接失败')
+            }
+        } finally {
+            setBusy(null)
+        }
+    }, [busy, expired, ctx.api, block.fileId, copyLink])
+
+    const handleRevokeShare = useCallback(async () => {
+        if (!share || busy) return
+        setBusy('revoke')
+        setErrorText(null)
+        try {
+            await ctx.api.revokeFileShare(block.fileId, share.id)
+            setShare(null)
+        } catch (err) {
+            setErrorText(err instanceof Error ? err.message : '撤销限时链接失败')
+        } finally {
+            setBusy(null)
+        }
+    }, [busy, share, ctx.api, block.fileId])
 
     return (
         <div
@@ -358,7 +398,45 @@ export function DeliveredFileCard(props: { block: DeliveredFileBlock }) {
                         {busy === 'pin' ? '保存中…' : (pinned ? '已钉住' : '永久保留')}
                     </button>
                 ) : null}
+                {!expired ? (
+                    <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void handleCreateShare()}
+                        className="inline-flex items-center justify-center rounded-lg border border-[var(--app-border)] bg-transparent px-2.5 py-1.5 text-xs font-medium text-[var(--app-hint)] transition-colors hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)] disabled:opacity-45"
+                    >
+                        {busy === 'share'
+                            ? '生成中…'
+                            : share
+                                ? (linkCopied ? '已复制链接' : '复制限时链接')
+                                : '复制限时链接'}
+                    </button>
+                ) : null}
             </div>
+
+            {share && !expired ? (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[var(--app-hint)]">
+                    <span data-testid="delivered-file-share-status">
+                        限时链接有效至 {new Date(share.expiresAt).toLocaleString()}
+                    </span>
+                    <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void copyLink(share.url)}
+                        className="rounded-md border border-[var(--app-border)] px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:opacity-45"
+                    >
+                        {linkCopied ? '已复制' : '复制链接'}
+                    </button>
+                    <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void handleRevokeShare()}
+                        className="rounded-md border border-[var(--app-border)] px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--app-subtle-bg)] disabled:opacity-45"
+                    >
+                        {busy === 'revoke' ? '撤销中…' : '撤销链接'}
+                    </button>
+                </div>
+            ) : null}
 
             {errorText ? (
                 <div className="mt-1.5 text-xs text-red-600 dark:text-red-400">

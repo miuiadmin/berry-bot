@@ -14014,6 +14014,106 @@
       "title": "CreateDraftRequest",
       "type": "object"
     },
+    "CreateFileShareRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/files/{id}/share` request body (P11 Phase 3 scope limits).",
+      "properties": {
+        "expiresInSeconds": {
+          "default": null,
+          "description": "Link lifetime in seconds. Defaults to 24h; the hub caps it at 7 days.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxDownloads": {
+          "default": null,
+          "description": "Optional download cap (`1..=100000`); unlimited when omitted.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "CreateFileShareRequest",
+      "type": "object"
+    },
+    "CreateFileShareResponse": {
+      "$defs": {
+        "FileShareLinkDto": {
+          "description": "One file share link's metadata. Never carries the plaintext token or its\nstored hash: the token is returned exactly once at creation.",
+          "properties": {
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "downloadCount": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "expiresAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "fileId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "maxDownloads": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "revokedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "`active` | `revoked` | `expired` | `exhausted`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "fileId",
+            "expiresAt",
+            "downloadCount",
+            "createdAt",
+            "status"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/files/{id}/share` response: link metadata plus the one-time\nplaintext token and its relative public URL (`/s/{token}`).",
+      "properties": {
+        "share": {
+          "$ref": "#/$defs/FileShareLinkDto"
+        },
+        "token": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "share",
+        "token",
+        "url"
+      ],
+      "title": "CreateFileShareResponse",
+      "type": "object"
+    },
     "CreateSessionRequest": {
       "$defs": {
         "SessionWorkspace": {
@@ -21576,6 +21676,244 @@
         "files"
       ],
       "title": "FileListResponse",
+      "type": "object"
+    },
+    "FileShareAuditResponse": {
+      "$defs": {
+        "HubAuditDto": {
+          "description": "One `hub_audit` row (`GET /api/v1/hub/audit`).",
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "actor": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "detail": {
+              "default": null
+            },
+            "id": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "actor",
+            "action",
+            "target",
+            "createdAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /api/v1/files/{id}/share-audit` response.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/HubAuditDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "title": "FileShareAuditResponse",
+      "type": "object"
+    },
+    "FileShareLinkDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One file share link's metadata. Never carries the plaintext token or its\nstored hash: the token is returned exactly once at creation.",
+      "properties": {
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "downloadCount": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "expiresAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "fileId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "maxDownloads": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "revokedAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`active` | `revoked` | `expired` | `exhausted`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "fileId",
+        "expiresAt",
+        "downloadCount",
+        "createdAt",
+        "status"
+      ],
+      "title": "FileShareLinkDto",
+      "type": "object"
+    },
+    "FileShareLinkResponse": {
+      "$defs": {
+        "FileShareLinkDto": {
+          "description": "One file share link's metadata. Never carries the plaintext token or its\nstored hash: the token is returned exactly once at creation.",
+          "properties": {
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "downloadCount": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "expiresAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "fileId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "maxDownloads": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "revokedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "`active` | `revoked` | `expired` | `exhausted`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "fileId",
+            "expiresAt",
+            "downloadCount",
+            "createdAt",
+            "status"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`DELETE /api/v1/files/{id}/share/{shareId}` response.",
+      "properties": {
+        "share": {
+          "$ref": "#/$defs/FileShareLinkDto"
+        }
+      },
+      "required": [
+        "share"
+      ],
+      "title": "FileShareLinkResponse",
+      "type": "object"
+    },
+    "FileShareListResponse": {
+      "$defs": {
+        "FileShareLinkDto": {
+          "description": "One file share link's metadata. Never carries the plaintext token or its\nstored hash: the token is returned exactly once at creation.",
+          "properties": {
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "downloadCount": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "expiresAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "fileId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "maxDownloads": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "revokedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "`active` | `revoked` | `expired` | `exhausted`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "fileId",
+            "expiresAt",
+            "downloadCount",
+            "createdAt",
+            "status"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /api/v1/files/{id}/shares` response.",
+      "properties": {
+        "shares": {
+          "items": {
+            "$ref": "#/$defs/FileShareLinkDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "shares"
+      ],
+      "title": "FileShareListResponse",
       "type": "object"
     },
     "ForkSessionRequest": {

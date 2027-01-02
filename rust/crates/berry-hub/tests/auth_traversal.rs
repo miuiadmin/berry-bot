@@ -161,6 +161,11 @@ const ROUTES: &[RouteSpec] = routes![
     ("DELETE", "/api/v1/files/{id}", Human),
     ("GET", "/api/v1/files/{id}/content", Human),
     ("POST", "/api/v1/files/{id}/download-ticket", Human),
+    ("POST", "/api/v1/files/{id}/share", Human),
+    ("GET", "/api/v1/files/{id}/shares", Human),
+    ("DELETE", "/api/v1/files/{id}/share/{share_id}", Human),
+    ("GET", "/api/v1/files/{id}/share-audit", Human),
+    ("GET", "/s/{token}", Public),
     ("POST", "/api/v1/files/uploads", AnyCaller),
     (
         "PUT",
@@ -434,9 +439,50 @@ const ROUTE_SOURCES: &[(&str, &str)] = &[
     ("files/mod.rs", include_str!("../src/files/mod.rs")),
 ];
 
+/// Paths registered through `berry_tools::routes::*` constants (single source
+/// of the Hub REST templates). Kept beside the literal extraction so both the
+/// constant-registered and literal-registered routes land in the inventory.
+fn route_const_path(name: &str) -> Option<&'static str> {
+    use berry_tools::routes as r;
+    Some(match name {
+        "TOOLS_CALL" => r::TOOLS_CALL,
+        "TOOLS_CATALOG" => r::TOOLS_CATALOG,
+        "MCP_CATALOG" => r::MCP_CATALOG,
+        "MCP_APPROVALS" => r::MCP_APPROVALS,
+        "MCP" => r::MCP,
+        "SESSION_TITLE" => r::SESSION_TITLE,
+        "SESSION_TOOL_JOBS" => r::SESSION_TOOL_JOBS,
+        "SESSION_TOOL_NOTIFY" => r::SESSION_TOOL_NOTIFY,
+        "SESSION_TOOL_FILES" => r::SESSION_TOOL_FILES,
+        "SESSION_TOOL_FILES_DELIVER" => r::SESSION_TOOL_FILES_DELIVER,
+        "SESSION_TOOL_FILE_GRANT" => r::SESSION_TOOL_FILE_GRANT,
+        "PEER_SESSIONS" => r::PEER_SESSIONS,
+        "PEER_SESSION" => r::PEER_SESSION,
+        "PEER_SESSION_MESSAGE" => r::PEER_SESSION_MESSAGE,
+        "SESSION_TASKS" => r::SESSION_TASKS,
+        "SESSION_TASK" => r::SESSION_TASK,
+        "SESSION_TASK_RUN" => r::SESSION_TASK_RUN,
+        "SESSION_PERMISSION" => r::SESSION_PERMISSION,
+        "SESSION_QUESTION" => r::SESSION_QUESTION,
+        "SESSION_GOAL" => r::SESSION_GOAL,
+        "BOT_ITEMS" => r::BOT_ITEMS,
+        "MACHINES" => r::MACHINES,
+        "SEARCH" => r::SEARCH,
+        "SESSION_DIRECTORY" => r::SESSION_DIRECTORY,
+        "FILES" => r::FILES,
+        "FILES_UPLOADS" => r::FILES_UPLOADS,
+        "FILES_UPLOAD_CHUNK" => r::FILES_UPLOAD_CHUNK,
+        "FILES_UPLOAD_COMPLETE" => r::FILES_UPLOAD_COMPLETE,
+        "FILES_UPLOAD_ABORT" => r::FILES_UPLOAD_ABORT,
+        "FILE_CONTENT" => r::FILE_CONTENT,
+        _ => return None,
+    })
+}
+
 fn extract_route_literals(source: &str) -> Vec<String> {
     let mut out = Vec::new();
     let needle = ".route(";
+    let const_prefix = "berry_tools::routes::";
     let mut cursor = 0;
     while let Some(relative) = source[cursor..].find(needle) {
         let mut index = cursor + relative + needle.len();
@@ -450,6 +496,7 @@ fn extract_route_literals(source: &str) -> Vec<String> {
                 let literal = &source[start..start + end];
                 if literal.starts_with("/api/v1")
                     || literal.starts_with("/ws/v1")
+                    || literal.starts_with("/s/")
                     || literal == "/health"
                     || literal == "/metrics"
                 {
@@ -458,6 +505,19 @@ fn extract_route_literals(source: &str) -> Vec<String> {
                 cursor = start + end + 1;
                 continue;
             }
+        }
+        if source[index..].starts_with(const_prefix) {
+            let name_start = index + const_prefix.len();
+            let name_end = source[name_start..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .map(|rel| name_start + rel)
+                .unwrap_or(source.len());
+            let name = &source[name_start..name_end];
+            if let Some(path) = route_const_path(name) {
+                out.push(path.to_string());
+            }
+            cursor = name_end;
+            continue;
         }
         cursor += relative + needle.len();
     }
@@ -666,6 +726,8 @@ fn expand_path(template: &str, tool_caller: bool, session_id: &str) -> String {
         "{client_message_id}",
         "{message_id}",
         "{draft_id}",
+        "{share_id}",
+        "{token}",
         "{run_id}",
         "{code}",
         "{index}",
@@ -677,6 +739,7 @@ fn expand_path(template: &str, tool_caller: bool, session_id: &str) -> String {
             "{agent}" => "claude",
             "{gateway}" => "default",
             "{*tail}" => "v1",
+            "{token}" => "shr_missing",
             _ => "missing-id",
         };
         path = path.replace(placeholder, replacement);

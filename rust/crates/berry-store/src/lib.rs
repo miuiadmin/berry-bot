@@ -15,6 +15,7 @@ mod devices;
 mod drafts;
 mod error;
 mod events;
+mod file_shares;
 mod files;
 mod fork;
 pub mod ingest_metrics;
@@ -61,6 +62,7 @@ pub use checkpoints::{EpochCutRow, PROJECTION_CHECKPOINT_VERSION, SessionStateBl
 pub use devices::{DeviceRegistration, token_hash};
 pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};
+pub use file_shares::{FileShareLinkRow, NewFileShareLink};
 pub use fork::{MessageCut, PromptCut};
 pub use ingest_metrics::{
     INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots,

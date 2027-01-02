@@ -213,12 +213,25 @@ pub async fn download_file(
         fetch_file_for_caller(&state, &caller, &id).await?
     };
 
+    serve_file_content(&state, &file, &headers, &query).await
+}
+
+/// Stream `file`'s blob as an HTTP response with `Range` (206/416),
+/// `Accept-Ranges`, `Content-Disposition` (`?inline=1` / `?download=1`),
+/// `ETag` and `Content-Length`. Shared by the authenticated download
+/// (`GET /api/v1/files/{id}/content`) and public share links (`GET /s/{token}`).
+pub(crate) async fn serve_file_content(
+    state: &AppState,
+    file: &berry_store::FileRow,
+    headers: &HeaderMap,
+    query: &HashMap<String, String>,
+) -> Result<Response, ApiError> {
     let (mut reader, total_len) = match state.blobs.open_reader(&file.sha256).await {
         Ok(Some(pair)) => pair,
         Ok(None) => {
             return Err(ApiError::not_found(
                 "file_not_found",
-                format!("content for file {id} is not available"),
+                format!("content for file {} is not available", file.id),
             ));
         }
         Err(err) => {
