@@ -38,19 +38,6 @@ pub const VIA_RESUME_BYTES: usize = 2 * 1024 * 1024;
 /// nothing, and the call is dropped — the only way a machine of a build
 /// that cannot be asked to hold off is stopped.
 pub const VIA_MAX_BYTES: usize = 32 * 1024 * 1024;
-/// How long the hub holds what it knows of a gateway's reach (a call that
-/// could not connect, or its own last try): longer than it takes to try
-/// again, so what it holds never lapses between tries.
-pub const UNREACHABLE_FOR_MS: i64 = 10 * 60 * 1000;
-/// How often the hub tries each of its gateways itself.
-pub(super) const HUB_REACH_EVERY: Duration = Duration::from_secs(5 * 60);
-/// How long connecting to a gateway may take before the hub holds that it
-/// cannot reach it. A gateway on a machine's own network is a black hole
-/// for the hub: no refusal, just no answer.
-pub(super) const REACH_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long the hub waits for anything at all back once connected.
-pub(super) const REACH_ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
-
 pub(super) const HOP_BY_HOP: &[&str] = &[
     "host",
     "connection",

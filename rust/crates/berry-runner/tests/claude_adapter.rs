@@ -474,7 +474,7 @@ JSON
     for line in [
         "ANTHROPIC_API_KEY=",
         "ANTHROPIC_AUTH_TOKEN=session-token",
-        "ANTHROPIC_BASE_URL=https://hub.test/api/v1/relay/claude/src_aaaaaaaa",
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:18790/s/src_aaaaaaaa",
         "ANTHROPIC_DEFAULT_SONNET_MODEL=glm-5.4[1m]",
         "ANTHROPIC_MODEL=glm-5.4",
     ] {
@@ -507,7 +507,7 @@ JSON
         serde_json::json!({"env": {
             "ANTHROPIC_API_KEY": "",
             "ANTHROPIC_AUTH_TOKEN": "session-token",
-            "ANTHROPIC_BASE_URL": "https://hub.test/api/v1/relay/claude/src_aaaaaaaa",
+            "ANTHROPIC_BASE_URL": "http://127.0.0.1:18790/s/src_aaaaaaaa",
             "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-5.4[1m]",
             "ANTHROPIC_MODEL": "glm-5.4",
         }}),

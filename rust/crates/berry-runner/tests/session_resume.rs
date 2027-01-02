@@ -956,7 +956,7 @@ async fn a_dsh_turn_is_started_with_its_routes_its_keys_and_its_permission_mode(
         assert!(
             content.contains("llm-pi-ai")
                 && content.contains("berry-dddddddd")
-                && content.contains("/relay/dsh/src_dddddddd"),
+                && content.contains("http://127.0.0.1:18790/s/src_dddddddd"),
             "{content}"
         );
         assert!(

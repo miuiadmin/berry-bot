@@ -25,9 +25,7 @@ use crate::http_guard::HttpRateLimiter;
 use crate::model_catalog::{CatalogError as ModelCatalogError, ModelCatalog};
 use crate::model_keys::KeyCipher;
 use crate::notify::Notifier;
-use crate::relay::{
-    PriceTable, RelayBreaker, RelayCallSlots, RelayInflight, RelayLimits, RelayRoutes,
-};
+use crate::relay::{PriceTable, RelayBreaker, RelayCallSlots, RelayInflight, RelayLimits};
 use crate::terminal::TerminalHandle;
 use crate::ws_util::notification;
 
@@ -360,10 +358,6 @@ pub struct AppState {
     pub relay_limits: Arc<RelayLimits>,
     /// Global in-flight relay budget (`2.2-W1-04`).
     pub relay_inflight: Arc<RelayInflight>,
-    /// Client the relay calls gateways with: no client-level timeout (each
-    /// phase is timed by the relay), no redirects, no decompression — the
-    /// gateway's bytes go to the caller as they came.
-    pub relay_http: reqwest::Client,
     /// Requests the hub sent a runner (e.g. `hub.collect`), awaiting their
     /// answers, by request id.
     pub runner_rpc: PendingRunnerRequests,
@@ -374,9 +368,6 @@ pub struct AppState {
     /// Live separate runner relay WebSockets (`/ws/v1/runner-relay`), keyed
     /// by the control connection id they serve (`2.2-W1-04`).
     pub relay_conns: crate::relay_ws::RelayConnections,
-    /// The gateways the hub found it cannot reach itself, and until when it
-    /// holds that; such a gateway is called through a machine.
-    pub relay_routes: Arc<RelayRoutes>,
     /// Track 3-D: per-source circuit breakers (derived, in memory).
     pub relay_breaker: Arc<RelayBreaker>,
     /// Track 3-D: optional model price table for relay cost estimates.
@@ -534,14 +525,6 @@ impl AppState {
                 }
             },
         );
-        let relay_http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            // Connecting is its own, short wait: a gateway the hub has no
-            // way to must not hold a call for the whole first-byte time
-            // before a machine takes it over.
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|err| CatalogError(format!("relay http client: {err}")))?;
         Ok(Self {
             store,
             config: Arc::new(config),
@@ -583,11 +566,9 @@ impl AppState {
             model_catalog,
             relay_limits: Arc::new(RelayLimits::new()),
             relay_inflight: Arc::new(RelayInflight::new(relay_max_inflight)),
-            relay_http,
             runner_rpc: Arc::new(std::sync::Mutex::new(HashMap::new())),
             relay_calls: Arc::new(std::sync::Mutex::new(HashMap::new())),
             relay_conns: Arc::new(RwLock::new(HashMap::new())),
-            relay_routes: Arc::new(RelayRoutes::default()),
             relay_breaker,
             relay_prices,
             task_runtime: std::sync::Arc::new(std::sync::Mutex::new(

@@ -18,38 +18,6 @@ pub(super) enum Piece {
     },
 }
 
-/// The gateway's bytes as they come from the gateway: nothing after its
-/// last piece, whether it ended or broke.
-pub(super) fn direct_pieces(
-    upstream: reqwest::Response,
-    idle: Duration,
-) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
-    Box::pin(futures_util::stream::unfold(
-        Some(upstream),
-        move |state| async move {
-            let mut upstream = state?;
-            match tokio::time::timeout(idle, upstream.chunk()).await {
-                Ok(Ok(Some(bytes))) => Some((Piece::Data(bytes), Some(upstream))),
-                Ok(Ok(None)) => Some((Piece::Ended, None)),
-                Ok(Err(err)) => Some((
-                    Piece::Broke {
-                        reason: format!("the gateway's stream broke: {err}"),
-                        code: "gateway-stream-failed",
-                    },
-                    None,
-                )),
-                Err(_) => Some((
-                    Piece::Broke {
-                        reason: "the gateway's stream went silent".to_string(),
-                        code: "gateway-stream-idle-timeout",
-                    },
-                    None,
-                )),
-            }
-        },
-    ))
-}
-
 /// The gateway's bytes as a machine carries them back: the pieces the hub
 /// holds, then — when none is left — how the call ended, if it has. The call
 /// lives as long as the reading does: when the reading stops before the

@@ -726,7 +726,7 @@ async fn a_machine_that_goes_away_mid_call_ends_the_answer_and_says_so() {
 }
 
 #[tokio::test]
-async fn a_runner_that_makes_no_calls_leaves_the_hub_own_answer() {
+async fn a_runner_that_makes_no_calls_gets_an_explicit_503() {
     let Some(db) = TempDb::new().await else {
         eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
         return;
@@ -746,12 +746,286 @@ async fn a_runner_that_makes_no_calls_leaves_the_hub_own_answer() {
     let body = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
 
     let (status, reason, _) = relay_call(hub.url(""), source.clone(), token, body).await;
-    assert_eq!(status, 502);
+    assert_eq!(status, 503, "no machine can take the call");
+    assert_eq!(reason, "gateway-offline");
+    let rows = recorded(&client, &hub, 1).await;
+    assert_eq!(rows[0]["end"], "error");
+    assert_eq!(rows[0]["reasonCode"], "gateway-offline");
+    assert_eq!(rows[0]["provider"], "hub");
+    db.cleanup().await;
+}
+
+/// Wait until the catalog lists both machines (they appear once their
+/// `hub.collect` has been merged).
+async fn wait_for_machine(client: &reqwest::Client, hub: &Hub, machine_id: &str) {
+    for _ in 0..100 {
+        let resp = client
+            .get(hub.url("/api/v1/model-catalog"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET model-catalog");
+        let catalog: Value = resp.json().await.expect("catalog json");
+        let listed = catalog["machines"]
+            .as_array()
+            .map(|machines| {
+                machines
+                    .iter()
+                    .any(|machine| machine["machineId"] == machine_id)
+            })
+            .unwrap_or(false);
+        if listed {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("machine {machine_id} never appeared in the catalog");
+}
+
+/// No machine can take the call: the relay answers an explicit 503
+/// `gateway-offline` and never dials the gateway itself, even when the
+/// gateway is reachable from the hub.
+#[tokio::test]
+async fn a_call_with_no_machine_available_is_503_and_never_dials_the_gateway() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+        let counter = counter.clone();
+        async move {
+            // Connectivity probes are the hub's to make; only a relay dial
+            // would mean the hub called the gateway for a model call.
+            if headers
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok())
+                != Some("berry-bot-model-probe")
+            {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+            (axum::http::StatusCode::OK, "direct answer")
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind reachable gateway");
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let reachable = format!("http://127.0.0.1:{port}");
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner(&hub, false).await;
+    wait_for_machine(&client, &hub, HOME).await;
+    let created = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "reachable but unserved",
+            "baseUrl": reachable,
+            "servingRuntimeId": HOME,
+            "claude": {"authEnvName": "ANTHROPIC_AUTH_TOKEN"},
+            "models": ["glm-5.4"],
+            "key": KEY
+        }))
+        .send()
+        .await
+        .expect("POST source");
+    let created_status = created.status();
+    let created_body: Value = created.json().await.unwrap_or(Value::Null);
+    assert_eq!(created_status, 200, "create source failed: {created_body}");
+    let source = created_body["catalog"]["sources"]
+        .as_array()
+        .and_then(|sources| {
+            sources
+                .iter()
+                .find(|source| source["name"] == "reachable but unserved")
+                .and_then(|source| source["id"].as_str())
+        })
+        .expect("source id")
+        .to_string();
+    let token = session_token(&client, &hub, &mut runner).await;
+    let (status, reason, text) = relay_call(
+        hub.url(""),
+        source,
+        token,
+        r#"{"model":"glm-5.4","max_tokens":8,"messages":[]}"#.to_string(),
+    )
+    .await;
+    assert_eq!(status, 503, "no relay-capable machine: {text}");
+    assert_eq!(reason, "gateway-offline");
+    assert!(text.contains("serving runtime"), "{text}");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "the hub must never dial the gateway itself"
+    );
+    let rows = recorded(&client, &hub, 1).await;
+    assert_eq!(rows[0]["end"], "error");
+    assert_eq!(rows[0]["reasonCode"], "gateway-offline");
+    db.cleanup().await;
+}
+
+/// The serving runtime went away: the next call is an explicit 503 naming
+/// the offline runtime instead of a silent direct dial from the hub.
+#[tokio::test]
+async fn an_offline_serving_runtime_is_an_explicit_503() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+        let counter = counter.clone();
+        async move {
+            if headers
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok())
+                != Some("berry-bot-model-probe")
+            {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+            (axum::http::StatusCode::OK, "direct answer")
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind reachable gateway");
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let reachable = format!("http://127.0.0.1:{port}");
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner_with(&hub, true, json!({"gatewayRoutes": true})).await;
+    wait_for_machine(&client, &hub, HOME).await;
+    let created = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "runtime goes away",
+            "baseUrl": reachable,
+            "servingRuntimeId": HOME,
+            "claude": {"authEnvName": "ANTHROPIC_AUTH_TOKEN"},
+            "models": ["glm-5.4"],
+            "key": KEY
+        }))
+        .send()
+        .await
+        .expect("POST source");
+    let created_status = created.status();
+    let created_body: Value = created.json().await.unwrap_or(Value::Null);
+    assert_eq!(created_status, 200, "create source failed: {created_body}");
+    let source = created_body["catalog"]["sources"]
+        .as_array()
+        .and_then(|sources| {
+            sources
+                .iter()
+                .find(|source| source["name"] == "runtime goes away")
+                .and_then(|source| source["id"].as_str())
+        })
+        .expect("source id")
+        .to_string();
+    let token = session_token(&client, &hub, &mut runner).await;
+    drop(runner);
+    for _ in 0..100 {
+        if !hub.state.runners.read().await.contains_key(HOME) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(
+        !hub.state.runners.read().await.contains_key(HOME),
+        "the disconnected runtime leaves the live runner table"
+    );
+    let (status, reason, text) = relay_call(
+        hub.url(""),
+        source,
+        token,
+        r#"{"model":"glm-5.4","max_tokens":8,"messages":[]}"#.to_string(),
+    )
+    .await;
+    assert_eq!(status, 503, "serving runtime offline: {text}");
+    assert_eq!(reason, "gateway-offline");
+    assert!(text.contains("serving runtime"), "{text}");
+    assert!(text.contains(HOME), "names the offline runtime: {text}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    let rows = recorded(&client, &hub, 1).await;
+    assert_eq!(rows[0]["reasonCode"], "gateway-offline");
+    db.cleanup().await;
+}
+
+/// A runtime that takes pushed routes carries the call on its embedded
+/// gateway; when it cannot reach the upstream the relay answers 502
+/// `gateway-unreachable` instead of the hub dialling the upstream itself.
+#[tokio::test]
+async fn a_runtime_that_cannot_reach_the_gateway_answers_502() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    seed_office_gateway(&db).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner_with(&hub, true, json!({"gatewayRoutes": true})).await;
+    hand_key_to_hub(&client, &hub).await;
+    let source = wait_for_gateway(&client, &hub).await;
+    let token = session_token(&client, &hub, &mut runner).await;
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token,
+        r#"{"model":"glm-5.4","max_tokens":8,"messages":[]}"#.to_string(),
+    ));
+    let open = recv_until_method(&mut runner, "hub.relay_open", WAIT)
+        .await
+        .expect("the hub hands the call to the serving runtime");
+    assert_eq!(
+        open["params"]["url"], "http://127.0.0.1:18790/v1/messages?beta=true",
+        "the runtime's embedded gateway, not the upstream"
+    );
+    send_json(
+        &mut runner,
+        &json!({
+            "id": open["id"],
+            "error": {
+                "code": "gateway-unreachable",
+                "message": "connect failed: connection refused"
+            }
+        }),
+    )
+    .await;
+    let (status, reason, text) = call.await.expect("relay call task");
+    assert_eq!(status, 502, "upstream unreachable from the runtime: {text}");
     assert_eq!(reason, "gateway-unreachable");
+    assert!(text.contains("could not be reached"), "{text}");
     let rows = recorded(&client, &hub, 1).await;
     assert_eq!(rows[0]["end"], "error");
     assert_eq!(rows[0]["reasonCode"], "gateway-unreachable");
-    assert_eq!(rows[0]["provider"], "hub");
     db.cleanup().await;
 }
 

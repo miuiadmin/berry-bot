@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,14 +16,19 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{any, get};
 use axum::{Json, Router};
+use base64::Engine as _;
 use bytes::Bytes;
 use common::*;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 const WAIT: Duration = Duration::from_secs(3);
 /// Shaped like a legacy runner's machine id.
 const HOME: &str = "11111111-2222-4333-8444-555555555555";
+/// A modern Agent Runtime that takes pushed gateway routes (`2.2-W1-08`).
+/// Sorts after [`HOME`] so machine-list assertions keep their order.
+const RUNTIME: &str = "zzzzzzzz-2222-4333-8444-555555555555";
 const GATEWAY_KEY: &str = "upstream-secret-key";
 
 /// One request the fake gateway saw.
@@ -238,6 +244,344 @@ async fn connect_runner_with_claude(hub: &Hub, machine: &str, claude: Value) -> 
     )
     .await;
     ws
+}
+
+/// A modern runtime's gateway route as pushed by `hub.gateway.configure`.
+#[derive(Clone)]
+struct FakeRoute {
+    base_url: String,
+    api_key: Option<String>,
+}
+
+/// A fake Agent Runtime that advertises `gatewayRoutes` and carries every
+/// `hub.relay_open` the hub hands it to the route pushed for its channel.
+/// It stands in for the runner's embedded loopback gateway in tests that
+/// exercise hub relay behaviour against a fake upstream gateway.
+struct FakeRuntime {
+    routes: Arc<Mutex<HashMap<String, FakeRoute>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for FakeRuntime {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl FakeRuntime {
+    /// Wait until the hub has pushed `source_id` to this runtime's routes.
+    async fn wait_route(&self, source_id: &str) {
+        for _ in 0..100 {
+            if self.routes.lock().unwrap().contains_key(source_id) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        panic!("runtime never received a gateway route for {source_id}");
+    }
+}
+
+/// Connect [`RUNTIME`]: a runner with `gatewayRoutes`, answering collection
+/// (unconfigured), probes (skipped), route pushes, and relay calls.
+async fn connect_fake_runtime(hub: &Hub) -> FakeRuntime {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect fake runtime ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": RUNTIME,
+                "runnerVersion": "test-runner-0.2.0",
+                "capabilities": {
+                    "agents": ["claude", "codex", "dsh"],
+                    "modelSetup": true,
+                    "gatewayRoutes": true
+                },
+                "relaysModelCalls": true
+            }
+        }),
+    )
+    .await;
+    let routes: Arc<Mutex<HashMap<String, FakeRoute>>> = Arc::new(Mutex::new(HashMap::new()));
+    let task_routes = routes.clone();
+    let task = tokio::spawn(async move {
+        let client = reqwest::Client::new();
+        while let Some(Ok(message)) = ws.next().await {
+            let WsMessage::Text(text) = message else {
+                continue;
+            };
+            let Ok(frame) = serde_json::from_str::<Value>(text.as_str()) else {
+                continue;
+            };
+            let Some(method) = frame["method"].as_str() else {
+                continue;
+            };
+            let id = frame["id"].clone();
+            match method {
+                "hub.collect" => {
+                    send_json(
+                        &mut ws,
+                        &json!({
+                            "id": id,
+                            "result": {
+                                "claude": {"status": "unconfigured"},
+                                "keyRefs": {}
+                            }
+                        }),
+                    )
+                    .await;
+                }
+                "hub.probe" => {
+                    let sources = frame["params"]["sources"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    let results: Vec<Value> = sources
+                        .iter()
+                        .filter_map(|source| source["id"].as_str())
+                        .map(|source| {
+                            json!({
+                                "id": source,
+                                "claude": berry_probe::skipped("no-key"),
+                                "dsh": berry_probe::skipped("no-key")
+                            })
+                        })
+                        .collect();
+                    send_json(&mut ws, &json!({"id": id, "result": {"results": results}})).await;
+                }
+                "hub.gateway.configure" => {
+                    let mut next = HashMap::new();
+                    if let Some(list) = frame["params"]["routes"].as_array() {
+                        for route in list {
+                            let (Some(source), Some(base)) =
+                                (route["sourceId"].as_str(), route["baseUrl"].as_str())
+                            else {
+                                continue;
+                            };
+                            next.insert(
+                                source.to_string(),
+                                FakeRoute {
+                                    base_url: base.to_string(),
+                                    api_key: route["apiKey"].as_str().map(str::to_string),
+                                },
+                            );
+                        }
+                    }
+                    let applied = next.len();
+                    *task_routes.lock().unwrap() = next;
+                    send_json(
+                        &mut ws,
+                        &json!({
+                            "id": id,
+                            "result": {
+                                "runtimeId": frame["params"]["runtimeId"].clone(),
+                                "revision": frame["params"]["revision"].clone(),
+                                "applied": applied
+                            }
+                        }),
+                    )
+                    .await;
+                }
+                "hub.relay_open" => {
+                    answer_relay_open(&mut ws, &client, &task_routes, &frame).await;
+                }
+                _ => {}
+            }
+        }
+    });
+    for _ in 0..100 {
+        if hub
+            .state
+            .model_catalog
+            .snapshot()
+            .await
+            .machines
+            .iter()
+            .any(|machine| machine.machine_id == RUNTIME)
+        {
+            return FakeRuntime { routes, task };
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("the fake runtime was never listed in the catalog");
+}
+
+/// Carry one `hub.relay_open` to the route pushed for its channel and stream
+/// the gateway's answer back as `runner.relay_chunk` / `runner.relay_end`.
+async fn answer_relay_open(
+    ws: &mut Ws,
+    client: &reqwest::Client,
+    routes: &Arc<Mutex<HashMap<String, FakeRoute>>>,
+    frame: &Value,
+) {
+    let id = frame["id"].clone();
+    let params = &frame["params"];
+    let call_id = params["callId"].as_str().unwrap_or_default().to_string();
+    let url = params["url"].as_str().unwrap_or_default();
+    let source = params["headers"]["x-berry-source-id"]
+        .as_str()
+        .unwrap_or_default();
+    let route = routes.lock().unwrap().get(source).cloned();
+    let Some(route) = route else {
+        send_json(
+            ws,
+            &json!({
+                "id": id,
+                "error": {"code": "gateway-unreachable", "message": "no route for this channel"}
+            }),
+        )
+        .await;
+        return;
+    };
+    let parsed = reqwest::Url::parse(url).expect("runtime gateway url");
+    let mut path = parsed.path().to_string();
+    if let Some(query) = parsed.query() {
+        path.push('?');
+        path.push_str(query);
+    }
+    let base = route.base_url.trim_end_matches('/');
+    let rel = path.trim_start_matches('/');
+    let target = if base.ends_with("/v1") && (rel.starts_with("v1/") || rel == "v1") {
+        let rest = rel.strip_prefix("v1").unwrap_or(rel);
+        format!("{base}{rest}")
+    } else {
+        format!("{base}/{rel}")
+    };
+    let method =
+        reqwest::Method::from_bytes(params["method"].as_str().unwrap_or("POST").as_bytes())
+            .expect("method");
+    let mut request = client.request(method, target);
+    let headers = params["headers"].as_object().cloned().unwrap_or_default();
+    for (name, value) in &headers {
+        let Some(value) = value.as_str() else {
+            continue;
+        };
+        let lower = name.to_ascii_lowercase();
+        if lower.starts_with("x-berry-")
+            || matches!(
+                lower.as_str(),
+                "host"
+                    | "content-length"
+                    | "connection"
+                    | "authorization"
+                    | "x-api-key"
+                    | "x-goog-api-key"
+            )
+        {
+            continue;
+        }
+        request = request.header(name.as_str(), value);
+    }
+    if let Some(key) = route.api_key.as_deref() {
+        let token_place = ["authorization", "x-api-key", "x-goog-api-key"]
+            .into_iter()
+            .find(|name| headers.contains_key(*name))
+            .unwrap_or("x-api-key");
+        let value = if token_place == "authorization" {
+            format!("Bearer {key}")
+        } else {
+            key.to_string()
+        };
+        request = request.header(token_place, value);
+    }
+    let body = if let Some(text) = params["body"].as_str() {
+        text.as_bytes().to_vec()
+    } else if let Some(b64) = params["bodyB64"].as_str() {
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap_or_default()
+    } else if let Some(zstd_b64) = params["bodyZstdB64"].as_str() {
+        let packed = base64::engine::general_purpose::STANDARD
+            .decode(zstd_b64)
+            .unwrap_or_default();
+        zstd::stream::decode_all(&packed[..]).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    match request.body(body).send().await {
+        Ok(response) => {
+            let status = response.status().as_u16();
+            let mut response_headers = serde_json::Map::new();
+            for (name, value) in response.headers() {
+                if let Ok(value) = value.to_str() {
+                    response_headers.insert(name.as_str().to_string(), json!(value));
+                }
+            }
+            send_json(
+                ws,
+                &json!({
+                    "id": id,
+                    "result": {"status": status, "headers": response_headers}
+                }),
+            )
+            .await;
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(bytes) => {
+                        for piece in bytes.chunks(48 * 1024) {
+                            send_json(
+                                ws,
+                                &json!({
+                                    "method": "runner.relay_chunk",
+                                    "params": {
+                                        "callId": call_id,
+                                        "data": base64::engine::general_purpose::STANDARD.encode(piece)
+                                    }
+                                }),
+                            )
+                            .await;
+                        }
+                    }
+                    Err(err) => {
+                        send_json(
+                            ws,
+                            &json!({
+                                "method": "runner.relay_failed",
+                                "params": {"callId": call_id, "message": err.to_string()}
+                            }),
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            }
+            send_json(
+                ws,
+                &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+            )
+            .await;
+        }
+        Err(err) => {
+            let code = if err.is_timeout() {
+                "gateway-first-byte-timeout"
+            } else {
+                "gateway-unreachable"
+            };
+            send_json(
+                ws,
+                &json!({"id": id, "error": {"code": code, "message": err.to_string()}}),
+            )
+            .await;
+        }
+    }
+}
+
+/// Bind a catalog source to [`RUNTIME`] (owner action).
+async fn bind_serving_runtime(client: &reqwest::Client, hub: &Hub, source_id: &str) {
+    let response = client
+        .patch(hub.url(&format!("/api/v1/model-catalog/sources/{source_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"servingRuntimeId": RUNTIME}))
+        .send()
+        .await
+        .expect("PATCH servingRuntimeId");
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    assert!(status.is_success(), "bind serving runtime failed: {text}");
 }
 
 /// Answer the hub's `hub.probe` asks the way a runner holding this gateway's
@@ -522,6 +866,11 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
     assert_eq!(machine["claude"]["status"], "unconfigured");
     assert_eq!(machine["holds"]["claude"], Value::Null);
     assert_eq!(machine["capable"], true);
+    // Calls are served by the modern runtime the channel is bound to; the
+    // hub never dials the gateway itself.
+    let runtime = connect_fake_runtime(&hub).await;
+    bind_serving_runtime(&client, &hub, &source_id).await;
+    runtime.wait_route(&source_id).await;
     let models = catalog["catalog"]["models"].as_array().unwrap();
     assert!(
         models
@@ -1109,6 +1458,9 @@ async fn a_key_handed_to_the_hub_by_hand_lets_a_machine_reach_a_gateway_nobody_h
             .contains(GATEWAY_KEY),
         "never the key anywhere on the page"
     );
+    let runtime = connect_fake_runtime(&hub).await;
+    bind_serving_runtime(&client, &hub, SOURCE).await;
+    runtime.wait_route(SOURCE).await;
 
     // The model can be picked, and the prompt states a relay grant: the hub
     // holds the key, so the session reaches the gateway through it.
@@ -1846,10 +2198,15 @@ async fn a_created_codex_source_is_live_and_disable_and_readdress_take_effect() 
         .await
         .expect("start hub");
     let client = reqwest::Client::new();
+    let runtime = connect_fake_runtime(&hub).await;
+    // Let this runtime's initial collection probe settle before a source
+    // with a key exists, so probe traffic does not mix with call traffic.
+    tokio::time::sleep(Duration::from_millis(150)).await;
     let create_path = "/api/v1/model-catalog/sources";
     let body = json!({
         "name": "responses-engine",
         "baseUrl": format!("{gateway}/v1"),
+        "servingRuntimeId": RUNTIME,
         "codex": {"protocol": "openai-responses"},
         "models": ["gpt-6.3-astra"],
         "key": GATEWAY_KEY,
@@ -1896,6 +2253,7 @@ async fn a_created_codex_source_is_live_and_disable_and_readdress_take_effect() 
     assert_eq!(model_row["model"], "gpt-6.3-astra");
     assert_eq!(model_row["agents"], json!(["codex"]));
     assert_eq!(model_row["shownInPicker"], true);
+    runtime.wait_route(&source_id).await;
 
     // Codex picker: the ticked model is offered as `src:model` and available.
     let picker: Value = client
@@ -2136,12 +2494,14 @@ async fn an_upstream_error_body_is_scrubbed_before_the_caller_sees_it() {
         .await
         .expect("start hub");
     let client = reqwest::Client::new();
+    let runtime = connect_fake_runtime(&hub).await;
     let created: Value = client
         .post(hub.url("/api/v1/model-catalog/sources"))
         .bearer_auth(CLIENT_TOKEN)
         .json(&json!({
             "name": "leaky-engine",
             "baseUrl": format!("{gateway}/v1"),
+            "servingRuntimeId": RUNTIME,
             "codex": {"protocol": "openai-responses"},
             "models": ["gpt-6.3-astra"],
             "key": GATEWAY_KEY,
@@ -2160,6 +2520,7 @@ async fn an_upstream_error_body_is_scrubbed_before_the_caller_sees_it() {
         .and_then(|source| source["id"].as_str())
         .expect("source id")
         .to_string();
+    runtime.wait_route(&source_id).await;
     let mut runner = connect_runner(&hub, HOME).await;
     let session_id = create_session(
         &client,
@@ -2198,8 +2559,8 @@ async fn an_upstream_error_body_is_scrubbed_before_the_caller_sees_it() {
     assert!(body.contains("[upstream-gateway]"), "{body}");
 }
 
-/// Track 3-C: a call the hub sent and that timed out waiting for the first
-/// byte is not resent through a machine — the gateway already has it.
+/// Track 3-C: a call timed out waiting for the first byte is answered 504
+/// and not resent — the gateway already has it.
 #[tokio::test]
 async fn a_timed_out_call_is_not_resent_through_a_machine() {
     let Some(db) = TempDb::new().await else {
@@ -2241,12 +2602,15 @@ async fn a_timed_out_call_is_not_resent_through_a_machine() {
         .await
         .expect("start hub");
     let client = reqwest::Client::new();
+    let runtime = connect_fake_runtime(&hub).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
     let created: Value = client
         .post(hub.url("/api/v1/model-catalog/sources"))
         .bearer_auth(CLIENT_TOKEN)
         .json(&json!({
             "name": "slow-engine",
             "baseUrl": format!("{gateway}/v1"),
+            "servingRuntimeId": RUNTIME,
             "codex": {"protocol": "openai-responses"},
             "models": ["gpt-6.3-astra"],
             "key": GATEWAY_KEY,
@@ -2265,6 +2629,7 @@ async fn a_timed_out_call_is_not_resent_through_a_machine() {
         .and_then(|source| source["id"].as_str())
         .expect("source id")
         .to_string();
+    runtime.wait_route(&source_id).await;
     let mut runner = connect_relay_runner(&hub, HOME).await;
     let session_id = create_session(
         &client,
@@ -2301,7 +2666,8 @@ async fn a_timed_out_call_is_not_resent_through_a_machine() {
         .as_str()
         .or_else(|| body["error"]["reasonCode"].as_str());
     assert_eq!(code, Some("gateway-first-byte-timeout"), "{body}");
-    // The gap to the 120 ms timeout: the runner got no relay_open frame at all.
+    // The gap to the 120 ms timeout: the session's machine got no relay_open
+    // frame at all (the call went to the serving runtime once, not resent).
     if let Some(frame) = recv_json(&mut runner, Duration::from_millis(250)).await {
         assert_ne!(
             frame["method"], "hub.relay_open",
@@ -2412,12 +2778,15 @@ async fn usage_cost_budgets_and_the_provider_breaker_work_end_to_end() {
         .await
         .expect("start hub");
     let client = reqwest::Client::new();
+    let runtime = connect_fake_runtime(&hub).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
     let created: Value = client
         .post(hub.url("/api/v1/model-catalog/sources"))
         .bearer_auth(CLIENT_TOKEN)
         .json(&json!({
             "name": "usage-engine",
             "baseUrl": format!("{gateway}/v1"),
+            "servingRuntimeId": RUNTIME,
             "codex": {"protocol": "openai-responses"},
             "models": ["gpt-6.3-astra"],
             "key": GATEWAY_KEY,
@@ -2436,6 +2805,7 @@ async fn usage_cost_budgets_and_the_provider_breaker_work_end_to_end() {
         .and_then(|source| source["id"].as_str())
         .expect("source id")
         .to_string();
+    runtime.wait_route(&source_id).await;
     let mut runner = connect_runner(&hub, HOME).await;
     let session_id = create_session(
         &client,

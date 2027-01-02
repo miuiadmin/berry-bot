@@ -9,13 +9,13 @@
 //! back as it came, status and headers included. Every call (and refusal)
 //! is recorded, never with a key, a token or anything that was said.
 //!
-//! Some gateways the hub itself cannot reach — one on a machine's own
-//! network, or a proxy on a machine's loopback. When the hub cannot connect
-//! to a gateway (and for a while after), the call is handed instead to a
-//! machine that can: the one the call comes from, else one that holds the
-//! gateway's key. That machine's runner makes exactly the call the hub would
-//! have made, with the key where the token was, and carries the gateway's
-//! answer back piece by piece; the record of the call names the machine.
+//! Every call is made by a machine (`2.2-W1-08` / P10): the hub never dials
+//! an upstream gateway itself. A runtime that takes pushed routes serves its
+//! bound channels on its own embedded loopback gateway; other channels (and
+//! older runners during rollout) are relayed through a machine that can
+//! reach the gateway, with the key where the token was. The machine carries
+//! the gateway's answer back piece by piece; the record names the machine.
+//! With no machine able to take the call the relay answers an explicit 503.
 //!
 //! The relay has its own limits (per session, per address, and for callers
 //! without a token), so the router's generic guard leaves its path alone.
@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -352,61 +352,6 @@ fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .get(name)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string)
-}
-
-// ---------------------------------------------------------------------------
-// Which gateways the hub cannot reach, and the calls machines make for it
-// ---------------------------------------------------------------------------
-
-/// What the hub knows of its own reach of each gateway, and until when it
-/// holds it. A gateway it cannot connect to is called through a machine
-/// until a call or the hub's next try gets through.
-#[derive(Default)]
-pub struct RelayRoutes {
-    unreachable: Mutex<HashMap<String, i64>>,
-    /// When the hub last tried its gateways itself.
-    tried: Mutex<Option<Instant>>,
-}
-
-impl RelayRoutes {
-    /// Note that the hub could not connect to `source`. Whether that is news.
-    pub fn mark_unreachable(&self, source: &str, now_ms: i64) -> bool {
-        self.note_reach(source, false, now_ms)
-    }
-
-    /// Note what the hub's own try of `source` came to, and whether the hub
-    /// held the opposite before.
-    pub fn note_reach(&self, source: &str, reachable: bool, now_ms: i64) -> bool {
-        let mut unreachable = self
-            .unreachable
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if reachable {
-            unreachable.remove(source).is_some()
-        } else {
-            unreachable
-                .insert(source.to_string(), now_ms + UNREACHABLE_FOR_MS)
-                .is_none()
-        }
-    }
-
-    /// Forget what was learned about `source` (it was readdressed, re-pinned
-    /// or removed): the next call starts fresh.
-    pub fn forget(&self, source: &str) {
-        self.unreachable
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(source);
-    }
-
-    /// Whether the hub holds that it cannot reach `source`.
-    pub fn is_unreachable(&self, source: &str, now_ms: i64) -> bool {
-        self.unreachable
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(source)
-            .is_some_and(|until| *until > now_ms)
-    }
 }
 
 /// How a call the hub handed to a machine ended, for its reader when the
@@ -1000,10 +945,9 @@ async fn relay_inner(
     };
     forward.insert(token_place, key_value);
 
-    // A gateway the hub has found it cannot reach is called through a machine
-    // that can (the machine the call comes from, else one that holds the
-    // gateway's key). For every other gateway the hub's own call comes first,
-    // and a machine takes over only when that call cannot even connect.
+    // The call is always made by a machine: the serving runtime's embedded
+    // gateway when it takes pushed routes, else a machine that can reach the
+    // gateway (the pinned one, the caller, or one that holds its key).
     let source_id = entry.source.id.clone();
     let pinned_machine = entry
         .source
@@ -1019,17 +963,16 @@ async fn relay_inner(
         pinned_machine,
     )
     .await;
-    let machine_possible = body_bytes.len() <= berry_protocol::MAX_RELAY_REASSEMBLED_BYTES;
+    let serving_runtime = crate::gateway_dispatch::effective_serving_runtime(&snap, &entry.source);
     let runtime_handle: Option<(String, RunnerHandle)> = {
-        let serving = crate::gateway_dispatch::effective_serving_runtime(&snap, &entry.source);
-        match serving {
+        match serving_runtime.as_deref() {
             Some(serving_id) => {
                 let runners = state.runners.read().await;
                 runners
-                    .get(&serving_id)
+                    .get(serving_id)
                     .filter(|handle| handle.relays && handle.gateway_routes)
                     .cloned()
-                    .map(|handle| (serving_id, handle))
+                    .map(|handle| (serving_id.to_string(), handle))
             }
             None => None,
         }
@@ -1114,7 +1057,7 @@ async fn relay_inner(
             fwd.insert(HeaderName::from_static("x-berry-source-id"), source_header);
             (target_url, fwd)
         };
-        match open_via_machine(
+        open_via_machine(
             &state,
             &serving_id,
             &handle,
@@ -1125,166 +1068,98 @@ async fn relay_inner(
             &mut record,
         )
         .await
-        {
-            Ok(opened) => opened,
-            Err(response) => return response,
-        }
+    } else if let Some(pinned) = pinned_machine {
+        // A pinned source never calls its address from the hub: every call
+        // goes through the pinned machine's runner. If that machine cannot
+        // take it, fail clearly rather than silently trying another path.
+        let Some((machine_id, handle)) = holder else {
+            let reason = format!(
+                "the machine pinned to relay this gateway ({pinned}) is not online or cannot relay"
+            );
+            record.finish(
+                "error",
+                Some(reason.clone()),
+                Some("pinned-machine-offline".to_string()),
+            );
+            return error_response_for_agent(
+                &agent,
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                &reason,
+                "pinned-machine-offline",
+            );
+        };
+        open_via_machine(
+            &state,
+            &machine_id,
+            &handle,
+            &method,
+            &url,
+            &forward,
+            &body_bytes,
+            &mut record,
+        )
+        .await
+    } else if let Some((machine_id, handle)) = holder {
+        // No runtime with pushed routes took the call: an older runner that
+        // can relay makes it on its machine, with the key where the token was.
+        open_via_machine(
+            &state,
+            &machine_id,
+            &handle,
+            &method,
+            &url,
+            &forward,
+            &body_bytes,
+            &mut record,
+        )
+        .await
     } else {
-        if let Some(pinned) = pinned_machine {
-            // A pinned source never calls its address from the hub: every call
-            // goes through the pinned machine's runner. If that machine cannot
-            // take it, fail clearly rather than silently trying another path.
-            let Some((machine_id, handle)) = holder.filter(|_| machine_possible) else {
-                let reason = format!(
-                    "the machine pinned to relay this gateway ({pinned}) is not online or cannot relay"
-                );
-                record.finish(
-                    "error",
-                    Some(reason.clone()),
-                    Some("pinned-machine-offline".to_string()),
-                );
-                return error_response_for_agent(
-                    &agent,
-                    StatusCode::BAD_GATEWAY,
-                    "api_error",
-                    &reason,
-                    "pinned-machine-offline",
-                );
-            };
-            match open_via_machine(
-                &state,
-                &machine_id,
-                &handle,
-                &method,
-                &url,
-                &forward,
-                &body_bytes,
-                &mut record,
-            )
-            .await
-            {
-                Ok(opened) => opened,
-                Err(response) => return response,
-            }
-        } else {
-            let machine_first = machine_possible
-                && holder.is_some()
-                && state.relay_routes.is_unreachable(&source_id, now);
-            let direct = if machine_first {
-                None
-            } else {
-                let attempt =
-                    send_direct(&state, &method, &url, &forward, body_bytes.clone()).await;
-                if let Err((_, _, true)) = &attempt
-                    && state.relay_routes.mark_unreachable(&source_id, now)
-                {
-                    tracing::info!(
-                        source = %source_id,
-                        "the hub cannot reach this gateway: its calls go through a machine until it can"
-                    );
-                }
-                Some(attempt)
-            };
-            // A machine may make the call only when the hub has not sent it at all
-            // (the gateway is known to be out of reach) or when connecting itself
-            // failed. A call that reached the gateway and then timed out is never
-            // resent through a machine: that would duplicate the model call (and its
-            // billing) for a request the gateway already has.
-            match direct {
-                Some(Ok(response)) => Opened::Direct(response),
-                Some(Err((reason, code, false))) => {
-                    record.finish("error", Some(reason), Some(code.to_string()));
-                    return unreachable_response(code);
-                }
-                other => {
-                    let holder = holder.filter(|_| machine_possible);
-                    match holder {
-                        Some((machine_id, handle)) => match open_via_machine(
-                            &state,
-                            &machine_id,
-                            &handle,
-                            &method,
-                            &url,
-                            &forward,
-                            &body_bytes,
-                            &mut record,
-                        )
-                        .await
-                        {
-                            Ok(opened) => opened,
-                            Err(response) => return response,
-                        },
-                        None => match other {
-                            Some(Err((reason, code, _))) => {
-                                record.finish("error", Some(reason), Some(code.to_string()));
-                                return unreachable_response(code);
-                            }
-                            // Held unreachable with no machine to call through: the
-                            // hub's own try, however it goes.
-                            _ => match send_direct(&state, &method, &url, &forward, body_bytes)
-                                .await
-                            {
-                                Ok(response) => Opened::Direct(response),
-                                Err((reason, code, _)) => {
-                                    record.finish("error", Some(reason), Some(code.to_string()));
-                                    return unreachable_response(code);
-                                }
-                            },
-                        },
-                    }
-                }
-            }
-        }
+        let reason = match serving_runtime.as_deref() {
+            Some(runtime_id) => format!(
+                "the gateway's serving runtime ({runtime_id}) is offline or cannot make this call"
+            ),
+            None => "no machine is online that can reach this gateway".to_string(),
+        };
+        record.finish(
+            "error",
+            Some(reason.clone()),
+            Some("gateway-offline".to_string()),
+        );
+        return error_response_for_agent(
+            &agent,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "api_error",
+            &reason,
+            "gateway-offline",
+        );
+    };
+    let answer = match opened {
+        Ok(answer) => answer,
+        Err(response) => return response,
     };
 
     let idle = stream_idle_timeout(&state);
-    let (status, mut response_headers, pieces) = match opened {
-        Opened::Direct(upstream) => {
-            let status =
-                StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let mut response_headers = HeaderMap::new();
-            for name in upstream.headers().keys() {
-                let Some(value) = upstream.headers().get(name) else {
-                    continue;
-                };
-                if NOT_FORWARDED_BACK.contains(&name.as_str())
-                    || name.as_str().starts_with(PRIVATE_PREFIX)
-                {
-                    continue;
-                }
-                response_headers.insert(name, value.clone());
+    let MachineAnswer {
+        head,
+        answer: buffer,
+        guard,
+    } = answer;
+    let status = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut response_headers = HeaderMap::new();
+    for (name, value) in &head.headers {
+        if let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name.as_bytes()), value.parse()) {
+            // The machine's hop must not carry what the direct hop does
+            // not: hop-by-hop names and every private header.
+            if NOT_FORWARDED_BACK.contains(&name.as_str())
+                || name.as_str().starts_with(PRIVATE_PREFIX)
+            {
+                continue;
             }
-            (status, response_headers, direct_pieces(upstream, idle))
+            response_headers.insert(name, value);
         }
-        Opened::Machine(machine) => {
-            let MachineAnswer {
-                head,
-                answer,
-                guard,
-            } = *machine;
-            let status = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
-            let mut response_headers = HeaderMap::new();
-            for (name, value) in &head.headers {
-                if let (Ok(name), Ok(value)) =
-                    (HeaderName::from_bytes(name.as_bytes()), value.parse())
-                {
-                    // The machine's hop must not carry what the direct hop
-                    // does not: hop-by-hop names and every private header.
-                    if NOT_FORWARDED_BACK.contains(&name.as_str())
-                        || name.as_str().starts_with(PRIVATE_PREFIX)
-                    {
-                        continue;
-                    }
-                    response_headers.insert(name, value);
-                }
-            }
-            (
-                status,
-                response_headers,
-                machine_pieces(answer, guard, idle),
-            )
-        }
-    };
+    }
+    let pieces = machine_pieces(buffer, guard, idle);
     // Error bodies can carry upstream infrastructure details (project ids,
     // internal hostnames); scrub them when configured unless they stream.
     let pieces = if state.config.relay_scrub_error_bodies
@@ -1484,22 +1359,6 @@ mod tests {
             Some("gemini-4".to_string())
         );
         assert_eq!(model_of_path("anthropic-messages", "v1/messages"), None);
-    }
-
-    #[test]
-    fn the_hub_holds_what_it_knows_of_a_gateway_until_it_tries_again() {
-        let routes = RelayRoutes::default();
-        assert!(!routes.is_unreachable("src_a", 1_000));
-        assert!(routes.note_reach("src_a", false, 1_000), "news");
-        assert!(routes.is_unreachable("src_a", 1_000 + UNREACHABLE_FOR_MS - 1));
-        assert!(!routes.is_unreachable("src_a", 1_000 + UNREACHABLE_FOR_MS));
-        assert!(!routes.note_reach("src_a", false, 2_000), "already held");
-        assert!(routes.note_reach("src_a", true, 3_000), "a change");
-        assert!(!routes.is_unreachable("src_a", 3_000));
-        assert!(
-            !routes.note_reach("src_b", true, 3_000),
-            "nothing was held of it"
-        );
     }
 
     #[test]
