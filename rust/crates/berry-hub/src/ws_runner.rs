@@ -3,7 +3,7 @@
 //! Frames are JSON `AnyFrame`s: `runner.hello`, `runner.heartbeat`,
 //! `runner.event`, `runner.command.receipt`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -191,7 +191,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
     let (relay_tx, mut relay_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
-    let ping_enqueued = Arc::new(std::sync::Mutex::new(None::<Instant>));
+    let ping_enqueued = Arc::new(std::sync::Mutex::new(VecDeque::<Instant>::new()));
     let writer_ping = Arc::clone(&ping_enqueued);
     let mut writer_shutdown = state.shutdown.subscribe();
     let conn_id = state.next_conn_id();
@@ -211,7 +211,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                     Some(text) => {
                         if text.contains("\"hub.ping\"")
                             && let Ok(mut q) = writer_ping.lock()
-                            && let Some(sent) = q.take()
+                            && let Some(sent) = q.pop_front()
                         {
                             crate::rpc_metrics::observe_ping_send_wait(sent.elapsed().as_secs_f64());
                         }
@@ -306,12 +306,18 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                     tracing::warn!(conn_id, "runner connection silent for more than {}s; dropping", silence_limit.as_secs());
                     break;
                 }
-                if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({})))
-                    && out_tx.try_send(frame).is_ok()
-                {
+                if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({}))) {
                     let now = Instant::now();
-                    last_ping_sent = Some(now);
-                    if let Ok(mut q) = ping_enqueued.lock() { *q = Some(now); }
+                    match out_tx.try_send(frame) {
+                        Ok(()) => {
+                            last_ping_sent = Some(now);
+                            if let Ok(mut q) = ping_enqueued.lock() { q.push_back(now); }
+                        }
+                        Err(err) => {
+                            crate::rpc_metrics::record_ping_send_dropped();
+                            tracing::warn!(conn_id, error = %err, "hub.ping dropped: control-frame queue full");
+                        }
+                    }
                 }
             }
             incoming = stream.next() => {

@@ -409,6 +409,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         prom_escape(&state.config.hub_version),
     );
     let otlp_dropped = crate::otlp_logs::dropped_total();
+    let ping_send_dropped = crate::rpc_metrics::ping_send_dropped_total();
     let body = format!(
         "{build_info}# HELP berry_hub_runners_connected Number of online runner WebSocket connections.\n\
          # TYPE berry_hub_runners_connected gauge\n\
@@ -428,6 +429,9 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          # HELP berry_hub_otlp_dropped_total OTLP log records dropped because the export queue was full or closed.\n\
          # TYPE berry_hub_otlp_dropped_total counter\n\
          berry_hub_otlp_dropped_total {otlp_dropped}\n\
+         # HELP berry_hub_runner_ping_send_dropped_total hub.ping frames dropped because the control-frame queue was full.\n\
+         # TYPE berry_hub_runner_ping_send_dropped_total counter\n\
+         berry_hub_runner_ping_send_dropped_total {ping_send_dropped}\n\
          # HELP berry_hub_terminals_open Number of open PTY terminal bridges.\n\
          # TYPE berry_hub_terminals_open gauge\n\
          berry_hub_terminals_open {terminals_open}\n\

@@ -5,6 +5,8 @@
 //! the durable outbox. Shared by the hub notice planner and the store's
 //! same-transaction outbox enqueue so both apply one policy.
 
+use std::collections::BTreeMap;
+
 use berry_protocol::notice_codes::{ChannelMask, Severity};
 use berry_protocol::{NoticeLifecycle, NoticeRecord};
 
@@ -105,4 +107,111 @@ pub fn outbox_payload(record: &NoticeRecord) -> String {
         payload = serde_json::to_string(&trimmed).unwrap_or_default();
     }
     payload
+}
+
+/// The durable notification-state key for one record, rendered from the
+/// registry's `DedupeSpec.key_template` (W0-01). `notice_id` is the fallback
+/// for any field the record does not carry.
+pub fn dedupe_key(
+    record: &NoticeRecord,
+    session_id: Option<&str>,
+    event_id: Option<&str>,
+) -> String {
+    let spec = berry_protocol::notice_codes::spec(&record.code).dedupe;
+    let mut fields: BTreeMap<String, String> = BTreeMap::new();
+    let mut insert = |key: &str, value: Option<&str>| {
+        if let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            fields.insert(key.to_string(), value.to_string());
+        }
+    };
+    insert("eventId", event_id.or(record.source_event_id.as_deref()));
+    insert(
+        "session",
+        session_id
+            .or(record.scope.session_id.as_deref())
+            .or(record.scope.turn_id.as_deref()),
+    );
+    insert("turn", record.scope.turn_id.as_deref());
+    insert("model", record.model.as_ref().map(|m| m.model.as_str()));
+    insert(
+        "hash",
+        record
+            .params
+            .as_ref()
+            .and_then(|v| v.get("hash"))
+            .and_then(|v| v.as_str()),
+    );
+    if let Some(links) = &record.links {
+        insert("requestId", links.request_id.as_deref());
+        insert("switchId", links.switch_id.as_deref());
+        insert("errorChainId", links.error_id.as_deref());
+        insert("compactionId", links.compaction_id.as_deref());
+        insert("taskId", links.task_id.as_deref());
+        insert("agentId", links.agent_id.as_deref());
+        insert("workflowId", links.workflow_id.as_deref());
+        insert("switchIdTrigger", links.switch_id_trigger.as_deref());
+    }
+    if let Some(params) = record.params.as_ref().and_then(|v| v.as_object()) {
+        for (key, value) in params {
+            let text = match value {
+                serde_json::Value::String(text) => text.clone(),
+                serde_json::Value::Number(number) => number.to_string(),
+                serde_json::Value::Bool(flag) => flag.to_string(),
+                _ => continue,
+            };
+            let static_key: &'static str = match key.as_str() {
+                "turn" => "turn",
+                "model" => "model",
+                "occurrence" => "occurrence",
+                "threshold" => "threshold",
+                "reason" => "reason",
+                "limitType" => "limitType",
+                "resetsAt" => "resetsAt",
+                "code" => "code",
+                "scope" => "scope",
+                "hash" => "hash",
+                "key" => "key",
+                _ => continue,
+            };
+            insert(static_key, Some(&text));
+        }
+    }
+    if let Some(data) = &record.data {
+        insert("model", data.model.as_deref());
+    }
+    spec.render_key(&fields, &record.notice_id)
+}
+
+#[cfg(test)]
+mod dedupe_key_tests {
+    use super::*;
+    use berry_protocol::{NoticeLinks, NoticeScope};
+
+    #[test]
+    fn template_fields_render_from_record_links_and_fallback_to_notice_id() {
+        let record = NoticeRecord {
+            notice_id: "perm:req-1".into(),
+            code: "permission.requested".into(),
+            links: Some(NoticeLinks {
+                request_id: Some("req-1".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(dedupe_key(&record, Some("s1"), Some("ev1")), "perm:req-1");
+
+        let missing = NoticeRecord {
+            notice_id: "perm:req-2".into(),
+            code: "permission.requested".into(),
+            scope: NoticeScope {
+                session_id: Some("s1".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            dedupe_key(&missing, Some("s1"), Some("ev2")),
+            "perm:perm:req-2"
+        );
+    }
 }

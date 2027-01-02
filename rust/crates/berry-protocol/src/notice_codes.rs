@@ -132,6 +132,37 @@ pub struct DedupeSpec {
     pub coalesce_ms: i64,
 }
 
+impl DedupeSpec {
+    /// Render a registry `key_template` (`"perm:{requestId}"`, etc.) from
+    /// extracted fields; any missing placeholder falls back to the notice id
+    /// so an incomplete payload never collapses unrelated notices.
+    pub fn render_key(
+        &self,
+        fields: &std::collections::BTreeMap<String, String>,
+        notice_id: &str,
+    ) -> String {
+        let mut out = String::with_capacity(self.key_template.len() + 32);
+        let mut rest = self.key_template;
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('}') else {
+                out.push_str(&rest[open..]);
+                rest = "";
+                break;
+            };
+            let name = &after[..close];
+            match fields.get(name) {
+                Some(value) if !value.is_empty() => out.push_str(value),
+                _ => out.push_str(notice_id),
+            }
+            rest = &after[close + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoticeCodeSpec {
     pub code: &'static str,
@@ -712,5 +743,26 @@ mod tests {
         assert!(!progress.channels.contains(ChannelMask::PUSH));
         assert!(!progress.channels.contains(ChannelMask::TOAST));
         assert!(!progress.channels.contains(ChannelMask::TRANSCRIPT));
+    }
+}
+
+#[cfg(test)]
+mod render_key_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn renders_known_fields_and_falls_back_to_notice_id_for_missing() {
+        let spec = spec("permission.requested").dedupe;
+        let mut fields = BTreeMap::new();
+        fields.insert("requestId".to_string(), "req-42".to_string());
+        assert_eq!(spec.render_key(&fields, "perm:req-42"), "perm:req-42");
+        assert_eq!(
+            spec.render_key(&BTreeMap::new(), "perm:req-42"),
+            "perm:perm:req-42"
+        );
+        assert_eq!(spec.key_template, "perm:{requestId}");
+        assert_eq!(spec.window_ms, 0);
+        assert_eq!(spec.max_occurrences, 1);
     }
 }

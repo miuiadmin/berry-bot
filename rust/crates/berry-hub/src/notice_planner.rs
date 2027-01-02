@@ -266,10 +266,15 @@ pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
             continue;
         }
         let dedupe_spec = berry_protocol::notice_codes::spec(&record.code).dedupe;
+        let dedupe_key = berry_domain::notice_policy::dedupe_key(
+            &record,
+            Some(&event.session_id),
+            Some(&event.event_id),
+        );
         match state
             .store
             .notification_state_claim(
-                &record.notice_id,
+                &dedupe_key,
                 dedupe_spec.window_ms,
                 dedupe_spec.max_occurrences,
                 now_ms(),

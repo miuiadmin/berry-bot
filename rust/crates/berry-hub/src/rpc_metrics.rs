@@ -4,6 +4,7 @@
 //! grow metric cardinality.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Fixed buckets (seconds) for one runner RPC round trip.
@@ -43,6 +44,7 @@ fn metrics() -> &'static Mutex<HashMap<(String, String), Histogram>> {
 
 static PING_RTT_METRICS: OnceLock<Mutex<Histogram>> = OnceLock::new();
 static PING_SEND_METRICS: OnceLock<Mutex<Histogram>> = OnceLock::new();
+static PING_SEND_DROPS: AtomicU64 = AtomicU64::new(0);
 
 fn ping_snapshot(slot: &'static OnceLock<Mutex<Histogram>>, outcome: &str) -> RpcHistogramSnapshot {
     let histogram = slot
@@ -74,6 +76,16 @@ pub fn observe_ping_send_wait(seconds: f64) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .observe(seconds);
+}
+
+/// A ping that could not even be queued because the control-frame channel was full.
+pub fn record_ping_send_dropped() {
+    PING_SEND_DROPS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Total hub.ping frames dropped before reaching the writer queue.
+pub fn ping_send_dropped_total() -> u64 {
+    PING_SEND_DROPS.load(Ordering::Relaxed)
 }
 
 /// Snapshot of the hub.ping -> hub.pong round-trip histogram.
@@ -172,9 +184,11 @@ mod tests {
         assert_eq!(histogram.buckets.iter().sum::<u64>(), 3);
         observe_ping_rtt(0.02);
         observe_ping_send_wait(0.001);
+        record_ping_send_dropped();
         let ping = ping_rtt_snapshot();
         assert_eq!(ping.method, "hub.ping");
         assert!(ping.count >= 1);
         assert!(ping_send_wait_snapshot().count >= 1);
+        assert!(ping_send_dropped_total() >= 1);
     }
 }
