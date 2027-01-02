@@ -40,11 +40,16 @@ pub fn should_notify(record: &NoticeRecord) -> bool {
         "permission.requested" | "question.requested" => {
             record.lifecycle == NoticeLifecycle::Started
         }
-        // Turn failures (incl. interrupted/aborted) notify durably; cancelled
-        // turns stay inline and keep the legacy stop-by-client suppression.
+        // Turn failures (incl. interrupted/aborted) notify durably; completed
+        // turns produce no record and cancelled turns stay inline.
         "turn.failed" => terminal,
-        // The legacy pipeline still handles these during the transition.
         "turn.cancelled" | "session.title.changed" => false,
+        // Hub alerts (incl. session-less/global `alert.generic`) notify once
+        // when they open.
+        "alert.generic" => matches!(
+            record.lifecycle,
+            NoticeLifecycle::Started | NoticeLifecycle::Instant
+        ),
         _ => false,
     }
 }
@@ -75,9 +80,13 @@ pub fn channels_for(record: &NoticeRecord) -> Vec<(&'static str, &'static str)> 
     let spec = berry_protocol::notice_codes::spec(&record.code);
     let mut out = Vec::new();
     if spec.channels.contains(ChannelMask::PUSH) {
-        // Native first (lower outbox id): a delivered native push suppresses
-        // the Web Push fallback for the same notice — one OS notification.
-        out.push(("native_push", ""));
+        // Native push delivers through the session's devices; session-less
+        // (global) notices can only use Web Push to the default namespace.
+        if record.scope.session_id.is_some() {
+            // Native first (lower outbox id): a delivered native push suppresses
+            // the Web Push fallback for the same notice — one OS notification.
+            out.push(("native_push", ""));
+        }
         out.push(("webpush", ""));
     }
     if spec.channels.contains(ChannelMask::WEBHOOK)

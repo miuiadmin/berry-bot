@@ -894,8 +894,8 @@ mod tests {
         // 2026-12-30 17:18: `is_header_name(ch as u8)` cast '并' (U+5E76,
         // low byte 0x76 = 'v') into a header-name character, so the name ran
         // into Chinese text and `name[7..]` sliced inside '并' — a panic in
-        // the hub's runner-frame loop (notify_event_detached redacting on
-        // that path), which killed a machine's connection for ~11 minutes.
+        // the hub's outbound notification path while redacting), which killed
+        // a machine's connection for ~11 minutes.
         for text in [
             "Header并: value",
             "并Header: value",

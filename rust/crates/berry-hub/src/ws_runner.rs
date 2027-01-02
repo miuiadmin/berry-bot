@@ -1338,30 +1338,16 @@ async fn handle_events(
             accepted += 1;
             broadcast_event(state, &session_id, &outcome.event).await;
             project_event(state, &session_id, &outcome.event).await;
-            // Outbound notifications are best-effort and detached:
-            // never block persistence, the runner response or the
-            // active-turn transition below. Only newly accepted runner
-            // events trigger; hub-generated queue events do not. A turn the
-            // client itself asked to stop is told of nowhere, whichever the
-            // sink — one decision for them all.
+            // Outbound notifications are planned after the runner response
+            // into the durable notice outbox: one batch of events must not
+            // hold the response behind hydration/outbox/dedupe writes. Only
+            // newly accepted runner events trigger; hub-generated queue events
+            // do not. A turn the client itself asked to stop is told of
+            // nowhere, whichever the sink — one decision for them all.
             let stopped_by_client =
                 crate::queue::turn_stopped_by_client(state, &session_id, &outcome.event).await;
-            let planner_owned =
-                !stopped_by_client && crate::notice_planner::owns_event(state, &outcome.event);
-            if !stopped_by_client && state.config.notice_planner {
-                // Outbound planning is detached from the runner RPC response:
-                // one batch of many events must not hold the response behind
-                // hydration/outbox/dedupe writes (original legacy path was
-                // detached too).
+            if !stopped_by_client {
                 notify_events.push(outcome.event.clone());
-            }
-            if !stopped_by_client && !planner_owned {
-                if let Some(notifier) = &state.notifier {
-                    notifier.notify_event_detached(&outcome.event);
-                }
-                // The same for the browsers to wake (Web Push): off the
-                // event's path, and only what a hidden page is not told itself.
-                crate::push::event_arrived(state, &outcome.event);
             }
             // The bots' ledger is told what a worker asks for: off the
             // event's path too.

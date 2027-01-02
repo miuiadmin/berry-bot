@@ -530,7 +530,8 @@ pub struct Config {
     pub native_push: NativePushConfig,
     /// `BERRY_NOTICE_PLANNER` (default true): the unified W5-6 notification
     /// planner/outbox owns notify-worthy NoticeRecords. Set to `0`/`off` to
-    /// fall back to the legacy notify/push fan-out as an incident kill switch.
+    /// disable the planner/outbox pipeline; the legacy in-memory notify/push
+    /// fan-out was removed in W0-01.
     pub notice_planner: bool,
     /// `BERRY_BLOB_DIR` (default `./data/blobs`, relative to the hub process
     /// cwd): root directory for content-addressed file blobs (F-04).

@@ -778,12 +778,6 @@ pub(crate) async fn send_to_namespace_checked(
     Ok(result)
 }
 
-/// A runner event came in: push what it calls for, unless a page of the
-/// session's namespace is on screen (or it is an error, which is pushed
-/// whatever is). Nothing on the event's path waits for it: the session is
-/// read and the pushes are made on their own. An event that calls for no push
-/// — nearly every one is a streaming delta — costs that path a look at its
-/// kind, not a task and a session read.
 /// Push one derived `NoticeRecord` (W5-6) to the session's namespace. The
 /// outbox worker owns retry/dedupe; this only makes the push and reports the
 /// result. `always` records (terminal errors, fallbacks, agent crashes) are
@@ -838,6 +832,36 @@ pub async fn send_notice_push(
     send_to_namespace_checked(state, Some(&session.namespace), &payload).await
 }
 
+/// Push a session-less hub alert to the `default` namespace's subscriptions
+/// (`W0-01` durable `alert.generic` outbox rows).
+pub async fn send_global_alert_push(
+    state: &AppState,
+    title: &str,
+    body: &str,
+    tag: &str,
+) -> Result<PushSendResult, String> {
+    send_to_namespace_checked(
+        state,
+        Some("default"),
+        &global_alert_payload(title, body, tag),
+    )
+    .await
+}
+
+fn global_alert_payload(title: &str, body: &str, tag: &str) -> PushPayload {
+    PushPayload {
+        title: brief(Some(title), NAME_MAX_CHARS),
+        body: brief(Some(body), BODY_MAX_CHARS),
+        tag: tag.to_string(),
+        data: PushData {
+            kind: "alert",
+            session_id: None,
+            url: "/sessions".to_string(),
+            request_id: None,
+        },
+    }
+}
+
 fn notice_push_title(code: &str) -> String {
     match code {
         "model.error" => "Model error",
@@ -859,23 +883,6 @@ fn notice_push_title(code: &str) -> String {
         _ => "Notice",
     }
     .to_string()
-}
-
-pub fn event_arrived(state: &AppState, event: &BerryEvent) {
-    if !state.config.push.enabled() {
-        return;
-    }
-    if crate::notice_planner::owns_event(state, event) {
-        return;
-    }
-    if PushForm::of(event).is_none() {
-        return;
-    }
-    let state = state.clone();
-    let event = event.clone();
-    tokio::spawn(async move {
-        push_for_event(&state, &event).await;
-    });
 }
 
 /// The pushes one event calls for, made. `None` when it calls for none.
@@ -1383,6 +1390,21 @@ mod tests {
         assert!(!error_is_due(id, 1_059_999));
         assert!(error_is_due(id, 1_060_000));
         assert!(error_is_due("sess_other", 1_060_001));
+    }
+
+    #[test]
+    fn a_sessionless_alert_push_targets_the_default_namespace() {
+        let payload = global_alert_payload(
+            "Berry 中枢：runner 离线",
+            "机器「主机 B」已离线 2 分钟。",
+            "runner-offline:host-b",
+        );
+        assert_eq!(payload.title, "Berry 中枢：runner 离线");
+        assert_eq!(payload.body, "机器「主机 B」已离线 2 分钟。");
+        assert_eq!(payload.tag, "runner-offline:host-b");
+        assert_eq!(payload.data.kind, "alert");
+        assert!(payload.data.session_id.is_none());
+        assert_eq!(payload.data.url, "/sessions");
     }
 
     #[test]

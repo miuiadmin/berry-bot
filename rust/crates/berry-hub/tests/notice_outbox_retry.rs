@@ -3,14 +3,14 @@
 
 mod common;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
 use axum::extract::State as AxumState;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 use berry_hub::NotifyConfig;
 use berry_protocol::{BerryEvent, BerryEventPayload, Channel};
 use common::*;
@@ -182,6 +182,139 @@ async fn outbox_retries_after_500_until_sink_recovers() {
     let record: Value = serde_json::from_str(&payload).expect("payload json");
     assert_eq!(record["code"], "agent.notify");
 
+    db.cleanup().await;
+}
+
+#[derive(Clone)]
+struct CaptureSink {
+    bodies: Arc<Mutex<Vec<Value>>>,
+}
+
+async fn capture_handler(
+    AxumState(state): AxumState<CaptureSink>,
+    Json(body): Json<Value>,
+) -> Response {
+    state
+        .bodies
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(body);
+    (StatusCode::OK, "ok").into_response()
+}
+
+/// W0-01: hub alerts are session-less/global `alert.generic` outbox rows.
+/// The durable worker pushes/mails them without a session and delivers two
+/// distinct alerts queued back-to-back (no global per-code cooldown collapse).
+#[tokio::test]
+async fn durable_outbox_delivers_sessionless_alerts_and_keeps_distinct_keys() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .fallback(capture_handler)
+        .with_state(CaptureSink {
+            bodies: Arc::clone(&bodies),
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind capture sink");
+    let addr = listener.local_addr().expect("capture sink addr");
+    let _sink = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let mut config = test_config(None);
+    config.notify = NotifyConfig {
+        webhook_url: Some(format!("http://{addr}/hook")),
+        timeout_ms: 2_000,
+        ..NotifyConfig::default()
+    };
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    berry_hub::notice_planner::enqueue_alert(
+        &hub.state,
+        "runner-offline:m1",
+        "Berry 中枢：runner 离线",
+        "机器「m1」已离线 2 分钟。",
+    )
+    .await
+    .expect("enqueue runner-offline alert");
+    berry_hub::notice_planner::enqueue_alert(
+        &hub.state,
+        "http-5xx",
+        "Berry 中枢：HTTP 5xx 偏多",
+        "最近 1 分钟 30 个请求里有 5 个 5xx。",
+    )
+    .await
+    .expect("enqueue http-5xx alert");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let captured = bodies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len();
+        if captured >= 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "alerts did not reach the webhook; got {captured}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let captured: Vec<Value> = bodies
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    assert_eq!(captured.len(), 2, "{captured:?}");
+    for body in &captured {
+        assert_eq!(body["kind"], "alert", "{body}");
+        assert_eq!(body["sessionId"], "-", "{body}");
+        assert_eq!(body["source"], "berry-hub", "{body}");
+    }
+    let titles: Vec<&str> = captured
+        .iter()
+        .filter_map(|body| body["title"].as_str())
+        .collect();
+    assert!(
+        titles.iter().any(|title| title.contains("runner 离线")),
+        "{titles:?}"
+    );
+    assert!(
+        titles.iter().any(|title| title.contains("HTTP 5xx")),
+        "{titles:?}"
+    );
+    let rows: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT state, session_id, dedupe_key, channel FROM notice_outbox \
+         WHERE code = 'alert.generic' ORDER BY id",
+    )
+    .fetch_all(db.store.pool())
+    .await
+    .expect("query alert outbox rows");
+    // Each alert gets a Web Push row (suppressed: no VAPID configured here)
+    // and a non-ServerChan `sinks` row (delivered to the webhook).
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(
+        rows.iter()
+            .all(|(state, session, _, _)| state == "sent" && session.is_none()),
+        "{rows:?}"
+    );
+    let sink_keys: Vec<&str> = rows
+        .iter()
+        .filter(|(_, _, _, channel)| channel == "sinks")
+        .map(|(_, _, dedupe, _)| dedupe.as_str())
+        .collect();
+    assert_eq!(sink_keys.len(), 2, "{rows:?}");
+    assert!(
+        sink_keys[0] != sink_keys[1],
+        "distinct alerts keep distinct outbox dedupe keys: {rows:?}"
+    );
+
+    hub.abort();
     db.cleanup().await;
 }
 

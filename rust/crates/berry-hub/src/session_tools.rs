@@ -94,8 +94,8 @@ struct NotifyRequest {
 }
 
 /// `POST /api/v1/session-tools/notify` body `{message, title?}` -> `{ok}`.
-/// Sends the session's owner a notification through the hub's configured
-/// channels (webhook / Telegram / ServerChan), queued like an event's.
+/// Sends the session's owner a notification through the durable notice outbox
+/// (webhook / Telegram / Web Push; never ServerChan's emergency quota).
 async fn send_notify(
     State(state): State<AppState>,
     crate::extract::SessionToolCaller { session_id: id, .. }: crate::extract::SessionToolCaller,
@@ -114,31 +114,15 @@ async fn send_notify(
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "Berry agent".to_string());
-    // W0-01: real entry goes to the durable outbox (redacts secrets, never
-    // spends ServerChan's emergency quota); legacy notifier only when the
-    // planner is explicitly disabled.
-    if state.config.notice_planner {
-        crate::notice_planner::enqueue_agent_notify(
-            &state,
-            Some(&id),
-            &title,
-            &format!("[{id}] {message}"),
-        )
-        .await?;
-        return Ok(Json(json!({ "ok": true })));
-    }
-    let Some(notifier) = state.notifier.as_ref() else {
-        return Ok(Json(json!({
-            "ok": false,
-            "reason": "no notification channel is configured on this hub",
-        })));
-    };
-    notifier.notify_text_detached(
-        crate::notify::Sinks::NoServerChan,
-        "agent",
-        &berry_protocol::bots::redact_secrets(&title),
-        &berry_protocol::bots::redact_secrets(&format!("[{id}] {message}")),
-    );
+    // W0-01: the real entry always goes to the durable outbox (redacts
+    // secrets, never spends ServerChan's emergency quota).
+    crate::notice_planner::enqueue_agent_notify(
+        &state,
+        Some(&id),
+        &title,
+        &format!("[{id}] {message}"),
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 

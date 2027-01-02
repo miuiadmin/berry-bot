@@ -690,22 +690,14 @@ async fn handle_mcp_rpc(
                         .unwrap_or("Berry Notification");
                     let title = berry_protocol::bots::redact_secrets(raw_title);
                     let message = berry_protocol::bots::redact_secrets(raw_message);
-                    if state.config.notice_planner {
-                        if let Err(err) = crate::notice_planner::enqueue_agent_notify(
-                            &state, session_id, &title, &message,
-                        )
-                        .await
-                        {
-                            return Ok(rpc_err(req.id, -32000, "outbox_failed", &err.message));
-                        }
-                    } else if let Some(notifier) = &state.notifier {
-                        // D1 / owner-5: agent notifications never consume emergency ServerChan quota.
-                        notifier.notify_text_detached(
-                            crate::notify::Sinks::NoServerChan,
-                            "mcp.notify",
-                            &title,
-                            &message,
-                        );
+                    // W0-01: agent notifications always go to the durable
+                    // outbox (never emergency ServerChan quota).
+                    if let Err(err) = crate::notice_planner::enqueue_agent_notify(
+                        &state, session_id, &title, &message,
+                    )
+                    .await
+                    {
+                        return Ok(rpc_err(req.id, -32000, "outbox_failed", &err.message));
                     }
                     Ok(rpc_ok(
                         req.id,

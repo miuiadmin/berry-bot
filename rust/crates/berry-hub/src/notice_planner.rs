@@ -11,7 +11,9 @@ use std::time::Duration;
 use sha2::Digest as _;
 
 use berry_domain::NoticeState;
-use berry_protocol::{BerryEvent, NoticeRecord, Origin};
+use berry_protocol::{
+    BerryEvent, NoticeActor, NoticeFamily, NoticeLifecycle, NoticeRecord, NoticeScope, Origin,
+};
 
 use crate::notify::Sinks;
 use crate::state::{AppState, now_ms};
@@ -150,8 +152,11 @@ pub async fn enqueue_agent_notify(
     title: &str,
     message: &str,
 ) -> Result<(), crate::error::ApiError> {
+    use berry_protocol::Severity;
     use berry_protocol::notice_codes::NoticeTopic;
-    use berry_protocol::{NoticeActor, NoticeFamily, NoticeLifecycle, NoticeScope, Severity};
+    if !state.config.notice_planner {
+        return Ok(());
+    }
     let now = now_ms();
     let title = sanitize_text(&berry_protocol::bots::redact_secrets(title), 200);
     let message = sanitize_text(&berry_protocol::bots::redact_secrets(message), 2000);
@@ -233,6 +238,111 @@ pub async fn enqueue_agent_notify(
     Ok(())
 }
 
+/// Build the session-less `alert.generic` record for a hub alert (`W0-01`).
+fn alert_notice_record(key: &str, title: &str, body: &str, now: i64) -> NoticeRecord {
+    let spec = berry_protocol::notice_codes::spec("alert.generic");
+    let key = key.trim();
+    let notice_id = sanitize_text(&format!("alert:{key}:{now}"), 191);
+    NoticeRecord {
+        notice_id,
+        code: "alert.generic".into(),
+        category: NoticeFamily::Alert,
+        topic: berry_protocol::notice_codes::NoticeTopic::Alert,
+        severity: spec.default_severity,
+        lifecycle: NoticeLifecycle::Started,
+        scope: NoticeScope {
+            session_id: None,
+            turn_id: None,
+            visibility: Some("global".into()),
+        },
+        actor: NoticeActor::Hub,
+        title: Some(sanitize_text(title, 200)),
+        message: Some(sanitize_text(body, 2000)),
+        i18n_key: Some(spec.i18n_key.into()),
+        params: Some(serde_json::json!({ "key": key })),
+        in_transcript: false,
+        counts_as_unread: false,
+        created_at: now,
+        updated_at: now,
+        ..Default::default()
+    }
+}
+
+/// Queue a hub alert (`alerts.rs`) as a durable `alert.generic` outbox notice
+/// (`W0-01`). The record is session-less/global: the worker pushes it to the
+/// default namespace and delivers it to every non-ServerChan text sink, with
+/// the same retry/dead-letter guarantees as session notices.
+pub async fn enqueue_alert(
+    state: &AppState,
+    key: &str,
+    title: &str,
+    body: &str,
+) -> Result<(), crate::error::ApiError> {
+    if !state.config.notice_planner {
+        return Ok(());
+    }
+    let has_sink = state
+        .notifier
+        .as_ref()
+        .is_some_and(|notifier| notifier.config().has_sink(Sinks::NoServerChan));
+    if !state.config.push.enabled() && !has_sink {
+        return Ok(());
+    }
+    let now = now_ms();
+    let record = alert_notice_record(key, title, body, now);
+    let channels = channels_for(&record);
+    if channels.is_empty() {
+        return Ok(());
+    }
+    let dedupe_spec = berry_protocol::notice_codes::spec(&record.code).dedupe;
+    let dedupe_key = berry_domain::notice_policy::dedupe_key(&record, None, None);
+    match state
+        .store
+        .notification_state_claim(
+            &dedupe_key,
+            dedupe_spec.window_ms,
+            dedupe_spec.max_occurrences,
+            now,
+        )
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err(err) => tracing::warn!(
+            error = %err,
+            notice_id = %record.notice_id,
+            "alert dedupe state read failed; allowing alert"
+        ),
+    }
+    let payload = outbox_payload(&record);
+    if payload.is_empty() {
+        return Ok(());
+    }
+    let mut enqueued = false;
+    for (channel, target) in channels {
+        let dedupe = format!("{}:{}:{}", record.notice_id, channel, target);
+        state
+            .store
+            .upsert_notice_outbox(
+                &record.notice_id,
+                &dedupe,
+                None,
+                &record.code,
+                channel,
+                target,
+                Some(&payload),
+                now,
+            )
+            .await
+            .map_err(crate::error::ApiError::from_store)?;
+        enqueued = true;
+    }
+    if enqueued {
+        state.notice_wake.notify_one();
+    }
+    Ok(())
+}
+
 async fn record_ack(
     state: &AppState,
     caller: &crate::auth::Caller,
@@ -267,16 +377,6 @@ pub fn notices_for_event(event: &BerryEvent) -> Vec<NoticeRecord> {
 
 pub use berry_domain::notice_policy::{channels_for, should_notify};
 use berry_domain::notice_policy::{outbox_payload, sanitize_record, sanitize_text};
-
-/// Whether the planner owns outbound delivery for this event. Used by the
-/// legacy notify/push fan-out to avoid duplicate delivery while the planner
-/// is enabled.
-pub fn owns_event(state: &AppState, event: &BerryEvent) -> bool {
-    if !state.config.notice_planner {
-        return false;
-    }
-    notices_for_event(event).iter().any(should_notify)
-}
 
 const NOTICE_STATE_HYDRATE_EVENTS: i64 = 300;
 
@@ -519,6 +619,24 @@ async fn mark_dead_outbox(
     }
 }
 
+/// Durable per-message delivery cooldown key for one outbox row. Built from
+/// the registry dedupe key (so two distinct alert keys or agent-notify hashes
+/// never suppress each other) plus the channel, and prefixed `delivery:` so it
+/// stays separate from the enqueue-time `notification_state_claim` row.
+fn outbox_cooldown_key(record: &NoticeRecord, session_id: Option<&str>, channel: &str) -> String {
+    let dedupe = berry_domain::notice_policy::dedupe_key(
+        record,
+        session_id,
+        record.source_event_id.as_deref(),
+    );
+    let key = format!("delivery:{dedupe}:{channel}");
+    if key.chars().count() > 191 {
+        key.chars().take(191).collect()
+    } else {
+        key
+    }
+}
+
 async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreError> {
     let now = now_ms();
     if let Err(err) = state
@@ -554,13 +672,7 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
         // second attempt and lost the notice.
         let mut cooldown_key: Option<String> = None;
         if window_ms > 0 {
-            let mut key = format!(
-                "{}:{}:{}",
-                row.session_id.as_deref().unwrap_or("global"),
-                record.code,
-                row.channel
-            );
-            key.truncate(191);
+            let key = outbox_cooldown_key(&record, row.session_id.as_deref(), &row.channel);
             if matches!(
                 state.store.notice_cooldown_active(&key, now).await,
                 Ok(true)
@@ -669,7 +781,34 @@ async fn deliver_one(
     match row.channel.as_str() {
         "webpush" => {
             let Some(session_id) = row.session_id.as_deref() else {
-                return Ok(DeliveryResult::NoReceiver);
+                // Session-less/global notices (hub alerts): Web Push to the
+                // default namespace, matching the legacy alert fan-out.
+                let key = record
+                    .params
+                    .as_ref()
+                    .and_then(|params| params.get("key"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(record.notice_id.as_str());
+                let result = crate::push::send_global_alert_push(state, &title, &text, key).await?;
+                if result.subscriptions == 0 || (result.sent == 0 && result.failed == 0) {
+                    return Ok(DeliveryResult::NoReceiver);
+                }
+                if result.sent == 0 {
+                    return Err(format!(
+                        "web push failed for all {} subscriptions",
+                        result.subscriptions
+                    ));
+                }
+                if result.failed > 0 {
+                    tracing::warn!(
+                        notice_id = %row.notice_id,
+                        sent = result.sent,
+                        failed = result.failed,
+                        subscriptions = result.subscriptions,
+                        "web push partially failed; not retrying already-delivered subscriptions"
+                    );
+                }
+                return Ok(DeliveryResult::Sent);
             };
             // One OS notification, not two: a native push already delivered
             // for this notice suppresses the Web Push fallback.
@@ -761,11 +900,16 @@ async fn deliver_one(
             if !notifier.config().has_sink(sinks) {
                 return Ok(DeliveryResult::NoReceiver);
             }
+            let kind = if record.code == "alert.generic" {
+                "alert"
+            } else {
+                record.code.as_str()
+            };
             notifier
                 .deliver_notice(
                     sinks,
                     row.session_id.as_deref().unwrap_or("-"),
-                    &record.code,
+                    kind,
                     &title,
                     &text,
                 )
@@ -778,6 +922,12 @@ async fn deliver_one(
 
 fn notice_title(code: &str) -> String {
     match code {
+        "alert.generic" => "Alert",
+        "turn.failed" => "Turn failed",
+        "turn.cancelled" => "Turn cancelled",
+        "permission.requested" => "Permission requested",
+        "question.requested" => "Question",
+        "agent.notify" => "Notification",
         "model.error" => "Model error",
         "model.rate_limited" => "Rate limited",
         "model.quota_exhausted" => "Usage limit reached",
@@ -1102,5 +1252,177 @@ mod tests {
             .unwrap();
         let channels = channels_for(terminal);
         assert!(channels.iter().any(|(channel, _)| *channel == "sinks"));
+    }
+
+    #[test]
+    fn hub_alert_outbox_record_is_sessionless_and_never_spends_serverchan() {
+        let record = super::alert_notice_record(
+            "runner-offline:host-b",
+            "Berry 中枢：runner 离线",
+            "机器「主机 B」已离线 2 分钟。",
+            1_700_000_000_000,
+        );
+        assert_eq!(record.code, "alert.generic");
+        assert_eq!(record.lifecycle, NoticeLifecycle::Started);
+        assert!(record.scope.session_id.is_none());
+        assert!(should_notify(&record));
+        assert_eq!(
+            berry_domain::notice_policy::dedupe_key(&record, None, None),
+            "alert:runner-offline:host-b"
+        );
+        let channels = channels_for(&record);
+        assert!(channels.contains(&("webpush", "")), "{channels:?}");
+        assert!(
+            channels.contains(&("sinks", "noserverchan")),
+            "{channels:?}"
+        );
+        assert!(
+            !channels
+                .iter()
+                .any(|(channel, target)| *channel == "native_push"
+                    || (*channel == "sinks" && *target == "all")),
+            "session-less alerts must not target native push or ServerChan: {channels:?}"
+        );
+    }
+
+    #[test]
+    fn distinct_alerts_and_agent_notifies_get_distinct_delivery_cooldown_keys() {
+        let a = super::alert_notice_record("runner-offline:m1", "a", "body", 1);
+        let b = super::alert_notice_record("http-5xx", "b", "body", 2);
+        let key_a = super::outbox_cooldown_key(&a, None, "sinks");
+        let key_b = super::outbox_cooldown_key(&b, None, "sinks");
+        assert_ne!(key_a, key_b);
+        assert_eq!(key_a, super::outbox_cooldown_key(&a, None, "sinks"));
+        assert_ne!(key_a, super::outbox_cooldown_key(&a, None, "webpush"));
+        assert!(key_a.starts_with("delivery:alert:"), "{key_a}");
+        assert!(key_a.len() <= 191);
+        let notify_record = |hash: &str| NoticeRecord {
+            notice_id: format!("agent-notify:s1:{hash}"),
+            code: "agent.notify".into(),
+            scope: NoticeScope {
+                session_id: Some("s1".into()),
+                ..Default::default()
+            },
+            params: Some(serde_json::json!({ "hash": hash })),
+            ..Default::default()
+        };
+        assert_ne!(
+            super::outbox_cooldown_key(&notify_record("aaaa"), Some("s1"), "sinks"),
+            super::outbox_cooldown_key(&notify_record("bbbb"), Some("s1"), "sinks")
+        );
+    }
+
+    #[test]
+    fn direct_alert_notice_is_routed_through_the_durable_outbox_policy() {
+        let event = ev(
+            BerryEventPayload::Notice {
+                severity: Some("warning".into()),
+                title: Some("runner 离线".into()),
+                description: None,
+                message: Some("machine offline".into()),
+                code: Some("alert.runner_offline".into()),
+                source: Some("hub".into()),
+                data: None,
+                in_transcript: Some(false),
+            },
+            12,
+        );
+        let records = notices_for_event(&event);
+        let record = records
+            .iter()
+            .find(|record| record.code == "alert.generic")
+            .expect("alert.* maps to alert.generic");
+        assert!(should_notify(record));
+        let channels = channels_for(record);
+        assert!(channels.contains(&("webpush", "")), "{channels:?}");
+        assert!(
+            channels.contains(&("sinks", "noserverchan")),
+            "{channels:?}"
+        );
+        assert!(
+            !channels
+                .iter()
+                .any(|(channel, target)| *channel == "sinks" && *target == "all"),
+            "direct alert notices never spend ServerChan: {channels:?}"
+        );
+    }
+
+    #[test]
+    fn turn_end_outcomes_follow_notice_policy() {
+        let turn = |outcome: &str, id: &str| {
+            let mut event = ev(
+                BerryEventPayload::TurnEnded {
+                    outcome: outcome.into(),
+                    stop_reason: Some("end_turn".into()),
+                    num_turns: None,
+                    duration_ms: None,
+                    error: (outcome == "failed").then(|| "boom".into()),
+                    error_id: (outcome == "failed").then(|| "err-1".into()),
+                    error_kind: None,
+                    exit_code: None,
+                    signal: None,
+                },
+                30,
+            );
+            event.turn_id = Some("turn-1".into());
+            event.event_id = id.into();
+            event
+        };
+        let failed = notices_for_event(&turn("failed", "e-fail"));
+        let run_failed = failed
+            .iter()
+            .find(|record| record.code == "turn.failed")
+            .expect("failed turn derives turn.failed");
+        assert!(should_notify(run_failed));
+        let channels = channels_for(run_failed);
+        assert!(channels.contains(&("webpush", "")), "{channels:?}");
+        assert!(
+            channels.contains(&("sinks", "noserverchan")),
+            "{channels:?}"
+        );
+        assert_eq!(
+            berry_domain::notice_policy::dedupe_key(run_failed, Some("s1"), Some("e-fail")),
+            "turn-end:turn-1"
+        );
+
+        let interrupted = notices_for_event(&turn("interrupted", "e-int"));
+        assert!(
+            interrupted
+                .iter()
+                .any(|record| record.code == "turn.failed" && should_notify(record))
+        );
+
+        let cancelled = notices_for_event(&turn("cancelled", "e-cancel"));
+        let cancel_record = cancelled
+            .iter()
+            .find(|record| record.code == "turn.cancelled")
+            .expect("cancelled turn derives turn.cancelled");
+        assert!(!should_notify(cancel_record));
+        assert!(channels_for(cancel_record).is_empty());
+
+        assert!(notices_for_event(&turn("completed", "e-done")).is_empty());
+    }
+
+    #[test]
+    fn outbound_call_sites_use_durable_outbox_only() {
+        let legacy_event = ["notify_event", "_detached"].concat();
+        let legacy_text = ["notify_text", "_detached"].concat();
+        for (file, source) in [
+            ("alerts.rs", include_str!("alerts.rs")),
+            ("ws_runner.rs", include_str!("ws_runner.rs")),
+            ("queue_reconcile.rs", include_str!("queue_reconcile.rs")),
+            ("mcp_http.rs", include_str!("mcp_http.rs")),
+            ("session_tools.rs", include_str!("session_tools.rs")),
+            ("notify.rs", include_str!("notify.rs")),
+        ] {
+            assert!(
+                !source.contains(&legacy_event) && !source.contains(&legacy_text),
+                "{file} still calls a detached in-memory notifier path"
+            );
+        }
+        assert!(
+            include_str!("alerts.rs").contains("enqueue_alert"),
+            "alerts must enqueue through the durable outbox"
+        );
     }
 }

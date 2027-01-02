@@ -972,15 +972,8 @@ pub(crate) async fn append_hub_turn_event(
     let event = outcome.event;
     broadcast_event(state, session_id, &event).await;
     let stopped_by_client = turn_stopped_by_client(state, session_id, &event).await;
-    let planner_owned = !stopped_by_client && crate::notice_planner::owns_event(state, &event);
     if !stopped_by_client {
         crate::notice_planner::enqueue_for_event(state, &event).await;
-    }
-    if !stopped_by_client && !planner_owned {
-        if let Some(notifier) = &state.notifier {
-            notifier.notify_event_detached(&event);
-        }
-        crate::push::event_arrived(state, &event);
     }
     crate::bots::event_arrived(state, session_id, &event);
     Ok(Some(event))

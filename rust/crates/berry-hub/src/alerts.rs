@@ -8,8 +8,9 @@
 //! over five percent in the last minute. Each fires at most once per
 //! cooldown, is logged at WARN, is sent as a Web Push to the owner's
 //! subscriptions (namespace `default`) when the hub has a VAPID key, and goes
-//! to the hub's webhook and Telegram sinks (`notify.rs`). Never to ServerChan:
-//! its five pushes a day are what the host's outage alert depends on.
+//! to the hub's webhook and Telegram sinks (`notify.rs`) through the durable
+//! `alert.generic` notice-outbox rows. Never to ServerChan: its five pushes a
+//! day are what the host's outage alert depends on.
 //!
 //! The host watchdog (`rust/deploy/scripts/host/hub-alert.sh`) covers what is
 //! visible from outside: `/health` through the public URL, disk space and the
@@ -21,7 +22,6 @@ use std::time::Duration;
 
 use sqlx::Row;
 
-use crate::push::{PushData, PushPayload, send_to_namespace};
 use crate::state::{AppState, now_ms};
 
 /// How often the alerts look.
@@ -521,35 +521,19 @@ fn http_5xx(state: &AppState, memory: &mut AlertMemory, now: i64, alerts: &mut V
     });
 }
 
-/// Log one alert, push it to the owner's subscriptions (`default` namespace)
-/// and hand it to the hub's webhook and Telegram sinks.
+/// Log one alert and enqueue it as a durable session-less `alert.generic`
+/// outbox notice (Web Push to the `default` namespace + webhook/Telegram
+/// sinks, never ServerChan). The outbox worker owns retries and dead letters.
 pub async fn notify(state: &AppState, alert: &Alert) {
     tracing::warn!(key = %alert.key, title = %alert.title, "{}", alert.body);
-    if let Some(notifier) = state.notifier.as_ref() {
-        notifier.notify_text_detached(
-            crate::notify::Sinks::NoServerChan,
-            "alert",
-            &alert.title,
-            &alert.body,
+    if let Err(err) =
+        crate::notice_planner::enqueue_alert(state, &alert.key, &alert.title, &alert.body).await
+    {
+        tracing::warn!(
+            error = %err,
+            key = %alert.key,
+            "failed to enqueue hub alert into notice outbox"
         );
-    }
-    if !state.config.push.enabled() {
-        return;
-    }
-    let payload = PushPayload {
-        title: alert.title.clone(),
-        body: alert.body.clone(),
-        tag: alert.key.clone(),
-        data: PushData {
-            kind: "alert",
-            session_id: None,
-            url: "/sessions".to_string(),
-            request_id: None,
-        },
-    };
-    let result = send_to_namespace(state, Some("default"), &payload).await;
-    if result.subscriptions == 0 {
-        tracing::debug!(key = %alert.key, "alert not pushed: no subscription in the default namespace");
     }
 }
 

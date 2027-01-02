@@ -19,14 +19,13 @@
 //!   it tries nothing more that day.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use berry_protocol::{BerryEvent, BerryEventPayload};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -48,10 +47,6 @@ pub const DEFAULT_TELEGRAM_API_BASE: &str = "https://api.telegram.org";
 pub const DEFAULT_SERVERCHAN_API_BASE: &str = "https://sctapi.ftqq.com";
 /// Default per-request timeout in milliseconds.
 pub const DEFAULT_NOTIFY_TIMEOUT_MS: u64 = 5000;
-/// Bounded queue capacity for detached notifications (M-13).
-pub const NOTIFY_QUEUE_CAPACITY: usize = 256;
-/// Fixed number of detached notification worker tasks (bounded concurrency).
-pub const NOTIFY_WORKERS: usize = 4;
 /// ServerChan's quota resets on Beijing time (UTC+8).
 const SERVERCHAN_DAY_OFFSET_MS: i64 = 8 * 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -523,26 +518,15 @@ impl BoundedSeen {
 
 /// Best-effort outbound notifier shared by the hub.
 ///
-/// Two call paths exist:
-/// - [`Notifier::notify_event`] runs the sinks inline and is awaited by tests
-///   (and anyone who wants completion semantics);
-/// - [`Notifier::notify_event_detached`] is the event-ingest path (M-13):
-///   deduplicates synchronously against the bounded seen-set, then pushes the
-///   prepared notification onto a bounded queue (`NOTIFY_QUEUE_CAPACITY`) that
-///   a fixed pool of `NOTIFY_WORKERS` tasks drains. When the queue is full the
-///   notification is dropped (never blocks, never spawns per event) and the
-///   drop is counted ([`Notifier::dropped_count`]).
+/// The notifier is now only the sink transport: durable outbox rows are
+/// delivered through [`Notifier::deliver_notice`] (awaited, so the worker sees
+/// real failures and retries). [`Notifier::notify_event`] remains an awaited
+/// convenience path for tests and callers that want direct completion
+/// semantics; there is no detached in-memory queue.
 pub struct Notifier {
     client: reqwest::Client,
     config: NotifyConfig,
     seen: Mutex<BoundedSeen>,
-    queue_tx: mpsc::Sender<(NotificationMessage, Sinks)>,
-    /// Receiver stolen exactly once when the worker pool starts; kept here so
-    /// a `Notifier` constructed outside a tokio runtime can start lazily on the
-    /// first detached notification.
-    queue_rx: Mutex<Option<mpsc::Receiver<(NotificationMessage, Sinks)>>>,
-    workers_started: AtomicBool,
-    dropped: AtomicU64,
     serverchan_budget: Arc<DailyBudget>,
     /// The hub, for the calls a machine makes for it; attached once the hub
     /// state exists ([`Notifier::attach_hub`]) — a copy of it without its
@@ -807,16 +791,10 @@ async fn send_notification_message(
 }
 
 impl Notifier {
-    /// Build a notifier with the default bounded queue capacity. When a tokio
-    /// runtime is current the fixed worker pool starts immediately; otherwise
-    /// it starts lazily on the first detached notification.
+    /// Build a notifier that carries outbound sinks and their tallies. No
+    /// worker tasks or in-memory notification queue exist here; the durable
+    /// notice outbox worker awaits [`Notifier::deliver_notice`].
     pub fn new(config: NotifyConfig) -> Self {
-        Self::with_queue_capacity(config, NOTIFY_QUEUE_CAPACITY)
-    }
-
-    /// Build a notifier with a custom bounded queue capacity (tests use a
-    /// small capacity to observe drop behaviour).
-    pub fn with_queue_capacity(config: NotifyConfig, capacity: usize) -> Self {
         let client = reqwest::Client::builder()
             .timeout(config.timeout())
             .build()
@@ -827,22 +805,15 @@ impl Notifier {
                 );
                 reqwest::Client::new()
             });
-        let (queue_tx, queue_rx) = mpsc::channel::<(NotificationMessage, Sinks)>(capacity.max(1));
         let serverchan_budget = Arc::new(DailyBudget::new(config.serverchan_daily_cap));
-        let notifier = Self {
+        Self {
             client,
             config,
             seen: Mutex::new(BoundedSeen::new(SEEN_CAPACITY)),
-            queue_tx,
-            queue_rx: Mutex::new(Some(queue_rx)),
-            workers_started: AtomicBool::new(false),
-            dropped: AtomicU64::new(0),
             serverchan_budget,
             hub: Arc::new(Mutex::new(None)),
             tallies: Arc::new(Mutex::new(Default::default())),
-        };
-        notifier.ensure_workers_started();
-        notifier
+        }
     }
 
     /// Say which hub this notifier belongs to, for the calls a machine makes
@@ -867,84 +838,6 @@ impl Notifier {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
-    }
-
-    /// Start the fixed worker pool once, if a tokio runtime is available.
-    /// Returns `false` when no workers are running (no runtime / no sink).
-    fn ensure_workers_started(&self) -> bool {
-        if self.workers_started.load(Ordering::Acquire) {
-            return true;
-        }
-        if !self.config.has_any_sink() {
-            return false;
-        }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return false;
-        };
-        let mut guard = self
-            .queue_rx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Some(rx) = guard.take() else {
-            drop(guard);
-            self.workers_started.store(true, Ordering::Release);
-            return true;
-        };
-        drop(guard);
-        let rx = Arc::new(tokio::sync::Mutex::new(rx));
-        for _ in 0..NOTIFY_WORKERS.max(1) {
-            let rx = Arc::clone(&rx);
-            let client = self.client.clone();
-            let config = self.config.clone();
-            let serverchan_budget = Arc::clone(&self.serverchan_budget);
-            let hub = Arc::clone(&self.hub);
-            let tallies = Arc::clone(&self.tallies);
-            handle.spawn(async move {
-                loop {
-                    let incoming = {
-                        let mut guard = rx.lock().await;
-                        guard.recv().await
-                    };
-                    let Some((message, sinks)) = incoming else {
-                        break;
-                    };
-                    // Sanitize here, on the worker, never on the caller's
-                    // event path; a panic drops this message (fail closed: a
-                    // possibly unredacted payload is never sent) and the
-                    // worker carries on.
-                    let sanitized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        sanitize_notification(&message)
-                    }));
-                    let message = match sanitized {
-                        Ok(message) => message,
-                        Err(_) => {
-                            tracing::error!(
-                                event_id = %message.event_id,
-                                kind = %message.kind,
-                                "notification redaction panicked; dropping this notification"
-                            );
-                            continue;
-                        }
-                    };
-                    let hub = hub
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .clone();
-                    send_notification_message(
-                        &client,
-                        &config,
-                        &serverchan_budget,
-                        &tallies,
-                        hub.as_ref(),
-                        &message,
-                        sinks,
-                    )
-                    .await;
-                }
-            });
-        }
-        self.workers_started.store(true, Ordering::Release);
-        true
     }
 
     /// Build a notifier only when at least one sink is configured.
@@ -987,12 +880,6 @@ impl Notifier {
                 stopped_by: budget.blocked_by(now),
             },
         }
-    }
-
-    /// Number of detached notifications dropped because the bounded queue was
-    /// full or no worker pool was available (M-13 observability / tests).
-    pub fn dropped_count(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
     }
 
     pub fn build_messages(&self, event: &BerryEvent) -> Vec<NotificationMessage> {
@@ -1042,106 +929,6 @@ impl Notifier {
         }
     }
 
-    /// Non-blocking trigger for event-handling paths (M-13).
-    ///
-    /// Deduplicates synchronously first (`BoundedSeen` check + insert), then
-    /// enqueues the rendered notification on the bounded worker queue with
-    /// `try_send`. A full queue drops the notification and logs a warning
-    /// (counted in [`Notifier::dropped_count`]); it never spawns per event and
-    /// never blocks the caller.
-    pub fn notify_event_detached(&self, event: &BerryEvent) {
-        if !self.config.has_any_sink() {
-            return;
-        }
-        // Building the notice runs on the caller's path (the runner frame
-        // loop); a formatter panic must not take that connection down.
-        let messages = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.build_messages(event)
-        })) {
-            Ok(messages) => messages,
-            Err(_) => {
-                tracing::error!(
-                    event_id = %event.event_id,
-                    "building a notification panicked; notification dropped"
-                );
-                return;
-            }
-        };
-        if messages.is_empty() {
-            return;
-        }
-        {
-            let mut seen = self
-                .seen
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !seen.insert(event.event_id.clone()) {
-                tracing::debug!(
-                    event_id = %event.event_id,
-                    "notification skipped: duplicate event id"
-                );
-                return;
-            }
-        }
-        if !self.ensure_workers_started() {
-            self.dropped
-                .fetch_add(messages.len() as u64, Ordering::Relaxed);
-            tracing::warn!(
-                event_id = %event.event_id,
-                "no tokio runtime available for notification workers; notification dropped"
-            );
-            return;
-        }
-        for message in &messages {
-            self.enqueue(message, Sinks::All);
-        }
-    }
-
-    /// A message of the hub's own — an alert it raised about itself — to the
-    /// sinks in `sinks`, queued like an event's notification. With
-    /// [`Sinks::NoServerChan`] it never spends a push the outage alert may need.
-    pub fn notify_text_detached(&self, sinks: Sinks, kind: &str, title: &str, text: &str) {
-        let now = crate::state::now_ms();
-        let message = NotificationMessage {
-            kind: kind.to_string(),
-            event_id: format!(
-                "hub:{kind}:{now}:{}",
-                TEXT_SEQ.fetch_add(1, Ordering::Relaxed)
-            ),
-            session_id: "-".to_string(),
-            title: truncate_chars(title, MAX_TEXT_CHARS),
-            text: truncate_chars(text, MAX_TEXT_CHARS),
-            timestamp: now,
-        };
-        self.send_detached(message, sinks);
-    }
-
-    /// A derived `NoticeRecord` (W5-6) to the sinks in `sinks`, carrying
-    /// the session identity. Queued like an event's notification; the
-    /// outbox worker owns retry/dedupe state.
-    pub fn notify_notice_detached(
-        &self,
-        sinks: Sinks,
-        session_id: &str,
-        kind: &str,
-        title: &str,
-        text: &str,
-    ) {
-        let now = crate::state::now_ms();
-        let message = NotificationMessage {
-            kind: kind.to_string(),
-            event_id: format!(
-                "notice:{session_id}:{kind}:{now}:{}",
-                TEXT_SEQ.fetch_add(1, Ordering::Relaxed)
-            ),
-            session_id: session_id.to_string(),
-            title: truncate_chars(title, MAX_TEXT_CHARS),
-            text: truncate_chars(text, MAX_TEXT_CHARS),
-            timestamp: now,
-        };
-        self.send_detached(message, sinks);
-    }
-
     /// Berry 2.1 (`2.1-W2-03` / `HS-03`): deliver a `NoticeRecord` to `sinks`
     /// synchronously (awaited) so the Outbox worker sees real HTTP failure and
     /// triggers exponential-backoff retries instead of marking fire-and-forget
@@ -1188,49 +975,6 @@ impl Notifier {
             ));
         }
         Ok(())
-    }
-
-    fn send_detached(&self, message: NotificationMessage, sinks: Sinks) {
-        if !self.config.has_sink(sinks) {
-            return;
-        }
-        {
-            let mut seen = self
-                .seen
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            seen.insert(message.event_id.clone());
-        }
-        self.enqueue(&message, sinks);
-    }
-
-    fn enqueue(&self, message: &NotificationMessage, sinks: Sinks) {
-        // P0 S-02 (A-02): credentials/tokens are redacted across EVERY
-        // outbound notification sink (Telegram, Webhook, ServerChan) before
-        // delivery — but in the worker, not here: this is called from the
-        // runner connection's frame loop, and a redactor panic on a Chinese
-        // message took that loop (the whole connection) down (2026-12-30).
-        {
-            match self.queue_tx.try_send((message.clone(), sinks)) {
-                Ok(()) => {}
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    self.dropped.fetch_add(1, Ordering::Relaxed);
-                    tracing::warn!(
-                        event_id = %message.event_id,
-                        kind = %message.kind,
-                        "notification queue full; notification dropped"
-                    );
-                }
-                Err(mpsc::error::TrySendError::Closed(_)) => {
-                    self.dropped.fetch_add(1, Ordering::Relaxed);
-                    tracing::warn!(
-                        event_id = %message.event_id,
-                        kind = %message.kind,
-                        "notification worker pool stopped; notification dropped"
-                    );
-                }
-            }
-        }
     }
 }
 
@@ -2019,13 +1763,16 @@ mod tests {
             ..NotifyConfig::default()
         };
         let notifier = Notifier::new(config);
-        notifier.notify_text_detached(
-            Sinks::NoServerChan,
-            "alert",
-            "Berry 中枢：runner 离线",
-            "机器「主机 B」已离线 2 分钟。",
-        );
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        notifier
+            .deliver_notice(
+                Sinks::NoServerChan,
+                "-",
+                "alert",
+                "Berry 中枢：runner 离线",
+                "机器「主机 B」已离线 2 分钟。",
+            )
+            .await
+            .expect("awaited alert delivery");
         let requests = fake.requests();
         assert_eq!(requests.len(), 1, "the webhook alone");
         assert_eq!(requests[0].path, "/hook");
@@ -2377,60 +2124,37 @@ mod tests {
         assert!(debug.contains("<redacted>"), "{debug}");
     }
 
-    // ---- M-13: bounded queue / detached path -----------------------------
+    // ---- W0-01: no bounded in-memory queue / durable outbox transport ----
 
     #[tokio::test]
-    async fn detached_queue_is_bounded_drops_when_full_without_blocking() {
-        let slow = FakeServer::start_with(200, 500).await;
-        let config = NotifyConfig {
-            timeout_ms: 2000,
-            ..webhook_config(&format!("{}/hook", slow.base))
-        };
-        let notifier = Notifier::with_queue_capacity(config, 1);
-        let started = Instant::now();
-        for i in 0..20 {
-            notifier.notify_event_detached(&permission_event(&format!("evt-flood-{i}")));
-        }
-        let elapsed = started.elapsed();
-        assert!(
-            elapsed < Duration::from_millis(200),
-            "detached trigger must never block on a full queue: {elapsed:?}"
-        );
-        // At most NOTIFY_WORKERS messages in flight + 1 queued can be accepted.
-        let max_accepted = (NOTIFY_WORKERS + 1) as u64;
-        let dropped = notifier.dropped_count();
-        assert!(
-            dropped >= 20 - max_accepted,
-            "expected overflow drops, got {dropped} (accepted at most {max_accepted})"
-        );
-        assert!(dropped <= 20, "dropped {dropped} > sent 20");
+    async fn deliver_notice_surfaces_sink_failure_for_outbox_retry() {
+        let failing = FakeServer::start_with(500, 0).await;
+        let notifier = Notifier::new(webhook_config(&format!("{}/hook", failing.base)));
+        let error = notifier
+            .deliver_notice(Sinks::All, "sess-1", "turn.failed", "Turn failed", "boom")
+            .await
+            .expect_err("a failed sink must be reported so the outbox retries");
+        assert!(error.contains("failed"), "{error}");
+        assert_eq!(failing.requests().len(), 1);
     }
 
-    #[tokio::test]
-    async fn detached_dedupes_before_enqueue() {
-        let fake = FakeServer::start().await;
-        let notifier = Notifier::new(webhook_config(&format!("{}/hook", fake.base)));
-        let event = permission_event("evt-detached-dup");
-        for _ in 0..5 {
-            notifier.notify_event_detached(&event);
+    #[test]
+    fn notifier_has_no_bounded_worker_queue() {
+        let source = include_str!("notify.rs");
+        for needle in [
+            ["NOTIFY_QUEUE", "_CAPACITY"].concat(),
+            ["NOTIFY_", "WORKERS"].concat(),
+            ["notify_event", "_detached"].concat(),
+            ["notify_text", "_detached"].concat(),
+            ["notify_notice", "_detached"].concat(),
+            ["mpsc", "::channel"].concat(),
+            ["TrySend", "Error"].concat(),
+            ["queue_", "tx"].concat(),
+        ] {
+            assert!(
+                !source.contains(&needle),
+                "legacy in-memory notify queue symbol must be gone: {needle}"
+            );
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while fake.requests().is_empty() {
-            assert!(Instant::now() < deadline, "notification never delivered");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        assert_eq!(
-            fake.requests().len(),
-            1,
-            "duplicate detached events must not be enqueued twice"
-        );
-        assert_eq!(notifier.dropped_count(), 0);
-
-        // Non-triggering events never consume seen state or enqueue.
-        notifier.notify_event_detached(&delta_event("evt-detached-delta"));
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(fake.requests().len(), 1);
-        assert_eq!(notifier.dropped_count(), 0);
     }
 }
