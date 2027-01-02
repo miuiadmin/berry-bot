@@ -99,6 +99,100 @@ enum Commands {
         #[arg(long, default_value = "list")]
         action: String,
     },
+    /// BotHome ledger items: list, show, add, set, done, ask or comment (`bot_item`).
+    #[command(name = "bot-item", visible_alias = "bot_item")]
+    BotItem {
+        /// list | show | add | set | done | ask | comment.
+        #[arg(long, default_value = "list")]
+        action: String,
+        /// Item number (#) or id (show / set / done / ask / comment).
+        #[arg(long = "item-id", alias = "item")]
+        item_id: Option<String>,
+        /// Short deliverable or decision title (add / set).
+        #[arg(long)]
+        title: Option<String>,
+        /// Context, scope and done criteria; the result once it lands (add / set / ask).
+        #[arg(long)]
+        detail: Option<String>,
+        /// planned | working | waiting | done | canceled.
+        #[arg(long)]
+        status: Option<String>,
+        /// Structured question as JSON, e.g. '{"question":"Ship?","options":["Yes","No"],"recommended":0}' (ask).
+        #[arg(long)]
+        ask: Option<String>,
+        /// Comment text (comment).
+        #[arg(long)]
+        text: Option<String>,
+        /// Worker session doing this item; omit to leave unchanged, empty to detach (set).
+        #[arg(long = "worker-session-id")]
+        worker_session_id: Option<String>,
+        /// Epoch ms to hide the item until; 0 clears (set).
+        #[arg(long = "snooze-until")]
+        snooze_until: Option<i64>,
+        /// list: include done and canceled items too.
+        #[arg(long)]
+        all: bool,
+    },
+    /// BotHome schedules: list, add, pause, resume or delete (`bot_task`).
+    #[command(name = "bot-task", visible_alias = "bot_task")]
+    BotTask {
+        /// list | add | pause | resume | delete.
+        #[arg(long, default_value = "list")]
+        action: String,
+        /// Task id or unique prefix (pause / resume / delete).
+        #[arg(long = "task-id", alias = "task")]
+        task_id: Option<String>,
+        /// The prompt of a repeating or one-shot task.
+        #[arg(long)]
+        text: Option<String>,
+        /// A prompt in a queue; repeat for more than one.
+        #[arg(long = "prompt")]
+        prompts: Vec<String>,
+        /// Gap between runs: 90m, 2h, 1d, 1h30m.
+        #[arg(long)]
+        every: Option<String>,
+        /// One-shot time: ISO 8601 or "in 30m".
+        #[arg(long)]
+        at: Option<String>,
+        /// First run of a repeating / queue task: ISO 8601 or "in 30m".
+        #[arg(long = "start-at")]
+        start_at: Option<String>,
+        /// Repeating task only: stop after this many sends.
+        #[arg(long = "max-runs")]
+        max_runs: Option<i64>,
+    },
+    /// Read-only inspection of a session's directory, files or git diff (`machine_local_read`).
+    #[command(
+        name = "machine-local-read",
+        visible_alias = "machine_local_read",
+        alias = "local-read"
+    )]
+    MachineLocalRead {
+        /// directory | files | git_diff (positional, or pass --kind).
+        #[arg(value_parser = ["directory", "files", "git_diff"])]
+        kind: Option<String>,
+        /// directory | files | git_diff (alternative to the positional KIND).
+        #[arg(long = "kind", value_parser = ["directory", "files", "git_diff"])]
+        kind_flag: Option<String>,
+        /// Path to list / read / diff (directory defaults to the session's cwd).
+        #[arg(long)]
+        path: Option<String>,
+        /// Session id or unique prefix to inspect instead of the bound session.
+        #[arg(long = "session-id-prefix", alias = "session")]
+        session_id_prefix: Option<String>,
+        /// Bound session id (tools/call `sessionId`, for an unbound human caller).
+        #[arg(long = "session-id")]
+        session_id: Option<String>,
+        /// files without --path: path fragment to match (default all files).
+        #[arg(long)]
+        query: Option<String>,
+        /// files without --path: max paths to return.
+        #[arg(long)]
+        limit: Option<u64>,
+        /// git_diff: diff the staged side.
+        #[arg(long)]
+        staged: bool,
+    },
     /// List or inspect Berry skills (`skill_list` / `skill_lookup`).
     Skill {
         #[command(subcommand)]
@@ -794,6 +888,159 @@ pub async fn run_args(args: Vec<String>) -> ExitCode {
             )
             .await
         }
+        Commands::BotItem {
+            action,
+            item_id,
+            title,
+            detail,
+            status,
+            ask,
+            text,
+            worker_session_id,
+            snooze_until,
+            all,
+        } => {
+            let mut args = json!({"action": action});
+            if let Some(item_id) = item_id {
+                args["itemId"] = json!(item_id);
+            }
+            if let Some(title) = title {
+                args["title"] = json!(title);
+            }
+            if let Some(detail) = detail {
+                args["detail"] = json!(detail);
+            }
+            if let Some(status) = status {
+                args["status"] = json!(status);
+            }
+            if let Some(ask) = ask {
+                match serde_json::from_str::<Value>(ask) {
+                    Ok(parsed) if parsed.is_object() => args["ask"] = parsed,
+                    Ok(_) => {
+                        emit_json(
+                            &json!({
+                                "status": "error",
+                                "code": "invalid_ask_json",
+                                "message": "--ask must be a JSON object",
+                            }),
+                            cli.pretty,
+                        );
+                        return ExitCode::from(EXIT_ERR);
+                    }
+                    Err(err) => {
+                        emit_json(
+                            &json!({
+                                "status": "error",
+                                "code": "invalid_ask_json",
+                                "message": err.to_string(),
+                            }),
+                            cli.pretty,
+                        );
+                        return ExitCode::from(EXIT_ERR);
+                    }
+                }
+            }
+            if let Some(text) = text {
+                args["text"] = json!(text);
+            }
+            if let Some(worker_session_id) = worker_session_id {
+                args["workerSessionId"] = if worker_session_id.trim().is_empty() {
+                    Value::Null
+                } else {
+                    json!(worker_session_id)
+                };
+            }
+            if let Some(snooze_until) = snooze_until {
+                args["snoozeUntil"] = if *snooze_until <= 0 {
+                    Value::Null
+                } else {
+                    json!(*snooze_until)
+                };
+            }
+            if *all {
+                args["all"] = json!(true);
+            }
+            invoke_tool(&cli, berry_tools::names::BOT_ITEM, args, None).await
+        }
+        Commands::BotTask {
+            action,
+            task_id,
+            text,
+            prompts,
+            every,
+            at,
+            start_at,
+            max_runs,
+        } => {
+            let mut args = json!({"action": action});
+            if let Some(task_id) = task_id {
+                args["taskId"] = json!(task_id);
+            }
+            if let Some(text) = text {
+                args["text"] = json!(text);
+            }
+            if !prompts.is_empty() {
+                args["prompts"] = json!(prompts);
+            }
+            if let Some(every) = every {
+                args["every"] = json!(every);
+            }
+            if let Some(at) = at {
+                args["at"] = json!(at);
+            }
+            if let Some(start_at) = start_at {
+                args["startAt"] = json!(start_at);
+            }
+            if let Some(max_runs) = max_runs {
+                args["maxRuns"] = json!(max_runs);
+            }
+            invoke_tool(&cli, berry_tools::names::BOT_TASK, args, None).await
+        }
+        Commands::MachineLocalRead {
+            kind,
+            kind_flag,
+            path,
+            session_id_prefix,
+            session_id,
+            query,
+            limit,
+            staged,
+        } => {
+            let Some(kind) = kind.clone().or_else(|| kind_flag.clone()) else {
+                emit_json(
+                    &json!({
+                        "status": "error",
+                        "code": "invalid_args",
+                        "message": "kind is required: directory, files or git_diff",
+                    }),
+                    cli.pretty,
+                );
+                return ExitCode::from(EXIT_ERR);
+            };
+            let mut args = json!({ "kind": kind });
+            if let Some(path) = path {
+                args["path"] = json!(path);
+            }
+            if let Some(session_id_prefix) = session_id_prefix {
+                args["sessionIdPrefix"] = json!(session_id_prefix);
+            }
+            if let Some(query) = query {
+                args["query"] = json!(query);
+            }
+            if let Some(limit) = limit {
+                args["limit"] = json!(limit);
+            }
+            if *staged {
+                args["staged"] = json!(true);
+            }
+            invoke_tool(
+                &cli,
+                berry_tools::names::MACHINE_LOCAL_READ,
+                args,
+                session_id.clone(),
+            )
+            .await
+        }
         Commands::Skill { action } => match action {
             SkillCommands::List => {
                 invoke_tool(&cli, berry_tools::names::SKILL_LIST, json!({}), None).await
@@ -982,6 +1229,7 @@ pub async fn run_args(args: Vec<String>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
 
     #[test]
     fn exit_codes_distinguish_ok_pending_approval_and_forbidden() {
@@ -1102,6 +1350,152 @@ mod tests {
     }
 
     #[test]
+    fn cli_parses_bot_item_bot_task_and_machine_local_read_shortcuts() {
+        for bot_item in ["bot-item", "bot_item"] {
+            let parsed = Cli::try_parse_from([
+                "berry",
+                bot_item,
+                "--action",
+                "add",
+                "--title",
+                "Ship report",
+                "--status",
+                "working",
+                "--detail",
+                "PDF by Friday",
+            ])
+            .unwrap();
+            let Commands::BotItem {
+                action,
+                title,
+                status,
+                ..
+            } = parsed.command
+            else {
+                panic!("expected bot-item");
+            };
+            assert_eq!(action, "add");
+            assert_eq!(title.as_deref(), Some("Ship report"));
+            assert_eq!(status.as_deref(), Some("working"));
+        }
+        let ask = Cli::try_parse_from([
+            "berry",
+            "bot-item",
+            "--action",
+            "ask",
+            "--item-id",
+            "#1",
+            "--ask",
+            r#"{"question":"Ship?","options":["Yes","No"]}"#,
+        ])
+        .unwrap();
+        assert!(matches!(
+            ask.command,
+            Commands::BotItem {
+                item_id: Some(_),
+                ask: Some(_),
+                ..
+            }
+        ));
+
+        for bot_task in ["bot-task", "bot_task"] {
+            let parsed = Cli::try_parse_from([
+                "berry",
+                bot_task,
+                "--action",
+                "add",
+                "--every",
+                "90m",
+                "--text",
+                "check the queue",
+                "--max-runs",
+                "3",
+            ])
+            .unwrap();
+            let Commands::BotTask {
+                action,
+                every,
+                max_runs,
+                ..
+            } = parsed.command
+            else {
+                panic!("expected bot-task");
+            };
+            assert_eq!(action, "add");
+            assert_eq!(every.as_deref(), Some("90m"));
+            assert_eq!(max_runs, Some(3));
+        }
+
+        for local_read in ["machine-local-read", "machine_local_read", "local-read"] {
+            let parsed = Cli::try_parse_from([
+                "berry",
+                local_read,
+                "directory",
+                "--path",
+                "/tmp/project",
+                "--session",
+                "sess-1",
+            ])
+            .unwrap();
+            let Commands::MachineLocalRead {
+                kind,
+                path,
+                session_id_prefix,
+                session_id,
+                staged,
+                ..
+            } = parsed.command
+            else {
+                panic!("expected machine-local-read");
+            };
+            assert_eq!(kind.as_deref(), Some("directory"));
+            assert_eq!(path.as_deref(), Some("/tmp/project"));
+            assert_eq!(session_id_prefix.as_deref(), Some("sess-1"));
+            assert!(session_id.is_none());
+            assert!(!staged);
+        }
+        let with_flag = Cli::try_parse_from([
+            "berry",
+            "machine_local_read",
+            "--kind",
+            "git_diff",
+            "--path",
+            "src/lib.rs",
+            "--staged",
+        ])
+        .unwrap();
+        assert!(matches!(
+            with_flag.command,
+            Commands::MachineLocalRead {
+                kind: None,
+                kind_flag: Some(_),
+                staged: true,
+                ..
+            }
+        ));
+
+        let help = Cli::command().render_help().to_string();
+        for expected in ["bot-item", "bot-task", "machine-local-read"] {
+            assert!(
+                help.contains(expected),
+                "missing {expected} in help:\n{help}"
+            );
+        }
+        let bot_item_help = Cli::command()
+            .find_subcommand_mut("bot-item")
+            .expect("bot-item subcommand")
+            .render_long_help()
+            .to_string();
+        assert!(bot_item_help.contains("bot_item"), "{bot_item_help}");
+        let local_help = Cli::command()
+            .find_subcommand_mut("machine-local-read")
+            .expect("machine-local-read subcommand")
+            .render_long_help()
+            .to_string();
+        assert!(local_help.contains("machine_local_read"), "{local_help}");
+    }
+
+    #[test]
     fn every_cli_tool_shortcut_names_a_berry_tools_catalog_entry() {
         for name in [
             berry_tools::names::CHANGE_TITLE,
@@ -1112,6 +1506,9 @@ mod tests {
             berry_tools::names::SPAWN_PEER,
             berry_tools::names::SESSION_JOB,
             berry_tools::names::SESSION_TASK,
+            berry_tools::names::BOT_ITEM,
+            berry_tools::names::BOT_TASK,
+            berry_tools::names::MACHINE_LOCAL_READ,
             berry_tools::names::LIST_MACHINES,
             berry_tools::names::SESSION_SEARCH,
             berry_tools::names::GOAL,

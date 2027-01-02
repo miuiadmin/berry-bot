@@ -238,7 +238,9 @@ async fn handle_tool_call(
             .unwrap_or("tool call failed");
         let status = match code {
             "permission_denied" => StatusCode::FORBIDDEN,
-            "session_not_found" | "peer_not_found" => StatusCode::NOT_FOUND,
+            "session_not_found" | "peer_not_found" | "machine_not_found" | "machine_unbound" => {
+                StatusCode::NOT_FOUND
+            }
             _ => StatusCode::BAD_REQUEST,
         };
         return Err(ApiError::new(status, code, msg));
@@ -863,112 +865,25 @@ async fn handle_mcp_rpc(
                             "bound session identity is required for spawn_peer",
                         ));
                     };
-                    let message = args
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or_default();
-                    if message.is_empty() {
-                        return Ok(rpc_err(
+                    match crate::peer_tools::spawn_peer_tool(&state, &caller, own_id, &args).await {
+                        Ok(value) => Ok(rpc_ok(
                             req.id,
-                            -32602,
-                            "invalid_message",
-                            "message must not be empty",
-                        ));
-                    }
-                    if !state.try_record_peer_spawn(own_id) {
-                        return Ok(rpc_err(
-                            req.id,
-                            -32005,
-                            "spawn_quota_exceeded",
-                            "session exceeded maximum peer spawns per hour",
-                        ));
-                    }
-                    let own = match fetch_session_for_caller(&state, &caller, own_id).await {
-                        Ok(s) => s,
-                        Err(_) => {
-                            return Ok(rpc_err(
-                                req.id,
-                                -32004,
-                                "session_not_found",
-                                "parent session not found or outside caller scope",
-                            ));
-                        }
-                    };
-                    let created = state
-                        .store
-                        .create_session(berry_store::NewSession {
-                            id: None,
-                            namespace: Some(own.namespace),
-                            machine_id: args
-                                .get("machine")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                                .or(own.machine_id),
-                            tag: None,
-                            agent: args
-                                .get("agent")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                                .or(own.agent),
-                            model: args
-                                .get("model")
-                                .and_then(Value::as_str)
-                                .map(str::to_string),
-                            cwd: args
-                                .get("cwd")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                                .or(own.cwd),
-                            metadata: None,
-                        })
-                        .await
-                        .map_err(ApiError::from_store)?;
-                    if let Some(name) = args
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let _ = state.store.set_session_title(&created.id, name).await;
-                    }
-                    // Berry 2.2 `2.2-W2-01`: spawn_peer must deliver its
-                    // required first message (the remit) — an empty spawn is
-                    // a failed spawn. This matches `POST /api/v1/peer/sessions`.
-                    let attachments: Vec<berry_protocol::AttachmentRef> = args
-                        .get("attachments")
-                        .cloned()
-                        .and_then(|value| serde_json::from_value(value).ok())
-                        .unwrap_or_default();
-                    let dispatched = match crate::http::dispatch_prompt_in(
-                        &state,
-                        &caller,
-                        &created.id,
-                        message,
-                        None,
-                        None,
-                        &attachments,
-                        false,
-                    )
-                    .await
-                    {
-                        Ok(dispatched) => dispatched,
+                            json!({
+                                "content": [{ "type": "text", "text": format!("Spawned peer session {}", value["sessionId"].as_str().unwrap_or_default()) }],
+                                "structuredContent": value,
+                            }),
+                        )),
                         Err(err) => {
-                            return Ok(rpc_err(req.id, -32000, &err.code, &err.message));
+                            let code_num = match err.status.as_u16() {
+                                400 => -32602,
+                                403 => -32003,
+                                404 => -32004,
+                                429 => -32005,
+                                _ => -32000,
+                            };
+                            Ok(rpc_err(req.id, code_num, &err.code, &err.message))
                         }
-                    };
-                    Ok(rpc_ok(
-                        req.id,
-                        json!({
-                            "content": [{ "type": "text", "text": format!("Spawned peer session {}", created.id) }],
-                            "structuredContent": {
-                                "sessionId": created.id,
-                                "name": created.title,
-                                "commandId": dispatched.command_id,
-                                "state": dispatched.state,
-                            },
-                        }),
-                    ))
+                    }
                 }
                 "session_task" => {
                     let Some(sid) = session_id else {
@@ -1207,6 +1122,31 @@ async fn handle_mcp_rpc(
                             if let Some(detail) = args.get("detail") {
                                 ask_args["detail"] = detail.clone();
                             }
+                            // The tool schema offers options as bare strings
+                            // (`["Ship", "Wait"]`); the ledger stores the
+                            // owner-facing `{label}` entries. Accept both.
+                            let normalized_options = ask_args
+                                .get("options")
+                                .and_then(Value::as_array)
+                                .map(|options| {
+                                    options
+                                        .iter()
+                                        .filter_map(|option| match option {
+                                            Value::String(label) => Some(json!({ "label": label })),
+                                            Value::Object(_) => Some(option.clone()),
+                                            _ => None,
+                                        })
+                                        .collect::<Vec<_>>()
+                                });
+                            if let Some(options) = normalized_options
+                                && let Some(object) = ask_args.as_object_mut()
+                            {
+                                if options.is_empty() {
+                                    object.remove("options");
+                                } else {
+                                    object.insert("options".to_string(), Value::Array(options));
+                                }
+                            }
                             ask_args["fromSessionId"] = json!(sid);
                             let req_body: berry_protocol::BotItemAskRequest =
                                 match serde_json::from_value(ask_args) {
@@ -1367,60 +1307,28 @@ async fn handle_mcp_rpc(
                     ))
                 }
                 "machine_local_read" => {
-                    let Some(sid) = session_id else {
-                        return Ok(rpc_err(
+                    match crate::machine_local::machine_local_read(
+                        &state, &caller, session_id, &args,
+                    )
+                    .await
+                    {
+                        Ok(value) => Ok(rpc_ok(
                             req.id,
-                            -32602,
-                            "missing_session",
-                            "bound session identity is required for machine_local_read",
-                        ));
-                    };
-                    let session = match fetch_session_for_caller(&state, &caller, sid).await {
-                        Ok(s) => s,
-                        Err(_) => {
-                            return Ok(rpc_err(
-                                req.id,
-                                -32004,
-                                "session_not_found",
-                                "session not found or outside caller scope",
-                            ));
+                            json!({
+                                "content": [{ "type": "text", "text": serde_json::to_string(&value).unwrap_or_default() }],
+                                "structuredContent": value,
+                            }),
+                        )),
+                        Err(err) => {
+                            let code_num = match err.code.as_str() {
+                                "missing_session" | "invalid_request" | "invalid_kind"
+                                | "ambiguous_prefix" => -32602,
+                                "permission_denied" => -32003,
+                                _ => -32004,
+                            };
+                            Ok(rpc_err(req.id, code_num, &err.code, &err.message))
                         }
-                    };
-                    let Some(mid) = session.machine_id.as_deref() else {
-                        return Ok(rpc_err(
-                            req.id,
-                            -32004,
-                            "machine_unbound",
-                            "session has no bound machine",
-                        ));
-                    };
-                    let Some(machine) = state
-                        .store
-                        .get_machine(mid)
-                        .await
-                        .map_err(ApiError::from_store)?
-                        .filter(|m| caller.can_access_machine(m))
-                    else {
-                        return Ok(rpc_err(
-                            req.id,
-                            -32004,
-                            "machine_not_found",
-                            "machine not found or outside caller scope",
-                        ));
-                    };
-                    let info = json!({
-                        "machineId": machine.id,
-                        "name": machine.name,
-                        "onlineState": machine.online_state,
-                        "runnerVersion": machine.runner_version,
-                    });
-                    Ok(rpc_ok(
-                        req.id,
-                        json!({
-                            "content": [{ "type": "text", "text": serde_json::to_string(&info).unwrap_or_default() }],
-                            "structuredContent": info,
-                        }),
-                    ))
+                    }
                 }
                 "session_search" => {
                     let query = args

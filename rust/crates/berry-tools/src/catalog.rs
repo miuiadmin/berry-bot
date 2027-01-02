@@ -846,6 +846,7 @@ mod tests {
             ("goal", routes::SESSION_GOAL),
             ("list_machines", routes::MACHINES),
             ("session_search", routes::SEARCH),
+            ("machine_local_read", routes::SESSION_DIRECTORY),
         ] {
             assert!(
                 routes_by_name
@@ -854,5 +855,22 @@ mod tests {
                 "{name} route must be {expected}: {routes_by_name:?}"
             );
         }
+    }
+
+    #[test]
+    fn machine_local_read_schema_covers_directory_files_and_git_diff() {
+        let spec = lookup_tool(names::MACHINE_LOCAL_READ).expect("machine_local_read registered");
+        assert_eq!(spec.site, ExecutionSite::Hub);
+        assert_eq!(spec.capability, Capability::LocalFilesRead);
+        assert_eq!(spec.route_method(), Some("GET"));
+        assert_eq!(spec.route_path(), Some(routes::SESSION_DIRECTORY));
+        let schema = spec.input_schema();
+        assert_eq!(schema["required"], json!(["kind"]));
+        assert_eq!(
+            schema["properties"]["kind"]["enum"],
+            json!(["directory", "files", "git_diff"])
+        );
+        assert_eq!(schema["properties"]["path"]["type"], "string");
+        assert_eq!(schema["properties"]["sessionIdPrefix"]["type"], "string");
     }
 }

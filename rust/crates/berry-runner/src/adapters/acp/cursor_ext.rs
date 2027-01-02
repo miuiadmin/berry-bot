@@ -220,7 +220,7 @@ pub(super) async fn maybe_authenticate_acp(
     let Some(method_id) = chosen else {
         return;
     };
-    match super::runtime::start_request(
+    match super::runtime_flow::start_request(
         conn,
         "authenticate",
         json!({ "methodId": method_id }),

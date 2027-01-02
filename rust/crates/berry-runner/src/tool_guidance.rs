@@ -20,6 +20,7 @@ The `berry` CLI is on `PATH` and authenticated for this session through the runn
 - Notify the owner: `berry notify \"<message>\" [--title \"<title>\"]`; ask the user: `berry ask \"<prompt>\" [--option ...]`
 - Skills and workspace search: `berry skill list`, `berry skill lookup <name>`, `berry find <query>`, `berry grep <query>`
 - Files and media (videos, images, GIFs, audio, PDF/ZIP/APK): `berry-bot send <path...>` (aliases: `berry send <path...>`, `berry send-file <path>`, `berry display-image <path>`), `berry file put <path>`, `berry file get <id>`, `berry file ls`
+- Inspect local files: `berry machine-local-read --kind directory [--path <dir>]`, `berry machine-local-read --kind files --path <file>` (or no path to list files), `berry machine-local-read --kind git_diff [--path <file>]` (tool `machine_local_read`)
 - Other self tools: `berry session jobs`, `berry tasks --action list`, `berry goal --action show`, `berry search <query>`, `berry machines`
 
 Tools that need human approval exit with code 2 and report `pending_approval`; do not retry them in a loop — the owner must approve the call first.";
@@ -33,8 +34,9 @@ The `berry` CLI is on `PATH` and authenticated for this bot home chat through th
 
 - List the tools available to this session: `berry catalog`
 - Call any tool by canonical name: `berry call <tool> --args '<json>'`
-- Ledger: `berry call bot_item --args '{\"action\":\"list\"}'` (also `show`, `add`, `set`, `done`, `ask`, `comment`)
-- Schedules: `berry call bot_task --args '{\"action\":\"list\"}'` (also `add`, `pause`, `resume`, `delete`)
+- Ledger: `berry bot-item --action list` (alias `berry bot_item`; also `show`, `add`, `set`, `done`, `ask`, `comment`)
+- Schedules: `berry bot-task --action list` (alias `berry bot_task`; also `add`, `pause`, `resume`, `delete`)
+- Inspect local files: `berry machine-local-read --kind directory [--path <dir>]` (alias `berry machine_local_read`; also `files`, `git_diff`)
 - Peers: `berry peer list`, `berry peer inspect <id-prefix>`, `berry peer ping <id-prefix> \"<message>\"`, `berry peer spawn \"<message>\" [--name ...] [--agent ...] [--cwd ...] [--machine ...]`
 - Answer a worker request: `berry call answer_peer --args '{\"sessionIdPrefix\":\"<id-prefix>\",\"requestId\":\"<requestId>\",\"decision\":\"allow_once\"}'` (or `approve`/`deny`/`answers`)
 - Notify the owner: `berry notify \"<message>\" [--title \"<title>\"]`
@@ -118,6 +120,7 @@ mod tests {
             "`berry ask",
             "`berry send-file <path>`",
             "`berry display-image <path>`",
+            "`berry machine-local-read --kind directory",
             "pending_approval",
         ] {
             assert!(text.contains(expected), "missing {expected}: {text}");
@@ -135,7 +138,14 @@ mod tests {
     #[test]
     fn bot_guidance_mentions_ledger_and_answer_peer() {
         let text = bot_guidance();
-        for expected in ["bot_item", "bot_task", "answer_peer", "`berry peer spawn"] {
+        for expected in [
+            "bot_item",
+            "bot_task",
+            "answer_peer",
+            "`berry peer spawn",
+            "`berry bot-item --action list`",
+            "`berry bot-task --action list`",
+        ] {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
         assert!(!text.contains("mcp"), "{text}");

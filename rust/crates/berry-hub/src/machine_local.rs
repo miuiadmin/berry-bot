@@ -553,6 +553,205 @@ async fn session_git_diff(
     ))
 }
 
+/// Resolve the session a `machine_local_read` call inspects: the bound
+/// session unless `sessionIdPrefix` names another session of the caller's
+/// namespace (a full id first, else a unique non-archived prefix).
+async fn local_read_session(
+    state: &AppState,
+    caller: &crate::auth::Caller,
+    bound_session_id: Option<&str>,
+    prefix: Option<&str>,
+) -> Result<SessionRow, ApiError> {
+    if let Some(prefix) = prefix.map(str::trim).filter(|prefix| !prefix.is_empty()) {
+        if let Some(row) = state
+            .store
+            .get_session(prefix)
+            .await
+            .map_err(ApiError::from_store)?
+        {
+            if caller.can_access_session(&row) {
+                return Ok(row);
+            }
+            return Err(ApiError::not_found(
+                "session_not_found",
+                format!("session {prefix} not found"),
+            ));
+        }
+        let rows = state
+            .store
+            .list_sessions(caller.namespace(), 500)
+            .await
+            .map_err(ApiError::from_store)?;
+        let mut matches = rows
+            .into_iter()
+            .filter(|row| row.id.starts_with(prefix) && row.status != "archived");
+        return match (matches.next(), matches.next()) {
+            (Some(row), None) => Ok(row),
+            (Some(_), Some(_)) => Err(ApiError::bad_request(
+                "ambiguous_prefix",
+                format!("prefix {prefix} matches more than one session; use the full id"),
+            )),
+            _ => Err(ApiError::not_found(
+                "session_not_found",
+                format!("session {prefix} not found"),
+            )),
+        };
+    }
+    let Some(session_id) = bound_session_id
+        .map(str::trim)
+        .filter(|session_id| !session_id.is_empty())
+    else {
+        return Err(ApiError::bad_request(
+            "missing_session",
+            "bound session identity is required for machine_local_read",
+        ));
+    };
+    fetch_session_for_caller(state, caller, session_id).await
+}
+
+/// `machine_local_read` (`2.2-W2-01`): read-only inspection of a session's
+/// directory listing (`directory`), a file or the workspace's file list
+/// (`files`), or its Git state/diff (`git_diff`). The hub states who may ask
+/// and names the session's machine; the machine does the read through the
+/// same `hub.local` channel as the browser's file routes, so the runner's
+/// credential blacklist (W0-09) decides what may be listed or read.
+pub(crate) async fn machine_local_read(
+    state: &AppState,
+    caller: &crate::auth::Caller,
+    bound_session_id: Option<&str>,
+    args: &Value,
+) -> Result<Value, ApiError> {
+    let kind = args
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if !matches!(kind, "directory" | "files" | "git_diff") {
+        return Err(ApiError::bad_request(
+            "invalid_kind",
+            "kind must be one of directory, files, git_diff",
+        ));
+    }
+    let session = local_read_session(
+        state,
+        caller,
+        bound_session_id,
+        args.get("sessionIdPrefix").and_then(Value::as_str),
+    )
+    .await?;
+    let machine_id = session
+        .machine_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|machine_id| !machine_id.is_empty())
+        .ok_or_else(|| ApiError::not_found("machine_unbound", "session has no bound machine"))?;
+    state
+        .store
+        .get_machine(machine_id)
+        .await
+        .map_err(ApiError::from_store)?
+        .filter(|machine| caller.can_access_machine(machine))
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "machine_not_found",
+                format!("machine {machine_id} not found"),
+            )
+        })?;
+    let path = non_blank(args.get("path").and_then(Value::as_str));
+    let staged = match args.get("staged") {
+        Some(Value::Bool(staged)) => Some(*staged),
+        Some(Value::String(raw)) => match raw.trim() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut out = json!({
+        "machineId": machine_id,
+        "sessionId": session.id,
+        "kind": kind,
+    });
+    match kind {
+        "directory" => {
+            let dir = match path {
+                Some(path) => path,
+                None => session_cwd(&session).ok_or_else(|| {
+                    ApiError::bad_request(
+                        "invalid_request",
+                        "path is required for kind=directory when the session has no working directory",
+                    )
+                })?,
+            };
+            let answer =
+                ask_session_runner(state, &session, "listDirectory", &[("path", json!(dir))])
+                    .await?;
+            out["path"] = json!(dir);
+            out["entries"] = answer.get("entries").cloned().unwrap_or_else(|| json!([]));
+        }
+        "files" => {
+            if let Some(path) = path {
+                let answer =
+                    ask_session_runner(state, &session, "readFile", &[("path", json!(path))])
+                        .await?;
+                out["path"] = json!(path);
+                out["file"] = answer.get("file").cloned().unwrap_or(Value::Null);
+            } else {
+                let query = args
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .map(|limit| limit.clamp(1, 1_000) as u32);
+                let answer = ask_session_runner(
+                    state,
+                    &session,
+                    "searchFiles",
+                    &[("query", json!(query)), ("limit", json!(limit))],
+                )
+                .await?;
+                let paths = answer.get("paths").cloned().unwrap_or_else(|| json!([]));
+                out["files"] = paths.clone();
+                out["paths"] = paths;
+            }
+        }
+        "git_diff" => {
+            let answer = if let Some(path) = path {
+                out["path"] = json!(path);
+                ask_session_runner(
+                    state,
+                    &session,
+                    "gitDiffFile",
+                    &[("path", json!(path)), ("staged", json!(staged))],
+                )
+                .await?
+            } else {
+                ask_session_runner(
+                    state,
+                    &session,
+                    "gitDiffNumstat",
+                    &[("staged", json!(staged.unwrap_or(false)))],
+                )
+                .await?
+            };
+            let git = answer.get("git").cloned().unwrap_or(Value::Null);
+            if let Some(diff) = git.get("diff") {
+                out["diff"] = diff.clone();
+            }
+            if let Some(output) = git.get("output") {
+                out["output"] = output.clone();
+            }
+            out["git"] = git;
+        }
+        _ => unreachable!("kind was validated above"),
+    }
+    Ok(out)
+}
+
 /// The runner of a machine the caller may see, when it is connected.
 pub(crate) async fn machine_runner(
     state: &AppState,

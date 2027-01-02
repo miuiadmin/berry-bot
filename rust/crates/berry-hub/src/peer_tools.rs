@@ -380,6 +380,125 @@ async fn spawn_peer(
     })))
 }
 
+/// `spawn_peer` on the Hub MCP gateway / CLI-First `/api/v1/tools/call`
+/// surface (`2.2-W2-01`): opens a peer session in the caller's namespace and
+/// delivers the required first message (the remit) to its machine.
+pub(crate) async fn spawn_peer_tool(
+    state: &AppState,
+    caller: &crate::auth::Caller,
+    own_id: &str,
+    args: &Value,
+) -> Result<Value, ApiError> {
+    let message = args
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if message.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_message",
+            "message must not be empty",
+        ));
+    }
+    if !state.try_record_peer_spawn(own_id) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "spawn_quota_exceeded",
+            "session exceeded maximum peer spawns per hour",
+        ));
+    }
+    let own = crate::http::fetch_session_for_caller(state, caller, own_id).await?;
+    let machine = args
+        .get("machine")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|machine| !machine.is_empty())
+        .map(str::to_string)
+        .or_else(|| own.machine_id.clone());
+    if let Some(machine_id) = machine.as_deref()
+        && let Some(row) = state
+            .store
+            .get_machine(machine_id)
+            .await
+            .map_err(ApiError::from_store)?
+        && row.namespace != own.namespace
+    {
+        return Err(ApiError::forbidden(
+            "machine_namespace_mismatch",
+            format!("machine {machine_id} belongs to another namespace"),
+        ));
+    }
+    let mut created = state
+        .store
+        .create_session(berry_store::NewSession {
+            id: None,
+            namespace: Some(own.namespace),
+            machine_id: machine,
+            tag: None,
+            agent: args
+                .get("agent")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(own.agent),
+            model: args
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            cwd: args
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(own.cwd),
+            metadata: None,
+        })
+        .await
+        .map_err(ApiError::from_store)?;
+    crate::list_changes::note(state, &created.namespace, &created.id, "session").await;
+    if let Some(name) = args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && state
+            .store
+            .set_session_title(&created.id, name)
+            .await
+            .is_ok()
+    {
+        let _ = crate::session_events::emit_title_changed(
+            state,
+            &created.id,
+            name,
+            created.title.as_deref(),
+            "agent",
+        )
+        .await;
+        created.title = Some(name.to_string());
+    }
+    let attachments: Vec<berry_protocol::AttachmentRef> = args
+        .get("attachments")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let dispatched = crate::http::dispatch_prompt_in(
+        state,
+        caller,
+        &created.id,
+        message,
+        None,
+        None,
+        &attachments,
+        false,
+    )
+    .await?;
+    Ok(json!({
+        "sessionId": created.id,
+        "name": created.title,
+        "commandId": dispatched.command_id,
+        "state": dispatched.state,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

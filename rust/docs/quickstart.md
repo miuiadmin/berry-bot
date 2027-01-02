@@ -43,6 +43,24 @@ bash rust/deploy/scripts/smoke.sh --prompt
 
 - 正式前端 = **旧 `web/` 壳改造接 Rust Core**（进行中，见 v0.4 复盘计划）；W1–W3 完成前旧 Web 仍接旧 hub，不接本 Rust 栈。
 
+### `berry` CLI 快捷子命令（CLI-First）
+
+会话内的 `berry` CLI 由 Runner 经 `BERRY_TOOL_SOCK` 自动鉴权（子进程无明文令牌）；独立终端用 `berry --hub <url> --token <token> ...` 或环境变量 `BERRY_HUB_URL` / `BERRY_TOKEN`。`berry catalog` 列当前调用者可见的工具，`berry call <tool> --args '<json>'` 调任意工具；常用快捷子命令（`berry <cmd> --help` 看全部参数与别名）：
+
+```bash
+berry peer list | inspect <id-prefix> | ping <id-prefix> "<msg>" | spawn "<msg>" [--name ...] [--agent ...] [--cwd ...] [--machine ...]
+berry session title "<title>"; berry session jobs
+berry tasks --action list; berry goal --action show; berry search "<query>"; berry machines
+berry notify "<message>" [--title ...]; berry ask "<question>" [--option ...]
+berry skill list; berry skill lookup <name>; berry find <query>; berry grep <query>
+berry send-file <path>; berry display-image <path>; berry file put <path>; berry file get <id>; berry file ls
+berry bot-item --action list|show|add|set|done|ask|comment [--item-id ...] [--title ...] [--detail ...] [--status ...] [--ask '<json>'] [--text ...] [--all]
+berry bot-task --action list|add|pause|resume|delete [--task-id ...] [--text ...] [--prompt ...] [--every 90m|--at "in 30m"] [--max-runs N]
+berry machine-local-read --kind directory|files|git_diff [--path ...] [--session-id-prefix ...] [--session-id ...] [--query ...] [--limit N] [--staged]
+```
+
+`bot-item`/`bot_task` 只对 BotHome 的 `bot-tools` 令牌开放；`machine_local_read` 经中枢 → 会话机器的 `hub.local` 安全通道只读检查目录/文件/git diff，机器侧 W0-09 凭据黑名单会拒绝凭据路径（`permission_denied`）。需要主人批准的工具退出码为 `2` 并输出 `pending_approval`（附 `approvalId` 与 `argsSha256`），不要循环重试。协议细节见 [`protocol-v1.md`](protocol-v1.md) §29。
+
 ### 本地协议原型（仅调试：`--prototype-web`，非产品）
 
 > `web-next/` 是早期误建的新前端原型，**不是产品、不部署、不用于生产/迁移**。仅在需要验证 Rust 协议/UI 时于本地启用；其 README 的技术记录仍作参考保留。

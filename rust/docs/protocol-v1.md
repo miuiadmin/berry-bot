@@ -582,7 +582,7 @@
 
 ### 16.1 `hub.local`（hub → runner）
 
-- **请求** `{op, sessionId?, cwd?, agent?, path?, query?, limit?, staged?, nativeSessionId?}`；**答复** `LocalResponse{dropped?, entries?, skills?, commands?, exists?, file?, paths?, git?, agentSessions?, agentMessages?, path?, seeded?, cursorStore?}`，按 op 只带其中一项。失败是普通 RPC error，码：`local_not_found`、`local_not_a_file`、`local_outside_root`、`local_not_a_repository`、`invalid_params`、`local_timeout`、`local_failed`、`local_unsupported`。
+- **请求** `{op, sessionId?, cwd?, agent?, path?, query?, limit?, staged?, nativeSessionId?}`；**答复** `LocalResponse{dropped?, entries?, skills?, commands?, exists?, file?, paths?, git?, agentSessions?, agentMessages?, path?, seeded?, cursorStore?}`，按 op 只带其中一项。失败是普通 RPC error，码：`local_not_found`、`local_not_a_file`、`local_outside_root`、`local_not_a_repository`、`invalid_params`、`permission_denied`、`symlink_loop`、`local_timeout`、`local_failed`、`local_unsupported`。
 - **ops**：
 
   | op | 做什么 | 边界 |
@@ -590,13 +590,13 @@
   | `session.drop` | 丢弃 runner 为该会话缓存的原生进程/句柄，下一个 prompt 重新起会话 | 只认 `sessionId` |
   | `skills` | 会话 agent 在 `cwd` 下能用的 skills | 见下「发现规则」 |
   | `slashCommands` | 同一 agent 的 slash 命令（不含 agent 内置） | 同上 |
-  | `listDirectory` | 一台机器的一个目录（缺省为会话 `cwd`） | 条目 `{name, path, isDir, size, modifiedAt, isSymlink, isGitRepo}` |
+  | `listDirectory` | 一台机器的一个目录（缺省为会话 `cwd`） | 条目 `{name, path, isDir, size, modifiedAt, isSymlink, isGitRepo}`；W0-09 凭据黑名单：凭据目录拒绝（`permission_denied`），凭据条目（`.ssh`/`.env`/…）隐藏 |
   | `pathExists` | 一个路径在不在 | |
-  | `readFile` | 读一个文本文件 | **只在会话 `cwd` 之内**，例外是各 skills 根下的 `SKILL.md`；上限 1 MiB（`truncated`）；非 UTF-8 以 `encoding:"base64"` |
-  | `searchFiles` | 按名字找 `cwd` 下的文件，贴近者优先 | 跳过隐藏目录与依赖/构建目录；8 s 预算、最多 40 万条 |
-  | `gitStatus` | `git status --porcelain=v2 --branch` | 结构化 `files[{path,status,additions,deletions}]` + 原文 `output` |
-  | `gitDiffNumstat` | `git diff --numstat`（`staged` 时 `--cached`） | 原文 `output` |
-  | `gitDiffFile` | 一个文件的 unified diff（对 HEAD / `--cached` / 工作区；未跟踪文件对 `/dev/null`） | 原文 `diff` |
+  | `readFile` | 读一个文本文件 | 任意非凭据路径可读（W0-09）；`sensitive_paths::is_credential_sensitive_resolved` 命中的凭据/密钥/agent 配置拒绝（`permission_denied`）；上限 1 MiB（`truncated`）；非 UTF-8 以 `encoding:"base64"` |
+  | `searchFiles` | 按名字找 `cwd` 下的文件，贴近者优先 | 跳过隐藏目录与依赖/构建目录；凭据路径不入结果（W0-09）；8 s 预算、最多 40 万条 |
+  | `gitStatus` | `git status --porcelain=v2 --branch` | 结构化 `files[{path,status,additions,deletions}]` + 原文 `output`；凭据路径条目/行被过滤（W0-09） |
+  | `gitDiffNumstat` | `git diff --numstat`（`staged` 时 `--cached`） | 原文 `output`；凭据路径行被过滤（W0-09） |
+  | `gitDiffFile` | 一个文件的 unified diff（对 HEAD / `--cached` / 工作区；未跟踪文件对 `/dev/null`） | 原文 `diff`；凭据路径在跑 git 前拒绝（`permission_denied`，W0-09） |
   | `runner.restart` | runner 答复后结束自己的进程，由启动它的东西（launchd）再拉起；它正在跑的回合随之结束 | 答复带 `restarted: true` |
   | `agentSessions` | 某 agent 在这台机器上自己记的会话，新的在前：`agentSessions:[{nativeSessionId, title, lastUserMessage?, cwd?, file, modifiedAt, messageCount?}]` | 见 §16.6；读 agent 自己的存储，只读 |
   | `agentSessionTranscript` | 读其中一个：`agentSessions:[这一条]` + `agentMessages:[{role, text, at}]`（按说的顺序） | 中枢等 30 s；大日志只读到上限 |
@@ -718,7 +718,7 @@
 - **会话令牌**：主聊天的每条 prompt 都带 `PromptSession.bot = {id, name, toolToken}`。`toolToken` 是 `auth_tokens` 里 subject kind 为 `session` 的一枚令牌（scope `bot-tools`，7 天，换新时旧的作废）：REST 鉴权把它认成 `Caller::User{user_id: "session:<id>", scopes}`，于是 bot 的工具写台账时中枢分得出是 bot 写的还是主人写的；它只能替自己这个会话登记回执（`parentSessionId` 必须是自己）。
 - **回执**：`POST /api/v1/sessions/{childId}/receipts` `{parentSessionId, taskLocalId, kind: "turn_end"}` → 200 `{receipt}`，同一 `(child, parent, message)` 幂等，一个父会话最多 50 条在等（409 `too_many_pending_receipts`）。**中枢**在 child 的 `turn.ended` 之后（先做完回合切换、记下 prompt 已被取走）看它这一轮写了什么，把最后一条回答引用进父会话，消息 id 是 `berry-receipt:<receiptId>`。定时看一眼（60 s）本身不下结论，只认证据：child 的机器离线满 30 分钟、那条消息已被取消、或 child 取走消息后空闲满 2 分钟。暂停的 bot 不被回执叫醒，恢复时补送；7 天没送到就 `expired`；会话删除时它的回执两头都关掉。
 - **worker 的请求**：worker 会话发出 `permission.requested` / `question.requested` 时，等着它的每个 bot（台账里挂着它的条目，或主聊天在等它的回执）都被告知一次（消息 id `berry-worker-request:<hash>`，内容带工具名和一行脱敏过的摘要——旧 `redactSecrets` 的规则）；同时给主人推 `hub.bots.changed`。暂停的 bot 不被叫醒，请求留在「Needs you」。
-- **runner**（`2.2-W3-01` 起 CLI-First）：主聊天会话的子 Agent 进程只拿到 `BERRY_TOOL_SOCK`（回合内 `ToolTransport` 短路径本地 socket）与 `BERRY_SESSION_ID`，以及注入系统提示的 `berry` CLI 引导；会话令牌留在 runner 进程内，由 `ToolTransport` 以 Bearer 调中枢 `POST /api/v1/tools/call`（→ MCP 网关）。工具：`bot_item`、`bot_task`、`list_peers`、`inspect_peer`、`ping_peer`、`spawn_peer`、`answer_peer` 等由 `berry catalog` / `berry call <tool> --args '<json>'` 或快捷子命令调用（如 `berry call bot_item --args '{"action":"list"}'`、`berry peer spawn ...`）；等待回复只有"中枢回执"一种（没有旧栈的进程内等待）。`spawn_peer` 只开 `simple` 会话（worktree 由 worker 自己开）。
+- **runner**（`2.2-W3-01` 起 CLI-First）：主聊天会话的子 Agent 进程只拿到 `BERRY_TOOL_SOCK`（回合内 `ToolTransport` 短路径本地 socket）与 `BERRY_SESSION_ID`，以及注入系统提示的 `berry` CLI 引导；会话令牌留在 runner 进程内，由 `ToolTransport` 以 Bearer 调中枢 `POST /api/v1/tools/call`（→ MCP 网关）。工具：`bot_item`、`bot_task`、`list_peers`、`inspect_peer`、`ping_peer`、`spawn_peer`、`answer_peer` 等由 `berry catalog` / `berry call <tool> --args '<json>'` 或快捷子命令调用（如 `berry bot-item --action list`（别名 `bot_item`）、`berry bot-task --action add --every 90m --text ...`（别名 `bot_task`）、`berry peer spawn ...`、`berry machine-local-read --kind directory`）；等待回复只有"中枢回执"一种（没有旧栈的进程内等待）。`spawn_peer` 只开 `simple` 会话（worktree 由 worker 自己开）。
 - **旧 bot 迁入**：`berry-importer legacy-bots --sqlite … --mysql …`（`--dry-run` 先看）。主聊天没迁过来的 bot 标成 `failed`；只迁还在等的那部分回执。
 - **回滚**：回到本批之前的中枢要先 `DELETE FROM _sqlx_migrations WHERE version = 20`（表留着无害）。
 
@@ -905,3 +905,22 @@
 ### 27.1 子代理工具卡（2026-12-29，同 §27 收尾）
 
 DSH 子会话的 `tool/call` / `tool/result` 事件由 streamer 插件转发为 `subagent-tool` / `subagent-tool-result`（`sessionId` 仍是父会话、`childId` 为子会话，`input` 解析自 `arguments` 并限 8 KB，`output` 限 8K UTF-16 单元）。runner 把它们落成主会话的 `ToolCallRecord`：`agentId = childId`、`callId = "subagent:<childId>:<callId>"`（避免和父会话调用撞号）、`nativeCallId` 保留原值；`ToolStarted` / `ToolCompleted|Failed` 照常发出，中枢投影与客户端按现有 `ToolCallRecord.agentId` 合并规则处理（无新字段/迁移）。旧壳桥接看到带 `agentId` 的工具记录时，不发顶层工具卡，而是发 `agent-run-trace` 的 `tool-call` / `tool-call-result` 行（稳定 id `subagent:<agentId>:tool:<callId>` / `:tool-result:<callId>`），归到该子代理的 `CodexAgent` 卡片 trace 里；快照重放同样路由。
+
+## 29. 工具目录与 `berry` CLI 快捷子命令（2.2-W2-01，MCP 网关 + Runner + CLI）
+
+**单一工具源**：`berry-tools` 的 26 项 `ToolSpec`（15 Hub + 11 Local）是 MCP 网关、`/api/v1/tools/{call,catalog}`、Runner `ToolTransport` 与 `berry` CLI 的唯一 Schema/描述/能力/审批/路由真源；`GET /api/v1/tools/catalog` 按调用者 `SessionKind` 与 `CapabilitySet` 裁剪并给出 `executionSite`/`approval`/`inputSchema`/`localAlias`/`scopedRoute`。审批在 `/api/v1/tools/call` 是两阶段的：未批准的 `Prompt`/`HubEnforcedPrompt` 工具先答 202 `{status:"pending_approval", approvalId, sessionId, argsSha256}`，人类令牌调 `POST /api/v1/mcp/approvals` 绑定 `(sessionId, toolName, argsSha256?)` 后，带同一 `args` 重试才执行（参数被换则继续 202）；MCP 直接调用未批准答 `-32004 approval_required`。agent 工具令牌（`session-tools`/`bot-tools`/`worker-tools`）不能自批，也不能进人类路由、WS/PTY。
+
+**写工具契约**：
+- `bot_task`（`action`: `add|list|pause|resume|delete`）：只接受 BotHome 会话的 `bot-tools` 令牌（其它会话 403 或 `permission_denied`），经 `mcp_tasks::execute_task_tool(..., allow_run_now=false)` 落 `session_tasks`；`add` 与 `every`（重复/队列）或 `at`（一次性）二选一。
+- `bot_item`（`action`: `add|list|show|set|ask|comment|done`）：只接受 BotHome 的 `bot-tools` 令牌；`add` 写台账（`actor:"bot"`），`show` 读条目与流水，`set`/`done` 改状态/细节/worker/snooze，`comment` 记评论，`ask` 把条目置 `needs_you` 并保存问题（`options` 里 schema 的字符串数组或 `{label}` 对象都归一成 `{label}`）。
+- `spawn_peer`：`ordinary` 需 `HubEnforcedPrompt` 审批；新会话继承父会话 namespace/machine/cwd/agent（`machine` 若显式指定且属于别的 namespace → `machine_namespace_mismatch`），`name` 写入会话标题并广播 `session.title.changed`，第一条消息**必须**非空并经 `dispatch_prompt_in` 派发到机器 runner（`hub.command.prompt`）；返回 `{sessionId, name, commandId, state}`。
+
+**`machine_local_read`**（`kind`: `directory|files|git_diff`，可选 `sessionIdPrefix`/`path`/`query`/`limit`/`staged`）：Hub 侧只认 `bound session identity` 或 `sessionIdPrefix` 在调用者 namespace 内唯一解析出的会话（完整 id 优先，其次唯一非归档前缀；歧义 `ambiguous_prefix`、不可见/不存在 `session_not_found`），确认会话机器可访问后经 `hub.local` 安全通道读取：`directory` → `listDirectory`（缺省会话 `cwd`）；`files` 带 `path` → `readFile`，不带 `path` → `searchFiles`；`git_diff` 带 `path` → `gitDiffFile`（`staged` 透传），不带 `path` → `gitDiffNumstat`。返回 `structuredContent` 为 `{machineId, sessionId, kind, ...}`（目录带 `path`/`entries`，文件带 `path`/`file` 或 `paths`/`files`，diff 带 `git` 与 `diff`/`output` 别名）；`sessionIdPrefix` 越 namespace → `session_not_found`，无机器 `machine_unbound`，离线 `runner_unavailable`，旧 runner `method_not_found`。机器侧 W0-09 凭据黑名单对目录列表、文件搜索、读文件与 git 全部生效，凭据读取 `permission_denied` 且 hub 不回传内容。
+
+**`berry` CLI 快捷子命令**（`berry-cli`，经 `BERRY_TOOL_SOCK` 或 `--hub --token`；退出码 `0` ok / `2` pending_approval / `3` 403 / `1` 其它）：
+- 新增 `berry bot-item`（别名 `bot_item`）：`--action list|show|add|set|done|ask|comment`、`--item-id/--item`、`--title`、`--detail`、`--status`、`--ask '<json>'`、`--text`、`--worker-session-id`、`--snooze-until <ms>`、`--all`；
+- 新增 `berry bot-task`（别名 `bot_task`）：`--action list|add|pause|resume|delete`、`--task-id/--task`、`--text`、`--prompt <text>`（可重复）、`--every`、`--at`、`--start-at`、`--max-runs`；
+- 新增 `berry machine-local-read`（别名 `machine_local_read`/`local-read`）：位置参数或 `--kind directory|files|git_diff`、`--path`、`--session-id-prefix/--session`、`--session-id`（tools/call 顶层 sessionId）、`--query`、`--limit`、`--staged`；
+- 既有快捷子命令：`berry peer list|inspect|ping|spawn`、`berry notify`、`berry session title|jobs`、`berry tasks`、`berry goal`、`berry skill list|lookup`、`berry ask`、`berry display-image`、`berry send-file`、`berry file put|get|ls`、`berry find`、`berry grep`、`berry search`、`berry machines`；仍可用 `berry catalog` 与 `berry call <tool> --args '<json>'` 调任意工具（含 `answer_peer` 等）。所有快捷子命令的字段与 `berry-tools` schema 对齐，`--help` 列出别名与参数。
+
+**测试**：`berry-hub/tests/machine_local_read.rs`（directory/files/git_diff 经 `hub.local`、审批、目录/文件/搜索/git 凭据拒绝、prefix 跨 namespace/歧义/同名、离线/旧 runner/machine_unbound/invalid_kind）、`berry-hub/tests/mcp_write_tools.rs`（BotHome `bot_item`/`bot_task` 全动作 + `spawn_peer` 审批后真实派发首消息、普通令牌 403）、`berry-cli` 单测（三组快捷子命令与别名/帮助、工具名对齐）、Runner `local.rs` 单测（W0-09 凭据黑名单对 listDirectory/searchFiles/gitDiffFile）。

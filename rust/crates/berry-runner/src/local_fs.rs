@@ -42,6 +42,19 @@ pub(crate) fn list_directory(
     let started = Instant::now();
     let entries = fs::read_dir(path).map_err(|err| local_fs_error("listed", path, &err))?;
     let canonical_dir = fs::canonicalize(path).ok();
+    // W0-09: a credential directory (`.ssh`, `.aws`, `.berry-rust`, …) is
+    // never listed, and credential entries inside an ordinary directory are
+    // omitted — the blacklist applies to what a machine reads, both name and
+    // bytes.
+    if credential_sensitive(&canonical_dir.clone().unwrap_or_else(|| path.to_path_buf())) {
+        return Err(RpcError::new(
+            "permission_denied",
+            format!(
+                "{} is in a protected credential/sensitive location",
+                path_text(path)
+            ),
+        ));
+    }
     let mut out = Vec::new();
     let mut seen_dirs: HashSet<(u64, u64)> = HashSet::new();
     for (scanned, entry) in entries.flatten().enumerate() {
@@ -55,6 +68,9 @@ pub(crate) fn list_directory(
             continue;
         };
         let entry_path = entry.path();
+        if credential_sensitive(&entry_path) {
+            continue;
+        }
         let is_symlink = kind.is_symlink();
         let mut is_dir = kind.is_dir();
         if is_symlink && entry_path.is_dir() {
@@ -116,6 +132,24 @@ fn is_symlink_loop(err: &std::io::Error) -> bool {
         .contains("too many levels of symbolic links")
         || err.raw_os_error() == Some(40)
         || err.raw_os_error() == Some(62)
+}
+
+/// Whether `path` — or the file it links to when it is a symlink — is on the
+/// credential exfiltration blacklist (W0-09). Absolute and canonical forms
+/// are both judged: a symlink to `~/.ssh/id_ed25519` is a credential too.
+pub(crate) fn credential_sensitive(path: &Path) -> bool {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        absolute(path)
+    };
+    if crate::sensitive_paths::is_credential_sensitive_resolved(&absolute) {
+        return true;
+    }
+    if let Ok(resolved) = fs::canonicalize(&absolute) {
+        return crate::sensitive_paths::is_credential_sensitive_resolved(&resolved);
+    }
+    false
 }
 
 fn local_fs_error(operation: &str, path: &Path, err: &std::io::Error) -> RpcError {

@@ -979,6 +979,11 @@ pub(crate) fn search_files(cwd: &Path, query: &str, limit: usize) -> Vec<String>
             if !(kind.is_file() || (kind.is_symlink() && path.is_file())) {
                 continue;
             }
+            // W0-09: never hand out the path of a credential file (`.env`,
+            // keys, agent settings …) through a workspace file search.
+            if crate::local_fs::credential_sensitive(&path) {
+                continue;
+            }
             let relative = path
                 .strip_prefix(cwd)
                 .map(path_text)
@@ -1014,6 +1019,15 @@ fn finish_search(mut hits: Vec<(Match, usize, String)>, limit: usize) -> Vec<Str
 // ---------------------------------------------------------------------------
 // Git
 // ---------------------------------------------------------------------------
+
+/// Whether a path a Git op names (relative to the work tree) is a credential
+/// the blacklist forbids reading. Unresolvable paths fail closed.
+fn git_path_credential_sensitive(cwd: &Path, path: &str) -> bool {
+    match crate::sensitive_paths::resolve_path(path, Some(cwd), home().as_deref()) {
+        Some(resolved) => crate::local_fs::credential_sensitive(&resolved),
+        None => true,
+    }
+}
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
     let mut child = Command::new("git")
@@ -1145,6 +1159,7 @@ fn git_status(cwd: &Path) -> Result<(Option<String>, Vec<(String, String)>, Stri
     let text = run_git(cwd, &["status", "--porcelain=v2", "--branch"])?;
     let mut branch = None;
     let mut files = Vec::new();
+    let mut kept: Vec<&str> = Vec::new();
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
         match line.as_bytes().first() {
@@ -1154,6 +1169,7 @@ fn git_status(cwd: &Path) -> Result<(Option<String>, Vec<(String, String)>, Stri
                 {
                     branch = Some(head.trim().to_string());
                 }
+                kept.push(line);
             }
             // `1 <XY> …  <path>`, `2 <XY> … <score> <path><TAB><origPath>` and
             // `u <XY> … <path>`: the state is two characters after the kind.
@@ -1171,16 +1187,30 @@ fn git_status(cwd: &Path) -> Result<(Option<String>, Vec<(String, String)>, Stri
                 // A rename is named by what the file is now; what it was
                 // follows a tab.
                 let path = path_field.split('\t').next().unwrap_or(path_field);
-                files.push((state, unquote_git_path(path)));
+                let path = unquote_git_path(path);
+                if git_path_credential_sensitive(cwd, &path) {
+                    continue;
+                }
+                files.push((state, path));
+                kept.push(line);
             }
             Some(b'?') if line.len() >= 3 => {
-                files.push(("??".to_string(), unquote_git_path(&line[2..])));
+                let path = unquote_git_path(&line[2..]);
+                if git_path_credential_sensitive(cwd, &path) {
+                    continue;
+                }
+                files.push(("??".to_string(), path));
+                kept.push(line);
             }
             // `!` is an ignored file: nothing changed.
             _ => {}
         }
     }
-    Ok((branch, files, text))
+    let mut output = kept.join("\n");
+    if !output.is_empty() && text.ends_with('\n') {
+        output.push('\n');
+    }
+    Ok((branch, files, output))
 }
 
 fn parse_count(raw: &str) -> Option<i64> {
@@ -1199,19 +1229,33 @@ fn git_numstat(
     } else {
         run_git(cwd, &["diff", "--numstat"])?
     };
+    Ok(parse_numstat(cwd, &text))
+}
+
+/// The `--numstat` lines Git printed, with credential paths left out — both
+/// from the text a client reads and from the per-path map.
+#[allow(clippy::type_complexity)]
+fn parse_numstat(cwd: &Path, text: &str) -> (String, HashMap<String, (Option<i64>, Option<i64>)>) {
     let mut lines = HashMap::new();
+    let mut kept: Vec<&str> = Vec::new();
     for line in text.lines() {
         let mut parts = line.split('\t');
         let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next())
         else {
             continue;
         };
-        lines.insert(
-            unquote_git_path(path),
-            (parse_count(added), parse_count(removed)),
-        );
+        let path = unquote_git_path(path);
+        if git_path_credential_sensitive(cwd, &path) {
+            continue;
+        }
+        lines.insert(path, (parse_count(added), parse_count(removed)));
+        kept.push(line);
     }
-    Ok((text, lines))
+    let mut output = kept.join("\n");
+    if !output.is_empty() && text.ends_with('\n') {
+        output.push('\n');
+    }
+    (output, lines)
 }
 
 /// `git diff --no-index` of an untracked file against nothing: its whole text
@@ -1240,27 +1284,23 @@ fn run_git_no_index(cwd: &Path, path: &str) -> Result<String, RpcError> {
 fn git_numstat_head(cwd: &Path) -> Result<HashMap<String, (Option<i64>, Option<i64>)>, RpcError> {
     run_git(cwd, &["diff", "--numstat", "HEAD"])
         .or_else(|_| run_git(cwd, &["diff", "--numstat"]))
-        .map(|text| {
-            let mut lines = HashMap::new();
-            for line in text.lines() {
-                let mut parts = line.split('\t');
-                let (Some(added), Some(removed), Some(path)) =
-                    (parts.next(), parts.next(), parts.next())
-                else {
-                    continue;
-                };
-                lines.insert(
-                    unquote_git_path(path),
-                    (parse_count(added), parse_count(removed)),
-                );
-            }
-            lines
-        })
+        .map(|text| parse_numstat(cwd, &text).1)
 }
 
 /// The working tree at `cwd` as the op asks for it. Not a repository is
 /// `local_not_a_repository`.
 fn git_state(cwd: &Path, want: Want) -> Result<LocalGit, RpcError> {
+    // A credential path is refused before Git is asked anything (and even
+    // outside a repository, so the answer cannot be used as a probe).
+    if let Want::Diff { path, .. } = &want {
+        let path = path.trim();
+        if git_path_credential_sensitive(cwd, path) {
+            return Err(RpcError::new(
+                "permission_denied",
+                format!("{path} is in a protected credential/sensitive location"),
+            ));
+        }
+    }
     if !in_repository(cwd) {
         return Err(RpcError::new(
             "local_not_a_repository",
@@ -1378,6 +1418,58 @@ mod hardening_tests {
         }
         let entries = list_directory(&dir, 5).unwrap();
         assert_eq!(entries.len(), 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_reads_keep_credentials_out_of_listings_search_and_git_diff() {
+        let dir = scratch("credentials");
+        fs::write(dir.join("notes.txt"), "ok").unwrap();
+        fs::write(dir.join(".env"), "SECRET=1").unwrap();
+        fs::create_dir_all(dir.join(".ssh")).unwrap();
+        fs::write(dir.join(".ssh/id_ed25519"), "PRIVATE").unwrap();
+
+        // A directory listing shows ordinary files and omits credentials.
+        let entries = list_directory(&dir, 500).unwrap();
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert!(names.contains(&"notes.txt"), "{names:?}");
+        assert!(!names.contains(&".env"), "{names:?}");
+        assert!(!names.contains(&".ssh"), "{names:?}");
+
+        // The credential directory itself is refused.
+        let err = list_directory(&dir.join(".ssh"), 500).unwrap_err();
+        assert_eq!(err.code, "permission_denied");
+
+        // A workspace file search never names a credential file.
+        assert!(search_files(&dir, "env", 20).is_empty());
+        assert_eq!(search_files(&dir, "notes", 20).len(), 1);
+
+        // `gitDiffFile` refuses a credential path before running git.
+        let cwd = Some(dir.to_string_lossy().into_owned());
+        let refused = handle(
+            LocalRequest {
+                op: "gitDiffFile".to_string(),
+                path: Some(".env".to_string()),
+                cwd: cwd.clone(),
+                ..Default::default()
+            },
+            &|_| {},
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, "permission_denied");
+        // An ordinary path is not refused by the blacklist (this scratch
+        // directory is no Git repository).
+        let allowed = handle(
+            LocalRequest {
+                op: "gitDiffFile".to_string(),
+                path: Some("notes.txt".to_string()),
+                cwd,
+                ..Default::default()
+            },
+            &|_| {},
+        )
+        .unwrap_err();
+        assert_eq!(allowed.code, "local_not_a_repository");
         let _ = fs::remove_dir_all(&dir);
     }
 
