@@ -4,7 +4,9 @@
 
 mod common;
 
-use berry_hub::alerts::{AlertMemory, HttpMetrics, evaluate};
+use berry_hub::alerts::{
+    AlertMemory, HttpMetrics, TURN_ADMISSION_COOLDOWN_MS, TURN_QUEUE_DEPTH_ALERT, evaluate,
+};
 use berry_hub::state::{ActiveTurn, now_ms};
 use berry_store::NewMachine;
 use common::*;
@@ -373,3 +375,159 @@ async fn accepted_prompt_alerts_replay_lag_is_excluded_and_cancel_clears_queued(
 
 const PROMPT_AGE_FOR_TEST_MS: i64 = 3 * 60 * 1000;
 const RUNNER_OFFLINE_AFTER_MS: i64 = berry_hub::alerts::RUNNER_OFFLINE_MS;
+
+async fn insert_turn_job(
+    store: &berry_store::Store,
+    job_id: &str,
+    phase: &str,
+    queued_at_ms: i64,
+    lease_expires_at_ms: Option<i64>,
+    first_leased_at_ms: Option<i64>,
+) {
+    sqlx::query(
+        "INSERT INTO turn_jobs \
+         (job_id, session_id, phase, queued_at_ms, lease_expires_at_ms, \
+          first_leased_at_ms, created_at_ms, updated_at_ms) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(job_id)
+    .bind(format!("sess-{job_id}"))
+    .bind(phase)
+    .bind(queued_at_ms)
+    .bind(lease_expires_at_ms)
+    .bind(first_leased_at_ms)
+    .bind(queued_at_ms)
+    .bind(queued_at_ms)
+    .execute(store.pool())
+    .await
+    .expect("insert turn job");
+}
+
+/// W1-06: turn admission queue depth and lease timeout alert with bounded
+/// cooldown, fire again after the cooldown instead of spamming every tick.
+#[tokio::test]
+async fn turn_admission_queue_and_lease_alerts_respect_cooldown() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let base = now_ms();
+    for index in 0..TURN_QUEUE_DEPTH_ALERT {
+        insert_turn_job(
+            &db.store,
+            &format!("job-queued-{index}"),
+            "queued",
+            base - 10_000 - index,
+            None,
+            None,
+        )
+        .await;
+    }
+    insert_turn_job(
+        &db.store,
+        "job-lease-expired",
+        "leased",
+        base - 30_000,
+        Some(base - 5_000),
+        Some(base - 20_000),
+    )
+    .await;
+
+    let mut memory = AlertMemory::default();
+    // First tick: lease timeout is immediate, queue depth needs a second tick.
+    let first = evaluate(&hub.state, &mut memory, base).await;
+    let first_keys: Vec<&str> = first.iter().map(|alert| alert.key.as_str()).collect();
+    assert_eq!(first_keys, vec!["turn-admission-lease"], "{first:?}");
+
+    // Second tick: the queue alert fires; the lease alert stays cooled.
+    let second = evaluate(&hub.state, &mut memory, base + 60_000).await;
+    let second_keys: Vec<&str> = second.iter().map(|alert| alert.key.as_str()).collect();
+    assert_eq!(second_keys, vec!["turn-admission-queue"], "{second:?}");
+
+    // Next tick: neither repeats while inside the cooldown.
+    let quiet = evaluate(&hub.state, &mut memory, base + 61_000).await;
+    assert!(quiet.is_empty(), "cooldown holds: {quiet:?}");
+
+    // After the cooldown both signals are allowed to alert again (retryable
+    // contract without spamming every minute).
+    let later = base + TURN_ADMISSION_COOLDOWN_MS + 120_000;
+    let repeated = evaluate(&hub.state, &mut memory, later).await;
+    let repeated_keys: Vec<&str> = repeated.iter().map(|alert| alert.key.as_str()).collect();
+    assert!(
+        repeated_keys.contains(&"turn-admission-queue")
+            && repeated_keys.contains(&"turn-admission-lease"),
+        "both signals re-fire after cooldown: {repeated:?}"
+    );
+    assert_eq!(repeated.len(), 2, "{repeated:?}");
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+/// W1-06: a full machine with queued prompts raises the slot occupancy alert
+/// once the saturation streak holds for two ticks.
+#[tokio::test]
+async fn turn_admission_slot_saturation_alert_fires_after_streak() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let mut runner = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut runner,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-slot",
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": {"test": true, "maxConcurrentTurns": 1}
+            }
+        }),
+    )
+    .await;
+    let hello = recv_response(&mut runner, "h1", std::time::Duration::from_secs(2))
+        .await
+        .expect("runner.hello response");
+    assert!(hello.get("error").is_none(), "hello failed: {hello}");
+
+    let base = now_ms();
+    insert_turn_job(&db.store, "job-waiting", "queued", base - 2_000, None, None).await;
+    hub.state.active_turns.write().await.insert(
+        "sess-running".to_string(),
+        ActiveTurn {
+            turn_id: Some("turn-running".to_string()),
+            started_at_ms: base - 1_000,
+            waiting_since_ms: base - 1_000,
+            machine_id: Some("m-slot".to_string()),
+            command_id: None,
+            prompt_message_id: None,
+            started: true,
+            conn_id: None,
+        },
+    );
+
+    let mut memory = AlertMemory::default();
+    let first = evaluate(&hub.state, &mut memory, base).await;
+    assert!(
+        !first
+            .iter()
+            .any(|alert| alert.key.starts_with("turn-admission-")),
+        "one tick is not enough to alert: {first:?}"
+    );
+    let second = evaluate(&hub.state, &mut memory, base + 60_000).await;
+    let keys: Vec<&str> = second.iter().map(|alert| alert.key.as_str()).collect();
+    assert!(
+        keys.contains(&"turn-admission-slots"),
+        "saturated machine must alert: {second:?}"
+    );
+    let quiet = evaluate(&hub.state, &mut memory, base + 61_000).await;
+    assert!(quiet.is_empty(), "cooldown holds: {quiet:?}");
+
+    hub.abort();
+    db.cleanup().await;
+}

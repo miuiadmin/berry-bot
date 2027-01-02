@@ -44,6 +44,18 @@ pub const HTTP_5XX_PERCENT: u64 = 5;
 pub const COOLDOWN_MS: i64 = 30 * 60 * 1000;
 /// Cooldown of the 5xx alert (shorter: a failing hub should say so again).
 pub const HTTP_5XX_COOLDOWN_MS: i64 = 15 * 60 * 1000;
+/// Turn admission alerts (`2.2-W1-06`): a queue at or above this depth alerts.
+pub const TURN_QUEUE_DEPTH_ALERT: i64 = 10;
+/// Slot occupancy percent reached while prompts wait counts as saturated.
+pub const TURN_SLOT_SATURATED_PERCENT: i64 = 90;
+/// Consecutive alert ticks a queue/slot condition must hold before alerting.
+pub const TURN_ADMISSION_STREAK_TICKS: u32 = 2;
+/// Cooldown between repeats of the same turn admission alert.
+pub const TURN_ADMISSION_COOLDOWN_MS: i64 = 15 * 60 * 1000;
+/// Alert cooldown bookkeeping older than this is pruned (bounded memory).
+pub const ALERT_MEMORY_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
+/// Hard cap on remembered cooldown keys so `AlertMemory` stays bounded.
+pub const MAX_ALERT_COOLDOWN_KEYS: usize = 4_096;
 
 /// Fixed histogram buckets for HTTP request duration (seconds).
 pub const HTTP_DURATION_BUCKETS: [f64; 12] = [
@@ -214,17 +226,35 @@ pub struct AlertMemory {
     offline_alerted: HashSet<String>,
     last_sent: HashMap<String, i64>,
     pool_exhausted_streak: u32,
+    turn_queue_streak: u32,
+    turn_slot_streak: u32,
 }
 
 impl AlertMemory {
     fn cooled(&mut self, key: &str, now: i64, cooldown_ms: i64) -> bool {
         match self.last_sent.get(key) {
-            Some(at) if now - *at < cooldown_ms => false,
+            Some(at) if now.saturating_sub(*at) < cooldown_ms => false,
             _ => {
+                if !self.last_sent.contains_key(key)
+                    && self.last_sent.len() >= MAX_ALERT_COOLDOWN_KEYS
+                    && let Some(oldest) = self
+                        .last_sent
+                        .iter()
+                        .min_by_key(|(_, at)| **at)
+                        .map(|(key, _)| key.clone())
+                {
+                    self.last_sent.remove(&oldest);
+                }
                 self.last_sent.insert(key.to_string(), now);
                 true
             }
         }
+    }
+
+    /// Drop cooldown bookkeeping that can no longer suppress an alert.
+    fn prune_cooled(&mut self, now: i64) {
+        self.last_sent
+            .retain(|_, at| now.saturating_sub(*at) < ALERT_MEMORY_RETENTION_MS);
     }
 }
 
@@ -232,15 +262,132 @@ impl AlertMemory {
 /// `memory` remembers the offline episodes and the cooldowns.
 pub async fn evaluate(state: &AppState, memory: &mut AlertMemory, now: i64) -> Vec<Alert> {
     let mut alerts = Vec::new();
+    memory.prune_cooled(now);
     // Zero-SQL pure-memory pool saturation check runs FIRST so alerts still
     // fire immediately even when MySQL pools are completely wedged.
     db_pool_exhausted(state, memory, now, &mut alerts);
     offline_runners(state, memory, now, &mut alerts).await;
+    turn_admission(state, memory, now, &mut alerts).await;
     prompts_never_taken(state, memory, now, &mut alerts).await;
     unpaired_turns(state, memory, now, &mut alerts).await;
     ingestion_lag(state, memory, now, &mut alerts).await;
     http_5xx(state, memory, now, &mut alerts);
     alerts
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TurnAdmissionSnapshot {
+    queued: i64,
+    lease_expired: i64,
+}
+
+async fn load_turn_admission(
+    state: &AppState,
+    now: i64,
+) -> Result<TurnAdmissionSnapshot, sqlx::Error> {
+    // Mirrors the `/metrics` turn admission query so the alert thresholds are
+    // derived from the same state-machine fields (`phase`,
+    // `lease_expires_at_ms`).
+    let row = sqlx::query(
+        "SELECT CAST(COALESCE(SUM(CASE WHEN phase = 'queued' THEN 1 ELSE 0 END), 0) AS SIGNED) AS queued, \
+                CAST(COALESCE(SUM(CASE WHEN phase IN ('leased','accepted','running') AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms < ? THEN 1 ELSE 0 END), 0) AS SIGNED) AS lease_expired \
+         FROM turn_jobs",
+    )
+    .bind(now)
+    .fetch_one(state.store.read_pool())
+    .await?;
+    Ok(TurnAdmissionSnapshot {
+        queued: row.try_get("queued").unwrap_or(0),
+        lease_expired: row.try_get("lease_expired").unwrap_or(0),
+    })
+}
+
+async fn turn_admission(
+    state: &AppState,
+    memory: &mut AlertMemory,
+    now: i64,
+    alerts: &mut Vec<Alert>,
+) {
+    let snapshot = match load_turn_admission(state, now).await {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            // Leave streaks and cooldowns untouched: a transient MySQL error is
+            // retried on the next tick instead of silencing a real alert.
+            tracing::warn!(error = %err, "alert check: turn admission lookup failed");
+            return;
+        }
+    };
+    let (occupied, capacity) = {
+        let runners = state.runners.read().await;
+        let active = state.active_turns.read().await;
+        let mut capacity = 0i64;
+        let mut occupied = 0i64;
+        for (machine_id, handle) in runners.iter() {
+            if let Some(max) = handle.max_concurrent_turns {
+                capacity += i64::from(max);
+                occupied += active
+                    .values()
+                    .filter(|turn| turn.machine_id.as_deref() == Some(machine_id.as_str()))
+                    .count() as i64;
+            }
+        }
+        (occupied, capacity)
+    };
+
+    if snapshot.queued >= TURN_QUEUE_DEPTH_ALERT {
+        memory.turn_queue_streak = memory.turn_queue_streak.saturating_add(1);
+    } else {
+        memory.turn_queue_streak = 0;
+    }
+    if memory.turn_queue_streak >= TURN_ADMISSION_STREAK_TICKS
+        && memory.cooled("turn-admission-queue", now, TURN_ADMISSION_COOLDOWN_MS)
+    {
+        alerts.push(Alert {
+            key: "turn-admission-queue".to_string(),
+            title: "Berry 中枢：回合准入队列积压".to_string(),
+            body: format!(
+                "turn_jobs 有 {} 个排队回合（阈值 {}，连续 {} 次巡检）。",
+                snapshot.queued, TURN_QUEUE_DEPTH_ALERT, memory.turn_queue_streak
+            ),
+        });
+    }
+
+    let slots_saturated = capacity > 0
+        && snapshot.queued > 0
+        && occupied * 100 >= capacity * TURN_SLOT_SATURATED_PERCENT;
+    if slots_saturated {
+        memory.turn_slot_streak = memory.turn_slot_streak.saturating_add(1);
+    } else {
+        memory.turn_slot_streak = 0;
+    }
+    if memory.turn_slot_streak >= TURN_ADMISSION_STREAK_TICKS
+        && memory.cooled("turn-admission-slots", now, TURN_ADMISSION_COOLDOWN_MS)
+    {
+        alerts.push(Alert {
+            key: "turn-admission-slots".to_string(),
+            title: "Berry 中枢：回合槽位已占满".to_string(),
+            body: format!(
+                "在线 runner 回合槽位占用 {}/{}（{}%），仍有 {} 个排队回合等待准入。",
+                occupied,
+                capacity,
+                occupied * 100 / capacity,
+                snapshot.queued
+            ),
+        });
+    }
+
+    if snapshot.lease_expired > 0
+        && memory.cooled("turn-admission-lease", now, TURN_ADMISSION_COOLDOWN_MS)
+    {
+        alerts.push(Alert {
+            key: "turn-admission-lease".to_string(),
+            title: "Berry 中枢：回合租约超时".to_string(),
+            body: format!(
+                "{} 个已派发回合的 lease 已过期（lease_expires_at_ms 早于当前时间）。",
+                snapshot.lease_expired
+            ),
+        });
+    }
 }
 
 fn db_pool_exhausted(
@@ -592,6 +739,35 @@ mod histogram_cardinality_tests {
                 .filter(|series| series.route != "other")
                 .count()
                 <= MAX_HTTP_HISTOGRAM_SERIES
+        );
+    }
+}
+
+#[cfg(test)]
+mod alert_memory_tests {
+    use super::*;
+
+    #[test]
+    fn cooldown_memory_is_pruned_and_bounded() {
+        let mut memory = AlertMemory::default();
+        let now = 10_000_000;
+        assert!(memory.cooled("turn-admission-queue", now, COOLDOWN_MS));
+        assert!(!memory.cooled("turn-admission-queue", now + 1_000, COOLDOWN_MS));
+        assert!(memory.cooled("turn-admission-queue", now + COOLDOWN_MS + 1, COOLDOWN_MS));
+        // After the retention window the entry is pruned.
+        memory.prune_cooled(now + ALERT_MEMORY_RETENTION_MS + COOLDOWN_MS + 2);
+        assert!(memory.last_sent.is_empty());
+
+        // The map never grows past its hard cap.
+        for index in 0..=MAX_ALERT_COOLDOWN_KEYS {
+            assert!(memory.cooled(&format!("key-{index}"), now + index as i64, COOLDOWN_MS));
+        }
+        assert_eq!(memory.last_sent.len(), MAX_ALERT_COOLDOWN_KEYS);
+        assert!(!memory.last_sent.contains_key("key-0"));
+        assert!(
+            memory
+                .last_sent
+                .contains_key(&format!("key-{MAX_ALERT_COOLDOWN_KEYS}"))
         );
     }
 }

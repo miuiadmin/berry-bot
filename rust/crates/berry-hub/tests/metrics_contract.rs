@@ -7,6 +7,146 @@ mod common;
 use common::*;
 use reqwest::Client;
 
+async fn insert_turn_job(
+    store: &berry_store::Store,
+    job_id: &str,
+    phase: &str,
+    queued_at_ms: i64,
+    lease_expires_at_ms: Option<i64>,
+    first_leased_at_ms: Option<i64>,
+) {
+    sqlx::query(
+        "INSERT INTO turn_jobs \
+         (job_id, session_id, phase, queued_at_ms, lease_expires_at_ms, \
+          first_leased_at_ms, created_at_ms, updated_at_ms) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(job_id)
+    .bind(format!("sess-{job_id}"))
+    .bind(phase)
+    .bind(queued_at_ms)
+    .bind(lease_expires_at_ms)
+    .bind(first_leased_at_ms)
+    .bind(queued_at_ms)
+    .bind(queued_at_ms)
+    .execute(store.pool())
+    .await
+    .expect("insert turn job");
+}
+
+fn metric_value(body: &str, prefix: &str) -> f64 {
+    body.lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix(prefix)?.strip_prefix(' ')?;
+            rest.split_whitespace().next()?.parse::<f64>().ok()
+        })
+        .unwrap_or_else(|| panic!("missing metric `{prefix}` in:\n{body}"))
+}
+
+/// W1-06: `/metrics` must expose the turn admission queue/slot/lease/wait
+/// gauges derived from `turn_jobs` and the online runners' slot capacity.
+#[tokio::test]
+async fn metrics_reports_turn_admission_gauges() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let now = berry_hub::state::now_ms();
+    let base = 1_000_000;
+    insert_turn_job(&db.store, "job-q1", "queued", base, None, None).await;
+    insert_turn_job(&db.store, "job-q2", "queued", base, None, None).await;
+    insert_turn_job(
+        &db.store,
+        "job-a1",
+        "accepted",
+        base,
+        Some(now + 600_000),
+        Some(base + 500),
+    )
+    .await;
+    insert_turn_job(
+        &db.store,
+        "job-a2",
+        "accepted",
+        base,
+        Some(now + 600_000),
+        Some(base + 700),
+    )
+    .await;
+    insert_turn_job(
+        &db.store,
+        "job-l1",
+        "leased",
+        base,
+        Some(now - 60_000),
+        Some(base + 800),
+    )
+    .await;
+    insert_turn_job(
+        &db.store,
+        "job-r1",
+        "running",
+        base,
+        Some(now + 600_000),
+        Some(base + 200),
+    )
+    .await;
+    insert_turn_job(&db.store, "job-e1", "ended", base, None, None).await;
+
+    let mut config = test_config(None);
+    config.notice_planner = false;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let response = Client::new()
+        .get(hub.url("/metrics"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body = response.text().await.unwrap();
+
+    assert_eq!(
+        metric_value(&body, "berry_hub_turn_jobs{phase=\"queued\"}"),
+        2.0
+    );
+    assert_eq!(
+        metric_value(&body, "berry_hub_turn_jobs{phase=\"accepted\"}"),
+        2.0
+    );
+    assert_eq!(
+        metric_value(&body, "berry_hub_turn_jobs{phase=\"leased\"}"),
+        1.0
+    );
+    assert_eq!(
+        metric_value(&body, "berry_hub_turn_jobs{phase=\"running\"}"),
+        1.0
+    );
+    assert_eq!(
+        metric_value(&body, "berry_hub_turn_jobs{phase=\"ended\"}"),
+        1.0
+    );
+    assert_eq!(metric_value(&body, "berry_hub_turn_queue_depth"), 2.0);
+    assert_eq!(
+        metric_value(&body, "berry_hub_turn_accepted_not_started"),
+        2.0
+    );
+    assert_eq!(metric_value(&body, "berry_hub_turn_lease_expired"), 1.0);
+    // (500 + 700 + 800 + 200) / 4 = 550 ms.
+    assert!((metric_value(&body, "berry_hub_turn_wait_ms") - 550.0).abs() < 0.001);
+    assert_eq!(metric_value(&body, "berry_hub_turn_wait_ms_count"), 4.0);
+    assert_eq!(metric_value(&body, "berry_hub_turn_slots_capacity"), 0.0);
+    assert_eq!(metric_value(&body, "berry_hub_turn_slots_occupied"), 0.0);
+    assert!(
+        body.contains("# TYPE berry_hub_turn_queue_depth gauge"),
+        "turn admission gauge must carry HELP/TYPE lines"
+    );
+
+    hub.abort();
+    db.cleanup().await;
+}
+
 #[tokio::test]
 async fn metrics_reports_pending_notice_outbox_state() {
     let Some(db) = TempDb::new().await else {
