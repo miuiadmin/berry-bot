@@ -66,7 +66,7 @@ bash "$WT/rust/scripts/check-wasm-size.sh" || die "browser wasm 产物未通过 
 ln -s "$REPO_DIR/web/node_modules" "$WT/web/node_modules"
 WEB_BUILD_NUMBER=$(git -C "$WT" rev-list --count HEAD 2>/dev/null || true)
 WEB_BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-build() { ( cd "$WT/web" && { [ "$SKIP_TYPECHECK" = 1 ] || ./node_modules/.bin/tsc --noEmit; } && BERRY_BUILD_NUMBER="$WEB_BUILD_NUMBER" BERRY_BUILD_GIT_SHA="$LABEL" BERRY_BUILD_DATE="$WEB_BUILD_DATE" BERRY_BUILD_CHANNEL=prod VITE_BERRY_CORE_MODE=rust ./node_modules/.bin/vite build ); }
+build() { ( cd "$WT/web" && { [ "$SKIP_TYPECHECK" = 1 ] || ./node_modules/.bin/tsc --noEmit; } && BERRY_BUILD_NUMBER="$WEB_BUILD_NUMBER" BERRY_BUILD_GIT_SHA="$TIP" BERRY_BUILD_DATE="$WEB_BUILD_DATE" BERRY_BUILD_CHANNEL=prod VITE_BERRY_CORE_MODE=rust ./node_modules/.bin/vite build ); }
 if ! build > "$OUT/build.log" 2>&1; then tail -40 "$OUT/build.log"; die "构建失败（完整日志 $OUT/build.log）"; fi
 grep -E 'dist/index-[A-Za-z0-9_-]+\.js' "$OUT/build.log" | sed 's/^/  /' || true
 cp "$WT/web/dist/index.html" "$WT/web/dist/404.html"
