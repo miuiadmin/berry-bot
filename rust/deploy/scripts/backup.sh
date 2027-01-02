@@ -67,7 +67,7 @@ MYSQL_DUMP="$DEST/mysql-$MYSQL_DB.sql.gz"
 if [ "$CONTAINER" != "none" ] && command -v docker >/dev/null 2>&1 \
    && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER"; then
   echo "• mysqldump（docker 容器 $CONTAINER，库 $MYSQL_DB）…"
-  docker exec -e MYSQL_PWD=root "$CONTAINER" mysqldump -uroot --single-transaction --quick --routines --triggers --events \
+  docker exec -e MYSQL_PWD=root "$CONTAINER" mysqldump -uroot --no-tablespaces --single-transaction --quick --routines --triggers --events \
       --default-character-set=utf8mb4 "$MYSQL_DB" | gzip -c > "$MYSQL_DUMP"
 elif command -v mysqldump >/dev/null 2>&1; then
   echo "• mysqldump（本机客户端，库 $MYSQL_DB）…"
@@ -82,7 +82,7 @@ print("DB=" + (u.path.lstrip("/") or "berry"))
 PY
 )"
   eval "$envs"
-  MYSQL_PWD="$PASS" mysqldump -h "$HOST" -P "$PORT" -u "$USER" --single-transaction --quick --routines --triggers --events \
+  MYSQL_PWD="$PASS" mysqldump -h "$HOST" -P "$PORT" -u "$USER" --no-tablespaces --single-transaction --quick --routines --triggers --events \
       --default-character-set=utf8mb4 "$DB" | gzip -c > "$MYSQL_DUMP"
 else
   echo "✗ 没有可用的 mysqldump（既无 docker 容器 $CONTAINER 也无本机 mysqldump）" >&2
@@ -95,8 +95,34 @@ echo "  $(du -h "$MYSQL_DUMP" | awk '{print $1}')  $MYSQL_DUMP"
 # --- 2) blobs ---
 if [ -d "$BLOB_DIR" ]; then
   echo "• blobs（$BLOB_DIR）…"
-  tar -czf "$DEST/blobs.tar.gz" -C "$(dirname "$BLOB_DIR")" "$(basename "$BLOB_DIR")" 2>/dev/null || \
-    tar -czf "$DEST/blobs.tar.gz" "$BLOB_DIR"
+  # Live blobs may be appended/deleted while tar reads them; GNU tar exits 1
+  # with "file changed as we read it" but still writes a usable archive.
+  # Accept only that specific race and fail on any other error.
+  TAR_TMP="$DEST/blobs.tar.gz.tmp"
+  TAR_ERR="$DEST/blobs.tar.gz.err"
+  rm -f "$TAR_TMP" "$TAR_ERR"
+  tar_rc=0
+  tar -czf "$TAR_TMP" -C "$(dirname "$BLOB_DIR")" "$(basename "$BLOB_DIR")" 2>"$TAR_ERR" || tar_rc=$?
+  if [ "$tar_rc" -ne 0 ] && [ "$tar_rc" -ne 1 ]; then
+    echo "✗ blobs 打包失败（tar exit $tar_rc）：" >&2
+    cat "$TAR_ERR" >&2
+    rm -f "$TAR_TMP" "$TAR_ERR"
+    rm -rf "$DEST"
+    exit 1
+  fi
+  if [ "$tar_rc" -eq 1 ]; then
+    if grep -qiE 'file changed as we read it|file was removed|file shrunk by' "$TAR_ERR"; then
+      echo "  ⚠ blobs 在打包期间发生并发变更，已接受一致快照（tar exit 1）"
+    else
+      echo "✗ blobs 打包告警不是已知并发竞态：" >&2
+      cat "$TAR_ERR" >&2
+      rm -f "$TAR_TMP" "$TAR_ERR"
+      rm -rf "$DEST"
+      exit 1
+    fi
+  fi
+  mv -f "$TAR_TMP" "$DEST/blobs.tar.gz"
+  rm -f "$TAR_ERR"
   echo "  $(du -h "$DEST/blobs.tar.gz" | awk '{print $1}')  $DEST/blobs.tar.gz"
 else
   echo "• blobs 目录不存在，跳过：$BLOB_DIR"
@@ -151,6 +177,42 @@ if [ "$KEEP" -gt 0 ] 2>/dev/null; then
       esac
     done
   fi
+fi
+
+# --- 6) offsite encrypted copy (age + rsync) ---
+# Configured by env (or quick.env): BERRY_OFFSITE_HOST=root@host,
+# BERRY_OFFSITE_DIR=/var/backups/berry, BERRY_AGE_RECIPIENT=age1...,
+# optional BERRY_OFFSITE_SSH_KEY and BERRY_OFFSITE_KEEP (default 14).
+OFFSITE_HOST="${OFFSITE_HOST:-${BERRY_OFFSITE_HOST:-}}"
+OFFSITE_DIR="${OFFSITE_DIR:-${BERRY_OFFSITE_DIR:-/var/backups/berry}}"
+AGE_RECIPIENT="${AGE_RECIPIENT:-${BERRY_AGE_RECIPIENT:-}}"
+OFFSITE_KEEP="${OFFSITE_KEEP:-${BERRY_OFFSITE_KEEP:-14}}"
+OFFSITE_SSH_KEY="${OFFSITE_SSH_KEY:-${BERRY_OFFSITE_SSH_KEY:-}}"
+if [ -n "$OFFSITE_HOST" ] && [ -n "$AGE_RECIPIENT" ]; then
+  command -v age >/dev/null 2>&1 || { echo "✗ 已配置异地备份但找不到 age" >&2; exit 1; }
+  command -v rsync >/dev/null 2>&1 || { echo "✗ 已配置异地备份但找不到 rsync" >&2; exit 1; }
+  command -v ssh >/dev/null 2>&1 || { echo "✗ 已配置异地备份但找不到 ssh" >&2; exit 1; }
+  case "$OFFSITE_KEEP" in *[!0-9]*|"") echo "✗ BERRY_OFFSITE_KEEP 必须是非负整数" >&2; exit 1 ;; esac
+  echo "== 异地加密备份 → $OFFSITE_HOST:$OFFSITE_DIR（age 收件人 ${AGE_RECIPIENT:0:12}…）=="
+  OFF_TMP="$(mktemp -d "${TMPDIR:-/tmp}/berry-offsite-XXXXXX")"
+  trap 'rm -rf "$OFF_TMP"' EXIT
+  OFF_ARCHIVE="$OFF_TMP/berry-$STAMP.tar.age"
+  tar -czf - -C "$BACKUP_DIR" "berry-$STAMP" | age -r "$AGE_RECIPIENT" -o "$OFF_ARCHIVE"
+  [ -s "$OFF_ARCHIVE" ] || { echo "✗ age 加密产物为空" >&2; exit 1; }
+  SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15)
+  if [ -n "$OFFSITE_SSH_KEY" ]; then SSH_OPTS+=(-i "$OFFSITE_SSH_KEY"); fi
+  ssh "${SSH_OPTS[@]}" "$OFFSITE_HOST" "mkdir -p '$OFFSITE_DIR'"
+  rsync -a --partial -e "ssh -o BatchMode=yes -o ConnectTimeout=15${OFFSITE_SSH_KEY:+ -i $OFFSITE_SSH_KEY}" \
+    "$OFF_ARCHIVE" "$OFFSITE_HOST:$OFFSITE_DIR/"
+  if [ "$OFFSITE_KEEP" -gt 0 ]; then
+    ssh "${SSH_OPTS[@]}" "$OFFSITE_HOST" \
+      "cd '$OFFSITE_DIR' && ls -1t berry-*.tar.age 2>/dev/null | tail -n +$((OFFSITE_KEEP + 1)) | while IFS= read -r f; do [ -n \"\$f\" ] && rm -f -- \"\$f\"; done"
+  fi
+  rm -rf "$OFF_TMP"
+  trap - EXIT
+  echo "  ✓ 异地加密副本已同步：$OFFSITE_DIR/$(basename "$OFF_ARCHIVE")（保留 $OFFSITE_KEEP 份）"
+elif [ -n "$OFFSITE_HOST" ] || [ -n "$AGE_RECIPIENT" ]; then
+  echo "• 异地备份只配置了一半（需要同时设置 BERRY_OFFSITE_HOST 与 BERRY_AGE_RECIPIENT），跳过"
 fi
 
 echo "✔ 备份完成：$DEST"

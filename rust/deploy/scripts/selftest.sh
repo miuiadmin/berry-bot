@@ -47,13 +47,53 @@ test_backup() {
   printf '#!/usr/bin/env bash\necho "-- fake dump"\n' > "$t/fakebin/mysqldump"
   chmod +x "$t/fakebin/mysqldump"
   echo "blob" > "$t/blobs/a.bin"
+  mkdir -p "$t/offsite"
+  cat > "$t/fakebin/age" <<'EOF'
+#!/usr/bin/env bash
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac
+done
+[ -n "$out" ] || exit 2
+{ printf 'AGE1:'; cat; } > "$out"
+EOF
+  cat > "$t/fakebin/rsync" <<'EOF'
+#!/usr/bin/env bash
+dest="${!#}"
+# src is the last argument before the remote spec (skip -e "ssh ..." pairs)
+src=""
+prev=""
+for a in "$@"; do
+  case "$a" in http*|*:*) ;;
+    -*) ;;
+    *) if [ -f "$a" ]; then src="$a"; fi ;;
+  esac
+done
+[ -n "$src" ] || exit 2
+cp "$src" "$FAKE_OFFSITE_DIR/$(basename "$src")"
+EOF
+  cat > "$t/fakebin/ssh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${!#}" >> "$FAKE_OFFSITE_LOG"
+exit 0
+EOF
+  chmod +x "$t/fakebin/age" "$t/fakebin/rsync" "$t/fakebin/ssh"
 
-  if PATH="$t/fakebin:$PATH" bash "$SCRIPT_DIR/backup.sh" --mysql "mysql://u:p@127.0.0.1:3306/berry" \
+  if PATH="$t/fakebin:$PATH" FAKE_OFFSITE_DIR="$t/offsite" FAKE_OFFSITE_LOG="$t/offsite.log" \
+      BERRY_OFFSITE_HOST=root@offsite.test BERRY_OFFSITE_DIR=/srv/berry BERRY_AGE_RECIPIENT=age1testkey \
+      BERRY_OFFSITE_KEEP=2 bash "$SCRIPT_DIR/backup.sh" --mysql "mysql://u:p@127.0.0.1:3306/berry" \
       --mysql-container none --blob-dir "$t/blobs" --backup-dir "$t/berry-backups" --keep 2 >"$t/out.log" 2>&1; then
-    ok "backup.sh 跑完"
+    ok "backup.sh 跑完（含 age 加密异地同步）"
   else
     bad "backup.sh 失败"; tail -10 "$t/out.log" | sed 's/^/      /' >&2; rm -rf "$t"; return
   fi
+  local off; off="$(ls "$t/offsite"/*.tar.age 2>/dev/null | head -1)"
+  if [ -f "$off" ] && [ "$(head -c 5 "$off")" = "AGE1:" ] && ! grep -aq "fake dump" "$off"; then
+    ok "异地副本经 age 加密（AGE1: 前缀，不含明文 dump）"
+  else
+    bad "异地加密副本缺失或泄露明文"
+  fi
+  if grep -q 'tail -n +3' "$t/offsite.log" 2>/dev/null; then ok "异地保留窗口按 BERRY_OFFSITE_KEEP=2 执行"; else bad "异地保留窗口命令未执行"; fi
   if [ -d "$t/berry-backups" ]; then ok "备份根目录 berry-backups 还在（不删根）"; else bad "备份根目录被删了（12-27 删根 bug 回归）"; fi
   local n; n="$(find "$t/berry-backups" -mindepth 1 -maxdepth 1 -type d -name 'berry-*' | wc -l | tr -d ' ')"
   if [ "$n" = 2 ]; then ok "keep 2：只剩 2 份备份（旧 4 份裁掉，根保留）"; else bad "keep 2 之后有 $n 份备份（期望 2）"; fi
