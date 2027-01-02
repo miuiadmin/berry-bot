@@ -607,8 +607,7 @@ mod tests {
             "size": 123,
             "package": "tar.zst",
             "files": {
-                "berry-runner": {"sha256": "b".repeat(64), "size": 100},
-                "berry": {"sha256": "c".repeat(64), "size": 20}
+                "berry-bot": {"sha256": "b".repeat(64), "size": 120}
             },
             "otaPubkeys": [old_fp, new_fp],
         })

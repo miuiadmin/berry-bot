@@ -36,7 +36,7 @@ fi
 
 if [ ! -f "$WASM" ]; then
     echo "info: [wasm-symbols] raw artifact missing at $WASM — building wasm-release..."
-    (cd "$ROOT/rust" && cargo build --locked -p berry-client-wasm --target wasm32-unknown-unknown --profile wasm-release >/dev/null)
+    (cd "$ROOT/rust" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --locked -p berry-client-wasm --target wasm32-unknown-unknown --profile wasm-release >/dev/null)
 fi
 
 python3 - "$WASM" <<'PYEOF'

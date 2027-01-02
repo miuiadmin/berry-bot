@@ -290,6 +290,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_AUTH_TOKEN` | 仅宿主私有 | Hub 认证令牌；由 `tool_transport::attach_env` 从全部子 Agent 环境变量强制剥离（`RC-P5`）。 |
 | `BERRY_OTA_REQUIRE_SIGNATURE` | `0` | 可选：设为 `1`/`true` 时，`berry-bot runtime` 强制校验升级响应头 `X-Berry-Ota-Manifest` 的内嵌 Ed25519 签名（缺失或篡改一律拒装，`RC-P4`）。 |
 | `BERRY_OTA_PUBLIC_KEY_FILES` | 内置发布公钥 | 逗号分隔的 Ed25519 SPKI PEM 文件列表，用于 Hub 上传 `X-Berry-Ota-Manifest` 时即验签（支持双钥过渡；首把为旧/主钥，省略 `otaPubkeys` 的旧 Runner 只认首把签的 `signature`）；未设或读空时回退内置 `berry-runner/ota-public.pem`。上传审计记 `matchedFingerprints`/`primarySignerFingerprint`/`declaredPubkeys`，派发前按机器声明的 `otaPubkeys` 校验。 |
+| `BERRY_OTA_TRANSITION_PUBLIC_KEY_FILES` | 未设置 | 可选：逗号分隔的 Ed25519 SPKI PEM 路径；`berry-bot runtime` 运行时在内置主钥之外追加信任的过渡备钥（指纹随 `runner.hello` 的 `capabilities.otaPubkeys` 上报，指纹=公钥 SPKI DER 的 SHA-256 小写十六进制）。 |
 | `BERRY_TOKEN` | （空） | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
 | `BERRY_TOOL_SOCK` | （空） | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
 | `BERRY_SESSION_ID` | 由 Runner 注入 | 会话内子 Agent 的安全会话标识（无令牌），随 `ToolTransport` 注入。 |

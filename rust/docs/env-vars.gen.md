@@ -93,8 +93,9 @@
 | `BERRY_NOTIFY_TIMEOUT_MS` | `rust/crates/berry-hub/src/notify.rs` | 通知 HTTP 超时。 |
 | `BERRY_NOTIFY_TURN_END` | `rust/crates/berry-hub/src/notify.rs` | `turn.ended` 通知策略：`failed` \\| `all` \\| `off`。 |
 | `BERRY_NOTIFY_WEBHOOK_URL` | `rust/crates/berry-hub/src/notify.rs` | 出站通知 webhook（POST JSON）。 |
-| `BERRY_OTA_PUBLIC_KEY_FILES` | `rust/crates/berry-hub/src/config.rs` | 逗号分隔的 Ed25519 SPKI PEM 文件列表，用于 Hub 上传 `X-Berry-Ota-Manifest` 时即验签（支持双钥过渡）；未设或读空时回退内置 `berry-runner/ota-public.pem`。 |
+| `BERRY_OTA_PUBLIC_KEY_FILES` | `rust/crates/berry-hub/src/config.rs` | 逗号分隔的 Ed25519 SPKI PEM 文件列表，用于 Hub 上传 `X-Berry-Ota-Manifest` 时即验签（支持双钥过渡；首把为旧/主钥，省略 `otaPubkeys` 的旧 Runner 只认首把签的 `signature`）；未设或读空时回退内置 `berry-runner/ota-public.pem`。上传审计记 `matchedFingerprints`/`primarySignerFingerprint`/`declaredPubkeys`，派发前按机器声明的 `otaPubkeys` 校验。 |
 | `BERRY_OTA_REQUIRE_SIGNATURE` | `rust/crates/berry-runner/src/upgrade.rs` | 可选：设为 `1`/`true` 时，`berry-bot runtime` 强制校验升级响应头 `X-Berry-Ota-Manifest` 的内嵌 Ed25519 签名（缺失或篡改一律拒装，`RC-P4`）。 |
+| `BERRY_OTA_TRANSITION_PUBLIC_KEY_FILES` | `rust/crates/berry-runner/src/ota_verify.rs` | 可选：逗号分隔的 Ed25519 SPKI PEM 路径；`berry-bot runtime` 运行时在内置主钥之外追加信任的过渡备钥（指纹随 `runner.hello` 的 `capabilities.otaPubkeys` 上报，指纹=公钥 SPKI DER 的 SHA-256 小写十六进制）。 |
 | `BERRY_OTLP_LOGS_URL` | `rust/crates/berry-hub/src/otlp_logs.rs` | 设置 `http(s)://…/v1/logs` 后 Hub 额外把 tracing 事件以 OTLP/HTTP JSON 批量导出（有界队列 1024、2s/200 条批）；不设则只写 stdout。 |
 | `BERRY_PERMISSION_RULES` | `rust/crates/berry-runner/src/permission_rules.rs` | always-allow 规则 kill switch：`off`/`0`/`false`/`no` 时不读也不记规则（每次请求都问），磁盘上已有规则文件保持不动；其他值/未设照常。 |
 | `BERRY_PI_COMMAND` | `rust/crates/berry-runner/src/adapters/pi/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
