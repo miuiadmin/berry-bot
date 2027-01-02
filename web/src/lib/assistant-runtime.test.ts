@@ -11,6 +11,7 @@ import {
     getBlockPresentationTimestamp,
     getResponseGroupTimestamps
 } from './assistant-runtime'
+import { joinBoundaryBlockIds } from './assistant-block-joins'
 import type { AgentEventBlock, AgentReasoningBlock, AgentTextBlock, CliOutputBlock, ToolCallBlock, UserTextBlock } from '@/chat/types'
 import { buildVisibleChatBlocks, type ToolGroupBlock, type VisibleChatBlock } from '@/chat/toolGroups'
 
@@ -148,6 +149,27 @@ describe('assignThreadMessageIds', () => {
         expect(second[0]).toBe(first[0])
         expect(second[0].threadMessageId).toBe('agent-text:a')
         expect(second[1].threadMessageId).toBe('user-text:u')
+    })
+})
+
+describe('joinBoundaryBlockIds', () => {
+    it('closes the assistant card before and after a standalone assistant cli-output', () => {
+        const thought = reasoning('r1')
+        const command = cliOutput('cli1', 'assistant')
+        const after = toolCall('t1')
+        const ids = joinBoundaryBlockIds([thought, command, after])
+        // The block before the cli-output closes the preceding run; the cli-output itself
+        // closes after itself, so the following tool starts a fresh card.
+        expect([...ids].sort()).toEqual(['cli1', 'r1'])
+    })
+
+    it('does not treat a user-source cli-output or a leading block as needing a predecessor boundary', () => {
+        const userCommand = cliOutput('u-cli', 'user')
+        const ids = joinBoundaryBlockIds([userCommand, agentText('a1')])
+        expect([...ids]).toEqual([])
+
+        const leadingCommand = cliOutput('cli-first', 'assistant')
+        expect([...joinBoundaryBlockIds([leadingCommand, agentText('a1')])]).toEqual(['cli-first'])
     })
 })
 

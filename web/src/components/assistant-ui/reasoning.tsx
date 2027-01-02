@@ -59,7 +59,7 @@ function ChevronIcon(props: { className?: string; open?: boolean }) {
     )
 }
 
-function BrainIcon({ className }: { className?: string }) {
+export function BrainIcon({ className }: { className?: string }) {
     return (
         <svg
             aria-hidden="true"

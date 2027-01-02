@@ -2,7 +2,7 @@
 
 > - **实测基线快照**：`db87af0a`（2026-12-31 生产 Hub `08e57b97` / Web `db87af0a` / Runner `db87af0a` 三端在线实测）——**§2 与 §5 的「实测列」以此冻结为准**。
 > - **执行基线（2027-01-01 计划重整快照 `4c330808`）**：仓库 `main == origin/main == origin/rust-rewrite`（生产实测与逐任务收据见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §1；基线指针不重写 §5 实测列）。
-> - **评审方式**：六轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀机械铁律，现累计 **20 条** L-01–L-20 见 §1）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱）与 **2027-01-01 日间实战/Workflow 复盘**（§1.3）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent，独立文档 [`berry-2.2-web-layout-zcode.md`](berry-2.2-web-layout-zcode.md)，排入 Berry 2.3）；⑤ **Agent Runtime A/B 零停机双活排水架构定稿**（独立文档 [`berry-2.2-runtime-ab-upgrade.md`](berry-2.2-runtime-ab-upgrade.md)，Phase 1 并入 `W2-02`、Phase 2/3 排入 Berry 2.3）；⑥ **2027-01-01 计划重整复核**：拆 4 份文档、消 6 组硬冲突、按 2.2 / 2.3 / 2.4 发布火车重排 DAG（重整记录见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §5）。当前规模：**12 大架构支柱（P1–P12）/ 34 项编号任务（Wave 0–3）/ 28 项硬指标（§5）/ 12 条已确认 Owner 决策（§6）**；配套文档：`berry-2.2-ledger.md`（基线+台账）、`berry-2.2-web-layout-zcode.md`（§8 布局专项）、`berry-2.2-runtime-ab-upgrade.md`（§9 A/B 升级）、`berry-2.2-file-relay-and-delivery.md`（P11 详设）。
+> - **评审方式**：六轮 `workflow` 多维法证复盘——① **7 域静态/运行时架构审计**（8-Agent）；② **近三天 415 次提交尸检**（4-Agent，沉淀机械铁律，现累计 **21 条** L-01–L-21 见 §1）；③ **2.2 计划红队查漏补缺**（4-Agent 对抗核查，修复 10 处 DAG/零停机切换/回滚/安全/缓存陷阱）与 **2027-01-01 日间实战/Workflow 复盘**（§1.3）；④ **Web 布局原理 × ZCode 对齐专项**（10-Agent，独立文档 [`berry-2.2-web-layout-zcode.md`](berry-2.2-web-layout-zcode.md)，排入 Berry 2.3）；⑤ **Agent Runtime A/B 零停机双活排水架构定稿**（独立文档 [`berry-2.2-runtime-ab-upgrade.md`](berry-2.2-runtime-ab-upgrade.md)，Phase 1 并入 `W2-02`、Phase 2/3 排入 Berry 2.3）；⑥ **2027-01-01 计划重整复核**：拆 4 份文档、消 6 组硬冲突、按 2.2 / 2.3 / 2.4 发布火车重排 DAG（重整记录见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) §5）。当前规模：**12 大架构支柱（P1–P12）/ 34 项编号任务（Wave 0–3）/ 28 项硬指标（§5）/ 12 条已确认 Owner 决策（§6）**；配套文档：`berry-2.2-ledger.md`（基线+台账）、`berry-2.2-web-layout-zcode.md`（§8 布局专项）、`berry-2.2-runtime-ab-upgrade.md`（§9 A/B 升级）、`berry-2.2-file-relay-and-delivery.md`（P11 详设）。
 > - **前序文档**：[`berry-2.1-architecture.md`](berry-2.1-architecture.md) · [`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md) · [`../architecture-constitution.md`](../architecture-constitution.md)
 > - **首要目标（Owner 2027-01-01 指定 · G0 零踩坑复发）**：把 12-29~01-01 全部弯路与铁律固化为 2.2 所有任务共用的验收前提（证据化闭环 / 基线单一 / 契约单一 / 计划可实施），详见 §0.0 与 §4.4 机械门禁。
 >
@@ -14,7 +14,7 @@
 
 ### 0.0 2.2 目标体系（验收终态；含 Owner 2027-01-01 指定的 **目标 G0 · 零踩坑复发**）
 
-**目标 G0 · 零踩坑复发（Zero-Regression / Evidence-First Delivery）**：把 12-29~01-01 实战中踩过的全部弯路（D-01–D-21）与铁律（L-01–L-20）制度化，成为 2.2 所有任务共用的验收前提——**同一类坑不在 2.2 实施中复发；没有证据不得宣布完成**。G0 不是“去写文档”，而是四个可判定目标：
+**目标 G0 · 零踩坑复发（Zero-Regression / Evidence-First Delivery）**：把 12-29~01-01 实战中踩过的全部弯路（D-01–D-22）与铁律（L-01–L-21）制度化，成为 2.2 所有任务共用的验收前提——**同一类坑不在 2.2 实施中复发；没有证据不得宣布完成**。G0 不是“去写文档”，而是四个可判定目标：
 1. **证据化闭环**：任何任务/条目只有同时具备「代码提交 + 门禁实跑结果 +（涉及运行面）部署收据/BuildStamp」才可标 `完成`；缺一项只能记 `部分` 并在 [`berry-2.2-ledger.md`](berry-2.2-ledger.md) 列出剩余门禁。计划、README、协议/Env 文档与实现同提交；过期声明与假闭环按缺陷处理。
 2. **基线单一**：`main = origin/main = origin/rust-rewrite`；hub / web / runner / CLI 的 `/health`、`/version`、`/version.json` 与 `runner.hello.runtimeBuild` 指向同一提交；部署只从干净 tip 构建、拒 `-dirty`；落后机器/未部署组件在 ledger §1 显式标红。
 3. **契约与状态单一**：一个业务事实只有一个 Rust 类型/枚举/状态机来源；`W0–W2` 过渡期经生成或严格校验贯通 schema → `shared` zod/严格解析 → Web/移动端 UI → CLI → 测试，`W3-04` 删除 `shared/` 后改为 `berry-protocol` 生成的无 Zod 轻量 TS 契约单源；破坏性历史操作只有一条写栅栏；禁止“改一处漏三处”和“半修复当闭环”。
@@ -51,7 +51,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 
 > 执行基线（仓库 tip / 生产 BuildStamp / 迁移水位）、2.1 收尾交付、计划外已交付（连接池重构、思考档位统一、2 档预加载秒开、滚动陷阱修复等）与 34 项任务逐条进度台账，统一见 [`berry-2.2-ledger.md`](berry-2.2-ledger.md)（append-only，避免总纲随部署滚动漂移）。基线纪律：每次部署必须从干净 tip 构建，台账落 `/opt/berry-rust/deploys.log`，hub/runner/web 版本不一致必须显式标红。
 
-## 1. 实战复盘（12-29 ~ 01-01）→ 21 大真实弯路与 20 条「永不再犯」2.2 铁律
+## 1. 实战复盘（12-29 ~ 01-01）→ 22 大真实弯路与 21 条「永不再犯」2.2 铁律
 
 在 `2026-12-29 00:00` 至 `2027-01-01 02:50`（`062d07ff..a83f6c28`）短短 75 小时内，团队完成了 **415 次线性提交**（`12-29: 166` / `12-30: 124` / `12-31: 110` / `01-01: 15`，69% 触及 Rust）。高速交付的同时，最高频搅动文件精确暴露了系统的架构摩擦磁铁：`http.rs`（45 次）、`state.rs`（35 次）、`architecture.md`（33 次）、`pkg.source-hash`（31 次）、`ws_runner.rs`（28 次）、`ws.rs`（27 次）、`berry_client_wasm_bg.wasm`（27 次，累计写入 **71.1 MB** 未压缩 git blob）、`architecture-limits.json`（26 次）与 4 份 ~3K 行 Locale（各 17 次 = 68 文件次）。
 
@@ -68,7 +68,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **D-07** | **权限「先放行后堵洞」、Map 三轮补帽与旧栈乱序删 23h 余震** | 权限 7 连补（`c068a1d3→6707092d→cd5b6d93→ccf8a6a5`）；Map 3 轮补帽；旧栈乱序删（`3d63cce9` 早于 `262af62f` 7.5h → `bed34ffc`）；`architecture.md` 33 次改表；Rust 1.101 clippy 4 连红 | 曾现 bot-tools token 直连宿主 PTY 与 4 适配器漏 8 宿主密钥 env；`check-pitfalls.test.ts` 坏 **10.5h**；7 笔死引用善后；`architecture.md` 成全仓第 2 冲突热点。 | 鉴权与内存靠人工黑名单而非默认拒绝类型系统；未锁死「先冻结清引用再删目录」；本地/CI 工具链漂移；Env 文档手工维护。 |
 | **D-08** | **Web 滚动/Style 1.0 盲调连环返工 + `core-bridge` 漏水 + Locale 68 次双写** | `HappyThread` 8h 6 档盲调 + 44h 全删（`94c23782→c317e4c5`）；Style 1.0 25h 15 连急救（`0cc4ddf4→a83f6c28`）；`core-bridge` 53 笔修复；4 份 Locale 68 文件次 | 自造 2 起手机 800 行全挂回归；Composer 5 坑（early-return Hook 整页白屏、10s **206 次 POST `/model` 洪泛**、4 浮层被 `overflow-hidden` 全裁、unlayered CSS 破气泡）；`core-bridge` 吞 Blob 致 400 死循环。 | 瓶颈未测即上线且留旧监听；jsdom 看不见 CSS `@layer`/视口裁切且缺 `react-hooks` lint；16.4K 垫片与 4 份无 fallback 大翻译表双轨税。 |
 
-### 1.2 消化为 Berry 2.2 的 20 条「永不再犯」工程与架构铁律（全焊机械门禁）
+### 1.2 消化为 Berry 2.2 的 21 条「永不再犯」工程与架构铁律（全焊机械门禁）
 
 | 铁律 ID | 铁律内容 | 封堵弯路 | 机械化 CI / 编译 / 测试门禁 |
 |---|---|---|---|
@@ -92,6 +92,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **L-18** | **UI 语义单一形态 + 审计只补不删**：同一个语义元素（如 `ReasoningGroup` 思考行）在全站只能有一种父容器/视觉层级，禁止由相邻内容（文本/单工具/多工具/工具组块）或工具分组设置改变其形态；工作区折叠只折叠自己的子项，禁止跨语义吞并（工具摘要组不得包思考行）。审计/重构/对齐 ZCode 时不得以“口径不严谨”为由删除已有用户可见功能/信息块，只能改准确标签、标来源/时间窗口或降级；测试必须锁“功能仍在 + 形态唯一”的不变量，禁止写断言某功能已删除的通过测试。 | `D-18`, `D-19` | `AssistantMessageContent.test.tsx` 固定思考行在邻接文本/单工具/多工具/`ToolGroupBlock`/continuation 下父容器一致且不在 `work-summary-group` 内；`ContextUsagePopover.test.tsx` 锁上下文组成/缓存命中率存在；AGENTS.md §3.10 审计只补不删；UI PR 对照既有可见功能清单评审。 |
 | **L-19** | **单一 `berry-bot` 二进制 + 单一稳定签名身份 + 单一状态根（命名/安装/更新大一统）**：对外只有一个可执行文件与一套服务身份（原 runner 改名 Berry Bot Runtime / `berry-bot runtime`）；任何机器上不再散落旧 `berry-bot`/`berry-runner`/`berry-hub`/npm CLI/历代备份；macOS 签名必须是固定证书身份（identifier + cert leaf/TeamID），禁止每次更新换 ad-hoc CDHash；安装/OTA 换盘必须核验并保留该 requirement。 | `D-20` | `codesign -d -r-` 断言 `identifier berry-bot and certificate leaf/TeamID`（非 `cdhash`）；CI/`deploy-runner.sh` 出 mac 包前签名、`ota_verify`/`upgrade.rs` 拒收非固定身份；跨构建更新后 TCC 授权实测仍匹配；旧路径/旧 plist/28 份备份/旧名 0 残留扫描；服务单元名不含 runner |
 | **L-20** | **Web 壳更新必须可证且必达（导航网络优先 + 更新可重试 + 版本溯源）**：Service Worker 的导航路由必须先于 precache 路由注册（否则 `/` 经 directoryIndex 命中旧 `index.html`，刷新永远拿不到新壳）；新壳投递对隐藏页/输入中页面不得静默放弃或永不重排，页面运行壳与 `/version.json` 不一致时必须主动提示/重载；部署版本号必须由干净 tip 注入（`BERRY_BUILD_GIT_SHA=$TIP`），构建产物与 `version.json` 同源。 | `D-02`, `D-21` | `swShellRoutes.test.ts` 锁导航路由先于 precache 路由；`shellUpdate.test.ts` 锁 `navigate` 失败改发 `SHELL_ACTIVATED`、隐藏/输入/安静等待可重试、仅冷却窗终止自动重载；`usePwaUpdate.test.ts` 锁 `/version.json` 差分触发提示与更新失败重试；部署验收核对 `/version.json` gitSha/入口哈希与构建 commit 一致 |
+| **L-21** | **相邻块不得吞并/改写另一块的语义（joined 卡片边界）**：assistant-ui 合并连续 assistant 消息时 `metadata.custom` 由后块覆盖前块，任何整卡特殊渲染块（`cli-output`、`codex-review`）必须独立成卡（前后 `joinStrategy:'none'`），禁止其 `kind` 覆盖同卡推理/工具；嵌套子工具 children 不得静默丢弃 `agent-reasoning`，`CodexReasoning` 这类合成工具必须按思考行（同一 `ReasoningGroup` 形态）渲染。 | `D-22` | `joinBoundaryBlockIds` 单测 + `assistant-runtime.snapshots.test.tsx` 锁「trailing cli-output 不吞前置 reasoning」「CodexReasoning 产 reasoning part」；`ToolMessage.nestedReasoning.test.tsx` 锁嵌套 `agent-reasoning` 可见且同 `.aui-reasoning-group`/`.zcode-work-row` 形态 |
 
 ### 1.3 2027-01-01 日间踩坑复盘（02:50 之后 · 实施期新增）
 
@@ -110,6 +111,7 @@ Berry 2.1 完成了从双栈 TS 遗留仓到 Rust 单一运行时的历史性跨
 | **D-19** | **同一个思考折叠区出现两种形态** | 2027-01-02 截图：`思考 持续了几秒` 有时直接挂在 `已工作 34 秒` 下（裸 `ReasoningGroup`），有时缩进+竖线挂在 `已执行 1 命令`/`已查阅 8 项，工具 1` 的 `WorkSummaryGroup` 里；同一轮里两种形态并存 | 两层分组叠加：`buildVisibleChatBlocks` 按 2+ 连续工具打 `ToolGroupBlock`，`renderWorkRegion` 又把「reasoning + standalone tools」整段包进 `WorkSummaryGroup`，且只在 `segTools.length > 0` 时包组 → reasoning 是否被包取决于相邻工具数量/中间文本/用户工具显示模式；现有测试只锁“混合段有 work-summary-group”没锁思考形态唯一 | 已解耦：`ReasoningGroup` 永远直接挂在工作区列表（不再进 `WorkSummaryGroup`），`WorkSummaryGroup` 只包 standalone 工具行；补不变量测试 | L-18 |
 | **D-20** | **二进制/进程/命名散落 + macOS 更新后 TCC 反复重授权** | 家里同时存在 5 个 Rust 产物 + 旧 `/opt/homebrew/bin/berry-bot`(157 MB, hapi 签名)、旧 `com.berry.bot.*` plists、npm `berry`、`~/.berry-rust/bin` 28 份备份(309 MB)；当前 runner ad-hoc 签名 requirement=`cdhash H"591034…"`；tccd 日志 07:13–07:48 每次换版后 `Failed to match existing code requirement` → `AUTHREQ_PROMPTING`（Downloads/NetworkVolumes/Photos/MediaLibrary，Desktop/Documents 同机制），子进程也被归因到 runner；Owner 明确否决 `runner` 名称，定名 `berry-bot` / runtime | 无“单一二进制 + 单一稳定签名身份 + 单一状态根”约束；发布/安装/OTA 三次都绕过证书签名，只做 ad-hoc/--verify；旧代产物不清理 | L-19 |
 | **D-21** | **修复已上线但旧页仍复现两种思考形态（Web 壳更新链路失灵）** | 2027-01-02 思考形态修复（`bec3d563`）上线后用户仍见部分会话旧形态；workflow 三路审计 + 线上 Chrome DOM 实测 16 个会话：新代码下所有 reasoning 均直接挂 work-list（0 个在 work-summary-group），问题在旧页继续运行旧 bundle：① `sw.ts` 先注册 precache 路由再注册 `NavigationRoute`，`/` 经 directoryIndex 命中 precached 旧 `index.html`，network-first 永不可达；② 隐藏页激活时 `client.navigate()` 失败/返回 null 被吞，页面无 ping/无横幅永久停在旧壳；③ 可见页激活遇 composer 聚焦/composing 直接放弃空闲重载且不再重排；④ `checkForUpdate` 在“旧页 + 新 SW 已 active”时误报 Up to date；⑤ 16:27 构建版本溯源错位（`deploy-web.sh` 把 label 当 gitSha，修复 `9fb09819`→`f37863cf`） | 只测 `renderWorkRegion` 单测与新开标签，未验证“已打开的旧页如何换壳”；SW 路由顺序与 PWA 更新状态机缺行为测试；部署版本注入与构建内容未绑定 | 已修：`sw.ts` 经 `registerShellRoutes` 先注册导航路由；`shellUpdate.ts` navigate 失败改发 `SHELL_ACTIVATED`；`usePwaUpdate.ts` composing/hidden/quiet 可重试 + `/version.json` 差分主动提示 + update 失败重试；补单测并在本表 L-20 固化 | L-20 |
+| **D-22** | **思考可见性仍受相邻块影响（三处周边缺陷）** | 2027-01-02 二轮审计在两种形态修复后发现：① joined 卡片 `metadata.custom` 被后块覆盖，`[reasoning, cli-output]` 整卡只渲染 CliOutputBlock，前面的思考/工具整轮被藏（F8）；② Task/Agent 嵌套子代理的 `agent-reasoning` 被 `HappyNestedBlockList` 静默丢弃（F4）；③ Codex 合成 `CodexReasoning` 作为 standalone 工具行显示 "Reasoning"，与真正思考行形态不同（F6） | 注释误以为 `joinExternalMessages` 保留第一块 `metadata.custom`，实际按后块覆盖；嵌套列表和合成工具未走同一思考语义 | 已修：`joinBoundaryBlockIds` 在 cli-output/codex-review 前后强制断卡；嵌套列表新增 `NestedReasoningRow`（同一 `.aui-reasoning-group`/`.zcode-work-row` 形态）；`CodexReasoning` 转为 reasoning part；补 4 个测试 | L-21 |
 
 ---
 

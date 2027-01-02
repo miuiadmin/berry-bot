@@ -15,6 +15,7 @@ import type { ChatBlock, CliOutputBlock, CodexReview, RoundSummary, UsageData } 
 import type { AgentEvent, ToolCallBlock } from '@/chat/types'
 import type { ToolGroupBlock, VisibleChatBlock } from '@/chat/toolGroups'
 import { visibleBlockRole } from '@/chat/toolGroups'
+import { codexReasoningText, joinBoundaryBlockIds } from '@/lib/assistant-block-joins'
 import type { AttachmentMetadata, MessageStatus as HappyMessageStatus, Session } from '@/types/api'
 import { orderItemsById } from '@/lib/attachmentOrder'
 import { summarizeFileChanges, type FileChangeSummary } from '@/components/ToolCard/zcodeToolPresentation'
@@ -1067,6 +1068,26 @@ function toThreadMessageLike(
     }
 
     const toolBlock: ToolCallBlock = block
+    if (toolBlock.tool.name === 'CodexReasoning') {
+        // Codex's synthetic reasoning heading is a reasoning row, not a tool:
+        // rendered as one fold form with the work-list's ReasoningGroup instead
+        // of a standalone tool row that reads as a second kind of thinking.
+        return {
+            role: 'assistant',
+            id: threadMessageId,
+            createdAt: new Date(timestamp),
+            content: [createReasoningMessagePart(block, codexReasoningText(toolBlock))],
+            metadata: {
+                custom: {
+                    kind: 'assistant',
+                    invokedAt: block.invokedAt,
+                    durationMs: block.durationMs,
+                    usage: block.usage,
+                    model: block.model
+                } satisfies HappyChatMessageMetadata
+            }
+        }
+    }
     const inputText = safeStringify(toolBlock.tool.input)
 
     return {
@@ -1303,6 +1324,10 @@ export function useHappyRuntime(props: {
         () => buildSourceMessageIdsByBlock(props.blocks),
         [props.blocks]
     )
+    const joinBoundaryIds = useMemo(
+        () => joinBoundaryBlockIds(props.blocks),
+        [props.blocks]
+    )
 
     const aggregates = useMemo(
         () => aggregateResponseGroups(props.blocks),
@@ -1324,10 +1349,12 @@ export function useHappyRuntime(props: {
             const sourceMessageIds = sourceMessageIdsByBlock.get(block)
             const workHeader = workHeaders.get(block.id)
             const fileChanges = turnFileChanges.get(block.id)
-            if (!aggregate && !workHeader && !fileChanges && (!sourceMessageIds || sourceMessageIds.length === 0)) return message
+            const needsJoinBoundary = joinBoundaryIds.has(block.id)
+            if (!needsJoinBoundary && !aggregate && !workHeader && !fileChanges && (!sourceMessageIds || sourceMessageIds.length === 0)) return message
             const existing = message.metadata?.custom as HappyChatMessageMetadata | undefined
             return {
                 ...message,
+                ...(needsJoinBoundary ? { convertConfig: { joinStrategy: 'none' as const } } : {}),
                 metadata: {
                     ...message.metadata,
                     custom: {
@@ -1347,7 +1374,7 @@ export function useHappyRuntime(props: {
                 }
             }
         },
-        [aggregates, responseGroupTimestamps, sourceMessageIdsByBlock, workHeaders, turnFileChanges]
+        [aggregates, responseGroupTimestamps, sourceMessageIdsByBlock, workHeaders, turnFileChanges, joinBoundaryIds]
     )
 
     // Use cached message converter for performance optimization

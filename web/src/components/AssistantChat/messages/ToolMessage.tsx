@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { ToolCallMessagePartProps } from '@assistant-ui/react'
 import type { ChatBlock } from '@/chat/types'
-import type { DeliveredFileBlock, GeneratedImageBlock, ToolCallBlock } from '@/chat/types'
+import type { AgentReasoningBlock, DeliveredFileBlock, GeneratedImageBlock, ToolCallBlock } from '@/chat/types'
 import { DeliveredFileCard } from '@/components/AssistantChat/messages/DeliveredFileCard'
 import type { ToolGroupBlock } from '@/chat/toolGroups'
 import { isObject, safeStringify } from '@berry/protocol'
@@ -16,6 +16,7 @@ import { MessageStatusIndicator } from '@/components/AssistantChat/messages/Mess
 import { ToolCard, ToolStatusIcon, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
 import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
+import { BrainIcon } from '@/components/assistant-ui/reasoning'
 import { CliOutputBlock } from '@/components/CliOutputBlock'
 import { UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
 import { ImagePreview } from '@/components/ImagePreview'
@@ -352,7 +353,56 @@ function splitTaskChildren(block: ToolCallBlock): { pending: ChatBlock[]; rest: 
     return { pending, rest }
 }
 
-function HappyNestedBlockList(props: {
+/**
+ * A subagent's thinking inside a Task/Agent tool's nested children. It uses
+ * the same row/body form as the main work-list `ReasoningGroup` (zcode work
+ * row + left-guide body) instead of being dropped; nested blocks live outside
+ * an assistant-ui message's own parts, so it owns its fold state.
+ */
+export function NestedReasoningRow({ block }: { block: AgentReasoningBlock }) {
+    const { t } = useTranslation()
+    const [open, setOpen] = useState(false)
+    if (!block.text.trim()) return null
+    return (
+        <div data-berry-share-exclude="true" className="aui-reasoning-group my-0.5 min-w-0 flex flex-col">
+            <button
+                type="button"
+                data-testid="nested-reasoning-trigger"
+                aria-expanded={open}
+                onClick={() => setOpen((value) => !value)}
+                className="zcode-work-row summary-hover-text group/reasoning inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2 self-start text-left text-ui-base text-[var(--app-fg-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-focus-ring)]"
+            >
+                <BrainIcon className="text-[var(--app-fg-subtle)] group-hover/reasoning:text-[var(--app-fg)]" />
+                <span className="shrink-0 whitespace-nowrap font-normal text-[var(--app-fg-subtle)]">
+                    {t('chat.reasoning.thought')}
+                </span>
+                <ChevronRightIcon
+                    open={open}
+                    className={cn(
+                        'shrink-0 text-[var(--app-fg-subtlest)] opacity-0 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100',
+                        open && 'opacity-100'
+                    )}
+                />
+            </button>
+            <div
+                data-testid="nested-reasoning-collapse"
+                data-open={open ? 'true' : undefined}
+                aria-hidden={!open}
+                className="zcode-collapse-panel"
+            >
+                <div className="zcode-collapse-inner">
+                    <div className="pt-2">
+                        <div className="aui-reasoning-scroll ml-2 min-w-0 space-y-2 border-l border-[var(--app-border)] pl-3.5 pr-1 text-ui-base text-[var(--app-fg-subtlest)]">
+                            <MarkdownRenderer content={block.text} />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    )
+}
+
+export function HappyNestedBlockList(props: {
     blocks: ChatBlock[]
 }) {
     const ctx = useHappyChatContext()
@@ -388,6 +438,10 @@ function HappyNestedBlockList(props: {
                             <MarkdownRenderer content={block.text} />
                         </div>
                     )
+                }
+
+                if (block.kind === 'agent-reasoning') {
+                    return <NestedReasoningRow key={`reasoning:${block.id}`} block={block} />
                 }
 
                 if (block.kind === 'cli-output') {
