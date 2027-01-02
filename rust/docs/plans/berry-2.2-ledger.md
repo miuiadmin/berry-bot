@@ -76,7 +76,7 @@
 - **Runner**：`ota_verify.rs` 解析签名包清单的 `package`/`files` 字段并强制 `berry-runner` + `berry` 双文件身份；新 `ota_package.rs` 严格解压 `tar.zst`（仅接受两个普通文件，拒绝 `..`/目录/符号链接/重复项/额外项/超签大小，逐文件核对 sha256+size，Darwin codesign 检查后清理临时目录）；`ab::install_candidate_bundle` 把 Runner 与 CLI 同临时目录校验后原子换入非活跃槽，`SlotManifest.cliSha256` 记录 CLI 身份，`ensure_initialized` 也会把同目录 `berry` 带入 `slot-a`；`upgrade_ab` 先按 archive 的 `packageSha256/packageSize` 下载并验签、解包，再原子装槽；非 A/B Runner 拒绝 tar.zst 包（`upgrade_unsupported`）；续传仅在已有 `.download` 严格短于预期大小时发 `Range`，避免完整临时文件触发 416。
 - **打包/发布脚本**：新增 `rust/scripts/build-ota-package.sh`（`BERRY_OTA_PRIVATE_KEY_PEM` 私钥 → `tar.zst` + Ed25519 签名信封，Ed25519 64 字节签名自检；已用临时生成密钥冒烟）；`publish-runner-build.sh` 增 `--manifest <path>` / 自动识别 `.tar.zst`，带 `format=tar.zst` 与 `X-Berry-Ota-Manifest` 上传并按清单里的 runner sha256 核对返回。
 - **验证**：`berry-runner --lib` **394 passed**；`berry-hub --lib` **221 passed**；带库集成 `runner_ota_package` 1 + `runner_ab` 3 + `machine_build` 3 全绿（覆盖上传/206 Range/清单头/旧 Runner 拒装/ab 包升级参数/并发 409 锁）；`cargo check --workspace --all-targets`、`cargo fmt --check`、`check-migrations.sh`、`gen-schema.sh --check`、`check-wasm-fresh.sh`、`check-secrets.sh`、`check-version-sync.sh`、`check-architecture.sh` 全绿。
-- **剩余**：生产签名私钥（不在仓库）由发布侧注入，仓内没有真实签名包上传/生产部署收据；`berry-e2e/tests/runner_ab.rs` 尚未改为真实签名 tar.zst 升级；Hub 上传端点目前校验清单结构与绑定关系，Ed25519 签名真伪由 Runner 用内嵌公钥最终把关（如需上传即拒伪签，可让 Hub 复用同一公钥验签）；P12 分布式混沌剩余门禁照旧（Hub 重启 draining 重连、审批命中 A、0 空路由 503、`relay`/`model_catalog` 18790 核对、生产部署）。
+- **剩余**：生产签名私钥（不在仓库）由发布侧注入，仓内没有真实签名包上传/生产部署收据；`berry-e2e/tests/runner_ab.rs` 尚未改为真实签名 tar.zst 升级；Hub 上传端点现由 `e2488fab` 直接做 Ed25519 真伪验签（`BERRY_OTA_PUBLIC_KEY_FILES` 支持逗号分隔双钥 PEM，默认内嵌发布公钥；`verify_manifest_signature` 校验 payload+signature，伪造/篡改在 400 `invalid_ota_manifest` 拒绝；e2e 坏签名夹具改用测试公钥让 Hub 接受后仍由 Runner 内嵌旧钥拒装）；P12 分布式混沌剩余门禁照旧（Hub 重启 draining 重连、审批命中 A、0 空路由 503、`relay`/`model_catalog` 18790 核对、生产部署）。
 
 **第四轮增量（P10×P12 动态端口收口 + Hub 重启 draining 亲和 + 坏签名真实进程拒装，`518045f7`）**：
 
@@ -289,6 +289,14 @@
 - `RelayInflight`（`relay/limits.rs`）：由 `Semaphore` 计数，`limit.clamp(1, 10000)`；`try_acquire()` 返回 `OwnedSemaphorePermit`；单测验证突发第 3 个许可被拒、drop 释放后可复用。
 - `relay::inflight_middleware` 以 `.layer(from_fn_with_state(...))` 挂到 `/api/v1/relay/{agent}/{gateway}/{*tail}`：进入前取许可，超限立即 429 `rate_limit_error` / `relay_inflight_limit` + `Retry-After: 1`；成功响应把许可包进响应体 `Body::from_stream(unfold(...))`，随流结束或客户端断开自动释放。
 - `Config` 新增 `relay_max_inflight`（`BERRY_RELAY_MAX_INFLIGHT`，默认 128），env 文档 190 变量；hub strict clippy 通过。
+
+---
+
+**第二十九轮增量（W2-02 Hub OTA 上传即验签，`e2488fab`）**：
+
+- `berry-hub/src/runner_packages.rs`：新增 `DEFAULT_OTA_PUBLIC_KEY_PEM`（内嵌 `berry-runner/ota-public.pem`）、`parse_ota_public_key_pem`、`verify_manifest_signature`（`ring::signature::ED25519`，支持多 PEM 任一通过；签名缺失/非 64B/解析失败/验签失败均 400 `invalid_ota_manifest`；空 key 列表保留测试/显式关闭语义）。
+- `Config` 新增 `ota_public_keys: Vec<String>`（`BERRY_OTA_PUBLIC_KEY_FILES` 逗号分隔 PEM 文件，未设/全读失败回退内置发布公钥），`runner_builds` 上传在 `plan_upload` 后校验 `ota_manifest` 真伪；env 文档 191 变量。
+- 单测 `verifies_ed25519_manifest_signature_and_rejects_tamper`（临时 keypair 签名通过、payload 篡改拒绝、异钥拒绝）；e2e `runner_ab` 坏签名夹具改为测试公钥签名（Hub 接受上传，Runner 内嵌生产公钥拒装 409 `upgrade_signature_invalid`）；hub+e2e strict clippy 通过。
 
 ---
 
