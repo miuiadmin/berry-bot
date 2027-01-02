@@ -158,6 +158,7 @@ internal fun StorageDashboard(
                 onCancel = onCancelDbPrune,
             )
         }
+        AndroidStorageAccessSection()
     }
 }
 

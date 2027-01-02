@@ -7,6 +7,7 @@ import app.berry.protocol.wire.objOrNull
 import app.berry.protocol.wire.stringOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Non-2xx hub response (`docs/api/client-contract/errors.md`), the native twin
@@ -52,7 +53,12 @@ class ApiError(
             } catch (_: Exception) {
                 return null
             }.objOrNull ?: return null
-            return parsed["code"].stringOrNull ?: parsed["error"].stringOrNull
+            // v1 hub errors nest the code/message under `error`:
+            // `{"error":{"code":"permission_denied","message":"..."}}`.
+            val nested = parsed["error"] as? JsonObject
+            return parsed["code"].stringOrNull
+                ?: nested?.get("code").stringOrNull
+                ?: parsed["error"].stringOrNull
         }
     }
 }

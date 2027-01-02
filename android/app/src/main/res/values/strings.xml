@@ -2596,4 +2596,25 @@
     <string name="tasks_waiting_prompt_not_taken">the prompt has not been taken</string>
     <string name="tasks_waiting_cancel_unconfirmed">waiting for the cancel to be confirmed</string>
     <string name="tasks_waiting_delivery_unresolved">the delivery cannot be confirmed</string>
+    <string name="machines_card_build">Build %1$s</string>
+    <string name="machines_card_slot">Slot %1$s</string>
+    <string name="machines_card_generation">gen %1$d</string>
+    <string name="machines_card_role">role %1$s</string>
+    <string name="machines_card_lease_in_flight">%1$d in-flight %2$s</string>
+    <string name="machines_card_lease_singular">lease</string>
+    <string name="machines_card_lease_plural">leases</string>
+    <string name="machines_card_lease_expires">lease until %1$s</string>
+    <string name="machines_card_draining">Prompts held until %1$s</string>
+    <string name="auth_guide_permission_denied_title">Storage access needed on this machine</string>
+    <string name="auth_guide_protected_path_title">Protected credential path</string>
+    <string name="auth_guide_body_macos">On this Mac, open System Settings → Privacy &amp; Security → Full Disk Access (or Files and Folders), allow the Berry Runtime, then retry.</string>
+    <string name="auth_guide_body_linux">In this Linux machine\'s own terminal, inspect ownership and permissions for the path below (Berry never runs sudo remotely).</string>
+    <string name="auth_guide_body_windows">Grant the runtime user access to this folder in Windows file Properties → Security (or confirm the UAC elevation), then retry.</string>
+    <string name="auth_guide_body_generic">The machine\'s operating system refused access to this path. Ask the machine\'s owner to grant permission, then retry.</string>
+    <string name="auth_guide_body_credential">Credential locations (SSH keys, .env, cloud credentials) are protected from remote reads by design — pick a non-credential folder.</string>
+    <string name="auth_guide_body_android_saf">Choose a destination in the system file picker (Storage Access Framework), check free space and app storage access, then retry the save.</string>
+    <string name="auth_guide_command_label">Run on that machine:</string>
+    <string name="auth_guide_android_storage_title">Local storage access</string>
+    <string name="auth_guide_android_storage_body">Downloads and exports use Android\'s file picker (Storage Access Framework); no broad storage permission is needed. If a save is refused, re-pick the destination or open the app\'s storage settings.</string>
+    <string name="auth_guide_android_open_settings">Open app settings</string>
 </resources>

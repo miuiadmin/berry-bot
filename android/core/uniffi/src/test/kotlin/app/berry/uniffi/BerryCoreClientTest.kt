@@ -42,7 +42,13 @@ class BerryCoreClientTest {
         }
     }
 
-    private fun sampleEventJson(session: String, eventId: String, seq: Long, delta: String): String =
+    private fun sampleEventJson(
+        session: String,
+        eventId: String,
+        seq: Long,
+        delta: String,
+        offset: Int = 0,
+    ): String =
         """
         {
           "schemaVersion": 1,
@@ -56,7 +62,7 @@ class BerryCoreClientTest {
           "payload": {
             "type": "message.delta",
             "stream": {"streamId": "st1", "kind": "text"},
-            "offset": 0,
+            "offset": $offset,
             "delta": "$delta"
           }
         }
@@ -187,5 +193,75 @@ class BerryCoreClientTest {
         assertEquals("https://berry.ucyy.cn", config.httpUrl)
         assertEquals("wss://berry.ucyy.cn/ws/v1/client", config.wsUrl)
         assertEquals("wss://berry.ucyy.cn/ws/v1/terminal", config.terminalConfig("s1").wsUrl)
+    }
+
+    @Test
+    fun presentersExposeTheKernelAndNativeViewModels() = runBlocking {
+        assertEquals(1u, BerryCorePresenters.contractVersion())
+        val view = """{"sessionId":"s1"}"""
+
+        val timeline = BerryCorePresenters.timelineModelJson(view, 10u)
+        assertTrue(timeline.contains("\"sessionId\":\"s1\""), timeline)
+
+        val interaction = BerryCorePresenters.interactionJson(view)
+        assertTrue(interaction.contains("\"pendingQuestions\":0"), interaction)
+
+        val turn = BerryCorePresenters.turnViewJson(view, 5_000L)
+        assertTrue(turn.contains("\"state\":\"idle\""), turn)
+
+        val rows = """[{"id":"a","title":"Deploy fix","active":true,"contentRevision":10}]"""
+        val sidebar = BerryCorePresenters.sidebarJson(rows, """{"searchQuery":"deploy"}""")
+        assertTrue(sidebar.contains("\"id\":\"a\""), sidebar)
+
+        val route = BerryCorePresenters.pushRouteJson("berry://session/abc?requestId=r2")
+        assertTrue(route.contains("\"sessionId\":\"abc\""), route)
+        assertTrue(route.contains("\"requestId\":\"r2\""), route)
+
+        var failed = false
+        try {
+            BerryCorePresenters.timelineModelJson("not-json", null)
+        } catch (_: ClientFfiException) {
+            failed = true
+        }
+        assertTrue(failed, "invalid SessionView JSON must surface a typed FFI error")
+    }
+
+    @Test
+    fun timelinePresenterEmitsStronglyTypedIncrementalPatches() = runBlocking {
+        val client = BerryCoreClient.create(offlineConfig())
+        try {
+            BerryCorePresenters.timelinePresenter("""{"sessionId":"s1"}""", 10u).use { presenter ->
+                val changes1 = client.applyEventJson(sampleEventJson("s1", "evt_1", 1, "Hi"))
+                val patch1 = presenter.apply(client.sessionViewJson("s1")!!, changes1)
+                assertEquals("s1", patch1.sessionId)
+                assertEquals(1L, patch1.headSeq)
+                assertTrue(
+                    patch1.ops.any { it is BerryTimelineOp.Reset && it.epoch == 1L },
+                    "first event emits Reset: ${patch1.ops}",
+                )
+                assertTrue(
+                    patch1.ops.any { it is BerryTimelineOp.Streaming && it.rowKey == "stream:st1" },
+                    "first event emits Streaming: ${patch1.ops}",
+                )
+
+                val changes2 = client.applyEventJson(sampleEventJson("s1", "evt_2", 2, " there", offset = 2))
+                val patch2 = presenter.apply(client.sessionViewJson("s1")!!, changes2)
+                assertEquals(2L, patch2.headSeq)
+                assertEquals(1, patch2.ops.size, "a delta patch stays incremental: ${patch2.ops}")
+                val append = patch2.ops.single() as BerryTimelineOp.AppendText
+                assertEquals("stream:st1", append.rowKey)
+                assertEquals(" there", append.delta)
+                assertEquals(2UL, append.offset)
+                assertEquals(0UL, append.revision)
+                assertEquals(16, append.rowHash.length)
+
+                val snapshot = presenter.snapshotJson()
+                assertTrue(snapshot.contains("\"headSeq\":2"), snapshot)
+                val rows = presenter.rowsJson()
+                assertTrue(rows.contains("stream:st1"), rows)
+            }
+        } finally {
+            client.close()
+        }
     }
 }

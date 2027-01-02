@@ -314,6 +314,16 @@ export function projectMachine(raw: unknown): Machine {
     if (isRecord(capabilities.hostHealth)) {
         (metadata as Record<string, unknown>).hostHealth = capabilities.hostHealth
     }
+    // P12 runtime identity (`MachineDto.slot/generation/role`, W0-11 card slot field).
+    if (typeof record.slot === 'string' && record.slot) {
+        (metadata as Record<string, unknown>).slot = record.slot
+    }
+    if (typeof record.generation === 'number' && Number.isFinite(record.generation)) {
+        (metadata as Record<string, unknown>).generation = record.generation
+    }
+    if (typeof record.role === 'string' && record.role) {
+        (metadata as Record<string, unknown>).role = record.role
+    }
     if (Array.isArray(record.capabilities)) {
         const capabilities = record.capabilities.filter((item): item is string => typeof item === 'string')
         if (capabilities.length > 0) metadata.capabilities = capabilities

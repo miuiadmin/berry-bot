@@ -657,6 +657,8 @@ data class MachineListDirectoryResponse(
     val success: Boolean,
     val entries: List<MachineDirectoryEntry>? = null,
     val error: String? = null,
+    /** Machine refusal code (`permission_denied`, `local_not_found`, …); absent on older hubs. */
+    val code: String? = null,
 )
 
 /** `DirectoryEntry & {isGitRepo?}` (`shared/src/apiTypes.ts`). */

@@ -77,11 +77,22 @@ object CompatProjection {
         val platform = record.text("platform")?.takeIf { it.isNotEmpty() }
             ?: capabilities?.text("platform")?.takeIf { it.isNotEmpty() }
             ?: "unknown"
+        val runnerBuildRecord = record.obj("runnerBuild")
+        val buildSha = runnerBuildRecord?.text("sha256")?.takeIf { it.isNotEmpty() }
+        val metadataBuild = buildLabel.ifEmpty {
+            runnerBuildRecord?.text("version")?.takeIf { it.isNotEmpty() }
+                ?: buildSha?.take(8).orEmpty()
+        }
+        val healthRecord = record.obj("health")
+            ?: capabilities?.obj("hostHealth")
         val metadata = buildJsonObject {
             put("host", name ?: id)
             put("platform", platform)
             put("happyCliVersion", cliVersion)
-            if (buildLabel.isNotEmpty()) put("runnerBuild", buildLabel)
+            if (metadataBuild.isNotEmpty()) put("runnerBuild", metadataBuild)
+            record.text("slot")?.takeIf { it.isNotEmpty() }?.let { put("slot", it) }
+            record.long("generation")?.let { put("generation", it) }
+            record.text("role")?.takeIf { it.isNotEmpty() }?.let { put("role", it) }
             if (name != null) put("displayName", name)
             val workspaceRoots = capabilities?.stringList("workspaceRoots").orEmpty()
                 .map { it.trim() }.filter { it.isNotEmpty() }
@@ -121,6 +132,11 @@ object CompatProjection {
             put("metadataVersion", updatedAt)
             put("runnerState", runnerState)
             put("runnerStateVersion", updatedAt)
+            if (healthRecord != null) put("health", healthRecord)
+            if (runnerBuildRecord != null) put("runnerBuild", runnerBuildRecord)
+            record.obj("lease")?.let { put("lease", it) }
+            record.bool("draining")?.let { put("draining", it) }
+            record.long("drainingUntil")?.let { put("drainingUntil", it) }
         }
     }
 

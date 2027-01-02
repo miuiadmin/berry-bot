@@ -437,7 +437,12 @@ class LegacyCompatRouterTest {
     fun machinesProjectToLegacyMachineShape() = runBlocking {
         val machineJson = """{"id":"m1","namespace":"default","onlineState":"online","platform":"darwin",""" +
             """"createdAt":10,"updatedAt":20,"lastSeenAt":30,"runnerVersion":"0.2.87",""" +
-            """"capabilities":{"buildLabel":"abc12345","cliVersion":"0.2.87","pid":42,"agents":["claude","codex"]}}"""
+            """"capabilities":{"buildLabel":"abc12345","cliVersion":"0.2.87","pid":42,"agents":["claude","codex"],""" +
+            """"hostHealth":{"collectedAt":42,"cpuCount":8,"cpuPercent":18.5,"diskUsedBytes":10,"diskTotalBytes":100}},""" +
+            """"health":{"collectedAt":42,"cpuCount":8,"cpuPercent":18.5,"diskUsedBytes":10,"diskTotalBytes":100},""" +
+            """"runnerBuild":{"id":"b1","platform":"darwin-arm64","version":"0.2.87","sha256":"abc12345deadbeef"},""" +
+            """"slot":"b","generation":2,"role":"active","lease":{"inFlight":2,"leaseExpiresAt":181},""" +
+            """"draining":true,"drainingUntil":999}"""
         val host = FakeHost { _, path, _, _ ->
             when (path) {
                 "/api/v1/machines" -> """{"machines":[$machineJson]}"""
@@ -453,6 +458,18 @@ class LegacyCompatRouterTest {
         assertEquals("running", machine.runnerState?.status)
         assertEquals("0.2.87", machine.metadata?.happyCliVersion)
         assertEquals("m1", machine.metadata?.host)
+        assertEquals(42L, machine.health?.collectedAt)
+        assertEquals(18.5, machine.health?.cpuPercent)
+        assertEquals("b1", machine.runnerBuild?.id)
+        assertEquals("abc12345deadbeef", machine.runnerBuild?.sha256)
+        assertEquals(2, machine.lease?.inFlight)
+        assertEquals(181L, machine.lease?.leaseExpiresAt)
+        assertEquals(true, machine.draining)
+        assertEquals(999L, machine.drainingUntil)
+        assertEquals("b", machine.metadata?.slot)
+        assertEquals(2L, machine.metadata?.generation)
+        assertEquals("active", machine.metadata?.role)
+        assertEquals("abc12345", machine.metadata?.runnerBuild)
         assertEquals(setOf("m1"), host.onlineIds)
         // availability falls back to advertised agents
         val availability = call(host, "GET", "/api/machines/m1/agent-availability")

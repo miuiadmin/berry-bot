@@ -15,6 +15,18 @@ import uniffi.berry_client_uniffi.ClientListener
 import uniffi.berry_client_uniffi.TerminalClientFfi
 import uniffi.berry_client_uniffi.TerminalConfigFfi
 import uniffi.berry_client_uniffi.TerminalListener
+import uniffi.berry_client_uniffi.TimelinePatchFfi
+import uniffi.berry_client_uniffi.TimelinePatchOpFfi
+import uniffi.berry_client_uniffi.TimelinePresenterFfi
+import uniffi.berry_client_uniffi.presenterComposerJson
+import uniffi.berry_client_uniffi.presenterContractVersion
+import uniffi.berry_client_uniffi.presenterDraftsOutboxJson
+import uniffi.berry_client_uniffi.presenterInteractionJson
+import uniffi.berry_client_uniffi.presenterPushDecodeJson
+import uniffi.berry_client_uniffi.presenterPushRouteJson
+import uniffi.berry_client_uniffi.presenterSidebarJson
+import uniffi.berry_client_uniffi.presenterTimelineModelJson
+import uniffi.berry_client_uniffi.presenterTurnViewJson
 
 /**
  * Config for one hub connection: REST + WebSocket URLs derived from the hub
@@ -631,4 +643,227 @@ class BerryCoreStreamSource(private val client: BerryCoreClient) : CoreStreamSou
     }
 
     override suspend fun setVisibility(visible: Boolean) = client.setVisibility(visible)
+}
+
+// ---------------------------------------------------------------------------
+// W1-07 Presenters + strongly-typed incremental TimelinePatch (W3-03)
+// ---------------------------------------------------------------------------
+
+/**
+ * One strongly-typed incremental timeline operation crossing UniFFI from the
+ * Rust kernel's `TimelinePresenter` (`2.2-W1-07`). The Android twin of the
+ * Web Wasm `TimelinePatch`; a streaming delta carries only its text, never the
+ * whole transcript.
+ */
+sealed interface BerryTimelineOp {
+    data class AppendText(
+        val rowKey: String,
+        val delta: String,
+        val offset: ULong,
+        val revision: ULong,
+        val rowHash: String,
+    ) : BerryTimelineOp
+
+    data class UpsertItem(
+        val rowKey: String,
+        val rowHash: String,
+        val itemJson: String,
+    ) : BerryTimelineOp
+
+    data class RemoveItem(val rowKey: String) : BerryTimelineOp
+
+    data class ToolInline(
+        val rowKey: String,
+        val callId: String,
+        val rowHash: String,
+        val itemJson: String,
+    ) : BerryTimelineOp
+
+    data class Streaming(
+        val rowKey: String,
+        val streamId: String?,
+        val rowHash: String,
+        val itemJson: String,
+    ) : BerryTimelineOp
+
+    data class Usage(
+        val usageJson: String?,
+        val rateLimitJson: String?,
+        val roundSummaryJson: String?,
+    ) : BerryTimelineOp
+
+    data class Status(val statusJson: String) : BerryTimelineOp
+
+    data class Reset(val epoch: Long, val reason: String?) : BerryTimelineOp
+}
+
+/** One incremental timeline patch from the Rust presenter (`TimelinePatchFfi`). */
+data class BerryTimelinePatch(
+    val sessionId: String,
+    val epoch: Long,
+    val headSeq: Long,
+    val resync: Boolean,
+    val ops: List<BerryTimelineOp>,
+)
+
+private fun TimelinePatchFfi.toKotlin(): BerryTimelinePatch = BerryTimelinePatch(
+    sessionId = sessionId,
+    epoch = epoch,
+    headSeq = headSeq,
+    resync = resync,
+    ops = ops.map { op ->
+        when (op) {
+            is TimelinePatchOpFfi.AppendText -> BerryTimelineOp.AppendText(
+                rowKey = op.rowKey,
+                delta = op.delta,
+                offset = op.offset,
+                revision = op.revision,
+                rowHash = op.rowHash,
+            )
+            is TimelinePatchOpFfi.UpsertItem -> BerryTimelineOp.UpsertItem(
+                rowKey = op.rowKey,
+                rowHash = op.rowHash,
+                itemJson = op.itemJson,
+            )
+            is TimelinePatchOpFfi.RemoveItem -> BerryTimelineOp.RemoveItem(op.rowKey)
+            is TimelinePatchOpFfi.ToolInline -> BerryTimelineOp.ToolInline(
+                rowKey = op.rowKey,
+                callId = op.callId,
+                rowHash = op.rowHash,
+                itemJson = op.itemJson,
+            )
+            is TimelinePatchOpFfi.Streaming -> BerryTimelineOp.Streaming(
+                rowKey = op.rowKey,
+                streamId = op.streamId,
+                rowHash = op.rowHash,
+                itemJson = op.itemJson,
+            )
+            is TimelinePatchOpFfi.Usage -> BerryTimelineOp.Usage(
+                usageJson = op.usageJson,
+                rateLimitJson = op.rateLimitJson,
+                roundSummaryJson = op.roundSummaryJson,
+            )
+            is TimelinePatchOpFfi.Status -> BerryTimelineOp.Status(op.statusJson)
+            is TimelinePatchOpFfi.Reset -> BerryTimelineOp.Reset(op.epoch, op.reason)
+        }
+    },
+)
+
+/**
+ * Stateful incremental timeline presenter: constructed with the session's
+ * initial `SessionView` JSON, then [apply] after each reducer step returns a
+ * strongly-typed [BerryTimelinePatch]. Owns a Rust handle — close it with
+ * `use {}` / [close].
+ */
+class BerryCoreTimelinePresenter(
+    sessionViewJson: String,
+    maxRows: UInt? = null,
+) : AutoCloseable {
+    private val ffi = TimelinePresenterFfi(sessionViewJson, maxRows)
+
+    fun apply(sessionViewJson: String, changesJson: String): BerryTimelinePatch =
+        ffi.apply(sessionViewJson, changesJson).toKotlin()
+
+    fun rowsJson(): String = ffi.rowsJson()
+
+    fun snapshotJson(): String = ffi.snapshotJson()
+
+    override fun close() {
+        ffi.close()
+    }
+}
+
+/**
+ * What `:core:data` (and its tests) need from the Rust kernel's six W1-07
+ * Presenters over UniFFI (`berry-client-uniffi`): pure view-model JSON plus
+ * the stateful incremental timeline presenter. Everything is computed by
+ * `berry-client-kernel`; Kotlin only threads IP/Ui callers onto the Rust
+ * side and decodes the strongly-typed patch.
+ */
+interface CorePresenterSource {
+    /** Presenter contract version shared by Web/Android/iOS (`PRESENTER_CONTRACT_VERSION`). */
+    fun contractVersion(): UInt
+
+    /** `TimelineRenderModel` JSON for a `SessionView` JSON. */
+    suspend fun timelineModelJson(sessionViewJson: String, maxRows: UInt? = null): String
+
+    /** `SidebarViewModel` JSON from `SidebarSessionRow[]` + optional `SidebarParams`. */
+    suspend fun sidebarJson(rowsJson: String, paramsJson: String? = null): String
+
+    /** `ComposerCapabilityModel` JSON from a `SessionView` + optional models/capabilities. */
+    suspend fun composerJson(
+        sessionViewJson: String,
+        modelsJson: String? = null,
+        capabilitiesJson: String? = null,
+    ): String
+
+    /** `InteractionPresenter` JSON from a `SessionView`. */
+    suspend fun interactionJson(sessionViewJson: String): String
+
+    /** `DraftsOutboxPresenter` JSON from a `SessionView` + optional drafts/outbox. */
+    suspend fun draftsOutboxJson(
+        sessionViewJson: String,
+        draftsJson: String? = null,
+        outboxJson: String? = null,
+        now: Long? = null,
+    ): String
+
+    /** `TurnView` / `PromptWaitView` JSON from a `SessionView`. */
+    suspend fun turnViewJson(sessionViewJson: String, now: Long? = null): String
+
+    /** Decode one `berry-push-v1` envelope (`native` layer): `{payload, route}` JSON. */
+    suspend fun pushDecodeJson(keyBase64: String, envelopeBase64: String): String
+
+    /** Route a DeepLink URL (`kernel` layer), with optional session/request fallbacks. */
+    suspend fun pushRouteJson(url: String, sessionId: String? = null, requestId: String? = null): String
+
+    /** Stateful incremental timeline presenter over the same kernel. */
+    fun timelinePresenter(sessionViewJson: String, maxRows: UInt? = null): BerryCoreTimelinePresenter
+}
+
+/** [CorePresenterSource] over the generated UniFFI presenter functions. */
+object BerryCorePresenters : CorePresenterSource {
+    override fun contractVersion(): UInt = presenterContractVersion()
+
+    override suspend fun timelineModelJson(sessionViewJson: String, maxRows: UInt?): String = io {
+        presenterTimelineModelJson(sessionViewJson, maxRows)
+    }
+
+    override suspend fun sidebarJson(rowsJson: String, paramsJson: String?): String = io {
+        presenterSidebarJson(rowsJson, paramsJson)
+    }
+
+    override suspend fun composerJson(
+        sessionViewJson: String,
+        modelsJson: String?,
+        capabilitiesJson: String?,
+    ): String = io { presenterComposerJson(sessionViewJson, modelsJson, capabilitiesJson) }
+
+    override suspend fun interactionJson(sessionViewJson: String): String = io {
+        presenterInteractionJson(sessionViewJson)
+    }
+
+    override suspend fun draftsOutboxJson(
+        sessionViewJson: String,
+        draftsJson: String?,
+        outboxJson: String?,
+        now: Long?,
+    ): String = io { presenterDraftsOutboxJson(sessionViewJson, draftsJson, outboxJson, now) }
+
+    override suspend fun turnViewJson(sessionViewJson: String, now: Long?): String = io {
+        presenterTurnViewJson(sessionViewJson, now)
+    }
+
+    override suspend fun pushDecodeJson(keyBase64: String, envelopeBase64: String): String = io {
+        presenterPushDecodeJson(keyBase64, envelopeBase64)
+    }
+
+    override suspend fun pushRouteJson(
+        url: String,
+        sessionId: String?,
+        requestId: String?,
+    ): String = io { presenterPushRouteJson(url, sessionId, requestId) }
+
+    override fun timelinePresenter(sessionViewJson: String, maxRows: UInt?): BerryCoreTimelinePresenter =
+        BerryCoreTimelinePresenter(sessionViewJson, maxRows)
 }

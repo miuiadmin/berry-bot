@@ -56,6 +56,7 @@ import app.berry.companion.feature.agentupgrade.AgentUpgradeView
 import app.berry.companion.feature.agentupgrade.res
 import app.berry.protocol.wire.MACHINE_DISPLAY_NAME_MAX_LENGTH
 import app.berry.protocol.wire.Machine
+import app.berry.protocol.wire.MachineSlotStatus
 import app.berry.protocol.wire.MachineRecoveryItem
 import app.berry.protocol.wire.RecoveryItemStatus
 import app.berry.protocol.wire.RunnerSkew
@@ -586,6 +587,41 @@ internal fun MachineRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                // W0-11 / P12 card fields: build identity, A/B slot + generation + role, and
+                // in-flight turn leases from the same MachineDto the web card reads.
+                val slotStatus = MachineSlotStatus.of(machine)
+                val cardParts = mutableListOf<String>()
+                machine.metadata?.runnerBuild?.takeIf { it.isNotBlank() }?.let {
+                    cardParts.add(stringResource(R.string.machines_card_build, it))
+                }
+                slotStatus.slot?.let { cardParts.add(stringResource(R.string.machines_card_slot, it)) }
+                slotStatus.generation?.let { cardParts.add(stringResource(R.string.machines_card_generation, it)) }
+                slotStatus.role?.let { cardParts.add(stringResource(R.string.machines_card_role, it)) }
+                machine.lease?.let { lease ->
+                    val noun = stringResource(
+                        if (lease.inFlight == 1) R.string.machines_card_lease_singular
+                        else R.string.machines_card_lease_plural,
+                    )
+                    cardParts.add(
+                        stringResource(R.string.machines_card_lease_in_flight, lease.inFlight, noun),
+                    )
+                    lease.leaseExpiresAt?.let {
+                        cardParts.add(stringResource(R.string.machines_card_lease_expires, nextCheckWords(it)))
+                    }
+                }
+                machine.drainingUntil?.let {
+                    cardParts.add(stringResource(R.string.machines_card_draining, nextCheckWords(it)))
+                }
+                if (cardParts.isNotEmpty()) {
+                    Text(
+                        text = cardParts.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.5.sp),
+                        color = MaterialTheme.berry.hint,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp).testTag("machine-card-meta-${machine.id}"),
                     )
                 }
                 // Same MachineDto.health source as Web's machines page; unknown/old runners show no line.

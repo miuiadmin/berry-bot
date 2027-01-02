@@ -58,6 +58,7 @@ import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTypography
 import app.berry.companion.ui.theme.berryTokens
+import app.berry.companion.feature.settings.AuthorizationGuideCard
 
 /**
  * The directory browser page — the web's `/browse` (`BrowsePage` with `WorkspaceBrowser` in `router.tsx`), the page
@@ -118,6 +119,12 @@ fun DirectoryBrowserPage(
                     style = MaterialTheme.typography.bodyMedium,
                     color = BerryPalette.red600,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("browse-error"),
+                )
+            }
+            state.authorizationGuide?.let { guide ->
+                AuthorizationGuideCard(
+                    guide = guide,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {

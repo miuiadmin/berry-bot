@@ -2571,4 +2571,25 @@
     <string name="tasks_waiting_prompt_not_taken">提示尚未被接走</string>
     <string name="tasks_waiting_cancel_unconfirmed">等待取消确认</string>
     <string name="tasks_waiting_delivery_unresolved">投递无法确认</string>
+    <string name="machines_card_build">构建 %1$s</string>
+    <string name="machines_card_slot">槽位 %1$s</string>
+    <string name="machines_card_generation">第 %1$d 代</string>
+    <string name="machines_card_role">角色 %1$s</string>
+    <string name="machines_card_lease_in_flight">%1$d 个在途%2$s</string>
+    <string name="machines_card_lease_singular">租约</string>
+    <string name="machines_card_lease_plural">租约</string>
+    <string name="machines_card_lease_expires">租约至 %1$s</string>
+    <string name="machines_card_draining">新消息暂停至 %1$s</string>
+    <string name="auth_guide_permission_denied_title">此机器需要存储授权</string>
+    <string name="auth_guide_protected_path_title">受保护的凭据路径</string>
+    <string name="auth_guide_body_macos">在这台 Mac 上打开「系统设置 → 隐私与安全性 → 完全磁盘访问权限（或文件与文件夹）」，允许 Berry Runtime 后重试。</string>
+    <string name="auth_guide_body_linux">请在这台 Linux 机器自己的终端中检查下方路径的归属与权限（Berry 绝不会远程代执行 sudo）。</string>
+    <string name="auth_guide_body_windows">在 Windows 文件夹属性 → 安全中给运行用户授予此目录读写权限（或确认 UAC 提权），然后重试。</string>
+    <string name="auth_guide_body_generic">该机器的操作系统拒绝了对此路径的访问，请联系机器所有者授权后重试。</string>
+    <string name="auth_guide_body_credential">凭据路径（SSH 密钥、.env、云凭据等）按设计禁止远程读取，请改选非凭据目录。</string>
+    <string name="auth_guide_body_android_saf">请在系统文件选择器（存储访问框架）中重新选择保存位置，检查剩余空间与应用存储权限后重试。</string>
+    <string name="auth_guide_command_label">在该机器上执行：</string>
+    <string name="auth_guide_android_storage_title">本地存储授权</string>
+    <string name="auth_guide_android_storage_body">下载与导出通过 Android 系统文件选择器（存储访问框架）保存，无需宽泛存储权限。保存被拒时请重新选择目标位置或打开应用存储设置。</string>
+    <string name="auth_guide_android_open_settings">打开应用设置</string>
 </resources>

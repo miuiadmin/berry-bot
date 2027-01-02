@@ -834,6 +834,24 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_func_sort_sessions_json(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_composer_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_contract_version(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_drafts_outbox_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_interaction_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_push_decode_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_push_route_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_sidebar_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_timeline_model_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_func_presenter_turn_view_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_snapshot_json(
@@ -994,11 +1012,19 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_terminalclientffi_write(
     ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_apply(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_rows_json(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_snapshot_json(
+    ): Int
     external fun uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_new(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_open(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_constructor_terminalclientffi_new(
+    ): Int
+    external fun uniffi_berry_client_uniffi_checksum_constructor_timelinepresenterffi_new(
     ): Int
     external fun uniffi_berry_client_uniffi_checksum_method_clientlistener_on_notification(
     ): Int
@@ -1201,6 +1227,18 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_berry_client_uniffi_fn_method_terminalclientffi_write(`ptr`: Long,`data`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_berry_client_uniffi_fn_clone_timelinepresenterffi(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_free_timelinepresenterffi(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_berry_client_uniffi_fn_constructor_timelinepresenterffi_new(`sessionViewJson`: RustBuffer.ByValue,`maxRows`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_apply(`ptr`: Long,`sessionViewJson`: RustBuffer.ByValue,`changesJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_rows_json(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_snapshot_json(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_berry_client_uniffi_fn_init_callback_vtable_clientlistener(`vtable`: UniffiVTableCallbackInterfaceClientListener,
     ): Unit
     external fun uniffi_berry_client_uniffi_fn_init_callback_vtable_terminallistener(`vtable`: UniffiVTableCallbackInterfaceTerminalListener,
@@ -1254,6 +1292,24 @@ internal object UniffiLib {
     external fun uniffi_berry_client_uniffi_fn_func_session_should_show_json(`rowJson`: RustBuffer.ByValue,`selected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_berry_client_uniffi_fn_func_sort_sessions_json(`sessionsJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`activeFirst`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_composer_json(`sessionViewJson`: RustBuffer.ByValue,`modelsJson`: RustBuffer.ByValue,`capabilitiesJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_contract_version(uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_drafts_outbox_json(`sessionViewJson`: RustBuffer.ByValue,`draftsJson`: RustBuffer.ByValue,`outboxJson`: RustBuffer.ByValue,`now`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_interaction_json(`sessionViewJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_push_decode_json(`keyBase64`: RustBuffer.ByValue,`envelopeBase64`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_push_route_json(`url`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,`requestId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_sidebar_json(`rowsJson`: RustBuffer.ByValue,`paramsJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_timeline_model_json(`sessionViewJson`: RustBuffer.ByValue,`maxRows`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_berry_client_uniffi_fn_func_presenter_turn_view_json(`sessionViewJson`: RustBuffer.ByValue,`now`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_berry_client_uniffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1447,6 +1503,33 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_func_sort_sessions_json() and 0xFFFF) != 41821) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_composer_json() and 0xFFFF) != 57539) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_contract_version() and 0xFFFF) != 55656) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_drafts_outbox_json() and 0xFFFF) != 22687) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_interaction_json() and 0xFFFF) != 63002) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_push_decode_json() and 0xFFFF) != 65415) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_push_route_json() and 0xFFFF) != 41408) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_sidebar_json() and 0xFFFF) != 50700) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_timeline_model_json() and 0xFFFF) != 5077) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_func_presenter_turn_view_json() and 0xFFFF) != 2938) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_apply_event_json() and 0xFFFF) != 16919) {
@@ -1689,6 +1772,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_terminalclientffi_write() and 0xFFFF) != 58719) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_apply() and 0xFFFF) != 7379) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_rows_json() and 0xFFFF) != 27814) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_timelinepresenterffi_snapshot_json() and 0xFFFF) != 37637) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_berry_client_uniffi_checksum_constructor_berryclientffi_new() and 0xFFFF) != 3262) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1696,6 +1788,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_constructor_terminalclientffi_new() and 0xFFFF) != 39123) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_berry_client_uniffi_checksum_constructor_timelinepresenterffi_new() and 0xFFFF) != 20912) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_clientlistener_on_notification() and 0xFFFF) != 46319) {
@@ -1983,6 +2078,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -5304,6 +5422,321 @@ public object FfiConverterTypeTerminalClientFfi: FfiConverter<TerminalClientFfi,
 }
 
 
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Stateful incremental timeline presenter for UniFFI consumers: construct
+ * with the session's initial `SessionView` JSON, then call `apply` after each
+ * reducer step to receive a strongly-typed [`TimelinePatchFfi`].
+ */
+public interface TimelinePresenterFfiInterface {
+    
+    fun `apply`(`sessionViewJson`: kotlin.String, `changesJson`: kotlin.String): TimelinePatchFfi
+    
+    fun `rowsJson`(): kotlin.String
+    
+    fun `snapshotJson`(): kotlin.String
+    
+    companion object
+}
+
+/**
+ * Stateful incremental timeline presenter for UniFFI consumers: construct
+ * with the session's initial `SessionView` JSON, then call `apply` after each
+ * reducer step to receive a strongly-typed [`TimelinePatchFfi`].
+ */
+open class TimelinePresenterFfi: Disposable, AutoCloseable, TimelinePresenterFfiInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    constructor(`sessionViewJson`: kotlin.String, `maxRows`: kotlin.UInt?) :
+        this(UniffiWithHandle, 
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_constructor_timelinepresenterffi_new(
+    
+        
+        FfiConverterString.lower(`sessionViewJson`),
+        FfiConverterOptionalUInt.lower(`maxRows`),_status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_berry_client_uniffi_fn_free_timelinepresenterffi(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_berry_client_uniffi_fn_clone_timelinepresenterffi(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    @Throws(ClientFfiException::class)override fun `apply`(`sessionViewJson`: kotlin.String, `changesJson`: kotlin.String): TimelinePatchFfi {
+            return FfiConverterTypeTimelinePatchFfi.lift(
+    callWithHandle {
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_apply(
+        it,
+        
+        FfiConverterString.lower(`sessionViewJson`),
+        FfiConverterString.lower(`changesJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(ClientFfiException::class)override fun `rowsJson`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_rows_json(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(ClientFfiException::class)override fun `snapshotJson`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_method_timelinepresenterffi_snapshot_json(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTimelinePresenterFfi: FfiConverter<TimelinePresenterFfi, Long> {
+    override fun lower(value: TimelinePresenterFfi): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): TimelinePresenterFfi {
+        return TimelinePresenterFfi(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): TimelinePresenterFfi {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: TimelinePresenterFfi) = 8UL
+
+    override fun write(value: TimelinePresenterFfi, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
 
 /**
  * Configuration passed from Kotlin/Swift to construct a [`BerryClientFfi`].
@@ -5431,6 +5864,63 @@ public object FfiConverterTypeTerminalConfigFfi: FfiConverterRustBuffer<Terminal
 
 
 
+/**
+ * Strongly-typed incremental `TimelinePatch` crossing UniFFI (one streaming
+ * delta or one changed card — never the whole tree).
+ */
+data class TimelinePatchFfi (
+    var `sessionId`: kotlin.String
+    , 
+    var `epoch`: kotlin.Long
+    , 
+    var `headSeq`: kotlin.Long
+    , 
+    var `resync`: kotlin.Boolean
+    , 
+    var `ops`: List<TimelinePatchOpFfi>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTimelinePatchFfi: FfiConverterRustBuffer<TimelinePatchFfi> {
+    override fun read(buf: ByteBuffer): TimelinePatchFfi {
+        return TimelinePatchFfi(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeTimelinePatchOpFfi.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TimelinePatchFfi) = (
+            FfiConverterString.allocationSize(value.`sessionId`) +
+            FfiConverterLong.allocationSize(value.`epoch`) +
+            FfiConverterLong.allocationSize(value.`headSeq`) +
+            FfiConverterBoolean.allocationSize(value.`resync`) +
+            FfiConverterSequenceTypeTimelinePatchOpFfi.allocationSize(value.`ops`)
+    )
+
+    override fun write(value: TimelinePatchFfi, buf: ByteBuffer) {
+            FfiConverterString.write(value.`sessionId`, buf)
+            FfiConverterLong.write(value.`epoch`, buf)
+            FfiConverterLong.write(value.`headSeq`, buf)
+            FfiConverterBoolean.write(value.`resync`, buf)
+            FfiConverterSequenceTypeTimelinePatchOpFfi.write(value.`ops`, buf)
+    }
+}
+
+
+
 
 
 /**
@@ -5491,6 +5981,296 @@ public object FfiConverterTypeClientFfiError : FfiConverterRustBuffer<ClientFfiE
     }
 
 }
+
+
+
+/**
+ * One strongly-typed incremental timeline operation crossing UniFFI.
+ */
+sealed class TimelinePatchOpFfi {
+    
+    data class AppendText(
+        val `rowKey`: kotlin.String, 
+        val `delta`: kotlin.String, 
+        val `offset`: kotlin.ULong, 
+        val `revision`: kotlin.ULong, 
+        val `rowHash`: kotlin.String) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class UpsertItem(
+        val `rowKey`: kotlin.String, 
+        val `rowHash`: kotlin.String, 
+        val `itemJson`: kotlin.String) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RemoveItem(
+        val `rowKey`: kotlin.String) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ToolInline(
+        val `rowKey`: kotlin.String, 
+        val `callId`: kotlin.String, 
+        val `rowHash`: kotlin.String, 
+        val `itemJson`: kotlin.String) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Streaming(
+        val `rowKey`: kotlin.String, 
+        val `streamId`: kotlin.String?, 
+        val `rowHash`: kotlin.String, 
+        val `itemJson`: kotlin.String) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Usage(
+        val `usageJson`: kotlin.String?, 
+        val `rateLimitJson`: kotlin.String?, 
+        val `roundSummaryJson`: kotlin.String?) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Status(
+        val `statusJson`: kotlin.String) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Reset(
+        val `epoch`: kotlin.Long, 
+        val `reason`: kotlin.String?) : TimelinePatchOpFfi()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTimelinePatchOpFfi : FfiConverterRustBuffer<TimelinePatchOpFfi>{
+    override fun read(buf: ByteBuffer): TimelinePatchOpFfi {
+        return when(buf.getInt()) {
+            1 -> TimelinePatchOpFfi.AppendText(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterULong.read(buf),
+                FfiConverterULong.read(buf),
+                FfiConverterString.read(buf),
+                )
+            2 -> TimelinePatchOpFfi.UpsertItem(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            3 -> TimelinePatchOpFfi.RemoveItem(
+                FfiConverterString.read(buf),
+                )
+            4 -> TimelinePatchOpFfi.ToolInline(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            5 -> TimelinePatchOpFfi.Streaming(
+                FfiConverterString.read(buf),
+                FfiConverterOptionalString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            6 -> TimelinePatchOpFfi.Usage(
+                FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalString.read(buf),
+                )
+            7 -> TimelinePatchOpFfi.Status(
+                FfiConverterString.read(buf),
+                )
+            8 -> TimelinePatchOpFfi.Reset(
+                FfiConverterLong.read(buf),
+                FfiConverterOptionalString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: TimelinePatchOpFfi): ULong = when(value) {
+        is TimelinePatchOpFfi.AppendText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`rowKey`)
+                + FfiConverterString.allocationSize(value.`delta`)
+                + FfiConverterULong.allocationSize(value.`offset`)
+                + FfiConverterULong.allocationSize(value.`revision`)
+                + FfiConverterString.allocationSize(value.`rowHash`)
+            )
+        }
+        is TimelinePatchOpFfi.UpsertItem -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`rowKey`)
+                + FfiConverterString.allocationSize(value.`rowHash`)
+                + FfiConverterString.allocationSize(value.`itemJson`)
+            )
+        }
+        is TimelinePatchOpFfi.RemoveItem -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`rowKey`)
+            )
+        }
+        is TimelinePatchOpFfi.ToolInline -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`rowKey`)
+                + FfiConverterString.allocationSize(value.`callId`)
+                + FfiConverterString.allocationSize(value.`rowHash`)
+                + FfiConverterString.allocationSize(value.`itemJson`)
+            )
+        }
+        is TimelinePatchOpFfi.Streaming -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`rowKey`)
+                + FfiConverterOptionalString.allocationSize(value.`streamId`)
+                + FfiConverterString.allocationSize(value.`rowHash`)
+                + FfiConverterString.allocationSize(value.`itemJson`)
+            )
+        }
+        is TimelinePatchOpFfi.Usage -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalString.allocationSize(value.`usageJson`)
+                + FfiConverterOptionalString.allocationSize(value.`rateLimitJson`)
+                + FfiConverterOptionalString.allocationSize(value.`roundSummaryJson`)
+            )
+        }
+        is TimelinePatchOpFfi.Status -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`statusJson`)
+            )
+        }
+        is TimelinePatchOpFfi.Reset -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterLong.allocationSize(value.`epoch`)
+                + FfiConverterOptionalString.allocationSize(value.`reason`)
+            )
+        }
+    }
+
+    override fun write(value: TimelinePatchOpFfi, buf: ByteBuffer) {
+        when(value) {
+            is TimelinePatchOpFfi.AppendText -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`rowKey`, buf)
+                FfiConverterString.write(value.`delta`, buf)
+                FfiConverterULong.write(value.`offset`, buf)
+                FfiConverterULong.write(value.`revision`, buf)
+                FfiConverterString.write(value.`rowHash`, buf)
+                Unit
+            }
+            is TimelinePatchOpFfi.UpsertItem -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`rowKey`, buf)
+                FfiConverterString.write(value.`rowHash`, buf)
+                FfiConverterString.write(value.`itemJson`, buf)
+                Unit
+            }
+            is TimelinePatchOpFfi.RemoveItem -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`rowKey`, buf)
+                Unit
+            }
+            is TimelinePatchOpFfi.ToolInline -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`rowKey`, buf)
+                FfiConverterString.write(value.`callId`, buf)
+                FfiConverterString.write(value.`rowHash`, buf)
+                FfiConverterString.write(value.`itemJson`, buf)
+                Unit
+            }
+            is TimelinePatchOpFfi.Streaming -> {
+                buf.putInt(5)
+                FfiConverterString.write(value.`rowKey`, buf)
+                FfiConverterOptionalString.write(value.`streamId`, buf)
+                FfiConverterString.write(value.`rowHash`, buf)
+                FfiConverterString.write(value.`itemJson`, buf)
+                Unit
+            }
+            is TimelinePatchOpFfi.Usage -> {
+                buf.putInt(6)
+                FfiConverterOptionalString.write(value.`usageJson`, buf)
+                FfiConverterOptionalString.write(value.`rateLimitJson`, buf)
+                FfiConverterOptionalString.write(value.`roundSummaryJson`, buf)
+                Unit
+            }
+            is TimelinePatchOpFfi.Status -> {
+                buf.putInt(7)
+                FfiConverterString.write(value.`statusJson`, buf)
+                Unit
+            }
+            is TimelinePatchOpFfi.Reset -> {
+                buf.putInt(8)
+                FfiConverterLong.write(value.`epoch`, buf)
+                FfiConverterOptionalString.write(value.`reason`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
 
 
 
@@ -5718,6 +6498,34 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTimelinePatchOpFfi: FfiConverterRustBuffer<List<TimelinePatchOpFfi>> {
+    override fun read(buf: ByteBuffer): List<TimelinePatchOpFfi> {
+        val len = buf.getInt()
+        return List<TimelinePatchOpFfi>(len) {
+            FfiConverterTypeTimelinePatchOpFfi.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TimelinePatchOpFfi>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTimelinePatchOpFfi.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TimelinePatchOpFfi>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTimelinePatchOpFfi.write(it, buf)
         }
     }
 }
@@ -6127,6 +6935,151 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         FfiConverterString.lower(`sessionsJson`),
         FfiConverterString.lower(`mode`),
         FfiConverterBoolean.lower(`activeFirst`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `ComposerCapabilityModel` JSON from a `SessionView` + optional models /
+         * capabilities.
+         */
+    @Throws(ClientFfiException::class) fun `presenterComposerJson`(`sessionViewJson`: kotlin.String, `modelsJson`: kotlin.String?, `capabilitiesJson`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_composer_json(
+    
+        
+        FfiConverterString.lower(`sessionViewJson`),
+        FfiConverterOptionalString.lower(`modelsJson`),
+        FfiConverterOptionalString.lower(`capabilitiesJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Presenter contract version shared by Web/Android/iOS.
+         */ fun `presenterContractVersion`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_contract_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * `DraftsOutboxPresenter` JSON from a `SessionView` + optional drafts/outbox.
+         */
+    @Throws(ClientFfiException::class) fun `presenterDraftsOutboxJson`(`sessionViewJson`: kotlin.String, `draftsJson`: kotlin.String?, `outboxJson`: kotlin.String?, `now`: kotlin.Long?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_drafts_outbox_json(
+    
+        
+        FfiConverterString.lower(`sessionViewJson`),
+        FfiConverterOptionalString.lower(`draftsJson`),
+        FfiConverterOptionalString.lower(`outboxJson`),
+        FfiConverterOptionalLong.lower(`now`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `InteractionPresenter` JSON from a `SessionView`.
+         */
+    @Throws(ClientFfiException::class) fun `presenterInteractionJson`(`sessionViewJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_interaction_json(
+    
+        
+        FfiConverterString.lower(`sessionViewJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Decode one `berry-push-v1` envelope: `{payload, route}` JSON.
+         */
+    @Throws(ClientFfiException::class) fun `presenterPushDecodeJson`(`keyBase64`: kotlin.String, `envelopeBase64`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_push_decode_json(
+    
+        
+        FfiConverterString.lower(`keyBase64`),
+        FfiConverterString.lower(`envelopeBase64`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Route a DeepLink URL (optional session/request fallbacks).
+         */
+    @Throws(ClientFfiException::class) fun `presenterPushRouteJson`(`url`: kotlin.String, `sessionId`: kotlin.String?, `requestId`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_push_route_json(
+    
+        
+        FfiConverterString.lower(`url`),
+        FfiConverterOptionalString.lower(`sessionId`),
+        FfiConverterOptionalString.lower(`requestId`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `SidebarViewModel` JSON from `SidebarSessionRow[]` + optional `SidebarParams`.
+         */
+    @Throws(ClientFfiException::class) fun `presenterSidebarJson`(`rowsJson`: kotlin.String, `paramsJson`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_sidebar_json(
+    
+        
+        FfiConverterString.lower(`rowsJson`),
+        FfiConverterOptionalString.lower(`paramsJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Full `TimelineRenderModel` JSON for a `SessionView` JSON.
+         */
+    @Throws(ClientFfiException::class) fun `presenterTimelineModelJson`(`sessionViewJson`: kotlin.String, `maxRows`: kotlin.UInt?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_timeline_model_json(
+    
+        
+        FfiConverterString.lower(`sessionViewJson`),
+        FfiConverterOptionalUInt.lower(`maxRows`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `TurnView` / `PromptWaitView` JSON from a `SessionView`.
+         */
+    @Throws(ClientFfiException::class) fun `presenterTurnViewJson`(`sessionViewJson`: kotlin.String, `now`: kotlin.Long?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(ClientFfiException) { _status ->
+    UniffiLib.uniffi_berry_client_uniffi_fn_func_presenter_turn_view_json(
+    
+        
+        FfiConverterString.lower(`sessionViewJson`),
+        FfiConverterOptionalLong.lower(`now`),_status)
 }
     )
     }

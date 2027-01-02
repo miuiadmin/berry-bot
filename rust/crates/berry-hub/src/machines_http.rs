@@ -69,6 +69,20 @@ pub(crate) struct MachineDto {
     /// Runner host health snapshot (`capabilities.hostHealth`), or null when
     /// the runner has not reported it — never fabricated zeros (`2.2-W0-11`).
     health: Option<Value>,
+    /// A/B runtime slot the connected runner announced in `runner.hello`
+    /// (`a` | `b`, `P12`). Absent on legacy single-binary runners / offline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slot: Option<String>,
+    /// Monotonic generation of the active runtime slot (`P12`), when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation: Option<u64>,
+    /// `active` | `candidate` | `draining` for the connected runtime, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    /// In-flight turn-job leases held on this machine (`2.2-W1-03` ledger):
+    /// absent when none — never fabricated zeros (`2.2-W0-11`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lease: Option<MachineLeaseDto>,
     /// A `drain` upgrade holds the machine's new prompts for a moment so its
     /// runner can run dry (2026-12-30: the hold had no end, and a machine
     /// with one long turn took no message for an hour and a half). `true`
@@ -87,6 +101,30 @@ pub(crate) struct MachineBuildDto {
     platform: String,
     version: String,
     sha256: String,
+}
+
+/// In-flight turn leases on one machine: how many jobs currently hold a
+/// machine slot + session lease, and the latest lease deadline (hub clock ms).
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MachineLeaseDto {
+    in_flight: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lease_expires_at: Option<i64>,
+}
+
+/// Summarize the machine's in-flight jobs; `None` when there are none.
+pub(crate) fn lease_dto(jobs: &[berry_protocol::admission::TurnJob]) -> Option<MachineLeaseDto> {
+    if jobs.is_empty() {
+        return None;
+    }
+    Some(MachineLeaseDto {
+        in_flight: jobs.len() as u32,
+        lease_expires_at: jobs
+            .iter()
+            .filter_map(|job| job.state.lease_expires_at_ms())
+            .max(),
+    })
 }
 
 fn host_health_from_capabilities(capabilities: &Option<Value>) -> Option<Value> {
@@ -123,6 +161,10 @@ impl From<MachineRow> for MachineDto {
             updated_at: row.updated_at,
             runner_build: None,
             health,
+            slot: None,
+            generation: None,
+            role: None,
+            lease: None,
             draining: false,
             draining_until: None,
         }
@@ -133,15 +175,46 @@ impl From<MachineRow> for MachineDto {
 /// whether a `drain` upgrade is holding its prompts.
 async fn with_runner_builds(state: &AppState, machines: Vec<MachineDto>) -> Vec<MachineDto> {
     let builds = crate::runner_builds::builds_of_connected(state).await;
-    machines
-        .into_iter()
-        .map(|mut machine| {
-            machine.runner_build = builds.get(&machine.id).cloned().map(MachineBuildDto::from);
-            machine.draining_until = state.machine_drain_deadline(&machine.id);
-            machine.draining = machine.draining_until.is_some();
-            machine
-        })
-        .collect()
+    struct RuntimeIdentity {
+        slot: Option<String>,
+        generation: Option<u64>,
+        role: Option<String>,
+    }
+    let runtime_identity: HashMap<String, RuntimeIdentity> = {
+        let runners = state.runners.read().await;
+        runners
+            .iter()
+            .map(|(machine_id, handle)| {
+                (
+                    machine_id.clone(),
+                    RuntimeIdentity {
+                        slot: handle.slot.clone(),
+                        generation: handle.generation,
+                        role: Some(handle.role.clone()).filter(|role| !role.is_empty()),
+                    },
+                )
+            })
+            .collect()
+    };
+    let mut enriched = Vec::with_capacity(machines.len());
+    for mut machine in machines {
+        machine.runner_build = builds.get(&machine.id).cloned().map(MachineBuildDto::from);
+        machine.draining_until = state.machine_drain_deadline(&machine.id);
+        machine.draining = machine.draining_until.is_some();
+        if let Some(identity) = runtime_identity.get(&machine.id) {
+            machine.slot = identity.slot.clone();
+            machine.generation = identity.generation;
+            machine.role = identity.role.clone();
+        }
+        machine.lease = state
+            .store
+            .list_in_flight_turn_jobs_for_machine(&machine.id)
+            .await
+            .ok()
+            .and_then(|jobs| lease_dto(&jobs));
+        enriched.push(machine);
+    }
+    enriched
 }
 
 #[derive(Debug, Serialize)]
@@ -508,5 +581,52 @@ mod tests {
                 .unwrap();
         assert!(without.as_object().unwrap().contains_key("health"));
         assert!(without["health"].is_null());
+    }
+
+    #[test]
+    fn lease_dto_counts_in_flight_jobs_and_takes_latest_lease_deadline() {
+        use berry_protocol::admission::{TurnJob, TurnJobClass, TurnJobState};
+
+        let job = |id: &str, state: TurnJobState| TurnJob {
+            job_id: id.into(),
+            session_id: "s1".into(),
+            prompt_message_id: None,
+            command_id: None,
+            class: TurnJobClass::Interactive,
+            turn_id: None,
+            attempt: 1,
+            revision: 1,
+            queued_at_ms: 1,
+            first_leased_at_ms: Some(1),
+            state,
+        };
+        assert_eq!(lease_dto(&[]), None);
+        let jobs = vec![
+            job(
+                "j1",
+                TurnJobState::Leased {
+                    lease_id: "l1".into(),
+                    conn_id: Some(1),
+                    leased_at_ms: 1,
+                    lease_expires_at_ms: 91,
+                },
+            ),
+            job(
+                "j2",
+                TurnJobState::Running {
+                    lease_id: "l2".into(),
+                    conn_id: Some(1),
+                    started_at_ms: 2,
+                    last_progress_at_ms: Some(3),
+                    lease_expires_at_ms: 181,
+                },
+            ),
+        ];
+        let lease = lease_dto(&jobs).expect("in-flight lease summary");
+        assert_eq!(lease.in_flight, 2);
+        assert_eq!(lease.lease_expires_at, Some(181));
+        let serialized = serde_json::to_value(&lease).unwrap();
+        assert_eq!(serialized["inFlight"], 2);
+        assert_eq!(serialized["leaseExpiresAt"], 181);
     }
 }

@@ -3,6 +3,9 @@ package app.berry.companion.feature.directorybrowser
 import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.MachineDirectoryEntry
 import app.berry.protocol.wire.MachineListDirectoryResponse
+import app.berry.protocol.wire.AuthorizationGuide
+import app.berry.protocol.wire.PermissionDenial
+import app.berry.data.api.ApiError
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -40,6 +43,10 @@ data class RemoteDirectoryBrowserState(
     val loading: Boolean = false,
     val error: String? = null,
     val includeHidden: Boolean = false,
+    /** Stable machine refusal code (`permission_denied`, …) when the listing failed with one. */
+    val errorCode: String? = null,
+    /** OS authorization guidance when [errorCode] is `permission_denied` (`2.2-W0-09` P8). */
+    val authorizationGuide: AuthorizationGuide? = null,
 ) {
     val machine: Machine?
         get() = machineId?.let { id -> machines.firstOrNull { it.id == id } }
@@ -305,6 +312,8 @@ class RemoteDirectoryBrowserController(
                 entries = emptyList(),
                 loading = false,
                 error = null,
+                errorCode = null,
+                authorizationGuide = null,
             )
         }
         correctRoot()
@@ -339,7 +348,7 @@ class RemoteDirectoryBrowserController(
         loadJob?.cancel()
         val currentRequest = ++requestVersion
         val includeHidden = current.includeHidden
-        mutableState.update { it.copy(loading = true, error = null) }
+        mutableState.update { it.copy(loading = true, error = null, errorCode = null, authorizationGuide = null) }
         loadJob = scope.launch {
             val response = try {
                 listDirectory(targetMachineId, path, includeHidden)
@@ -347,12 +356,48 @@ class RemoteDirectoryBrowserController(
                 throw cancellation
             } catch (error: Exception) {
                 if (requestVersion != currentRequest) return@launch
-                mutableState.update { it.copy(loading = false, error = error.message ?: fallbackError) }
+                val apiError = error as? ApiError
+                val parsed = PermissionDenial.parse(apiError?.body)
+                val code = apiError?.code ?: parsed?.code
+                val message = error.message ?: fallbackError
+                val guide = if (code == PermissionDenial.CODE) {
+                    AuthorizationGuide.forPermissionDenied(
+                        platform = mutableState.value.machine?.metadata?.platform,
+                        message = parsed?.message ?: message,
+                        path = parsed?.path,
+                    )
+                } else {
+                    null
+                }
+                mutableState.update {
+                    it.copy(
+                        loading = false,
+                        error = message,
+                        errorCode = code,
+                        authorizationGuide = guide,
+                    )
+                }
                 return@launch
             }
             if (requestVersion != currentRequest) return@launch
             if (!response.success) {
-                mutableState.update { it.copy(loading = false, error = response.error ?: fallbackError) }
+                val message = response.error ?: fallbackError
+                val guide = if (response.code == PermissionDenial.CODE) {
+                    AuthorizationGuide.forPermissionDenied(
+                        platform = mutableState.value.machine?.metadata?.platform,
+                        message = message,
+                    )
+                } else {
+                    null
+                }
+                mutableState.update {
+                    it.copy(
+                        loading = false,
+                        error = message,
+                        errorCode = response.code,
+                        authorizationGuide = guide,
+                    )
+                }
                 return@launch
             }
             val roots = mutableState.value.roots
@@ -360,6 +405,8 @@ class RemoteDirectoryBrowserController(
                 it.copy(
                     loading = false,
                     error = null,
+                    errorCode = null,
+                    authorizationGuide = null,
                     path = path,
                     selectedRoot = roots.filter { root -> RemoteDirectoryPath.isWithinRoot(path, root) }.maxByOrNull { root -> root.length },
                     breadcrumbs = breadcrumbs(path, roots),

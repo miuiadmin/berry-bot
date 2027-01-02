@@ -22,6 +22,13 @@ data class Machine(
     val runnerState: RunnerState? = null,
     val runnerStateVersion: Long,
     val health: MachineHealth? = null,
+    /** The build the connected runner is on (`MachineDto.runnerBuild`); null when unknown/offline. */
+    val runnerBuild: MachineBuild? = null,
+    /** In-flight turn-job leases on this machine (`MachineDto.lease`); null when none/unknown. */
+    val lease: MachineLease? = null,
+    /** A `drain` upgrade currently holds the machine's new prompts until [drainingUntil]. */
+    val draining: Boolean = false,
+    val drainingUntil: Long? = null,
 )
 
 /** `MachineMetadataSchema`. */
@@ -37,6 +44,17 @@ data class MachineMetadata(
     val workspaceRoots: List<String>? = null,
     /** Machine-scoped RPC capability ids this runner registers. */
     val capabilities: List<String>? = null,
+    /**
+     * The build this runner runs (commit short hash / build label), kept apart
+     * from the display version (`MachineMetadataSchema.runnerBuild`).
+     */
+    val runnerBuild: String? = null,
+    /** A/B runtime slot announced in `runner.hello` (`a` | `b`; P12). */
+    val slot: String? = null,
+    /** Monotonic generation of that slot (`P12`). */
+    val generation: Long? = null,
+    /** `active` | `candidate` | `draining` (`P12`). */
+    val role: String? = null,
     @Serializable(with = LenientEpochMs::class)
     val startedCliMtimeMs: Long? = null,
     @Serializable(with = LenientEpochMs::class)
@@ -88,6 +106,52 @@ data class MachineHealth(
     /** Space available to unprivileged users (`df` "Avail"). */
     val diskAvailableBytes: Double? = null,
 )
+
+/**
+ * `MachineDto.runnerBuild` — the build record the hub resolved for the
+ * connected runner (`GET /api/v1/machines`, camelCase).
+ */
+@Serializable
+data class MachineBuild(
+    val id: String,
+    val platform: String,
+    val version: String,
+    val sha256: String,
+)
+
+/**
+ * `MachineDto.lease` — the in-flight turn-job leases held on a machine
+ * (`turn_jobs` ledger). Absent when the machine holds none; never fabricated.
+ */
+@Serializable
+data class MachineLease(
+    val inFlight: Int,
+    val leaseExpiresAt: Long? = null,
+)
+
+/**
+ * `SlotStatus` twin of Web's `MachineCardViewModel.slot`: the A/B slot,
+ * generation and role the machine's metadata carries (P12). Every piece is
+ * optional — an older runner or legacy single-binary host reports none.
+ */
+data class MachineSlotStatus(
+    val slot: String? = null,
+    val generation: Long? = null,
+    val role: String? = null,
+) {
+    val hasValue: Boolean get() = slot != null || generation != null || role != null
+
+    companion object {
+        fun of(machine: Machine): MachineSlotStatus {
+            val metadata = machine.metadata ?: return MachineSlotStatus()
+            return MachineSlotStatus(
+                slot = metadata.slot?.takeIf { it.isNotBlank() },
+                generation = metadata.generation,
+                role = metadata.role?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+}
 
 /**
  * `MACHINE_DISPLAY_NAME_MAX_LENGTH` (`shared/src/apiTypes.ts`) — enforced by
