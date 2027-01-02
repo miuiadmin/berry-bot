@@ -15,7 +15,7 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/search", axum::routing::get(search))
+        .route(berry_tools::routes::SEARCH, axum::routing::get(search))
         .route(
             "/api/v1/sessions/{id}/messages/search",
             axum::routing::get(search_session_messages),

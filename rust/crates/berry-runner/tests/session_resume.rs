@@ -411,6 +411,95 @@ async fn a_warm_dsh_session_runs_its_next_turn_on_the_same_process() {
 }
 
 #[tokio::test]
+async fn warm_dsh_turn_two_berry_ask_is_attributed_to_turn_two() {
+    use berry_protocol::SessionTools;
+    use berry_runner::question::QuestionBroker;
+    let dir = temp_dir("dsh-warm-ask-tool-sock");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let broker = Arc::new(QuestionBroker::new());
+    let spec = spec_with(&dir, "dsh", "--resume --ask-tool-sock");
+    let runner = Arc::new(
+        runner_on("sess-warm-ask", &dir, adapter_for(&spec))
+            .with_state(store)
+            .with_questions(broker.clone()),
+    );
+    runner.apply_prompt_tools(Some(SessionTools {
+        tool_token: "t0k3n".into(),
+        title_per_turn: false,
+        title_tool: false,
+    }));
+    berry_runner::bot_launch::set_hub_url("wss://hub.example/ws/v1/runner?token=x");
+
+    for (turn, prompt) in [("turn_1", "hi"), ("turn_2", "again")] {
+        let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+        let sink = events.clone();
+        let r = runner.clone();
+        let turn_owned = turn.to_string();
+        let handle = tokio::spawn(async move {
+            r.run_prompt(
+                turn_owned,
+                prompt.to_string(),
+                None,
+                CancellationToken::new(),
+                move |event| sink.lock().unwrap().push(event),
+            )
+            .await
+        });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        let (request_id, event_turn) = loop {
+            let asked = events
+                .lock()
+                .unwrap()
+                .iter()
+                .find_map(|event| match &event.payload {
+                    BerryEventPayload::QuestionRequested { question } => {
+                        Some((question.request_id.clone(), question.turn_id.clone()))
+                    }
+                    _ => None,
+                });
+            if let Some(asked) = asked {
+                break asked;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no berry ask question reached the broker on {turn}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        };
+        assert_eq!(
+            event_turn.as_deref(),
+            Some(turn),
+            "berry ask on warm {turn} carried the wrong turn_id"
+        );
+        assert!(
+            broker
+                .resolve(
+                    "sess-warm-ask",
+                    &request_id,
+                    Some(serde_json::json!({"answer": turn}))
+                )
+                .await
+        );
+        let outcome = handle.await.unwrap();
+        assert_eq!(outcome.outcome, "completed", "{outcome:?}");
+    }
+
+    let calls = read_jsonl(&dir.join("rpc.jsonl"));
+    let methods = methods_of(&calls);
+    assert_eq!(methods.iter().filter(|m| **m == "session/new").count(), 1);
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/prompt").count(),
+        2
+    );
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/resume").count(),
+        0,
+        "warm process reused for turn 2: {methods:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_warm_dsh_session_keeps_its_bridges_and_stream_events_across_turns() {
     use berry_protocol::BerryEventPayload;
     let dir = temp_dir("dsh-warm-bridges");

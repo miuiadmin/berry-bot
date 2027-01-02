@@ -21,7 +21,10 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/machines", axum::routing::get(list_machines))
+        .route(
+            berry_tools::routes::MACHINES,
+            axum::routing::get(list_machines),
+        )
         .route(
             "/api/v1/machines/{id}",
             axum::routing::get(get_machine).patch(crate::session_ops::patch_machine),

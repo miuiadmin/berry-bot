@@ -1,4 +1,4 @@
-//! Fine-grained capability & approval policy for Berry MCP tools (Wave 4 / T1-4).
+//! Fine-grained capability & approval policy for Berry tools (Wave 4 / T1-4).
 
 use std::collections::BTreeSet;
 
@@ -23,7 +23,7 @@ pub enum SessionKind {
     Worker,
 }
 
-/// Fine-grained capabilities minted into a session's MCP token.
+/// Fine-grained capabilities minted into a session's tool token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
@@ -44,6 +44,7 @@ pub enum Capability {
     LocalSkills,
     LocalMedia,
     LocalFilesRead,
+    LocalHealth,
 }
 
 /// Approval requirement derived centrally from tool annotations + session kind
@@ -86,6 +87,7 @@ impl CapabilitySet {
                 LocalSkills,
                 LocalMedia,
                 LocalFilesRead,
+                LocalHealth,
             ],
             SessionKind::BotHome => &[
                 SelfRead,
@@ -105,6 +107,7 @@ impl CapabilitySet {
                 LocalSkills,
                 LocalMedia,
                 LocalFilesRead,
+                LocalHealth,
             ],
             SessionKind::Worker => &[
                 SelfRead,
@@ -113,6 +116,7 @@ impl CapabilitySet {
                 PeerList,
                 LocalSkills,
                 LocalMedia,
+                LocalHealth,
             ],
         };
         Self {

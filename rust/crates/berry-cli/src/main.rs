@@ -319,7 +319,7 @@ async fn invoke_tool(cli: &Cli, tool: &str, args: Value, session_id: Option<Stri
     };
     let client = reqwest::Client::new();
     let res = client
-        .post(format!("{hub}/api/v1/tools/call"))
+        .post(format!("{hub}{}", berry_tools::routes::TOOLS_CALL))
         .bearer_auth(&token)
         .json(&json!({
             "tool": tool,
@@ -554,7 +554,7 @@ async fn main() -> ExitCode {
                 Ok((hub, token)) => {
                     let client = reqwest::Client::new();
                     match client
-                        .get(format!("{hub}/api/v1/tools/catalog"))
+                        .get(format!("{hub}{}", berry_tools::routes::TOOLS_CATALOG))
                         .bearer_auth(&token)
                         .send()
                         .await
@@ -603,14 +603,20 @@ async fn main() -> ExitCode {
         Commands::Peer { action } => {
             match action {
                 PeerCommands::List { limit } => {
-                    invoke_tool(&cli, "list_peers", json!({"limit": limit}), None).await
+                    invoke_tool(
+                        &cli,
+                        berry_tools::names::LIST_PEERS,
+                        json!({"limit": limit}),
+                        None,
+                    )
+                    .await
                 }
                 PeerCommands::Inspect {
                     session_id_prefix,
                     message_limit,
                 } => invoke_tool(
                     &cli,
-                    "inspect_peer",
+                    berry_tools::names::INSPECT_PEER,
                     json!({"sessionIdPrefix": session_id_prefix, "messageLimit": message_limit}),
                     None,
                 )
@@ -621,7 +627,7 @@ async fn main() -> ExitCode {
                 } => {
                     invoke_tool(
                         &cli,
-                        "ping_peer",
+                        berry_tools::names::PING_PEER,
                         json!({"sessionIdPrefix": session_id_prefix, "message": message}),
                         None,
                     )
@@ -637,7 +643,7 @@ async fn main() -> ExitCode {
                 } => {
                     invoke_tool(
                         &cli,
-                        "spawn_peer",
+                        berry_tools::names::SPAWN_PEER,
                         json!({
                             "message": message,
                             "name": name,
@@ -655,7 +661,7 @@ async fn main() -> ExitCode {
         Commands::Notify { message, title } => {
             invoke_tool(
                 &cli,
-                "notify",
+                berry_tools::names::NOTIFY,
                 json!({"message": message, "title": title}),
                 None,
             )
@@ -663,36 +669,60 @@ async fn main() -> ExitCode {
         }
         Commands::Session { action } => match action {
             SessionCommands::Title { title } => {
-                invoke_tool(&cli, "change_title", json!({"title": title}), None).await
+                invoke_tool(
+                    &cli,
+                    berry_tools::names::CHANGE_TITLE,
+                    json!({"title": title}),
+                    None,
+                )
+                .await
             }
-            SessionCommands::Jobs => invoke_tool(&cli, "session_job", json!({}), None).await,
+            SessionCommands::Jobs => {
+                invoke_tool(&cli, berry_tools::names::SESSION_JOB, json!({}), None).await
+            }
         },
         Commands::Search { query, limit } => {
             invoke_tool(
                 &cli,
-                "session_search",
+                berry_tools::names::SESSION_SEARCH,
                 json!({"query": query, "limit": limit}),
                 None,
             )
             .await
         }
-        Commands::Machines => invoke_tool(&cli, "list_machines", json!({}), None).await,
+        Commands::Machines => {
+            invoke_tool(&cli, berry_tools::names::LIST_MACHINES, json!({}), None).await
+        }
         Commands::Goal { action, objective } => {
             invoke_tool(
                 &cli,
-                "goal",
+                berry_tools::names::GOAL,
                 json!({"action": action, "objective": objective}),
                 None,
             )
             .await
         }
         Commands::Tasks { action } => {
-            invoke_tool(&cli, "session_task", json!({"action": action}), None).await
+            invoke_tool(
+                &cli,
+                berry_tools::names::SESSION_TASK,
+                json!({"action": action}),
+                None,
+            )
+            .await
         }
         Commands::Skill { action } => match action {
-            SkillCommands::List => invoke_tool(&cli, "skill_list", json!({}), None).await,
+            SkillCommands::List => {
+                invoke_tool(&cli, berry_tools::names::SKILL_LIST, json!({}), None).await
+            }
             SkillCommands::Lookup { name } => {
-                invoke_tool(&cli, "skill_lookup", json!({"name": name}), None).await
+                invoke_tool(
+                    &cli,
+                    berry_tools::names::SKILL_LOOKUP,
+                    json!({"name": name}),
+                    None,
+                )
+                .await
             }
         },
         Commands::Plugin { action } => match action {
@@ -715,14 +745,14 @@ async fn main() -> ExitCode {
             if !options.is_empty() {
                 args["options"] = json!(options);
             }
-            invoke_tool(&cli, "ask_user_question", args, None).await
+            invoke_tool(&cli, berry_tools::names::ASK_USER_QUESTION, args, None).await
         }
         Commands::DisplayImage { path, title } => {
             let mut args = json!({ "path": path });
             if let Some(t) = title {
                 args["title"] = json!(t);
             }
-            invoke_tool(&cli, "display_image", args, None).await
+            invoke_tool(&cli, berry_tools::names::DISPLAY_IMAGE, args, None).await
         }
         Commands::SendFile {
             path,
@@ -744,7 +774,7 @@ async fn main() -> ExitCode {
             if let Some(ttl) = ttl_seconds {
                 args["ttlSeconds"] = json!(ttl);
             }
-            invoke_tool(&cli, "local/send_file", args, None).await
+            invoke_tool(&cli, berry_tools::names::SEND_FILE, args, None).await
         }
         Commands::File { action } => match action {
             FileCommands::Put {
@@ -763,14 +793,14 @@ async fn main() -> ExitCode {
                 if let Some(ttl) = ttl_seconds {
                     args["ttlSeconds"] = json!(ttl);
                 }
-                invoke_tool(&cli, "local/file_put", args, None).await
+                invoke_tool(&cli, berry_tools::names::FILE_PUT, args, None).await
             }
             FileCommands::Get { file_id, out } => {
                 let mut args = json!({ "fileId": file_id });
                 if let Some(o) = out {
                     args["out"] = json!(o);
                 }
-                invoke_tool(&cli, "local/file_get", args, None).await
+                invoke_tool(&cli, berry_tools::names::FILE_GET, args, None).await
             }
             FileCommands::Ls {
                 session_id,
@@ -787,13 +817,13 @@ async fn main() -> ExitCode {
                 if let Some(l) = limit {
                     args["limit"] = json!(l);
                 }
-                invoke_tool(&cli, "local/file_ls", args, None).await
+                invoke_tool(&cli, berry_tools::names::FILE_LS, args, None).await
             }
         },
         Commands::Find { query, limit } => {
             invoke_tool(
                 &cli,
-                "local/search_files",
+                berry_tools::names::SEARCH_FILES,
                 json!({"query": query, "limit": limit}),
                 None,
             )
@@ -802,7 +832,7 @@ async fn main() -> ExitCode {
         Commands::Grep { query, limit } => {
             invoke_tool(
                 &cli,
-                "local/search_content",
+                berry_tools::names::SEARCH_CONTENT,
                 json!({"query": query, "limit": limit}),
                 None,
             )
@@ -869,7 +899,7 @@ mod tests {
             Commands::Machines
         ));
         assert!(matches!(
-            Cli::try_parse_from(["berry", "goal", "--action", "get"])
+            Cli::try_parse_from(["berry", berry_tools::names::GOAL, "--action", "get"])
                 .unwrap()
                 .command,
             Commands::Goal { .. }
@@ -932,5 +962,38 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn every_cli_tool_shortcut_names_a_berry_tools_catalog_entry() {
+        for name in [
+            berry_tools::names::CHANGE_TITLE,
+            berry_tools::names::NOTIFY,
+            berry_tools::names::LIST_PEERS,
+            berry_tools::names::INSPECT_PEER,
+            berry_tools::names::PING_PEER,
+            berry_tools::names::SPAWN_PEER,
+            berry_tools::names::SESSION_JOB,
+            berry_tools::names::SESSION_TASK,
+            berry_tools::names::LIST_MACHINES,
+            berry_tools::names::SESSION_SEARCH,
+            berry_tools::names::GOAL,
+            berry_tools::names::SKILL_LOOKUP,
+            berry_tools::names::SKILL_LIST,
+            berry_tools::names::DISPLAY_IMAGE,
+            berry_tools::names::ASK_USER_QUESTION,
+            berry_tools::names::SEND_FILE,
+            berry_tools::names::FILE_PUT,
+            berry_tools::names::FILE_GET,
+            berry_tools::names::FILE_LS,
+            berry_tools::names::SEARCH_FILES,
+            berry_tools::names::SEARCH_CONTENT,
+            berry_tools::names::LOCAL_PING,
+        ] {
+            assert!(
+                berry_tools::lookup_tool(name).is_some(),
+                "CLI shortcut references unregistered tool {name}"
+            );
+        }
     }
 }

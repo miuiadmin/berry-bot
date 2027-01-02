@@ -15,7 +15,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,7 +28,10 @@ pub struct ToolTransportConfig {
     pub hub_origin: String,
     pub session_token: String,
     pub cwd: Option<PathBuf>,
-    pub turn_id: Option<String>,
+    /// Shared with the adapter's warm-process state: the turn id is updated
+    /// at the start of every warm turn so `berry ask` events stay attributed
+    /// to the turn that asked (`2.2-W2-01`).
+    pub turn_id: Arc<Mutex<String>>,
     pub questions: Option<Arc<crate::question::QuestionBroker>>,
     pub events: Option<crate::adapter::EventSink>,
 }
@@ -82,6 +85,20 @@ pub fn maybe_spawn_for_turn_with_events(
     ctx: &crate::adapter::TurnContext,
     events: Option<crate::adapter::EventSink>,
 ) -> Option<ToolTransportHandle> {
+    maybe_spawn_for_turn_with_events_and_turn_id(
+        ctx,
+        events,
+        Arc::new(Mutex::new(ctx.turn_id.clone())),
+    )
+}
+
+/// Same as [`maybe_spawn_for_turn_with_events`] while sharing the adapter's
+/// per-turn id cell (warm ACP/DSH processes update it before each turn).
+pub fn maybe_spawn_for_turn_with_events_and_turn_id(
+    ctx: &crate::adapter::TurnContext,
+    events: Option<crate::adapter::EventSink>,
+    turn_id: Arc<Mutex<String>>,
+) -> Option<ToolTransportHandle> {
     #[cfg(unix)]
     {
         let hub_origin = crate::bot_launch::hub_url().filter(|h| !h.is_empty())?;
@@ -97,7 +114,7 @@ pub fn maybe_spawn_for_turn_with_events(
             hub_origin: hub_origin.to_string(),
             session_token,
             cwd: ctx.cwd.clone(),
-            turn_id: Some(ctx.turn_id.clone()),
+            turn_id,
             questions: ctx.questions.clone(),
             events,
         };
@@ -115,7 +132,7 @@ pub fn maybe_spawn_for_turn_with_events(
     }
     #[cfg(not(unix))]
     {
-        let _ = (ctx, events);
+        let _ = (ctx, events, turn_id);
         None
     }
 }
@@ -273,15 +290,23 @@ async fn handle_unix_client(
 
 #[cfg(unix)]
 fn runner_local_catalog_tools() -> Vec<Value> {
-    vec![
-        json!({"name": "local/ping", "site": "local", "description": "Health-check the local Unix ToolTransport socket"}),
-        json!({"name": "local/skill_list", "site": "local", "description": "List workspace and user Berry skills locally with zero Hub round-trip"}),
-        json!({"name": "local/skill_lookup", "site": "local", "description": "Read a Berry skill body locally with zero Hub round-trip"}),
-        json!({"name": "local/search_files", "site": "local", "description": "Search workspace file paths locally"}),
-        json!({"name": "local/search_content", "site": "local", "description": "Bounded workspace content search locally"}),
-        json!({"name": "local/display_image", "site": "local", "description": "Validate and display a local image file to the user"}),
-        json!({"name": "local/ask_user_question", "site": "local", "description": "Ask the human user a structured question via QuestionBroker"}),
-    ]
+    berry_tools::specs_in_order(berry_tools::LOCAL_TRANSPORT_TOOL_ORDER)
+        .into_iter()
+        .filter(|spec| spec.site == berry_tools::ExecutionSite::Local)
+        .map(|spec| {
+            let mut entry = json!({
+                "name": spec.transport_name(),
+                "site": "local",
+                "description": spec.description,
+                "inputSchema": spec.input_schema(),
+                "annotations": spec.annotations,
+            });
+            if let Some(schema) = entry.get_mut("inputSchema") {
+                schema["additionalProperties"] = json!(false);
+            }
+            entry
+        })
+        .collect()
 }
 
 #[cfg(unix)]
@@ -295,7 +320,7 @@ async fn dispatch_request(
         "catalog" => {
             let local_tools = runner_local_catalog_tools();
             match http
-                .get(format!("{hub}/api/v1/tools/catalog"))
+                .get(format!("{hub}{}", berry_tools::routes::TOOLS_CATALOG))
                 .bearer_auth(&cfg.session_token)
                 .send()
                 .await
@@ -335,205 +360,219 @@ async fn dispatch_request(
         }
         "call" => {
             let tool = req.tool.unwrap_or_default();
-            // Explicit Runner-local execution site (`local/*`): handled locally
-            // with zero Hub round-trip.
-            if tool == "local/ping" {
-                return SocketResponse {
-                    http_status: 200,
-                    body: json!({
-                        "status": "ok",
-                        "site": "local",
-                        "sessionId": cfg.session_id,
-                    }),
-                };
-            }
-            if tool == "local/skill_list" || tool == "skill_list" {
-                let Some(cwd_path) = cfg.cwd.as_deref() else {
-                    return SocketResponse {
-                        http_status: 200,
-                        body: json!({
-                            "status": "ok",
-                            "site": "local",
-                            "cwd": "",
-                            "skills": [],
-                        }),
-                    };
-                };
-                let agent = req
-                    .args
-                    .get("agent")
-                    .and_then(Value::as_str)
-                    .unwrap_or("claude");
-                let skills = crate::local::skills(cwd_path, agent);
-                return SocketResponse {
-                    http_status: 200,
-                    body: json!({
-                        "status": "ok",
-                        "site": "local",
-                        "cwd": cwd_path.display().to_string(),
-                        "skills": skills,
-                    }),
-                };
-            }
-            if tool == "local/skill_lookup" || tool == "skill_lookup" {
-                let name = req
-                    .args
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or("");
-                let Some(cwd_path) = cfg.cwd.as_deref() else {
-                    return SocketResponse {
-                        http_status: 404,
-                        body: json!({"status": "error", "error": {"code": "no_cwd", "message": "session has no cwd"}}),
-                    };
-                };
-                let agent = req
-                    .args
-                    .get("agent")
-                    .and_then(Value::as_str)
-                    .unwrap_or("claude");
-                let skills = crate::local::skills(cwd_path, agent);
-                let Some(found) = skills.into_iter().find(|s| s.name == name) else {
-                    return SocketResponse {
-                        http_status: 404,
-                        body: json!({"status": "error", "error": {"code": "skill_not_found", "message": format!("skill not found: {name}")}}),
-                    };
-                };
-                match crate::local::read_file(std::path::Path::new(&found.path), cwd_path, agent) {
-                    Ok(file) => {
+            let canonical = berry_tools::lookup_transport_tool(&tool);
+            let local_name = canonical
+                .filter(|spec| spec.site == berry_tools::ExecutionSite::Local)
+                .map(|spec| spec.name)
+                .or_else(|| {
+                    tool.strip_prefix("local/").and_then(|short| {
+                        berry_tools::local_lookup_tool(short).map(|spec| spec.name)
+                    })
+                });
+            if let Some(local_name) = local_name {
+                match local_name {
+                    berry_tools::names::LOCAL_PING => {
                         return SocketResponse {
                             http_status: 200,
                             body: json!({
                                 "status": "ok",
                                 "site": "local",
-                                "name": found.name,
-                                "path": found.path,
-                                "content": file.content,
-                                "truncated": file.truncated,
+                                "sessionId": cfg.session_id,
                             }),
                         };
                     }
-                    Err(err) => {
+                    berry_tools::names::SKILL_LIST => {
+                        let Some(cwd_path) = cfg.cwd.as_deref() else {
+                            return SocketResponse {
+                                http_status: 200,
+                                body: json!({
+                                    "status": "ok",
+                                    "site": "local",
+                                    "cwd": "",
+                                    "skills": [],
+                                }),
+                            };
+                        };
+                        let agent = req
+                            .args
+                            .get("agent")
+                            .and_then(Value::as_str)
+                            .unwrap_or("claude");
+                        let skills = crate::local::skills(cwd_path, agent);
                         return SocketResponse {
-                            http_status: 404,
-                            body: json!({"status": "error", "error": {"code": err.code, "message": err.message}}),
+                            http_status: 200,
+                            body: json!({
+                                "status": "ok",
+                                "site": "local",
+                                "cwd": cwd_path.display().to_string(),
+                                "skills": skills,
+                            }),
                         };
                     }
+                    berry_tools::names::SKILL_LOOKUP => {
+                        let name = req
+                            .args
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("");
+                        let Some(cwd_path) = cfg.cwd.as_deref() else {
+                            return SocketResponse {
+                                http_status: 404,
+                                body: json!({"status": "error", "error": {"code": "no_cwd", "message": "session has no cwd"}}),
+                            };
+                        };
+                        let agent = req
+                            .args
+                            .get("agent")
+                            .and_then(Value::as_str)
+                            .unwrap_or("claude");
+                        let skills = crate::local::skills(cwd_path, agent);
+                        let Some(found) = skills.into_iter().find(|s| s.name == name) else {
+                            return SocketResponse {
+                                http_status: 404,
+                                body: json!({"status": "error", "error": {"code": "skill_not_found", "message": format!("skill not found: {name}")}}),
+                            };
+                        };
+                        match crate::local::read_file(
+                            std::path::Path::new(&found.path),
+                            cwd_path,
+                            agent,
+                        ) {
+                            Ok(file) => {
+                                return SocketResponse {
+                                    http_status: 200,
+                                    body: json!({
+                                        "status": "ok",
+                                        "site": "local",
+                                        "name": found.name,
+                                        "path": found.path,
+                                        "content": file.content,
+                                        "truncated": file.truncated,
+                                    }),
+                                };
+                            }
+                            Err(err) => {
+                                return SocketResponse {
+                                    http_status: 404,
+                                    body: json!({"status": "error", "error": {"code": err.code, "message": err.message}}),
+                                };
+                            }
+                        }
+                    }
+                    berry_tools::names::SEARCH_CONTENT => {
+                        let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
+                        let limit =
+                            req.args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                        let (matches, truncated) = match cfg.cwd.as_deref() {
+                            Some(cwd_path) => bounded_search_content(cwd_path, query, limit),
+                            None => (Vec::new(), false),
+                        };
+                        return SocketResponse {
+                            http_status: 200,
+                            body: json!({
+                                "status": "ok",
+                                "site": "local",
+                                "query": query,
+                                "matches": matches,
+                                "truncated": truncated,
+                            }),
+                        };
+                    }
+                    berry_tools::names::SEARCH_FILES => {
+                        let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
+                        let limit = req
+                            .args
+                            .get("limit")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(50)
+                            .clamp(1, 200) as usize;
+                        let paths = match cfg.cwd.as_deref() {
+                            Some(cwd_path) => crate::local::search_files(cwd_path, query, limit),
+                            None => Vec::new(),
+                        };
+                        return SocketResponse {
+                            http_status: 200,
+                            body: json!({
+                                "status": "ok",
+                                "site": "local",
+                                "paths": paths,
+                            }),
+                        };
+                    }
+                    berry_tools::names::DISPLAY_IMAGE => {
+                        return handle_local_display_image(&req.args, cfg).await;
+                    }
+                    berry_tools::names::SEND_FILE
+                    | berry_tools::names::FILE_PUT
+                    | berry_tools::names::FILE_GET
+                    | berry_tools::names::FILE_LS => {
+                        let cwd = cfg
+                            .cwd
+                            .as_deref()
+                            .unwrap_or_else(|| std::path::Path::new("."));
+                        let result = match local_name {
+                            berry_tools::names::SEND_FILE => {
+                                crate::file_transfer::tool_send_file(
+                                    hub,
+                                    &cfg.session_token,
+                                    cwd,
+                                    &req.args,
+                                )
+                                .await
+                            }
+                            berry_tools::names::FILE_PUT => {
+                                crate::file_transfer::tool_file_put(
+                                    hub,
+                                    &cfg.session_token,
+                                    cwd,
+                                    &req.args,
+                                )
+                                .await
+                            }
+                            berry_tools::names::FILE_GET => {
+                                crate::file_transfer::tool_file_get(
+                                    hub,
+                                    &cfg.session_token,
+                                    cwd,
+                                    &req.args,
+                                )
+                                .await
+                            }
+                            _ => {
+                                crate::file_transfer::tool_file_ls(
+                                    hub,
+                                    &cfg.session_token,
+                                    &req.args,
+                                )
+                                .await
+                            }
+                        };
+                        let ok_flag = !result
+                            .get("isError")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        return SocketResponse {
+                            http_status: if ok_flag { 200 } else { 400 },
+                            body: json!({
+                                "status": if ok_flag { "ok" } else { "error" },
+                                "site": "local",
+                                "result": result,
+                            }),
+                        };
+                    }
+                    berry_tools::names::ASK_USER_QUESTION => {
+                        return handle_local_ask_user_question(&req.args, cfg).await;
+                    }
+                    _ => {}
                 }
             }
-            if tool == "local/search_content" || tool == "search_content" {
-                let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
-                let limit = req.args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
-                let (matches, truncated) = match cfg.cwd.as_deref() {
-                    Some(cwd_path) => bounded_search_content(cwd_path, query, limit),
-                    None => (Vec::new(), false),
-                };
-                return SocketResponse {
-                    http_status: 200,
-                    body: json!({
-                        "status": "ok",
-                        "site": "local",
-                        "query": query,
-                        "matches": matches,
-                        "truncated": truncated,
-                    }),
-                };
-            }
-            if tool == "local/display_image" || tool == "display_image" {
-                let cwd = cfg
-                    .cwd
-                    .as_deref()
-                    .unwrap_or_else(|| std::path::Path::new("."));
-                let result = crate::mcp_bridge::display_image(&req.args, cwd);
-                return SocketResponse {
-                    http_status: 200,
-                    body: json!({
-                        "status": "ok",
-                        "site": "local",
-                        "result": result,
-                    }),
-                };
-            }
-            if matches!(
-                tool.as_str(),
-                "local/send_file"
-                    | "send_file"
-                    | "local/file_put"
-                    | "file_put"
-                    | "local/file_get"
-                    | "file_get"
-                    | "local/file_ls"
-                    | "file_ls"
-            ) {
-                let cwd = cfg
-                    .cwd
-                    .as_deref()
-                    .unwrap_or_else(|| std::path::Path::new("."));
-                let short = tool.strip_prefix("local/").unwrap_or(&tool);
-                let result = match short {
-                    "send_file" => {
-                        crate::file_transfer::tool_send_file(
-                            hub,
-                            &cfg.session_token,
-                            cwd,
-                            &req.args,
-                        )
-                        .await
-                    }
-                    "file_put" => {
-                        crate::file_transfer::tool_file_put(hub, &cfg.session_token, cwd, &req.args)
-                            .await
-                    }
-                    "file_get" => {
-                        crate::file_transfer::tool_file_get(hub, &cfg.session_token, cwd, &req.args)
-                            .await
-                    }
-                    _ => {
-                        crate::file_transfer::tool_file_ls(hub, &cfg.session_token, &req.args).await
-                    }
-                };
-                let ok_flag = !result
-                    .get("isError")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                return SocketResponse {
-                    http_status: if ok_flag { 200 } else { 400 },
-                    body: json!({
-                        "status": if ok_flag { "ok" } else { "error" },
-                        "site": "local",
-                        "result": result,
-                    }),
-                };
-            }
-            if tool == "local/ask_user_question" || tool == "ask_user_question" {
-                return handle_local_ask_user_question(&req.args, cfg).await;
-            }
-            if tool == "local/search_files" || tool == "search_files" {
-                let query = req.args.get("query").and_then(Value::as_str).unwrap_or("");
-                let limit = req
-                    .args
-                    .get("limit")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(50)
-                    .clamp(1, 200) as usize;
-                let paths = match cfg.cwd.as_deref() {
-                    Some(cwd_path) => crate::local::search_files(cwd_path, query, limit),
-                    None => Vec::new(),
-                };
-                return SocketResponse {
-                    http_status: 200,
-                    body: json!({
-                        "status": "ok",
-                        "site": "local",
-                        "paths": paths,
-                    }),
-                };
-            }
-            let target_tool = tool.strip_prefix("hub/").unwrap_or(&tool);
+            let target_tool = canonical
+                .map(|spec| spec.name.to_string())
+                .unwrap_or_else(|| tool.strip_prefix("hub/").unwrap_or(&tool).to_string());
             let session_id = req.session_id.or_else(|| Some(cfg.session_id.clone()));
             match http
-                .post(format!("{hub}/api/v1/tools/call"))
+                .post(format!("{hub}{}", berry_tools::routes::TOOLS_CALL))
                 .bearer_auth(&cfg.session_token)
                 .json(&json!({
                     "tool": target_tool,
@@ -565,6 +604,134 @@ async fn dispatch_request(
             http_status: 400,
             body: json!({"status": "error", "code": "unknown_method", "message": format!("unsupported method: {other}")}),
         },
+    }
+}
+
+/// `local/display_image` (`2.2-W2-01`): validate/read the image exactly as
+/// the MCP bridge does, upload it to Hub files (`inline_media`) so the image
+/// is durably addressed by file id, and emit a `artifact.image` event through
+/// the turn's sink (Hub keeps inline fallbacks as a content-addressed file).
+#[cfg(unix)]
+async fn handle_local_display_image(args: &Value, cfg: &ToolTransportConfig) -> SocketResponse {
+    let cwd = cfg
+        .cwd
+        .as_deref()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut result = crate::mcp_bridge::display_image(args, cwd);
+    let is_error = result
+        .get("isError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !is_error {
+        let hub = cfg.hub_origin.trim_end_matches('/');
+        let raw_path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let title = args
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        let candidate = if std::path::Path::new(raw_path).is_absolute() {
+            PathBuf::from(raw_path)
+        } else {
+            cwd.join(raw_path)
+        };
+        let mut uploaded_id: Option<String> = None;
+        if let Ok(path) = std::fs::canonicalize(&candidate)
+            && let Ok(meta) = std::fs::metadata(&path)
+            && meta.is_file()
+        {
+            match crate::file_transfer::upload_local_file(
+                hub,
+                &cfg.session_token,
+                &path,
+                meta.len(),
+                None,
+                "inline_media",
+                title,
+                Some(0),
+            )
+            .await
+            {
+                Ok(dto) => {
+                    if let Some(events) = cfg.events.as_ref() {
+                        let _ = events.send(
+                            crate::adapter::AdapterEvent::new(
+                                berry_protocol::BerryEventPayload::ArtifactImage {
+                                    image_id: dto.file_id.clone(),
+                                    file_name: Some(dto.filename.clone()),
+                                    mime_type: Some(dto.mime.clone()),
+                                    source: Some(json!({
+                                        "type": "file",
+                                        "file_id": dto.file_id.clone(),
+                                        "media_type": dto.mime.clone(),
+                                    })),
+                                    path: Some(path.to_string_lossy().to_string()),
+                                    status: Some("file".to_string()),
+                                },
+                            )
+                            .with_native_type("berry.local.display_image"),
+                        );
+                    }
+                    uploaded_id = Some(dto.file_id.clone());
+                    result["fileId"] = json!(dto.file_id);
+                    result["file"] = serde_json::to_value(&dto).unwrap_or(Value::Null);
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        session_id = %cfg.session_id,
+                        error = %err,
+                        "local/display_image upload failed; emitting inline image event"
+                    );
+                }
+            }
+        }
+        // Hub unreachable / upload refused: still carry the inline image so
+        // the Hub's tool_images path can keep it when the event arrives.
+        if uploaded_id.is_none()
+            && let Some(events) = cfg.events.as_ref()
+            && let Some(blocks) = result.get("content").and_then(Value::as_array)
+            && let Some(block) = blocks
+                .iter()
+                .find(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+            && let Some(data) = block.get("data").and_then(Value::as_str)
+        {
+            let mime = block
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let mut source = json!({ "type": "base64", "data": data });
+            if let Some(mime) = mime.as_deref() {
+                source["media_type"] = json!(mime);
+            }
+            let _ = events.send(
+                crate::adapter::AdapterEvent::new(
+                    berry_protocol::BerryEventPayload::ArtifactImage {
+                        image_id: format!("img_display_{nanos:x}"),
+                        file_name: args
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        mime_type: mime,
+                        source: Some(source),
+                        path: None,
+                        status: Some("inline".to_string()),
+                    },
+                )
+                .with_native_type("berry.local.display_image"),
+            );
+        }
+    }
+    SocketResponse {
+        http_status: if is_error { 400 } else { 200 },
+        body: json!({
+            "status": if is_error { "error" } else { "ok" },
+            "site": "local",
+            "result": result,
+        }),
     }
 }
 
@@ -628,10 +795,15 @@ async fn handle_local_ask_user_question(args: &Value, cfg: &ToolTransportConfig)
         "options": options,
         "multiSelect": multi_select,
     }));
+    let turn_id = {
+        let current = crate::util::lock_or_recover(&cfg.turn_id);
+        let trimmed = current.trim().to_string();
+        (!trimmed.is_empty()).then_some(trimmed)
+    };
     let record = berry_protocol::QuestionRecord {
         request_id: request_id.clone(),
         session_id: Some(cfg.session_id.clone()),
-        turn_id: cfg.turn_id.clone(),
+        turn_id,
         prompt: Some(prompt),
         fields,
         ..Default::default()
@@ -704,7 +876,7 @@ mod tests {
             hub_origin: "http://127.0.0.1:9".into(),
             session_token: "secret-stays-inside-runner".into(),
             cwd: Some(PathBuf::from("/tmp")),
-            turn_id: None,
+            turn_id: Arc::new(Mutex::new(String::new())),
             questions: None,
             events: None,
         })
@@ -745,7 +917,7 @@ mod tests {
             hub_origin: "http://127.0.0.1:1".into(),
             session_token: "tok".into(),
             cwd: None,
-            turn_id: Some("turn_1".into()),
+            turn_id: Arc::new(Mutex::new("turn_1".into())),
             questions: Some(broker.clone()),
             events: Some(crate::adapter::EventSink::new(tx)),
         })
@@ -785,13 +957,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_ask_user_question_reads_the_live_shared_turn_id_on_every_warm_turn() {
+        let broker = Arc::new(crate::question::QuestionBroker::new());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let turn_id = Arc::new(Mutex::new("turn_1".to_string()));
+        let handle = spawn_unix_tool_transport(ToolTransportConfig {
+            session_id: "sess_warm_ask".into(),
+            hub_origin: "http://127.0.0.1:1".into(),
+            session_token: "tok".into(),
+            cwd: None,
+            turn_id: turn_id.clone(),
+            questions: Some(broker.clone()),
+            events: Some(crate::adapter::EventSink::new(tx)),
+        })
+        .expect("spawn transport");
+        let sock = handle.socket_path().to_path_buf();
+
+        for (turn, prompt) in [("turn_1", "First?"), ("turn_2", "Second?")] {
+            *turn_id.lock().unwrap() = turn.to_string();
+            let sock = sock.clone();
+            let prompt = prompt.to_string();
+            let client_task = tokio::spawn(async move {
+                let mut stream = tokio::net::UnixStream::connect(&sock).await.unwrap();
+                let request = json!({
+                    "method": "call",
+                    "tool": "ask_user_question",
+                    "args": {"prompt": prompt},
+                });
+                stream
+                    .write_all(format!("{request}\n").as_bytes())
+                    .await
+                    .unwrap();
+                let mut line = String::new();
+                BufReader::new(stream).read_line(&mut line).await.unwrap();
+                serde_json::from_str::<Value>(&line).unwrap()
+            });
+            let (req_id, event_turn_id) = loop {
+                let ev = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if let berry_protocol::BerryEventPayload::QuestionRequested { question } =
+                    ev.payload
+                {
+                    break (question.request_id, question.turn_id);
+                }
+            };
+            assert_eq!(
+                event_turn_id.as_deref(),
+                Some(turn),
+                "warm turn {turn} ask must be attributed to its own turn"
+            );
+            assert!(
+                broker
+                    .resolve("sess_warm_ask", &req_id, Some(json!({"answer": turn})))
+                    .await
+            );
+            let resp = client_task.await.unwrap();
+            assert_eq!(resp["httpStatus"], 200);
+            assert_eq!(resp["body"]["answers"]["answer"], turn);
+        }
+    }
+
+    #[tokio::test]
     async fn catalog_returns_all_runner_local_tools_even_when_hub_is_offline() {
         let handle = spawn_unix_tool_transport(ToolTransportConfig {
             session_id: "sess_cat".into(),
             hub_origin: "http://127.0.0.1:9".into(),
             session_token: "tok".into(),
             cwd: None,
-            turn_id: None,
+            turn_id: Arc::new(Mutex::new(String::new())),
             questions: None,
             events: None,
         })
@@ -828,13 +1063,124 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_display_image_uploads_to_hub_files_and_emits_an_image_artifact() {
+        use axum::Router;
+        use axum::extract::{Query, State};
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        use base64::Engine as _;
+        use std::collections::HashMap;
+
+        async fn upload_handler(
+            State(seen): State<Arc<Mutex<Vec<String>>>>,
+            Query(query): Query<HashMap<String, String>>,
+        ) -> (StatusCode, axum::Json<Value>) {
+            let purpose = query.get("purpose").cloned().unwrap_or_default();
+            seen.lock().unwrap().push(purpose.clone());
+            (
+                StatusCode::CREATED,
+                axum::Json(json!({
+                    "fileId": "file_img_test",
+                    "namespace": "default",
+                    "filename": query.get("filename").cloned().unwrap_or_default(),
+                    "mime": "image/png",
+                    "size": 68,
+                    "sha256": "aa".repeat(32),
+                    "status": "complete",
+                    "url": "/api/v1/files/file_img_test/content",
+                    "purpose": purpose,
+                    "createdAt": 1,
+                })),
+            )
+        }
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let tracker = seen.clone();
+        let app = Router::new()
+            .route(berry_tools::routes::FILES, post(upload_handler))
+            .with_state(tracker);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "berry-display-upload-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("tiny.png");
+        std::fs::write(
+            &png,
+            base64::engine::general_purpose::STANDARD
+                .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+                .unwrap(),
+        )
+        .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = spawn_unix_tool_transport(ToolTransportConfig {
+            session_id: "sess_display".into(),
+            hub_origin: format!("http://{addr}"),
+            session_token: "tok".into(),
+            cwd: Some(dir.clone()),
+            turn_id: Arc::new(Mutex::new("turn_img".into())),
+            questions: None,
+            events: Some(crate::adapter::EventSink::new(tx)),
+        })
+        .expect("spawn transport");
+        let sock = handle.socket_path().to_path_buf();
+        let mut stream = tokio::net::UnixStream::connect(&sock).await.unwrap();
+        let request = json!({
+            "method": "call",
+            "tool": "local/display_image",
+            "args": {"path": "tiny.png", "title": "Chart"}
+        });
+        stream
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).await.unwrap();
+        let resp: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(resp["httpStatus"], 200, "{resp}");
+        assert_eq!(resp["body"]["site"], "local");
+        assert_eq!(resp["body"]["result"]["fileId"], "file_img_test");
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match event.payload {
+            berry_protocol::BerryEventPayload::ArtifactImage {
+                image_id,
+                source,
+                mime_type,
+                ..
+            } => {
+                assert_eq!(image_id, "file_img_test");
+                assert_eq!(mime_type.as_deref(), Some("image/png"));
+                let source = source.expect("file source");
+                assert_eq!(source["type"], "file");
+                assert_eq!(source["file_id"], "file_img_test");
+            }
+            other => panic!("expected ArtifactImage, got {other:?}"),
+        }
+        assert_eq!(seen.lock().unwrap().as_slice(), ["inline_media"]);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn attach_env_strips_runner_host_secrets_and_exposes_tool_sock() {
         let handle = spawn_unix_tool_transport(ToolTransportConfig {
             session_id: "sess_env_strip".into(),
             hub_origin: "http://127.0.0.1:9".into(),
             session_token: "tok".into(),
             cwd: None,
-            turn_id: None,
+            turn_id: Arc::new(Mutex::new(String::new())),
             questions: None,
             events: None,
         })

@@ -87,7 +87,7 @@ pub fn router() -> Router<AppState> {
             get(get_bot).patch(update_bot).delete(archive_bot),
         )
         .route(
-            "/api/v1/bots/{bot_id}/items",
+            berry_tools::routes::BOT_ITEMS,
             get(list_items).post(create_item),
         )
         .route("/api/v1/bots/{bot_id}/items/{item_id}", patch(update_item))

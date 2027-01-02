@@ -23,9 +23,15 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/peer/sessions", get(list_peers).post(spawn_peer))
-        .route("/api/v1/peer/sessions/{id}", get(inspect_peer))
-        .route("/api/v1/peer/sessions/{id}/message", post(message_peer))
+        .route(
+            berry_tools::routes::PEER_SESSIONS,
+            get(list_peers).post(spawn_peer),
+        )
+        .route(berry_tools::routes::PEER_SESSION, get(inspect_peer))
+        .route(
+            berry_tools::routes::PEER_SESSION_MESSAGE,
+            post(message_peer),
+        )
 }
 
 #[derive(Deserialize)]

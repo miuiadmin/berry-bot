@@ -1,4 +1,4 @@
-//! Hub HTTP & JSON-RPC 2.0 surface for the unified `berry-mcp` registry and
+//! Hub HTTP & JSON-RPC 2.0 surface for the unified `berry-tools` catalog and
 //! fail-closed capability gateway (P0 S-01 / A-01).
 //!
 //! Security invariants:
@@ -17,7 +17,7 @@ use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Json, Router};
-use berry_mcp::{ApprovalPolicy, CapabilitySet, ExecutionSite, SessionKind};
+use berry_tools::{ApprovalPolicy, CapabilitySet, ExecutionSite, SessionKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -30,15 +30,24 @@ const DEFAULT_APPROVAL_TTL_MS: i64 = 60_000;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/mcp/catalog", axum::routing::get(get_mcp_catalog))
         .route(
-            "/api/v1/mcp/approvals",
+            berry_tools::routes::MCP_CATALOG,
+            axum::routing::get(get_mcp_catalog),
+        )
+        .route(
+            berry_tools::routes::MCP_APPROVALS,
             axum::routing::post(grant_mcp_approval),
         )
-        .route("/api/v1/mcp", axum::routing::post(handle_mcp_rpc))
-        .route("/api/v1/tools/call", axum::routing::post(handle_tool_call))
         .route(
-            "/api/v1/tools/catalog",
+            berry_tools::routes::MCP,
+            axum::routing::post(handle_mcp_rpc),
+        )
+        .route(
+            berry_tools::routes::TOOLS_CALL,
+            axum::routing::post(handle_tool_call),
+        )
+        .route(
+            berry_tools::routes::TOOLS_CATALOG,
             axum::routing::get(get_tools_catalog),
         )
 }
@@ -76,10 +85,7 @@ async fn peer_tools_disabled(state: &AppState, kind: SessionKind) -> bool {
 }
 
 fn is_peer_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "list_peers" | "inspect_peer" | "ping_peer" | "spawn_peer"
-    )
+    berry_tools::is_peer_tool_name(name)
 }
 
 /// `GET /api/v1/tools/catalog` (Berry 2.1 `2.1-W2-01` CLI-First) — returns the
@@ -93,7 +99,7 @@ async fn get_tools_catalog(
     let (kind, bound_session_id) = resolve_mcp_identity(&caller, &Value::Null);
     let caps = CapabilitySet::for_session_kind(kind);
     let peers_disabled = peer_tools_disabled(&state, kind).await;
-    let tools: Vec<Value> = berry_mcp::tools_for_session(kind, &caps)
+    let tools: Vec<Value> = berry_tools::tools_for_session(kind, &caps)
         .into_iter()
         .filter(|spec| !(peers_disabled && is_peer_tool(spec.name)))
         .map(|spec| {
@@ -103,6 +109,8 @@ async fn get_tools_catalog(
                 "executionSite": format!("{:?}", spec.site),
                 "approval": format!("{:?}", spec.approval_for(kind)),
                 "inputSchema": spec.input_schema(),
+                "localAlias": spec.local_alias,
+                "scopedRoute": spec.scoped_route(),
             })
         })
         .collect();
@@ -144,7 +152,7 @@ async fn handle_tool_call(
     });
     let (kind, bound_session_id) = resolve_mcp_identity(&caller, &synthetic_params);
     let caps = CapabilitySet::for_session_kind(kind);
-    let Some(spec) = berry_mcp::lookup_tool(&tool_name) else {
+    let Some(spec) = berry_tools::lookup_tool(&tool_name) else {
         return Err(ApiError::bad_request(
             "unknown_tool",
             format!("unknown tool: {tool_name}"),
@@ -274,7 +282,7 @@ async fn grant_mcp_approval(
             "sessionId and toolName are required",
         ));
     }
-    if berry_mcp::lookup_tool(tool).is_none() {
+    if berry_tools::lookup_tool(tool).is_none() {
         return Err(ApiError::bad_request(
             "unknown_tool",
             format!("unknown MCP tool: {tool}"),
@@ -295,14 +303,14 @@ async fn grant_mcp_approval(
     ))
 }
 
-/// `GET /api/v1/mcp/catalog` — returns the single authoritative `berry-mcp`
+/// `GET /api/v1/mcp/catalog` — returns the single authoritative `berry-tools`
 /// `tool -> route -> capability` enforcement matrix (human callers only).
 async fn get_mcp_catalog(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let _caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
-    let tools: Vec<Value> = berry_mcp::catalog()
+    let tools: Vec<Value> = berry_tools::catalog()
         .iter()
         .map(|spec| {
             json!({
@@ -310,7 +318,7 @@ async fn get_mcp_catalog(
                 "description": spec.description,
                 "site": spec.site,
                 "capability": spec.capability,
-                "scopedRoute": spec.scoped_route,
+                "scopedRoute": spec.scoped_route(),
                 "annotations": spec.annotations,
                 "approval": {
                     "ordinary": spec.ordinary_approval,
@@ -323,7 +331,7 @@ async fn get_mcp_catalog(
         .collect();
     Ok(Json(json!({
         "tools": tools,
-        "unexposedRoutes": berry_mcp::INTENTIONALLY_UNEXPOSED_ROUTES,
+        "unexposedRoutes": berry_tools::INTENTIONALLY_UNEXPOSED_ROUTES,
     })))
 }
 
@@ -416,7 +424,7 @@ async fn handle_mcp_rpc(
             ))
         }
         "tools/list" => {
-            let tools: Vec<Value> = berry_mcp::tools_for_session(kind, &caps)
+            let tools: Vec<Value> = berry_tools::tools_for_session(kind, &caps)
                 .into_iter()
                 .filter(|spec| spec.site == ExecutionSite::Hub)
                 .map(|spec| spec.to_mcp_wire())
@@ -434,7 +442,7 @@ async fn handle_mcp_rpc(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let Some(spec) = berry_mcp::lookup_tool(name) else {
+            let Some(spec) = berry_tools::lookup_tool(name) else {
                 return Ok(rpc_err(
                     req.id,
                     -32601,
@@ -643,30 +651,44 @@ async fn handle_mcp_rpc(
                             "bound session identity is required for goal",
                         ));
                     };
-                    if fetch_session_for_caller(&state, &caller, sid)
-                        .await
-                        .is_err()
+                    let raw_action = args
+                        .get("action")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("show");
+                    let command = if raw_action == "get" {
+                        "show"
+                    } else {
+                        raw_action
+                    };
+                    let goal_req = berry_protocol::GoalCommandRequest {
+                        command: command.to_string(),
+                        objective: args
+                            .get("objective")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        token_budget: args.get("tokenBudget").and_then(Value::as_i64),
+                        command_id: None,
+                    };
+                    match crate::mode_goal_http::goal_command_for_caller(
+                        &state, &caller, sid, goal_req,
+                    )
+                    .await
                     {
-                        return Ok(rpc_err(
+                        Ok(response) => Ok(rpc_ok(
                             req.id,
-                            -32004,
-                            "session_not_found",
-                            "session not found or outside caller scope",
-                        ));
+                            json!({
+                                "content": [{ "type": "text", "text": serde_json::to_string(&response.goal).unwrap_or_default() }],
+                                "structuredContent": {
+                                    "goal": response.goal,
+                                    "commandId": response.command_id,
+                                    "state": response.state,
+                                },
+                            }),
+                        )),
+                        Err(err) => Ok(rpc_err(req.id, -32004, &err.code, &err.message)),
                     }
-                    let proj = state
-                        .store
-                        .get_session_state(sid)
-                        .await
-                        .map_err(ApiError::from_store)?
-                        .unwrap_or_default();
-                    Ok(rpc_ok(
-                        req.id,
-                        json!({
-                            "content": [{ "type": "text", "text": serde_json::to_string(&proj.goal).unwrap_or_default() }],
-                            "structuredContent": { "goal": proj.goal },
-                        }),
-                    ))
                 }
                 "notify" => {
                     let raw_message = args
@@ -910,11 +932,41 @@ async fn handle_mcp_rpc(
                     {
                         let _ = state.store.set_session_title(&created.id, name).await;
                     }
+                    // Berry 2.2 `2.2-W2-01`: spawn_peer must deliver its
+                    // required first message (the remit) — an empty spawn is
+                    // a failed spawn. This matches `POST /api/v1/peer/sessions`.
+                    let attachments: Vec<berry_protocol::AttachmentRef> = args
+                        .get("attachments")
+                        .cloned()
+                        .and_then(|value| serde_json::from_value(value).ok())
+                        .unwrap_or_default();
+                    let dispatched = match crate::http::dispatch_prompt_in(
+                        &state,
+                        &caller,
+                        &created.id,
+                        message,
+                        None,
+                        None,
+                        &attachments,
+                        false,
+                    )
+                    .await
+                    {
+                        Ok(dispatched) => dispatched,
+                        Err(err) => {
+                            return Ok(rpc_err(req.id, -32000, &err.code, &err.message));
+                        }
+                    };
                     Ok(rpc_ok(
                         req.id,
                         json!({
                             "content": [{ "type": "text", "text": format!("Spawned peer session {}", created.id) }],
-                            "structuredContent": { "sessionId": created.id },
+                            "structuredContent": {
+                                "sessionId": created.id,
+                                "name": created.title,
+                                "commandId": dispatched.command_id,
+                                "state": dispatched.state,
+                            },
                         }),
                     ))
                 }
@@ -927,39 +979,54 @@ async fn handle_mcp_rpc(
                             "bound session identity is required for session_task",
                         ));
                     };
-                    if fetch_session_for_caller(&state, &caller, sid)
+                    match crate::mcp_tasks::execute_task_tool(&state, &caller, sid, &args, true)
                         .await
-                        .is_err()
+                    {
+                        Ok(value) => Ok(rpc_ok(
+                            req.id,
+                            json!({
+                                "content": [{ "type": "text", "text": serde_json::to_string(&value).unwrap_or_default() }],
+                                "structuredContent": value,
+                            }),
+                        )),
+                        Err(err) => Ok(rpc_err(req.id, -32004, &err.code, &err.message)),
+                    }
+                }
+                "bot_task" => {
+                    let Some(sid) = session_id else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "missing_session",
+                            "bound BotHome session is required for bot_task",
+                        ));
+                    };
+                    if state
+                        .store
+                        .get_bot_by_home_chat(sid)
+                        .await
+                        .map_err(ApiError::from_store)?
+                        .is_none()
                     {
                         return Ok(rpc_err(
                             req.id,
                             -32004,
-                            "session_not_found",
-                            "session not found or outside caller scope",
+                            "bot_not_found",
+                            "calling session is not bound to a bot home chat",
                         ));
                     }
-                    let tasks: Vec<Value> = state
-                        .store
-                        .list_session_tasks(sid)
+                    match crate::mcp_tasks::execute_task_tool(&state, &caller, sid, &args, false)
                         .await
-                        .map_err(ApiError::from_store)?
-                        .into_iter()
-                        .map(|t| {
+                    {
+                        Ok(value) => Ok(rpc_ok(
+                            req.id,
                             json!({
-                                "id": t.id,
-                                "kind": t.kind,
-                                "state": t.state,
-                                "runCount": t.run_count,
-                            })
-                        })
-                        .collect();
-                    Ok(rpc_ok(
-                        req.id,
-                        json!({
-                            "content": [{ "type": "text", "text": serde_json::to_string(&tasks).unwrap_or_default() }],
-                            "structuredContent": { "tasks": tasks },
-                        }),
-                    ))
+                                "content": [{ "type": "text", "text": serde_json::to_string(&value).unwrap_or_default() }],
+                                "structuredContent": value,
+                            }),
+                        )),
+                        Err(err) => Ok(rpc_err(req.id, -32004, &err.code, &err.message)),
+                    }
                 }
                 "bot_item" => {
                     let Some(sid) = session_id else {
@@ -983,29 +1050,230 @@ async fn handle_mcp_rpc(
                             "calling session is not bound to a bot home chat",
                         ));
                     };
-                    let items: Vec<Value> = state
-                        .store
-                        .list_bot_items(&bot.id)
-                        .await
-                        .map_err(ApiError::from_store)?
-                        .into_iter()
-                        .map(|item| {
-                            json!({
-                                "id": item.id,
-                                "number": item.number,
-                                "title": item.title,
-                                "status": item.status,
-                                "updatedAt": item.updated_at,
-                            })
+                    let action = args
+                        .get("action")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("list");
+                    let item_ref = args
+                        .get("itemId")
+                        .map(|value| match value {
+                            Value::String(s) => s.trim().trim_start_matches('#').to_string(),
+                            other => other.to_string(),
                         })
-                        .collect();
-                    Ok(rpc_ok(
-                        req.id,
-                        json!({
-                            "content": [{ "type": "text", "text": serde_json::to_string(&items).unwrap_or_default() }],
-                            "structuredContent": { "botId": bot.id, "items": items },
-                        }),
-                    ))
+                        .filter(|s| !s.is_empty());
+                    let outcome: Result<Value, ApiError> = match action {
+                        "list" => {
+                            let all = args.get("all").and_then(Value::as_bool).unwrap_or(false);
+                            let rows = state
+                                .store
+                                .list_bot_items(&bot.id)
+                                .await
+                                .map_err(ApiError::from_store)?;
+                            let items: Vec<Value> = rows
+                                .iter()
+                                .filter(|item| {
+                                    all || !matches!(item.status.as_str(), "done" | "canceled")
+                                })
+                                .map(|item| {
+                                    serde_json::to_value(crate::bots::item_dto(item))
+                                        .unwrap_or(Value::Null)
+                                })
+                                .collect();
+                            Ok(json!({ "botId": bot.id, "items": items }))
+                        }
+                        "show" => {
+                            let Some(item_ref) = item_ref.clone() else {
+                                return Ok(rpc_err(
+                                    req.id,
+                                    -32602,
+                                    "invalid_request",
+                                    "itemId is required for action=show",
+                                ));
+                            };
+                            match crate::bots::require_item(&state, &bot, &item_ref).await {
+                                Ok(item) => {
+                                    let events = state
+                                        .store
+                                        .list_bot_item_events(&item.id)
+                                        .await
+                                        .map_err(ApiError::from_store)?;
+                                    Ok(json!({
+                                        "item": crate::bots::item_dto(&item),
+                                        "events": events
+                                            .iter()
+                                            .map(crate::bots::event_dto)
+                                            .collect::<Vec<_>>(),
+                                    }))
+                                }
+                                Err(err) => Err(err),
+                            }
+                        }
+                        "add" => {
+                            let req_body: berry_protocol::CreateBotItemRequest =
+                                match serde_json::from_value(json!({
+                                    "title": args.get("title").cloned().unwrap_or(Value::Null),
+                                    "detail": args.get("detail").cloned().unwrap_or(Value::Null),
+                                    "status": args.get("status").cloned().unwrap_or(Value::Null),
+                                    "workerSessionId": args.get("workerSessionId").cloned().unwrap_or(Value::Null),
+                                    "fromSessionId": sid,
+                                })) {
+                                    Ok(body) => body,
+                                    Err(err) => {
+                                        return Ok(rpc_err(
+                                            req.id,
+                                            -32602,
+                                            "invalid_request",
+                                            &err.to_string(),
+                                        ));
+                                    }
+                                };
+                            crate::bots_items::create_item(
+                                State(state.clone()),
+                                headers.clone(),
+                                axum::extract::Path(bot.id.clone()),
+                                Ok::<_, JsonRejection>(Json(req_body)),
+                            )
+                            .await
+                            .map(|Json(response)| {
+                                serde_json::to_value(response).unwrap_or(Value::Null)
+                            })
+                        }
+                        "set" | "done" => {
+                            let Some(item_ref) = item_ref.clone() else {
+                                return Ok(rpc_err(
+                                    req.id,
+                                    -32602,
+                                    "invalid_request",
+                                    "itemId is required for action=set/done",
+                                ));
+                            };
+                            let status = if action == "done" {
+                                Some("done".to_string())
+                            } else {
+                                args.get("status")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                            };
+                            let double_opt_i64 = match args.get("snoozeUntil") {
+                                None => None,
+                                Some(Value::Null) => Some(None),
+                                Some(value) => Some(value.as_i64()),
+                            };
+                            let double_opt_str = match args.get("workerSessionId") {
+                                None => None,
+                                Some(Value::Null) => Some(None),
+                                Some(value) => Some(value.as_str().map(str::to_string)),
+                            };
+                            let req_body = berry_protocol::UpdateBotItemRequest {
+                                title: args
+                                    .get("title")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
+                                detail: args
+                                    .get("detail")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
+                                status,
+                                snoozed_until: double_opt_i64,
+                                worker_session_id: double_opt_str,
+                                from_session_id: Some(sid.to_string()),
+                            };
+                            crate::bots_items::update_item(
+                                State(state.clone()),
+                                headers.clone(),
+                                axum::extract::Path((bot.id.clone(), item_ref)),
+                                Ok::<_, JsonRejection>(Json(req_body)),
+                            )
+                            .await
+                            .map(|Json(response)| {
+                                serde_json::to_value(response).unwrap_or(Value::Null)
+                            })
+                        }
+                        "ask" => {
+                            let Some(item_ref) = item_ref.clone() else {
+                                return Ok(rpc_err(
+                                    req.id,
+                                    -32602,
+                                    "invalid_request",
+                                    "itemId is required for action=ask",
+                                ));
+                            };
+                            let mut ask_args = args
+                                .get("ask")
+                                .cloned()
+                                .filter(Value::is_object)
+                                .unwrap_or_else(|| json!({}));
+                            if let Some(detail) = args.get("detail") {
+                                ask_args["detail"] = detail.clone();
+                            }
+                            ask_args["fromSessionId"] = json!(sid);
+                            let req_body: berry_protocol::BotItemAskRequest =
+                                match serde_json::from_value(ask_args) {
+                                    Ok(body) => body,
+                                    Err(err) => {
+                                        return Ok(rpc_err(
+                                            req.id,
+                                            -32602,
+                                            "invalid_request",
+                                            &err.to_string(),
+                                        ));
+                                    }
+                                };
+                            crate::bots_items::ask_item(
+                                State(state.clone()),
+                                headers.clone(),
+                                axum::extract::Path((bot.id.clone(), item_ref)),
+                                Ok::<_, JsonRejection>(Json(req_body)),
+                            )
+                            .await
+                            .map(|Json(response)| {
+                                serde_json::to_value(response).unwrap_or(Value::Null)
+                            })
+                        }
+                        "comment" => {
+                            let Some(item_ref) = item_ref.clone() else {
+                                return Ok(rpc_err(
+                                    req.id,
+                                    -32602,
+                                    "invalid_request",
+                                    "itemId is required for action=comment",
+                                ));
+                            };
+                            let req_body = berry_protocol::BotItemCommentRequest {
+                                text: args
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                from_session_id: Some(sid.to_string()),
+                            };
+                            crate::bots_items::comment_item(
+                                State(state.clone()),
+                                headers.clone(),
+                                axum::extract::Path((bot.id.clone(), item_ref)),
+                                Ok::<_, JsonRejection>(Json(req_body)),
+                            )
+                            .await
+                            .map(|Json(response)| {
+                                serde_json::to_value(response).unwrap_or(Value::Null)
+                            })
+                        }
+                        other => Err(ApiError::bad_request(
+                            "invalid_action",
+                            format!("unsupported bot_item action: {other}"),
+                        )),
+                    };
+                    match outcome {
+                        Ok(value) => Ok(rpc_ok(
+                            req.id,
+                            json!({
+                                "content": [{ "type": "text", "text": serde_json::to_string(&value).unwrap_or_default() }],
+                                "structuredContent": value,
+                            }),
+                        )),
+                        Err(err) => Ok(rpc_err(req.id, -32004, &err.code, &err.message)),
+                    }
                 }
                 "answer_peer" => {
                     let prefix = args
@@ -1018,17 +1286,29 @@ async fn handle_mcp_rpc(
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .unwrap_or_default();
-                    let decision = args
+                    let decision_owned = if let Some(decision) = args
                         .get("decision")
                         .and_then(Value::as_str)
                         .map(str::trim)
-                        .unwrap_or_default();
+                        .filter(|d| !d.is_empty())
+                    {
+                        decision.to_string()
+                    } else if args.get("approve").and_then(Value::as_bool) == Some(true) {
+                        "allow_once".to_string()
+                    } else if args.get("deny").and_then(Value::as_bool) == Some(true) {
+                        "reject_once".to_string()
+                    } else if args.get("answers").is_some_and(Value::is_object) {
+                        "answer".to_string()
+                    } else {
+                        String::new()
+                    };
+                    let decision = decision_owned.as_str();
                     if prefix.is_empty() || request_id.is_empty() || decision.is_empty() {
                         return Ok(rpc_err(
                             req.id,
                             -32602,
                             "invalid_request",
-                            "sessionIdPrefix, requestId, and decision are required",
+                            "sessionIdPrefix, requestId, and decision (or approve/deny/answers) are required",
                         ));
                     }
                     let rows = state
@@ -1189,5 +1469,72 @@ async fn handle_mcp_rpc(
             "method_not_found",
             &format!("unsupported MCP method: {other}"),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hub_surface_lists_every_berry_tools_catalog_entry() {
+        assert!(berry_tools::catalog().len() >= 22);
+        let hub_names: Vec<&str> = berry_tools::catalog()
+            .iter()
+            .filter(|spec| spec.site == ExecutionSite::Hub)
+            .map(|spec| spec.name)
+            .collect();
+        for expected in [
+            "change_title",
+            "notify",
+            "list_peers",
+            "inspect_peer",
+            "ping_peer",
+            "spawn_peer",
+            "answer_peer",
+            "session_task",
+            "bot_task",
+            "goal",
+            "machine_local_read",
+        ] {
+            assert!(hub_names.contains(&expected), "missing Hub tool {expected}");
+        }
+        for name in ["bot_task", "local/ping", "display_image", "file_put"] {
+            assert!(berry_tools::lookup_tool(name).is_some(), "missing {name}");
+        }
+    }
+
+    #[test]
+    fn task_time_parsing_accepts_the_documented_schedules() {
+        let now = 1_800_000_000_000;
+        assert_eq!(
+            crate::mcp_tasks::parse_task_duration_ms("90m"),
+            Some(90 * 60_000)
+        );
+        assert_eq!(
+            crate::mcp_tasks::parse_task_duration_ms("1h30m"),
+            Some(90 * 60_000)
+        );
+        assert_eq!(
+            crate::mcp_tasks::parse_task_duration_ms("2h"),
+            Some(2 * 3_600_000)
+        );
+        assert_eq!(
+            crate::mcp_tasks::parse_task_duration_ms("1d"),
+            Some(86_400_000)
+        );
+        assert_eq!(crate::mcp_tasks::parse_task_duration_ms("90"), None);
+        assert_eq!(
+            crate::mcp_tasks::parse_task_point_in_time("in 30m", now),
+            Some(now + 1_800_000)
+        );
+        assert_eq!(
+            crate::mcp_tasks::parse_task_point_in_time("+2h", now),
+            Some(now + 7_200_000)
+        );
+        assert_eq!(
+            crate::mcp_tasks::parse_task_point_in_time("1800000060000", now),
+            Some(1_800_000_060_000)
+        );
     }
 }

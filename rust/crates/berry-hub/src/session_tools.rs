@@ -36,22 +36,22 @@ pub const LOCKED_MESSAGE: &str =
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/sessions/{id}/title", put(set_title))
+        .route(berry_tools::routes::SESSION_TITLE, put(set_title))
         // The session's own tools (P2): its background jobs, and a notification
         // to its owner. Self-only — the caller is the session its token names.
-        .route("/api/v1/session-tools/jobs", get(list_jobs))
-        .route("/api/v1/session-tools/notify", post(send_notify))
+        .route(berry_tools::routes::SESSION_TOOL_JOBS, get(list_jobs))
+        .route(berry_tools::routes::SESSION_TOOL_NOTIFY, post(send_notify))
         // Session file delivery & relay tools (P10 / 2.2-W2-07).
         .route(
-            "/api/v1/session-tools/files",
+            berry_tools::routes::SESSION_TOOL_FILES,
             get(crate::files::list_session_files),
         )
         .route(
-            "/api/v1/session-tools/files/deliver",
+            berry_tools::routes::SESSION_TOOL_FILES_DELIVER,
             post(crate::files::deliver_file),
         )
         .route(
-            "/api/v1/session-tools/files/{id}/grant",
+            berry_tools::routes::SESSION_TOOL_FILE_GRANT,
             post(crate::files::grant_file),
         )
         // The session's peer tools (P2) ride the same router, so the hub's

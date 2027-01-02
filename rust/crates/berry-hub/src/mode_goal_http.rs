@@ -2,6 +2,7 @@
 //! (`POST /api/v1/sessions/{id}/mode`, `/goal`, `/plan/approve`)
 //! extracted from `http.rs` under Berry 2.0 monolith decomposition.
 
+use crate::auth::Caller;
 use crate::error::ApiError;
 use crate::http::{
     fetch_session_for_caller, parse_json, record_command, require_client, runner_for_session,
@@ -28,7 +29,7 @@ pub fn router() -> Router<AppState> {
             axum::routing::post(set_session_mode),
         )
         .route(
-            "/api/v1/sessions/{id}/goal",
+            berry_tools::routes::SESSION_GOAL,
             axum::routing::post(goal_command),
         )
         .route(
@@ -285,14 +286,12 @@ async fn set_session_mode(
 ///   false}` followed by the canonical `goal.updated` / `goal.cleared` event so
 ///   the projection reflects the transition immediately (a later provider
 ///   `goal.updated` from the runner remains authoritative).
-async fn goal_command(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    body: Result<Json<GoalCommandRequest>, JsonRejection>,
-) -> Result<Json<GoalCommandResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let req = parse_json(body)?;
+pub(crate) async fn goal_command_for_caller(
+    state: &AppState,
+    caller: &Caller,
+    id: &str,
+    req: GoalCommandRequest,
+) -> Result<GoalCommandResponse, ApiError> {
     let command = req.command.trim().to_ascii_lowercase();
     if !matches!(
         command.as_str(),
@@ -331,18 +330,18 @@ async fn goal_command(
             "tokenBudget must be >= 0",
         ));
     }
-    let command_id = resolve_command_id(&state, req.command_id.as_deref())?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let command_id = resolve_command_id(state, req.command_id.as_deref())?;
+    let session = fetch_session_for_caller(state, caller, id).await?;
 
     if command == "show" {
         let projection = state
             .store
-            .get_session_state(&id)
+            .get_session_state(id)
             .await
             .map_err(ApiError::from_store)?
             .unwrap_or_default();
         let event = hub_event(
-            &id,
+            id,
             &format!("goal-show:{command_id}"),
             BerryEventPayload::GoalCommand {
                 action: "show".to_string(),
@@ -351,29 +350,29 @@ async fn goal_command(
             },
             Channel::Control,
         );
-        let stored = append_and_broadcast_event(&state, &id, event).await?;
-        return Ok(Json(GoalCommandResponse {
+        let stored = append_and_broadcast_event(state, id, event).await?;
+        return Ok(GoalCommandResponse {
             command_id,
             command,
             state: "locally_executed".to_string(),
             goal: projection.goal,
             event_ids: vec![stored.event_id],
-        }));
+        });
     }
 
     // Serialize the active-turn check + command dispatch + canonical event
     // append under the queue gate (same discipline as prompt dispatch).
     let _gate = state.queue_gate.lock().await;
-    if crate::queue::active_turn(&state, &id).await.is_some() {
+    if crate::queue::active_turn(state, id).await.is_some() {
         return Err(ApiError::conflict(
             "turn_active",
             format!("session {id} has an active turn; finish or cancel it before `{command}`"),
         ));
     }
-    let (_, handle) = runner_for_session(&state, &session).await?;
+    let (_, handle) = runner_for_session(state, &session).await?;
     let projection = state
         .store
-        .get_session_state(&id)
+        .get_session_state(id)
         .await
         .map_err(ApiError::from_store)?
         .unwrap_or_default();
@@ -452,7 +451,7 @@ async fn goal_command(
                 ));
             };
             BerryEventPayload::GoalCleared {
-                goal_id: Some(goal.goal_id.clone()),
+                goal_id: Some(goal.goal_id.to_string()),
                 reason: Some("user".to_string()),
             }
         }
@@ -460,8 +459,8 @@ async fn goal_command(
     };
 
     let params = GoalCommandParams {
-        command_id: command_id.clone(),
-        session_id: id.clone(),
+        command_id: command_id.to_string(),
+        session_id: id.to_string(),
         command: command.clone(),
         objective: if command == "set" {
             objective.clone()
@@ -480,7 +479,7 @@ async fn goal_command(
     send_command_frame(&handle.tx, &frame).await?;
 
     let command_event = hub_event(
-        &id,
+        id,
         &format!("goal-cmd:{command_id}"),
         BerryEventPayload::GoalCommand {
             action: command.clone(),
@@ -493,30 +492,43 @@ async fn goal_command(
         },
         Channel::Control,
     );
-    let stored_command = append_and_broadcast_event(&state, &id, command_event).await?;
+    let stored_command = append_and_broadcast_event(state, id, command_event).await?;
     let mut event_ids = vec![stored_command.event_id];
     let canonical = hub_event(
-        &id,
+        id,
         &format!("goal-state:{command_id}"),
         canonical_payload,
         Channel::State,
     );
-    let stored_canonical = append_and_broadcast_event(&state, &id, canonical).await?;
+    let stored_canonical = append_and_broadcast_event(state, id, canonical).await?;
     event_ids.push(stored_canonical.event_id);
     let goal_after = state
         .store
-        .get_session_state(&id)
+        .get_session_state(id)
         .await
         .map_err(ApiError::from_store)?
         .and_then(|projection| projection.goal);
-    record_command(&state, &command_id, &id, "goal").await;
-    Ok(Json(GoalCommandResponse {
+    record_command(state, &command_id, id, "goal").await;
+    Ok(GoalCommandResponse {
         command_id,
         command,
         state: "dispatched".to_string(),
         goal: goal_after,
         event_ids,
-    }))
+    })
+}
+
+async fn goal_command(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<GoalCommandRequest>, JsonRejection>,
+) -> Result<Json<GoalCommandResponse>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let req = parse_json(body)?;
+    goal_command_for_caller(&state, &caller, &id, req)
+        .await
+        .map(Json)
 }
 
 /// `POST /api/v1/sessions/{id}/plan/approve` body `PlanResponseRequest`

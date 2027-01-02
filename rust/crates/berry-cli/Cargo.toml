@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 berry-plugin = { path = "../berry-plugin" }
+berry-tools = { path = "../berry-tools" }
 clap.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true

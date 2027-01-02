@@ -31,6 +31,7 @@ pub mod machine_local;
 pub mod machines_http;
 pub mod maintenance;
 pub mod mcp_http;
+pub mod mcp_tasks;
 pub mod messages_http;
 pub mod metrics_http;
 pub mod mode_goal_http;

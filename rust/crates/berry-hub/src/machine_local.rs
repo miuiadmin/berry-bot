@@ -46,7 +46,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/sessions/{id}/skills", get(skills))
         .route("/api/v1/sessions/{id}/slash-commands", get(slash_commands))
-        .route("/api/v1/sessions/{id}/directory", get(session_directory))
+        .route(
+            berry_tools::routes::SESSION_DIRECTORY,
+            get(session_directory),
+        )
         .route("/api/v1/sessions/{id}/files", get(session_files))
         .route("/api/v1/sessions/{id}/file", get(session_file))
         .route("/api/v1/sessions/{id}/git", get(session_git))

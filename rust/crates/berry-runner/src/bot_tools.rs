@@ -96,196 +96,17 @@ impl BotBridge {
     }
 }
 
-/// The tools, as MCP lists them.
+/// The tools, as MCP lists them — derived from the single `berry-tools` source.
 pub fn tool_list() -> Vec<Value> {
-    vec![
-        tool(
-            "bot_item",
-            "Your ledger: one item per deliverable and per decision you are responsible for. Bot home chat only. \
-             add: when you take work on (title = the deliverable; detail = context and what counts as done); attach \
-             the worker session once opened (set workerSessionId). done / set: write the result back into the item \
-             (detail) and mark it done when it lands; status working or waiting as work moves. ask: put a decision \
-             to your owner — preferences, spending, irreversible actions, what you cannot settle — with the \
-             background in detail, the options and your recommendation (at most five open at a time). The owner is \
-             notified; their comment comes back as a new message. End your turn after asking. list (open items by \
-             default; all=true adds finished), show (detail + event log), comment (a note on the record). Not for \
-             todos you finish within this turn.",
-            json!({
-                "action": {"type": "string", "enum": ["add", "set", "ask", "comment", "list", "show", "done"],
-                    "description": "add=set|ask|comment|list|show|done"},
-                "itemId": {"type": ["integer", "string"], "description": "Item number (#) or item id. Required for set / ask / comment / show / done."},
-                "title": {"type": "string", "description": "Short deliverable or decision title (add, set)"},
-                "detail": {"type": "string", "description": "Context, scope and what counts as done; the result once it lands"},
-                "status": {"type": "string", "enum": ["planned", "working", "waiting", "needs_you", "done", "canceled"],
-                    "description": "planned | working | waiting | needs_you | done | canceled (add: planned|working only)"},
-                "ask": {"type": "object", "description": "The structured question for your owner (action=ask)", "properties": {
-                    "question": {"type": "string"},
-                    "options": {"type": "array", "items": {"type": "string"}, "description": "Choices for the owner; omit for a free-text answer"},
-                    "recommended": {"type": ["integer", "null"], "description": "Zero-based index into options you recommend"}
-                }, "required": ["question"], "additionalProperties": false},
-                "workerSessionId": {"type": ["string", "null"], "description": "Session doing this item; null detaches"},
-                "snoozeUntil": {"type": ["integer", "null"], "description": "Epoch ms to hide the item until; null clears"},
-                "text": {"type": "string", "description": "Comment text (action=comment)"},
-                "all": {"type": "boolean", "description": "list: include done and canceled items too"}
-            }),
-            &["action"],
-        ),
-        tool(
-            "bot_task",
-            "Schedules for this session, run by the hub (it prompts this session when a prompt is due). Bot home \
-             chat only. add with every: a repeating prompt (text) or a queue of prompts, each sent intervalMs after \
-             the previous one was taken; add with at: a one-shot that runs once at that time (ISO 8601 or \
-             \"in 30m\", up to a year ahead) — a normal task with an id, so list / pause / delete work on it. The \
-             result names the next run — read it to confirm the schedule. Use this instead of sleeping or \
-             polling. On a scheduled run that found nothing new, reply with nothing new; never present a plan as \
-             finished work. list / pause / resume / delete by task id.",
-            json!({
-                "action": {"type": "string", "enum": ["add", "list", "pause", "resume", "delete"], "description": "add=list|pause|resume|delete"},
-                "taskId": {"type": "string", "description": "Task id or unique prefix (pause / resume / delete)"},
-                "text": {"type": "string", "description": "The prompt of a repeating or one-shot task"},
-                "prompts": {"type": "array", "items": {"type": "string"}, "description": "A queue of prompts, sent one at a time"},
-                "every": {"type": "string", "description": "Gap between runs: 90m, 2h, 1d, 1h30m (min 1m, max 30d)"},
-                "at": {"type": "string", "description": "One-shot: run once at this time — ISO 8601 or \"in 30m\" (not in the past, up to a year ahead)"},
-                "startAt": {"type": "string", "description": "First run of a repeating / queue task: ISO 8601 or \"in 30m\" (default now)"},
-                "maxRuns": {"type": "integer", "description": "Repeating task only (with every): stop after this many sends"}
-            }),
-            &["action"],
-        ),
-        tool(
-            "list_peers",
-            "Find a specific peer Berry Bot session on the same hub/namespace: id, active, busy/idle, flavor, \
-             machine, cwd, name. Active sessions only unless includeInactive. Uses this session's hub \
-             credentials - works from runner-spawned agents without being on the hub host. This is a directory, \
-             not a recipient list: message only peers tied to your current task: a session the user cited, your \
-             Parent, or peers you spawned or were handed off to. Never broadcast to a list of peers - not for \
-             status updates, and not to announce exclusive work (simulator, device, port, branch, release). For \
-             any other peer, call inspect_peer first to see its machine, cwd, and recent work, and message it \
-             only when that work actually conflicts with or depends on yours (e.g. same machine and resource, \
-             same checkout). Do not wake inactive peers for FYI, status, or done notes.",
-            json!({
-                "limit": {"type": "integer", "description": "Max sessions to return (default 30, max 100). Newest updatedAt first."},
-                "includeInactive": {"type": "boolean", "description": "Also list inactive sessions (default false: active only). Inactive rows are history, not recipients."}
-            }),
-            &[],
-        ),
-        tool(
-            "inspect_peer",
-            "Read another Berry Bot session (metadata + recent message text) on the same hub/namespace. Fires \
-             when the user cites a peer via markdown [title](/sessions/<id>), Copy-reference prose See session \
-             \"…\" (/sessions/<id>) for context, or a bare /sessions/<id>. Extract <id> and pass it as \
-             sessionIdPrefix. /sessions/<id> is a hub path - do NOT Grep, Glob, or Read it as a local \
-             filesystem path. Read-only: does not resume. Shows machine, cwd, and recent work - call it before \
-             messaging a peer you are not already working with. Never invent peer titles; always use the \
-             /sessions/<uuid> from the citation.",
-            json!({
-                "sessionIdPrefix": {"type": "string", "description": "Target Berry Bot session id or unique prefix. Prefer full UUID from [title](/sessions/<id>) or Copy-reference. UUID only - no invented titles."},
-                "messageLimit": {"type": "integer", "description": "Recent message page size (default 30, max 100). Text snippets only."}
-            }),
-            &["sessionIdPrefix"],
-        ),
-        tool(
-            "ping_peer",
-            "Send a message to another Berry Bot session (peer handoff / nudge). Resolves by session id \
-             prefix, then posts on the same hub/namespace. A session whose machine is offline is refused \
-             unless wake=true (the message then waits for it). When the user cites a peer via \
-             [title](/sessions/<id>), Copy-reference prose See session \"…\" (/sessions/<id>) for context, or a \
-             bare /sessions/<id>, extract <id> and pass it as sessionIdPrefix. /sessions/<id> is a hub path - \
-             do NOT search the local filesystem for it. Targets another session - not the current chat. Never \
-             invent peer titles. Copy [title](/sessions/<uuid>) from the handoff or inspect_peer - UUID is \
-             identity; rename is a non-event. Message only peers tied to your current task: a session the user \
-             cited, your Parent, or peers you spawned or were handed off to. Never broadcast to a list of peers \
-             - not for status updates, and not to announce exclusive work (simulator, device, port, branch, \
-             release). For any other peer, call inspect_peer first to see its machine, cwd, and recent work, \
-             and message it only when that work actually conflicts with or depends on yours (e.g. same machine \
-             and resource, same checkout). Do not wake inactive peers for FYI, status, or done notes.",
-            json!({
-                "sessionIdPrefix": {"type": "string", "description": "Target Berry Bot session id or unique prefix (not this chat). Prefer full UUID from [title](/sessions/<id>) or Copy-reference. UUID only - no invented titles."},
-                "message": {"type": "string", "description": "Message text to deliver to the target session"},
-                "deliveryMode": {"type": "string", "enum": ["auto", "queue", "steer"], "description": "auto (default): into the peer's running turn when it has one; otherwise the message waits in its queue or starts its turn. queue: always wait for the turn to end. steer: for a correction the peer needs now; a peer that is not in a turn simply gets the message."},
-                "wake": {"type": "boolean", "description": "Accept a peer whose machine is offline; its message waits for it. Default false: such a target is refused and nothing is sent. Set true only when the work you hand off requires that peer."},
-                "waitForReply": {"type": "boolean", "description": "Post the peer's reply into this session when its turn ends (default true). End your turn after calling; do not poll."}
-            }),
-            &["sessionIdPrefix", "message"],
-        ),
-        tool(
-            "spawn_peer",
-            "Spawn a new Berry Bot session and deliver a required first user message (the remit). Optional \
-             machine selects the target runner (id or hostname from its list); omit to use this host. directory \
-             must exist on the target machine (local existence is not required for cross-host spawns). Creates \
-             the session, optionally names it, then delivers the remit the way ping_peer does. Returns the new \
-             sessionId + name. Same hub/namespace as this session. When agent/model are omitted the worker runs \
-             Claude Code on the machine's default model, in the first mode of its agent in which nothing is \
-             held for approval (a worker runs unattended); pass permissionMode only to tighten. The remit \
-             carries a Parent chip for this session. Never invent peer titles. Copy [title](/sessions/<uuid>) \
-             from the handoff or inspect_peer - UUID is identity; rename is a non-event.",
-            json!({
-                "directory": {"type": "string", "description": "Working directory for the new session on the target machine (must exist there)"},
-                "message": {"type": "string", "description": "Required first user message (the remit). Empty spawn is a failed spawn."},
-                "name": {"type": "string", "description": "Session display name"},
-                "machine": {"type": "string", "description": "Optional target runner: hub machine id or hostname. Omit to spawn on this host."},
-                "agent": {"type": "string", "description": "Agent flavor override. When omitted, claude."},
-                "model": {"type": "string", "description": "Model override for the resolved agent flavor."},
-                "effort": {"type": "string", "description": "Effort override (flavor-dependent)."},
-                "sessionType": {"type": "string", "enum": ["simple"], "description": "simple (default): the directory is the session's working directory. The worker makes a worktree itself when it changes a repository."},
-                "permissionMode": {"type": "string", "description": "Permission mode for the new session. Omit for the agent's unattended mode. Pass only to tighten."},
-                "waitForReply": {"type": "boolean", "description": "Post the worker's reply into this session when its turn ends (default true). End your turn after calling; do not poll."},
-                "item": {"type": ["integer", "string"], "description": "Ledger item (number or id) this worker delivers. The new session is attached as its worker."}
-            }),
-            &["directory", "message"],
-        ),
-        tool(
-            "answer_peer",
-            "Answer a request one of your workers is waiting on: approve or deny a permission prompt, or \
-             answer (or cancel) its question. The request is told to you as a message and listed under \
-             \"Needs you\". Decide only what is yours: never approve deleting, overwriting, force-pushing, \
-             merging or spending on your owner's behalf — put that to them (bot_item ask) instead.",
-            json!({
-                "sessionIdPrefix": {"type": "string", "description": "The worker's session id or unique prefix"},
-                "requestId": {"type": "string", "description": "The request's id, as the notice named it"},
-                "approve": {"type": "boolean", "description": "A permission prompt: allow it once"},
-                "deny": {"type": "boolean", "description": "Refuse a permission prompt, or cancel a question"},
-                "answers": {"type": "object", "description": "A question's answers, in the worker agent's own shape"}
-            }),
-            &["sessionIdPrefix", "requestId"],
-        ),
-        tool(
-            "notify",
-            "Send your owner a notification through the hub's configured channels (webhook / Telegram / \
-             ServerChan). Use it sparingly for something they should know now — a finished long task, a blocker \
-             needing their decision — not for routine progress. Pass a short title and the message.",
-            json!({
-                "message": {"type": "string", "description": "The notification message"},
-                "title": {"type": "string", "description": "Short notification title (optional)"}
-            }),
-            &["message"],
-        ),
-    ]
-}
-
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
-    let mut schema = Map::new();
-    schema.insert("type".into(), json!("object"));
-    schema.insert("properties".into(), properties);
-    if !required.is_empty() {
-        schema.insert("required".into(), json!(required));
-    }
-    schema.insert("additionalProperties".into(), json!(false));
-    json!({"name": name, "description": description, "inputSchema": schema})
+    berry_tools::specs_in_order(berry_tools::BOT_TOOL_ORDER)
+        .into_iter()
+        .map(|spec| spec.to_bridge_wire())
+        .collect()
 }
 
 /// Whether `name` is one of the bot tools.
 pub fn is_bot_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "bot_item"
-            | "bot_task"
-            | "list_peers"
-            | "inspect_peer"
-            | "ping_peer"
-            | "spawn_peer"
-            | "answer_peer"
-            | "notify"
-    )
+    berry_tools::is_bot_tool_name(name)
 }
 
 /// Call one of the tools. The answer is an MCP tool result.
@@ -328,7 +149,7 @@ async fn notify(bridge: &BotBridge, arguments: &Value) -> Result<String, String>
     let resp = bridge
         .request(
             reqwest::Method::POST,
-            "/api/v1/session-tools/notify",
+            berry_tools::routes::SESSION_TOOL_NOTIFY,
             Some(&body),
         )
         .await
@@ -465,7 +286,10 @@ impl BotBridge {
     }
 
     pub(crate) fn items_path(&self) -> String {
-        format!("/api/v1/bots/{}/items", enc(&self.bot_id))
+        berry_tools::routes::fill_path(
+            berry_tools::routes::BOT_ITEMS,
+            &[("bot_id", &enc(&self.bot_id))],
+        )
     }
 
     /// The bot's items, newest first.

@@ -109,57 +109,10 @@ fn launch(args: &[String]) -> Launch {
 }
 
 fn tool_list(launch: &Launch) -> Value {
-    let mut tools = vec![
-        json!({
-            "name": "skill_lookup",
-            "title": "Look Up Skill",
-            "description": "Load a Berry Bot skill by exact name. When a user message starts with $name, call this tool with that name before acting.",
-            "annotations": berry_mcp::lookup_tool("skill_lookup").map(|s| s.annotations),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "Exact skill name shown by Berry Bot skill autocomplete"
-                    }
-                },
-                "required": ["name"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": "skill_list",
-            "title": "List Skills",
-            "description": "List available Berry Bot skills for the active agent flavor and working directory.",
-            "annotations": berry_mcp::lookup_tool("skill_list").map(|s| s.annotations),
-            "inputSchema": {
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": "display_image",
-            "title": "Display Image",
-            "description": "Display a local image file to the human user in Berry Bot. The file is shown to the user, not returned to the model for inspection. Use an absolute path (or a path relative to the session working directory).",
-            "annotations": berry_mcp::lookup_tool("display_image").map(|s| s.annotations),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Filesystem path of the local image to display to the human user"
-                    },
-                    "title": {
-                        "type": "string",
-                        "description": "Optional display title or filename shown to the human user"
-                    }
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }
-        }),
-    ];
+    let mut tools: Vec<Value> = berry_tools::specs_in_order(berry_tools::CORE_LOCAL_TOOL_ORDER)
+        .into_iter()
+        .map(|spec| spec.to_bridge_wire())
+        .collect();
     if launch.bot.is_some() {
         tools.extend(bot_tools::tool_list());
     }

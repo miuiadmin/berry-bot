@@ -19,47 +19,18 @@ use crate::bot_tools::{Refused, hub_request};
 /// its tools' ids.
 pub const MCP_SERVER: &str = "berry";
 
-/// The one tool: rename the session the agent is running in.
-pub const CHANGE_TITLE: &str = "change_title";
-
-/// Peer-session tools (P2): read the other sessions of this session's owner,
-/// so agents can collaborate. Read-only here; messaging / spawning come with
-/// their own gating. The hub pins the caller to its owner's namespace.
-pub const LIST_PEERS: &str = "list_peers";
-pub const INSPECT_PEER: &str = "inspect_peer";
-pub const PING_PEER: &str = "ping_peer";
-pub const SESSION_JOB: &str = "session_job";
-pub const NOTIFY: &str = "notify";
-pub const SPAWN_PEER: &str = "spawn_peer";
-pub const SEND_FILE: &str = "send_file";
-pub const FILE_PUT: &str = "file_put";
-pub const FILE_GET: &str = "file_get";
-pub const FILE_LS: &str = "file_ls";
-
-const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of this session's owner \
-     (newest first, the current session excluded): id, name, agent, status, updatedAt. \
-     Use it to find a peer session to collaborate with.";
-
-const INSPECT_PEER_DESCRIPTION: &str = "Read one peer Berry Bot session of this session's owner: its \
-     summary (id, name, agent, status, cwd) and recent message snippets. Pass the peer's session id or unique \
-     prefix as sessionIdPrefix (from list_peers). Only sessions of the same owner are visible.";
-
-const PING_PEER_DESCRIPTION: &str = "Send a message to a peer Berry Bot session of this session's owner \
-     (pass its sessionIdPrefix — id or unique prefix — from list_peers). The message is delivered as a prompt to \
-     that session — queued if it is mid-turn, dispatched otherwise — and shows in its chat. Use it to collaborate, \
-     hand off work, or ask a peer agent a question. You cannot message your own session this way.";
-
-const SESSION_JOB_DESCRIPTION: &str = "List this Berry Bot session's own background jobs / scheduled tasks \
-     (kind, text, status, schedule, runs). Use it to check what recurring or background work this session has.";
-
-const NOTIFY_DESCRIPTION: &str = "Send the user a notification through the hub's configured channels \
-     (webhook / Telegram / ServerChan). Use it sparingly for something the user should know now — a finished \
-     long task, a blocker needing their decision — not for routine progress. Pass a short title and the message.";
-
-const SPAWN_PEER_DESCRIPTION: &str = "Create a new Berry Bot peer session of this session's owner and give it \
-     its first task. IMPORTANT: creating a session is a gated action — ask the user for approval first (e.g. via \
-     AskUserQuestion) and only call this once they agree. Pass message (the remit, required), and optionally name, \
-     agent, model, cwd, machine (defaults to this session's machine and cwd). Returns the new session id.";
+/// Tool names come from the single `berry-tools` catalog.
+pub const CHANGE_TITLE: &str = berry_tools::names::CHANGE_TITLE;
+pub const LIST_PEERS: &str = berry_tools::names::LIST_PEERS;
+pub const INSPECT_PEER: &str = berry_tools::names::INSPECT_PEER;
+pub const PING_PEER: &str = berry_tools::names::PING_PEER;
+pub const SESSION_JOB: &str = berry_tools::names::SESSION_JOB;
+pub const NOTIFY: &str = berry_tools::names::NOTIFY;
+pub const SPAWN_PEER: &str = berry_tools::names::SPAWN_PEER;
+pub const SEND_FILE: &str = berry_tools::names::SEND_FILE;
+pub const FILE_PUT: &str = berry_tools::names::FILE_PUT;
+pub const FILE_GET: &str = berry_tools::names::FILE_GET;
+pub const FILE_LS: &str = berry_tools::names::FILE_LS;
 
 /// What the bridge is told of the hub's title rule: `1` when the agent is to
 /// rename at the end of every turn.
@@ -77,18 +48,12 @@ pub const AGENT_ENV: &str = "BERRY_AGENT";
 /// The longest title the hub keeps, as it says on every rename.
 const MAX_TITLE_CHARS: usize = 200;
 
-/// The `change_title` description, as the old tool gave it. When to rename
-/// belongs here, not in every agent's prompt.
-pub const CHANGE_TITLE_DESCRIPTION: &str = "Change the title of the current Berry Bot chat session. \
-     Call once when the user's primary objective is clear; use a concise task title. \
-     Do not rename for routine progress, substeps, implementation details, or slightly better wording. \
-     Rename only when the objective changes substantially and the existing title would be misleading.";
+/// The `change_title` description, from the single `berry-tools` source.
+pub const CHANGE_TITLE_DESCRIPTION: &str = berry_tools::descriptions::CHANGE_TITLE;
 
 /// The same, when the agent renames at the end of every turn.
-pub const CHANGE_TITLE_DESCRIPTION_PER_TURN: &str = "Change the title of the current Berry Bot chat session. \
-     Per-turn mode is enabled: call this at the end of every user turn with a concise task title \
-     (eight words or fewer, in the conversation's language) reflecting the current focus, \
-     rewriting the title even when the focus has shifted only slightly.";
+pub const CHANGE_TITLE_DESCRIPTION_PER_TURN: &str =
+    berry_tools::descriptions::CHANGE_TITLE_PER_TURN;
 
 /// What the agent is told when the title is the user's — the hub's words.
 pub const LOCKED_MESSAGE: &str =
@@ -100,31 +65,18 @@ pub fn change_title_tool() -> String {
 }
 
 /// The session tools that run without a prompt (derived from the single
-/// authoritative `berry-mcp` registry for `SessionKind::Ordinary`, P0 S-02 / A-02):
+/// authoritative `berry-tools` catalog for `SessionKind::Ordinary`, P0 S-02 / A-02):
 /// `inspect_peer`, `ping_peer`, and `spawn_peer` are Prompt / HubEnforcedPrompt
 /// and never auto-allowed for ordinary sessions.
 pub fn auto_allowed_tools(title_tool: bool) -> Vec<String> {
-    let mut names = vec![
-        LIST_PEERS,
-        SESSION_JOB,
-        NOTIFY,
-        SEND_FILE,
-        FILE_PUT,
-        FILE_GET,
-        FILE_LS,
-    ];
-    if title_tool {
-        names.insert(0, CHANGE_TITLE);
-    }
-    names
+    berry_tools::specs_in_order(berry_tools::SESSION_TOOL_ORDER)
         .into_iter()
-        .filter(|name| {
-            berry_mcp::lookup_tool(name).is_some_and(|spec| {
-                spec.approval_for(berry_mcp::SessionKind::Ordinary)
-                    == berry_mcp::ApprovalPolicy::Auto
-            })
+        .filter(|spec| title_tool || spec.name != CHANGE_TITLE)
+        .filter(|spec| {
+            spec.approval_for(berry_tools::SessionKind::Ordinary)
+                == berry_tools::ApprovalPolicy::Auto
         })
-        .map(|name| format!("mcp__{MCP_SERVER}__{name}"))
+        .map(|spec| format!("mcp__{MCP_SERVER}__{}", spec.name))
         .collect()
 }
 
@@ -158,227 +110,22 @@ pub fn title_steer(tool: &str, per_turn: bool) -> String {
     }
 }
 
-/// The tools, as MCP lists them.
+/// The tools, as MCP lists them — derived from the single `berry-tools` source.
 pub fn tool_list(per_turn: bool) -> Vec<Value> {
-    vec![
-        json!({
-            "name": CHANGE_TITLE,
-            "title": "Change Chat Title",
-            "description": change_title_description(per_turn),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "title": {
-                        "type": "string",
-                        "description": "The new title for the chat session"
-                    }
-                },
-                "required": ["title"],
-                "additionalProperties": false
+    berry_tools::specs_in_order(berry_tools::SESSION_TOOL_ORDER)
+        .into_iter()
+        .map(|spec| {
+            let mut tool = spec.to_bridge_wire();
+            if spec.name == CHANGE_TITLE && per_turn {
+                tool["description"] = json!(CHANGE_TITLE_DESCRIPTION_PER_TURN);
             }
-        }),
-        json!({
-            "name": LIST_PEERS,
-            "title": "List Peer Sessions",
-            "description": LIST_PEERS_DESCRIPTION,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "limit": {
-                        "type": "integer",
-                        "description": "Max sessions to return (default 30, max 100)"
-                    }
-                },
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": INSPECT_PEER,
-            "title": "Inspect Peer Session",
-            "description": INSPECT_PEER_DESCRIPTION,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "sessionIdPrefix": {
-                        "type": "string",
-                        "description": "The peer session's id or unique prefix (from list_peers)"
-                    },
-                    "messageLimit": {
-                        "type": "integer",
-                        "description": "Recent message page size (default 30, max 100)"
-                    }
-                },
-                "required": ["sessionIdPrefix"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": PING_PEER,
-            "title": "Ping Peer Session",
-            "description": PING_PEER_DESCRIPTION,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "sessionIdPrefix": {
-                        "type": "string",
-                        "description": "The peer session's id or unique prefix (from list_peers), not this chat"
-                    },
-                    "message": {
-                        "type": "string",
-                        "description": "The message to deliver to the peer session"
-                    },
-                    "fileIds": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional relayed fileIds to attach to the peer message"
-                    },
-                    "filePaths": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional local file paths to upload and attach to the peer message"
-                    }
-                },
-                "required": ["sessionIdPrefix", "message"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": SESSION_JOB,
-            "title": "List Session Jobs",
-            "description": SESSION_JOB_DESCRIPTION,
-            "inputSchema": {
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": NOTIFY,
-            "title": "Notify User",
-            "description": NOTIFY_DESCRIPTION,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "message": {
-                        "type": "string",
-                        "description": "The notification message"
-                    },
-                    "title": {
-                        "type": "string",
-                        "description": "Short notification title (optional)"
-                    }
-                },
-                "required": ["message"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": SPAWN_PEER,
-            "title": "Spawn Peer Session",
-            "description": SPAWN_PEER_DESCRIPTION,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "message": {
-                        "type": "string",
-                        "description": "The new session's first task (the remit), required"
-                    },
-                    "name": { "type": "string", "description": "Session display name (optional)" },
-                    "agent": { "type": "string", "description": "Agent flavor override (optional)" },
-                    "model": { "type": "string", "description": "Model override (optional)" },
-                    "cwd": { "type": "string", "description": "Working directory (defaults to this session's)" },
-                    "machine": { "type": "string", "description": "Target machine id (defaults to this session's)" },
-                    "fileIds": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional relayed fileIds to attach to the peer's first task"
-                    },
-                    "filePaths": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Optional local file paths to upload and attach to the peer's first task"
-                    }
-                },
-                "required": ["message"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": SEND_FILE,
-            "title": "Send File to User",
-            "description": "Upload a local file (PDF, Excel, CSV, ZIP, APK/IPA, logs, etc.) and deliver it to the human user as a downloadable file card in this Berry Bot chat. Prefer this over temporary links.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute or cwd-relative path of the local file to deliver" },
-                    "title": { "type": "string", "description": "Optional display title shown on the file card" },
-                    "caption": { "type": "string", "description": "Optional short note shown under the file card" },
-                    "filename": { "type": "string", "description": "Optional override filename for download" },
-                    "ttlSeconds": { "type": "integer", "description": "Optional retention TTL in seconds (default 30 days)" }
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": FILE_PUT,
-            "title": "Upload Relay File",
-            "description": "Upload a local file to Berry Hub as a cross-runtime / cross-machine relay blob (no chat card) and return its fileId + sha256 so another agent runtime or machine can fetch it with file_get or attach it via ping_peer.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute or cwd-relative path of the local file to upload" },
-                    "filename": { "type": "string", "description": "Optional override filename" },
-                    "title": { "type": "string", "description": "Optional description/title" },
-                    "ttlSeconds": { "type": "integer", "description": "Optional retention TTL in seconds (default 7 days)" }
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": FILE_GET,
-            "title": "Download Relay File",
-            "description": "Download a relayed or shared file from Berry Hub by fileId to local disk with SHA-256 verification. Useful for receiving files from another agent runtime or machine.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "fileId": { "type": "string", "description": "The Berry Hub fileId to download (e.g. file_...)" },
-                    "out": { "type": "string", "description": "Optional local destination file path or directory (defaults to <cwd>/.berry-received/<filename>)" }
-                },
-                "required": ["fileId"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": FILE_LS,
-            "title": "List Relay Files",
-            "description": "List available relayed and delivered files in this owner's namespace on Berry Hub.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "sessionId": { "type": "string", "description": "Optional sessionId filter" },
-                    "purpose": { "type": "string", "description": "Optional purpose filter (user_upload | agent_deliver | peer_relay)" },
-                    "limit": { "type": "integer", "description": "Max files to return (default 50, max 200)" }
-                },
-                "additionalProperties": false
-            }
-        }),
-    ]
+            tool
+        })
+        .collect()
 }
 
 pub fn is_session_tool(name: &str) -> bool {
-    name == CHANGE_TITLE
-        || name == LIST_PEERS
-        || name == INSPECT_PEER
-        || name == PING_PEER
-        || name == SESSION_JOB
-        || name == NOTIFY
-        || name == SPAWN_PEER
-        || name == SEND_FILE
-        || name == FILE_PUT
-        || name == FILE_GET
-        || name == FILE_LS
+    berry_tools::is_session_tool_name(name)
 }
 
 /// The title rule the runner put in the bridge's environment.
@@ -452,7 +199,10 @@ impl SessionHub {
             &self.hub,
             &self.token,
             reqwest::Method::PUT,
-            &format!("/api/v1/sessions/{}/title", self.session_id),
+            &berry_tools::routes::fill_path(
+                berry_tools::routes::SESSION_TITLE,
+                &[("id", &self.session_id)],
+            ),
             Some(&json!({"title": title})),
         )
         .await
@@ -464,7 +214,7 @@ impl SessionHub {
             &self.hub,
             &self.token,
             reqwest::Method::GET,
-            &format!("/api/v1/peer/sessions?limit={limit}"),
+            &format!("{}?limit={limit}", berry_tools::routes::PEER_SESSIONS),
             None,
         )
         .await
@@ -477,7 +227,10 @@ impl SessionHub {
             &self.hub,
             &self.token,
             reqwest::Method::GET,
-            &format!("/api/v1/peer/sessions/{id}?messageLimit={message_limit}"),
+            &format!(
+                "{}?messageLimit={message_limit}",
+                berry_tools::routes::fill_path(berry_tools::routes::PEER_SESSION, &[("id", id)])
+            ),
             None,
         )
         .await
@@ -499,7 +252,10 @@ impl SessionHub {
             &self.hub,
             &self.token,
             reqwest::Method::POST,
-            &format!("/api/v1/peer/sessions/{id}/message"),
+            &berry_tools::routes::fill_path(
+                berry_tools::routes::PEER_SESSION_MESSAGE,
+                &[("id", id)],
+            ),
             Some(&body),
         )
         .await
@@ -512,7 +268,7 @@ impl SessionHub {
             &self.hub,
             &self.token,
             reqwest::Method::GET,
-            "/api/v1/session-tools/jobs",
+            berry_tools::routes::SESSION_TOOL_JOBS,
             None,
         )
         .await
@@ -528,7 +284,7 @@ impl SessionHub {
             &self.hub,
             &self.token,
             reqwest::Method::POST,
-            "/api/v1/session-tools/notify",
+            berry_tools::routes::SESSION_TOOL_NOTIFY,
             Some(&body),
         )
         .await
@@ -541,7 +297,7 @@ impl SessionHub {
             &self.hub,
             &self.token,
             reqwest::Method::POST,
-            "/api/v1/peer/sessions",
+            berry_tools::routes::PEER_SESSIONS,
             Some(arguments),
         )
         .await

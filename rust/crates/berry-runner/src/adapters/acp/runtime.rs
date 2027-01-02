@@ -26,6 +26,7 @@ pub(super) struct WarmProcess {
     pub(super) close_supported: bool,
     pub(super) permission_cancel: CancellationToken,
     pub(super) question_cancel: CancellationToken,
+    /// Shared live turn id for the dsh question bridge and `ToolTransport`.
     pub(super) question_turn_id: Arc<Mutex<String>>,
     pub(super) fingerprint: String,
     pub(super) last_used: std::time::Instant,
@@ -582,8 +583,11 @@ impl AgentAdapter for AcpAdapter {
         } else {
             None
         };
-        let _tool_transport =
-            crate::tool_transport::maybe_spawn_for_turn_with_events(&ctx, Some(events.clone()));
+        let _tool_transport = crate::tool_transport::maybe_spawn_for_turn_with_events_and_turn_id(
+            &ctx,
+            Some(events.clone()),
+            question_turn_id.clone(),
+        );
         crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
         let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,

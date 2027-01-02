@@ -17,6 +17,7 @@ members = [
     "crates/berry-shim",
     "crates/berry-store",
     "crates/berry-testkit",
+    "crates/berry-tools",
 ]
 default-members = [
     "crates/berry-cli",
@@ -35,6 +36,7 @@ default-members = [
     "crates/berry-shim",
     "crates/berry-store",
     "crates/berry-testkit",
+    "crates/berry-tools",
 ]
 
 [workspace.package]

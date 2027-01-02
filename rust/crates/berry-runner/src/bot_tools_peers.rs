@@ -83,7 +83,10 @@ fn task_line(task: &Value, now: i64) -> String {
 pub(crate) async fn bot_task(bridge: &BotBridge, arguments: &Value) -> Result<String, String> {
     let action = arg_text(arguments, "action").ok_or("action is required")?;
     let now = now_ms();
-    let tasks_path = format!("/api/v1/sessions/{}/tasks", enc(&bridge.session_id));
+    let tasks_path = berry_tools::routes::fill_path(
+        berry_tools::routes::SESSION_TASKS,
+        &[("id", &enc(&bridge.session_id))],
+    );
     match action.as_str() {
         "list" => {
             refuse_extras(arguments, &["action"], "action=list takes no other fields")?;

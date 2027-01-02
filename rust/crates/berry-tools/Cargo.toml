@@ -1,0 +1,11 @@
+[package]
+name = "berry-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Berry 2.2 single authoritative tool catalog (names, JSON schemas, capabilities, approvals, Hub routes and local transport aliases; zero SQL)."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

@@ -1,19 +1,18 @@
 //! Unified Berry MCP Registry & Capability Enforcement Contract (Wave 4).
 //!
-//! Enforced by `rust/scripts/check-architecture.sh` (A1): this crate MUST NOT
-//! depend on `sqlx` or `berry-store`. It owns:
-//! - One authoritative [`ToolSpec`] catalog shared across all 4 agent flavors
-//!   (`claude`, `codex`, `acp`, `pi`);
-//! - Explicit [`ExecutionSite`] (`Hub` vs `Local`) — strictly separated from
-//!   native human interaction brokers (`Permission`/`Question`/`Plan`);
-//! - Fine-grained [`Capability`] & [`ApprovalPolicy`] closing the 4 privilege
-//!   holes identified in the MCP adversarial audit (Track 1 T1-4).
+//! Berry 2.2 `2.2-W2-01`: the authoritative catalog now lives in the
+//! `berry-tools` crate; this crate is a thin compatibility facade re-exporting
+//! it so existing `berry_mcp::*` imports keep resolving to one single source.
 
-pub mod capability;
-pub mod registry;
+pub mod capability {
+    pub use berry_tools::capability::*;
+}
 
-pub use capability::{ApprovalPolicy, Capability, CapabilitySet, ExecutionSite, SessionKind};
-pub use registry::{
-    INTENTIONALLY_UNEXPOSED_ROUTES, ToolAnnotations, ToolSpec, catalog, lookup_tool,
-    tools_for_session,
+pub mod registry {
+    pub use berry_tools::catalog::*;
+}
+
+pub use berry_tools::{
+    ApprovalPolicy, Capability, CapabilitySet, ExecutionSite, INTENTIONALLY_UNEXPOSED_ROUTES,
+    SessionKind, ToolAnnotations, ToolSpec, catalog, lookup_tool, tools_for_session,
 };

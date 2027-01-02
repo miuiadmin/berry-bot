@@ -86,7 +86,7 @@ pub fn router(state: AppState) -> Router {
         // Session tasks (C-06, H-14): the old web's routes, and the same by
         // task id for `berry-runner task`.
         .route(
-            "/api/v1/sessions/{id}/tasks",
+            berry_tools::routes::SESSION_TASKS,
             get(crate::session_tasks_http::list).post(crate::session_tasks_http::create),
         )
         .route(
@@ -94,11 +94,11 @@ pub fn router(state: AppState) -> Router {
             get(crate::session_tasks_http::history),
         )
         .route(
-            "/api/v1/sessions/{id}/tasks/{task_id}",
+            berry_tools::routes::SESSION_TASK,
             patch(crate::session_tasks_http::update).delete(crate::session_tasks_http::delete),
         )
         .route(
-            "/api/v1/sessions/{id}/tasks/{task_id}/run",
+            berry_tools::routes::SESSION_TASK_RUN,
             post(crate::session_tasks_http::run_now),
         )
         .route(
@@ -111,11 +111,11 @@ pub fn router(state: AppState) -> Router {
                 .delete(crate::session_tasks_http::delete_any),
         )
         .route(
-            "/api/v1/sessions/{id}/permissions/{request_id}",
+            berry_tools::routes::SESSION_PERMISSION,
             post(respond_permission),
         )
         .route(
-            "/api/v1/sessions/{id}/questions/{request_id}",
+            berry_tools::routes::SESSION_QUESTION,
             post(respond_question),
         )
         .merge(crate::mode_goal_http::router())
@@ -206,7 +206,7 @@ pub fn router(state: AppState) -> Router {
 fn files_router() -> Router<AppState> {
     Router::new()
         .route(
-            "/api/v1/files",
+            berry_tools::routes::FILES,
             post(crate::files::upload_file).get(crate::files::list_files),
         )
         .route(
@@ -223,17 +223,20 @@ fn files_router() -> Router<AppState> {
             "/api/v1/files/{id}/download-ticket",
             post(crate::files::create_download_ticket),
         )
-        .route("/api/v1/files/uploads", post(crate::files::init_upload))
         .route(
-            "/api/v1/files/uploads/{id}/chunks/{index}",
+            berry_tools::routes::FILES_UPLOADS,
+            post(crate::files::init_upload),
+        )
+        .route(
+            berry_tools::routes::FILES_UPLOAD_CHUNK,
             put(crate::files::upload_chunk),
         )
         .route(
-            "/api/v1/files/uploads/{id}/complete",
+            berry_tools::routes::FILES_UPLOAD_COMPLETE,
             post(crate::files::complete_upload),
         )
         .route(
-            "/api/v1/files/uploads/{id}",
+            berry_tools::routes::FILES_UPLOAD_ABORT,
             delete(crate::files::abort_upload),
         )
         .route(

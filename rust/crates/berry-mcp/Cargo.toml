@@ -4,8 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Single authoritative Berry MCP tool registry, fine-grained session capability model, approval policy, and tool->route->capability enforcement matrix (zero SQL)."
+description = "Compatibility facade over the single authoritative berry-tools catalog (zero SQL)."
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
+berry-tools = { path = "../berry-tools" }

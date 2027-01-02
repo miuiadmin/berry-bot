@@ -399,7 +399,10 @@ pub async fn run_now(
     ))
 }
 
-async fn delete_task(state: &AppState, task: &SessionTaskRow) -> Result<&'static str, ApiError> {
+pub(crate) async fn delete_task(
+    state: &AppState,
+    task: &SessionTaskRow,
+) -> Result<&'static str, ApiError> {
     let now = now_ms();
     let prompt = match &task.pending_local_id {
         Some(local_id) => tasks::pull_back_prompt(state, task, local_id, now).await?,

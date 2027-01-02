@@ -361,7 +361,12 @@ async fn accepted_prompt_alerts_replay_lag_is_excluded_and_cancel_clears_queued(
         .collect();
     assert!(tool_names.contains(&"skill_list"), "{tool_names:?}");
     assert!(tool_names.contains(&"spawn_peer"), "{tool_names:?}");
+    assert!(tool_names.contains(&"bot_task"), "{tool_names:?}");
+    assert!(tool_names.contains(&"local/ping"), "{tool_names:?}");
     assert!(!tool_names.contains(&"session_waiting"), "{tool_names:?}");
+    // Berry 2.2 `2.2-W2-01`: Hub catalog is derived 1:1 from `berry-tools`.
+    let expected: Vec<&str> = berry_tools::catalog().iter().map(|s| s.name).collect();
+    assert_eq!(tool_names, expected);
 
     db.cleanup().await;
 }

@@ -244,6 +244,9 @@ struct MockAgentOptions {
     /// While a prompt runs, ask dsh's question bridge as its plugin does
     /// (`BERRY_DSH_QUESTIONS_URL`), then say the answer chosen.
     ask_bridge: bool,
+    /// While a prompt runs, call `local/ask_user_question` over `BERRY_TOOL_SOCK`
+    /// (the CLI-First ToolTransport), then finish the prompt.
+    ask_tool_sock: bool,
     /// Answer the prompt with this stop reason (default `end_turn`).
     stop_reason: Option<String>,
 }
@@ -349,6 +352,7 @@ fn parse_args() -> MockAgentOptions {
         stream_bridge_wire_first: false,
         stream_bridge_tool_turn: false,
         ask_bridge: false,
+        ask_tool_sock: false,
         stop_reason: None,
     };
     while let Some(arg) = args.next() {
@@ -396,6 +400,7 @@ fn parse_args() -> MockAgentOptions {
                 options.stream_bridge_tool_turn = true;
             }
             "--ask-bridge" => options.ask_bridge = true,
+            "--ask-tool-sock" => options.ask_tool_sock = true,
             "--stop-reason" => options.stop_reason = args.next(),
             other => {
                 if let Some(v) = other.strip_prefix("--delay-ms=") {
@@ -547,6 +552,7 @@ async fn main() {
     let stream_bridge_wire_first = options.stream_bridge_wire_first;
     let stream_bridge_tool_turn = options.stream_bridge_tool_turn;
     let ask_bridge = options.ask_bridge;
+    let ask_tool_sock = options.ask_tool_sock;
     let stop_reason = options.stop_reason.clone();
     let writer: Writer = Arc::new(AsyncMutex::new(tokio::io::BufWriter::new(
         tokio::io::stdout(),
@@ -912,6 +918,26 @@ async fn main() {
                             }),
                         )
                         .await;
+                    }
+                    if ask_tool_sock && let Ok(sock) = std::env::var("BERRY_TOOL_SOCK") {
+                        #[cfg(unix)]
+                        {
+                            if let Ok(mut stream) = tokio::net::UnixStream::connect(&sock).await {
+                                let request = json!({
+                                    "method": "call",
+                                    "tool": "local/ask_user_question",
+                                    "args": {"prompt": format!("ask over {sock}")}
+                                });
+                                let _ = stream.write_all(format!("{request}\n").as_bytes()).await;
+                                let mut line = String::new();
+                                let mut reader = tokio::io::BufReader::new(stream);
+                                let _ = tokio::time::timeout(
+                                    Duration::from_secs(20),
+                                    reader.read_line(&mut line),
+                                )
+                                .await;
+                            }
+                        }
                     }
                     if permission {
                         let req_id = Value::String("perm-req-1".to_string());

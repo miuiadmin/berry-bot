@@ -47,34 +47,49 @@ pub(super) fn mcp_bridge_config_args(
         "-c".to_string(),
         format!("mcp_servers.{server}.env.BERRY_AGENT=\"codex\""),
     ];
-    // P0 S-02 (A-02): align Codex MCP approval modes with `berry-mcp` registry.
-    // Ordinary sessions auto-allow only read-only/self tools and explicitly gate
-    // `display_image`, `inspect_peer`, `ping_peer`, and `spawn_peer`.
-    let auto_tools: &[&str] = if bot.is_some() {
-        &[
-            "list_peers",
-            "inspect_peer",
-            "ping_peer",
-            "spawn_peer",
-            "answer_peer",
-            "bot_item",
-            "bot_task",
-        ]
+    // P0 S-02 (A-02) / Berry 2.2 `2.2-W2-01`: derive Codex approval modes
+    // from the single `berry-tools` catalog instead of a second hand list.
+    let ordered: Vec<&'static berry_tools::ToolSpec> = if bot.is_some() {
+        berry_tools::specs_in_order(berry_tools::BOT_TOOL_ORDER)
     } else {
-        &["list_peers", "session_job", "notify"]
+        let mut specs = berry_tools::specs_in_order(berry_tools::CORE_LOCAL_TOOL_ORDER);
+        specs.extend(berry_tools::specs_in_order(berry_tools::SESSION_TOOL_ORDER));
+        specs
     };
-    for tool in auto_tools {
-        out.push("-c".to_string());
-        out.push(format!(
-            "mcp_servers.{server}.tools.{tool}.approval_mode=\"auto\""
-        ));
-    }
-    if bot.is_none() {
-        for gated in ["display_image", "inspect_peer", "ping_peer", "spawn_peer"] {
+    let kind = if bot.is_some() {
+        berry_tools::SessionKind::BotHome
+    } else {
+        berry_tools::SessionKind::Ordinary
+    };
+    for spec in &ordered {
+        if spec.approval_for(kind) == berry_tools::ApprovalPolicy::Auto {
+            // change_title is Claude's; skill_lookup/skill_list are emitted above.
+            if spec.name == berry_tools::names::CHANGE_TITLE
+                || spec.name == berry_tools::names::SKILL_LOOKUP
+                || spec.name == berry_tools::names::SKILL_LIST
+            {
+                continue;
+            }
             out.push("-c".to_string());
             out.push(format!(
-                "mcp_servers.{server}.tools.{gated}.approval_mode=\"approve\""
+                "mcp_servers.{server}.tools.{}.approval_mode=\"auto\"",
+                spec.name
             ));
+        }
+    }
+    if bot.is_none() {
+        for spec in &ordered {
+            if matches!(
+                spec.approval_for(kind),
+                berry_tools::ApprovalPolicy::Prompt
+                    | berry_tools::ApprovalPolicy::HubEnforcedPrompt
+            ) {
+                out.push("-c".to_string());
+                out.push(format!(
+                    "mcp_servers.{server}.tools.{}.approval_mode=\"approve\"",
+                    spec.name
+                ));
+            }
         }
     }
     if let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
