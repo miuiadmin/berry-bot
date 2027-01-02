@@ -490,7 +490,7 @@ const STABLE_CONNECTION: Duration = Duration::from_secs(15);
 /// Put one frame on the hub socket, or say why not: the socket failed, or
 /// the hub took no frame off it for `wait` — it is not there any more
 /// ([`crate::config::DEFAULT_SOCKET_WRITE_WAIT_MS`]).
-async fn send_on_socket<S>(
+pub(crate) async fn send_on_socket<S>(
     sink: &mut S,
     message: Message,
     wait: Duration,
@@ -524,7 +524,7 @@ where
 /// held it in that write for as long as the stack keeps retransmitting —
 /// fifteen minutes on 2026-12-29, with a machine's events arriving that
 /// late — and nothing else on the connection moved.
-async fn socket_writer<S>(
+pub(crate) async fn socket_writer<S>(
     mut sink: S,
     mut frames: mpsc::Receiver<String>,
     wait: Duration,
@@ -787,6 +787,10 @@ async fn run_once_inner(
                     // A model call the hub hands over may come with its body
                     // compressed (`bodyZstdB64`): it is megabytes of text.
                     relay_body_zstd: true,
+                    // This runner opens a separate `/ws/v1/runner-relay`
+                    // WebSocket for relay frames (`2.2-W1-04`), keeping the
+                    // control connection free of multi-megabyte relay frames.
+                    separate_relay_ws: true,
                     // This runner can be brought to a build the hub keeps
                     // (`runner.upgrade`): the platform it runs on, the hash
                     // of the executable it is, and what its build was called.
@@ -880,7 +884,7 @@ async fn run_once_inner(
                         if let Some(err) = frame.error {
                             return Err(format!("runner.hello rejected: {}", err.message));
                         }
-                        return Ok(());
+                        return Ok(frame.result.unwrap_or(Value::Null));
                     }
                 }
                 Some(Ok(Message::Binary(bytes))) => {
@@ -892,7 +896,7 @@ async fn run_once_inner(
                         if let Some(err) = frame.error {
                             return Err(format!("runner.hello rejected: {}", err.message));
                         }
-                        return Ok(());
+                        return Ok(frame.result.unwrap_or(Value::Null));
                     }
                 }
                 Some(Ok(Message::Close(_))) | None => {
@@ -910,11 +914,11 @@ async fn run_once_inner(
         },
         None => tokio::time::timeout(Duration::from_secs(10), hello_wait).await,
     };
-    match hello_result {
-        Ok(Ok(())) => {}
+    let welcome = match hello_result {
+        Ok(Ok(welcome)) => welcome,
         Ok(Err(e)) => return Err(e),
         Err(_) => return Err("runner.hello timed out".into()),
-    }
+    };
     tracing::info!(machine_id = %config.machine_id, version = env!("CARGO_PKG_VERSION"), "runner.hello accepted");
     // The build running is up: no longer one whose starts are counted
     // (upgrade.rs).
@@ -959,6 +963,19 @@ async fn run_once_inner(
         }
     }
 
+    // A hub that declared `separateRelayWs` in its welcome gets a second
+    // authenticated relay WebSocket in parallel with this control loop.
+    // An older hub (or a fake one without the capability) keeps relay
+    // frames on this connection, so mixed-version rollouts stay up.
+    let relay_cancel = CancellationToken::new();
+    let mut relay_task = crate::relay_link::hub_supports_separate_relay(&welcome).then(|| {
+        tokio::spawn(crate::relay_link::run(
+            shared.clone(),
+            config.clone(),
+            relay_cancel.clone(),
+        ))
+    });
+
     let close = CancellationToken::new();
     let mut writer = tokio::spawn(socket_writer(sink, out_rx, write_wait, close.clone()));
     let result = event_loop(
@@ -973,6 +990,15 @@ async fn run_once_inner(
     // The loop has left: the socket closes with it. (`abort` on a task that
     // already ended does nothing.)
     writer.abort();
+    relay_cancel.cancel();
+    if let Some(task) = relay_task.as_mut()
+        && tokio::time::timeout(Duration::from_secs(1), &mut *task)
+            .await
+            .is_err()
+    {
+        task.abort();
+    }
+    drop(relay_task);
 
     // Detach first so events of the turns still running are spooled instead of
     // being dropped into a dead outbound queue.

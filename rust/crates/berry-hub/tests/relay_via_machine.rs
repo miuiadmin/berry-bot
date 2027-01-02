@@ -87,6 +87,33 @@ async fn connect_runner_as(hub: &Hub, machine_id: &str, relays: bool, more: Valu
     ws
 }
 
+/// Connect the parallel `/ws/v1/runner-relay` socket of a runner whose
+/// control hello advertised `separateRelayWs` (`2.2-W1-04`).
+async fn connect_relay_ws(hub: &Hub, machine_id: &str) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner-relay"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner relay ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "rh1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "test-runner-0.2.0",
+                "capabilities": {"agents": ["claude"], "separateRelayWs": true}
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "rh1", WAIT)
+        .await
+        .expect("relay hello response");
+    assert!(resp.get("error").is_none(), "relay hello failed: {resp}");
+    assert_eq!(resp["result"]["capabilities"]["separateRelayWs"], true);
+    ws
+}
+
 /// Seed the office gateway as a hub-side catalog source with no key yet: the
 /// machine's own settings say unconfigured, so when the owner hands the hub
 /// the key the machine does not hold it and the plan reaches it through the
@@ -437,6 +464,110 @@ async fn a_gateway_the_hub_cannot_reach_is_called_through_the_session_machine() 
     assert_eq!(abort["params"]["callId"], call_id);
     let rows = recorded(&client, &hub, 3).await;
     assert_eq!(rows[0]["end"], "cancelled");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_runner_with_separate_relay_ws_carries_relay_frames_on_the_independent_socket() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    seed_office_gateway(&db).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner_with(&hub, true, json!({"separateRelayWs": true})).await;
+    let mut relay = connect_relay_ws(&hub, HOME).await;
+    // The relay handler answers its hello before registering the lane.
+    for _ in 0..50 {
+        if hub
+            .state
+            .relay_conns
+            .read()
+            .await
+            .values()
+            .any(|connection| connection.machine_id == HOME)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        hub.state.relay_conns.read().await.len() == 1,
+        "the relay connection is registered"
+    );
+    hand_key_to_hub(&client, &hub).await;
+    let source = wait_for_gateway(&client, &hub).await;
+    let token = session_token(&client, &hub, &mut runner).await;
+    let body = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
+
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token.clone(),
+        body.clone(),
+    ));
+    // All relay traffic for a `separateRelayWs` runner lands on the second
+    // socket: the call, its answer pieces, and the end.
+    let open = recv_until_method(&mut relay, "hub.relay_open", WAIT)
+        .await
+        .expect("the hub hands the call over the separate relay socket");
+    let call_id = open["params"]["callId"].as_str().unwrap().to_string();
+    assert_eq!(open["params"]["method"], "POST");
+    send_json(
+        &mut relay,
+        &json!({"id": open["id"], "result": {
+            "status": 200,
+            "headers": {"content-type": "text/event-stream"}
+        }}),
+    )
+    .await;
+    send_json(
+        &mut relay,
+        &json!({"method": "runner.relay_chunk", "params": {"callId": call_id, "data": b64("event: a\n\n")}}),
+    )
+    .await;
+    send_json(
+        &mut relay,
+        &json!({"method": "runner.relay_chunk", "params": {"callId": call_id, "data": b64("event: b\n\n")}}),
+    )
+    .await;
+    send_json(
+        &mut relay,
+        &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+    )
+    .await;
+    let (status, _, text) = call.await.expect("the call task");
+    assert_eq!(status, 200);
+    assert_eq!(text, "event: a\n\nevent: b\n\n");
+
+    // None of it went over the control socket: any relay frame there would
+    // be a duplicate of a call the separate socket already owns.
+    let mut leaked = Vec::new();
+    for _ in 0..10 {
+        match recv_json(&mut runner, Duration::from_millis(30)).await {
+            Some(frame) => {
+                if let Some(method) = frame["method"].as_str()
+                    && (method.starts_with("hub.relay") || method.starts_with("runner.relay"))
+                {
+                    leaked.push(method.to_string());
+                }
+            }
+            None => break,
+        }
+    }
+    assert!(
+        leaked.is_empty(),
+        "relay frames stayed on the separate socket: {leaked:?}"
+    );
+    let rows = recorded(&client, &hub, 1).await;
+    assert_eq!(rows[0]["end"], "ok");
+    assert_eq!(rows[0]["provider"], HOME);
     db.cleanup().await;
 }
 

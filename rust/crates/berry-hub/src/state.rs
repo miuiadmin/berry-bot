@@ -94,6 +94,9 @@ pub struct RunnerHandle {
     /// Whether the runner said in its hello that it takes the body of a
     /// model call compressed (`capabilities.relayBodyZstd`).
     pub relay_zstd: bool,
+    /// Whether the runner said in its hello that it opens a separate
+    /// `/ws/v1/runner-relay` WebSocket (`capabilities.separateRelayWs`).
+    pub separate_relay_ws: bool,
     /// The build the runner said it is on (`capabilities.buildSha256`), when
     /// it said: what the machines API shows beside it, resolved against the
     /// builds the hub keeps (`runner_builds::builds_of_connected`).
@@ -368,6 +371,9 @@ pub struct AppState {
     /// call id. A short synchronous `std::sync::Mutex`: guards are never
     /// held across an `.await`, and pieces go in with `try_send`.
     pub relay_calls: RelayCallSlots,
+    /// Live separate runner relay WebSockets (`/ws/v1/runner-relay`), keyed
+    /// by the control connection id they serve (`2.2-W1-04`).
+    pub relay_conns: crate::relay_ws::RelayConnections,
     /// The gateways the hub found it cannot reach itself, and until when it
     /// holds that; such a gateway is called through a machine.
     pub relay_routes: Arc<RelayRoutes>,
@@ -580,6 +586,7 @@ impl AppState {
             relay_http,
             runner_rpc: Arc::new(std::sync::Mutex::new(HashMap::new())),
             relay_calls: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            relay_conns: Arc::new(RwLock::new(HashMap::new())),
             relay_routes: Arc::new(RelayRoutes::default()),
             relay_breaker,
             relay_prices,
@@ -1113,68 +1120,7 @@ impl AppState {
     }
 }
 
-/// Send a request to a runner and await its answer, or give up after
-/// `timeout`. A runner of a build that does not know `method` answers an
-/// error (`method_not_found`), which is returned as such.
-pub async fn runner_request(
-    state: &AppState,
-    handle: &RunnerHandle,
-    method: &str,
-    params: Value,
-    timeout: Duration,
-) -> Result<Value, RpcError> {
-    let started = std::time::Instant::now();
-    let id = state.gen_id("rq");
-    let (tx, rx) = oneshot::channel();
-    state
-        .runner_rpc
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(id.clone(), tx);
-    let frame = json!({"id": id, "method": method, "params": params});
-    let lane = if method.starts_with("hub.relay_") {
-        &handle.relay_tx
-    } else {
-        &handle.tx
-    };
-    if let Err(err) = crate::http::send_command_frame(lane, &frame).await {
-        state
-            .runner_rpc
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&id);
-        crate::rpc_metrics::observe(method, "unreachable", started.elapsed().as_secs_f64());
-        return Err(RpcError::new("runner-unreachable", err.message));
-    }
-    let answer = tokio::time::timeout(timeout, rx).await;
-    let result = match answer {
-        Ok(Ok(result)) => result,
-        Ok(Err(_)) => Err(RpcError::new(
-            "runner-disconnected",
-            "the runner went away before it answered",
-        )),
-        Err(_) => {
-            state
-                .runner_rpc
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .remove(&id);
-            Err(RpcError::new(
-                "timeout",
-                "the runner did not answer in time",
-            ))
-        }
-    };
-    let outcome = match &result {
-        Ok(_) => "ok",
-        Err(err) if err.code == "timeout" => "timeout",
-        Err(err) if err.code == "runner-disconnected" => "disconnected",
-        Err(err) if err.code == "runner-unreachable" => "unreachable",
-        Err(_) => "error",
-    };
-    crate::rpc_metrics::observe(method, outcome, started.elapsed().as_secs_f64());
-    result
-}
+pub use crate::runner_request::{runner_request, runner_request_on};
 
 /// Spawn the hub's periodic background tasks: the terminal sweeper (M-05
 /// idle timeout and E-10 detached timeout, when either is on) and the data-retention sweeper

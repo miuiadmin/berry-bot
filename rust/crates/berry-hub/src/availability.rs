@@ -77,6 +77,13 @@ pub fn advertised_relay_zstd(capabilities: Option<&RunnerCapabilities>) -> bool 
     capabilities.is_some_and(|capabilities| capabilities.relay_body_zstd)
 }
 
+/// Whether a runner opens a separate `/ws/v1/runner-relay` WebSocket
+/// (`capabilities.separateRelayWs`, `2.2-W1-04`). An older runner omits the
+/// field and keeps relay traffic on the control connection.
+pub fn advertised_separate_relay_ws(capabilities: Option<&RunnerCapabilities>) -> bool {
+    capabilities.is_some_and(|capabilities| capabilities.separate_relay_ws)
+}
+
 /// The hash of the build the runner said it is on, when it said.
 pub fn advertised_build_sha256(capabilities: Option<&RunnerCapabilities>) -> Option<String> {
     capabilities
@@ -154,6 +161,7 @@ mod tests {
             max_concurrent_turns: None,
             host_health: None,
             relay_zstd: false,
+            separate_relay_ws: false,
             build_sha256: None,
             steering_agents: None,
             slot: None,
@@ -277,5 +285,18 @@ mod tests {
             advertised_agents(Some(&RunnerCapabilities::default())),
             None
         );
+    }
+
+    #[test]
+    fn separate_relay_ws_is_read_from_capabilities_and_defaults_off() {
+        let separate = RunnerCapabilities {
+            separate_relay_ws: true,
+            ..Default::default()
+        };
+        assert!(advertised_separate_relay_ws(Some(&separate)));
+        assert!(!advertised_separate_relay_ws(Some(
+            &RunnerCapabilities::default()
+        )));
+        assert!(!advertised_separate_relay_ws(None));
     }
 }

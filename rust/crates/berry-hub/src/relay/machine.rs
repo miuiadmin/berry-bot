@@ -157,7 +157,11 @@ pub(super) async fn open_via_machine(
         headers.insert(name.as_str().to_string(), value.to_string());
     }
     let call_id = state.gen_id("rc");
-    let buffer = AnswerBuffer::new(&call_id, handle.relay_tx.clone());
+    // Pin one relay lane for the whole call: the runner's separate relay
+    // WebSocket when it has one (`2.2-W1-04`), else the control connection's
+    // relay lane so older runners keep working unchanged.
+    let lane = crate::relay_ws::relay_lane(state, handle).await;
+    let buffer = AnswerBuffer::new(&call_id, lane.clone());
     let closed = Arc::new(Mutex::new(None));
     let slot = RelayCallSlot {
         call_id: call_id.clone(),
@@ -213,7 +217,7 @@ pub(super) async fn open_via_machine(
                 }
             };
             let frame = crate::ws_util::notification(methods::HUB_RELAY_REQ_CHUNK, val);
-            if handle.relay_tx.send(frame.to_string()).await.is_err() {
+            if lane.send(frame.to_string()).await.is_err() {
                 record.finish(
                     "error",
                     Some("runner disconnected while sending relay request chunks".to_string()),
@@ -266,9 +270,9 @@ pub(super) async fn open_via_machine(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(slot.call_id.clone(), slot);
-    let answer = crate::state::runner_request(
+    let answer = crate::state::runner_request_on(
         state,
-        handle,
+        &lane,
         methods::HUB_RELAY_OPEN,
         params,
         first_byte_timeout(state),
@@ -511,7 +515,8 @@ pub(super) async fn machine_http(
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), String> {
     let call_id = state.gen_id("http");
-    let answer = AnswerBuffer::new(&call_id, handle.relay_tx.clone());
+    let lane = crate::relay_ws::relay_lane(state, handle).await;
+    let answer = AnswerBuffer::new(&call_id, lane.clone());
     let closed: Arc<Mutex<Option<CallClosed>>> = Arc::new(Mutex::new(None));
     state
         .relay_calls
@@ -549,9 +554,9 @@ pub(super) async fn machine_http(
         stop(state);
         return Err("the call could not be written".to_string());
     };
-    let head = match crate::state::runner_request(
+    let head = match crate::state::runner_request_on(
         state,
-        handle,
+        &lane,
         methods::HUB_RELAY_OPEN,
         params,
         HTTP_VIA_TIMEOUT,

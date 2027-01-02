@@ -1053,6 +1053,38 @@ async fn four_extractor_boundaries_reject_and_admit_the_right_callers() {
         401,
         "per-machine credential bound to another machine"
     );
+    // The separate relay WebSocket reuses the same RunnerCaller/per-machine
+    // extraction (`2.2-W1-04`).
+    let relay_url = hub.ws_url("/ws/v1/runner-relay");
+    assert_eq!(
+        ws_handshake_status(
+            &relay_url,
+            &[
+                ("Authorization", machine_auth.as_str()),
+                ("X-Berry-Machine-Id", "m-per-machine"),
+            ],
+        )
+        .await,
+        101,
+        "per-machine credential with matching header on runner-relay"
+    );
+    assert_eq!(
+        ws_handshake_status(&relay_url, &[("Authorization", machine_auth.as_str())]).await,
+        401,
+        "per-machine credential without X-Berry-Machine-Id on runner-relay"
+    );
+    assert_eq!(
+        ws_handshake_status(
+            &relay_url,
+            &[
+                ("Authorization", machine_auth.as_str()),
+                ("X-Berry-Machine-Id", "m-other"),
+            ],
+        )
+        .await,
+        401,
+        "per-machine credential bound to another machine on runner-relay"
+    );
 
     hub.abort();
     db.cleanup().await;

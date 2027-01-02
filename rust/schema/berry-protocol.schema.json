@@ -41245,6 +41245,10 @@
               "description": "Model calls handed to this runner may carry a zstd-packed body.",
               "type": "boolean"
             },
+            "separateRelayWs": {
+              "description": "This runner opens a separate `/ws/v1/runner-relay` WebSocket for\nmodel-relay traffic (`2.2-W1-04`): `hub.relay_open`,\n`hub.relay_req_chunk`, `hub.relay_abort`, `hub.relay_pause`,\n`hub.relay_resume`, `runner.relay_chunk`, `runner.relay_end` and\n`runner.relay_failed` travel there instead of on the control\nconnection, so large relay frames cannot starve control frames.",
+              "type": "boolean"
+            },
             "spoolDrained": {
               "description": "This runner sends `runner.spool_drained` once its offline spool has\nbeen replayed after `runner.hello`, so the hub settles the turns it no\nlonger runs without waiting a fixed delay.",
               "type": "boolean"

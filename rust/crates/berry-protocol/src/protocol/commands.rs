@@ -643,6 +643,14 @@ pub struct RunnerCapabilities {
     /// Model calls handed to this runner may carry a zstd-packed body.
     #[serde(skip_serializing_if = "is_false")]
     pub relay_body_zstd: bool,
+    /// This runner opens a separate `/ws/v1/runner-relay` WebSocket for
+    /// model-relay traffic (`2.2-W1-04`): `hub.relay_open`,
+    /// `hub.relay_req_chunk`, `hub.relay_abort`, `hub.relay_pause`,
+    /// `hub.relay_resume`, `runner.relay_chunk`, `runner.relay_end` and
+    /// `runner.relay_failed` travel there instead of on the control
+    /// connection, so large relay frames cannot starve control frames.
+    #[serde(skip_serializing_if = "is_false")]
+    pub separate_relay_ws: bool,
     /// This runner can install a signed `tar.zst` package carrying both
     /// `berry-runner` and its matching `berry` CLI into an A/B slot (`P12`).
     #[serde(skip_serializing_if = "is_false")]

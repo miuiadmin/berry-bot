@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use berry_protocol::{
     RunnerRelayFailed, RunnerRelayHead, RunnerRelayOpenParams, RunnerRelayReqChunkParams, methods,
 };
 use sha2::{Digest, Sha256};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::spool::Outbox;
@@ -84,7 +85,72 @@ impl Default for ReqChunkBuffer {
 pub struct RelayCallManager {
     calls: Arc<Mutex<HashMap<String, Live>>>,
     req_chunks: Arc<Mutex<HashMap<String, ReqChunkBuffer>>>,
+    writer: RelayWriter,
+}
+
+/// Where a call's answer frames go: the dedicated relay WebSocket when the
+/// hub advertised `separateRelayWs` and the link is up, else the control
+/// connection's outbox. A call captures one route when it opens so its
+/// head, chunks and end stay on one ordered stream (`2.2-W1-04`).
+#[derive(Clone)]
+enum OutboundRoute {
+    Control,
+    Dedicated(mpsc::Sender<String>),
+}
+
+#[derive(Clone)]
+struct RelayWriter {
     outbox: Arc<Outbox>,
+    dedicated: Arc<Mutex<Option<DedicatedWriter>>>,
+}
+
+type DedicatedWriter = (u64, mpsc::Sender<String>);
+
+static NEXT_DEDICATED_WRITER: AtomicU64 = AtomicU64::new(1);
+
+impl RelayWriter {
+    fn new(outbox: Arc<Outbox>) -> Self {
+        Self {
+            outbox,
+            dedicated: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn route(&self) -> OutboundRoute {
+        match lock_or_recover(&self.dedicated).as_ref() {
+            Some((_, tx)) => OutboundRoute::Dedicated(tx.clone()),
+            None => OutboundRoute::Control,
+        }
+    }
+
+    fn attach_dedicated(&self, tx: mpsc::Sender<String>) -> u64 {
+        let id = NEXT_DEDICATED_WRITER.fetch_add(1, Ordering::Relaxed);
+        *lock_or_recover(&self.dedicated) = Some((id, tx));
+        id
+    }
+
+    fn detach_dedicated(&self, id: u64) {
+        let mut guard = lock_or_recover(&self.dedicated);
+        if guard.as_ref().is_some_and(|(current, _)| *current == id) {
+            *guard = None;
+        }
+    }
+
+    fn clear_dedicated(&self) {
+        *lock_or_recover(&self.dedicated) = None;
+    }
+
+    async fn send_route(&self, route: &OutboundRoute, text: String) -> bool {
+        match route {
+            OutboundRoute::Control => self.outbox.send_raw(text).await,
+            OutboundRoute::Dedicated(tx) => tx.send(text).await.is_ok(),
+        }
+    }
+
+    async fn send_current(&self, text: String) -> bool {
+        let route = self.route();
+        self.send_route(&route, text).await
+    }
 }
 
 impl RelayCallManager {
@@ -92,7 +158,32 @@ impl RelayCallManager {
         Self {
             calls: Arc::new(Mutex::new(HashMap::new())),
             req_chunks: Arc::new(Mutex::new(HashMap::new())),
-            outbox,
+            writer: RelayWriter::new(outbox),
+        }
+    }
+
+    /// Route this connection's relay answers over the dedicated relay
+    /// WebSocket. Returns a token for [`Self::detach_dedicated_writer`].
+    pub fn attach_dedicated_writer(&self, tx: mpsc::Sender<String>) -> u64 {
+        self.writer.attach_dedicated(tx)
+    }
+
+    /// Detach the dedicated relay writer if it is still the one `token`
+    /// names; a reconnect that already attached a newer one is untouched.
+    pub fn detach_dedicated_writer(&self, token: u64) {
+        self.writer.detach_dedicated(token);
+    }
+
+    /// Send one frame over the currently attached relay writer (dedicated
+    /// socket when up, else the control outbox). Used for error replies to
+    /// requests that did not carry a call route.
+    pub async fn send_current(&self, frame: &serde_json::Value) -> bool {
+        match serde_json::to_string(frame) {
+            Ok(text) => self.writer.send_current(text).await,
+            Err(err) => {
+                tracing::warn!(error = %err, "a relay frame could not be serialized");
+                false
+            }
         }
     }
 
@@ -226,6 +317,7 @@ impl RelayCallManager {
             tracing::warn!("hub.relay_open with no id: nothing to answer");
             return;
         };
+        let route = self.writer.route();
         let call_id = params.call_id.clone();
         let preassembled = match self.take_reassembled_req_body_checked(
             &call_id,
@@ -234,9 +326,9 @@ impl RelayCallManager {
         ) {
             Ok(body) => body,
             Err(message) => {
-                let outbox = self.outbox.clone();
+                let writer = self.writer.clone();
                 tokio::spawn(async move {
-                    reply(&outbox, &id, ("relay_chunks_incomplete", message)).await;
+                    reply(&writer, &route, &id, ("relay_chunks_incomplete", message)).await;
                 });
                 return;
             }
@@ -244,9 +336,9 @@ impl RelayCallManager {
         let request = match build(&params, preassembled) {
             Ok(request) => request,
             Err(message) => {
-                let outbox = self.outbox.clone();
+                let writer = self.writer.clone();
                 tokio::spawn(async move {
-                    reply(&outbox, &id, ("invalid_params", message)).await;
+                    reply(&writer, &route, &id, ("invalid_params", message)).await;
                 });
                 return;
             }
@@ -268,11 +360,12 @@ impl RelayCallManager {
             }
         }
         tracing::debug!(call_id = %call_id, "making a model call for the hub");
-        let outbox = self.outbox.clone();
+        let writer = self.writer.clone();
         let calls = self.calls.clone();
         tokio::spawn(async move {
             run(
-                outbox,
+                writer,
+                route,
                 id,
                 call_id.clone(),
                 request,
@@ -302,6 +395,7 @@ impl RelayCallManager {
         }
         // A connection that went away leaves no staged request chunks behind.
         lock_or_recover(&self.req_chunks).clear();
+        self.writer.clear_dedicated();
     }
 }
 
@@ -383,7 +477,8 @@ pub(crate) fn http() -> &'static reqwest::Client {
 }
 
 async fn run(
-    outbox: Arc<Outbox>,
+    writer: RelayWriter,
+    route: OutboundRoute,
     id: String,
     call_id: String,
     request: reqwest::RequestBuilder,
@@ -403,7 +498,8 @@ async fn run(
                 "gateway-unreachable"
             };
             reply(
-                &outbox,
+                &writer,
+                &route,
                 &id,
                 // Without the URL: a call's address can carry a token (a Bot API
                 // URL does), and this line travels back to the hub.
@@ -417,7 +513,8 @@ async fn run(
         }
         Err(_) => {
             reply(
-                &outbox,
+                &writer,
+                &route,
                 &id,
                 (
                     "gateway-first-byte-timeout",
@@ -441,7 +538,13 @@ async fn run(
         status: response.status().as_u16(),
         headers,
     };
-    if !send(&outbox, &serde_json::json!({"id": id, "result": head})).await {
+    if !send(
+        &writer,
+        &route,
+        &serde_json::json!({"id": id, "result": head}),
+    )
+    .await
+    {
         return;
     }
     loop {
@@ -466,7 +569,7 @@ async fn run(
                             data: base64::engine::general_purpose::STANDARD.encode(piece),
                         }
                     });
-                    if !send(&outbox, &frame).await {
+                    if !send(&writer, &route, &frame).await {
                         return;
                     }
                 }
@@ -478,12 +581,13 @@ async fn run(
                         call_id: call_id.clone(),
                     }
                 });
-                let _ = send(&outbox, &frame).await;
+                let _ = send(&writer, &route, &frame).await;
                 return;
             }
             Ok(Err(err)) => {
                 failed(
-                    &outbox,
+                    &writer,
+                    &route,
                     &call_id,
                     &format!("the gateway's stream broke: {err}"),
                 )
@@ -491,7 +595,13 @@ async fn run(
                 return;
             }
             Err(_) => {
-                failed(&outbox, &call_id, "the gateway's stream went silent").await;
+                failed(
+                    &writer,
+                    &route,
+                    &call_id,
+                    "the gateway's stream went silent",
+                )
+                .await;
                 return;
             }
         }
@@ -532,16 +642,16 @@ async fn gather(first: bytes::Bytes, response: &mut reqwest::Response) -> bytes:
 }
 
 /// The answer to the request that opened a call which could not be made.
-async fn reply(outbox: &Outbox, id: &str, error: (&str, String)) {
+async fn reply(writer: &RelayWriter, route: &OutboundRoute, id: &str, error: (&str, String)) {
     let frame = serde_json::json!({
         "id": id,
         "error": {"code": error.0, "message": error.1}
     });
-    let _ = send(outbox, &frame).await;
+    let _ = send(writer, route, &frame).await;
 }
 
 /// `runner.relay_failed`: the answer broke before it was over.
-async fn failed(outbox: &Outbox, call_id: &str, message: &str) {
+async fn failed(writer: &RelayWriter, route: &OutboundRoute, call_id: &str, message: &str) {
     let frame = serde_json::json!({
         "method": methods::RUNNER_RELAY_FAILED,
         "params": RunnerRelayFailed {
@@ -549,12 +659,12 @@ async fn failed(outbox: &Outbox, call_id: &str, message: &str) {
             message: message.to_string(),
         }
     });
-    let _ = send(outbox, &frame).await;
+    let _ = send(writer, route, &frame).await;
 }
 
-async fn send(outbox: &Outbox, frame: &serde_json::Value) -> bool {
+async fn send(writer: &RelayWriter, route: &OutboundRoute, frame: &serde_json::Value) -> bool {
     match serde_json::to_string(frame) {
-        Ok(text) => outbox.send_raw(text).await,
+        Ok(text) => writer.send_route(route, text).await,
         Err(err) => {
             tracing::warn!(error = %err, "a relay frame could not be serialized");
             false
@@ -801,5 +911,27 @@ mod tests {
                 .expect("cleared")
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn a_dedicated_relay_writer_carries_frames_until_its_token_detaches() {
+        let mgr = RelayCallManager::new(Outbox::new(None));
+        let (tx, mut rx) = mpsc::channel(4);
+        let token = mgr.attach_dedicated_writer(tx);
+        let route = mgr.writer.route();
+        assert!(matches!(route, OutboundRoute::Dedicated(_)));
+        assert!(mgr.send_current(&serde_json::json!({"id": "a"})).await);
+        assert_eq!(rx.recv().await.as_deref(), Some(r#"{"id":"a"}"#));
+
+        // A stale token does not detach a newer writer.
+        mgr.detach_dedicated_writer(token + 1);
+        assert!(mgr.send_current(&serde_json::json!({"id": "b"})).await);
+        assert_eq!(rx.recv().await.as_deref(), Some(r#"{"id":"b"}"#));
+
+        mgr.detach_dedicated_writer(token);
+        assert!(matches!(mgr.writer.route(), OutboundRoute::Control));
+        // No control connection is attached in this unit test: the fallback
+        // outbox refuses instead of blocking.
+        assert!(!mgr.send_current(&serde_json::json!({"id": "c"})).await);
     }
 }

@@ -536,6 +536,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // Nor can a model call it was making for the hub go on: its answer has
     // no way back.
     crate::relay::runner_went_away(&state, conn_id);
+    // Its separate relay WebSocket (when the runner opened one) belongs to
+    // this registration and goes with it (`2.2-W1-04`).
+    crate::relay_ws::control_went_away(&state, conn_id).await;
     drop(out_tx);
     drop(relay_tx);
     writer.abort();

@@ -30,6 +30,7 @@ pub(crate) fn hub_welcome(state: &AppState) -> HubWelcome {
             "activeTurns": true,
             "steer": true,
             "relayBodyZstd": true,
+            "separateRelayWs": true,
         })),
     }
 }

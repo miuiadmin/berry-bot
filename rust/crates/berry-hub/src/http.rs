@@ -188,7 +188,7 @@ pub fn router(state: AppState) -> Router {
         .route("/ws/v1/runner", get(crate::ws_runner::runner_ws_handler))
         .route(
             "/ws/v1/runner-relay",
-            get(crate::ws_runner::runner_ws_handler),
+            get(crate::relay_ws::runner_relay_ws_handler),
         )
         .route("/ws/v1/client", get(crate::ws_client::client_ws_handler))
         .route("/ws/v1/terminal", get(crate::terminal::terminal_ws_handler))

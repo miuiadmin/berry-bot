@@ -1882,6 +1882,29 @@ mod tests {
         let new: RunnerHello =
             serde_json::from_value(json!({"machineId": "m", "relaysModelCalls": true})).unwrap();
         assert_eq!(new.relays_model_calls, Some(true));
+        // A runner that keeps relay frames on their own WebSocket says so in
+        // its capabilities; an older runner omits the field and reads false.
+        let separate = crate::RunnerCapabilities {
+            separate_relay_ws: true,
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&separate).unwrap();
+        assert_eq!(value["separateRelayWs"], true);
+        assert!(
+            serde_json::from_value::<crate::RunnerCapabilities>(value)
+                .unwrap()
+                .separate_relay_ws
+        );
+        let old_caps: crate::RunnerCapabilities =
+            serde_json::from_value(json!({"agents": ["claude"]})).unwrap();
+        assert!(!old_caps.separate_relay_ws);
+        assert!(
+            serde_json::to_value(&old_caps)
+                .unwrap()
+                .get("separateRelayWs")
+                .is_none(),
+            "a runner that does not ask for a separate relay socket stays quiet"
+        );
 
         let head = RunnerRelayHead {
             status: 200,

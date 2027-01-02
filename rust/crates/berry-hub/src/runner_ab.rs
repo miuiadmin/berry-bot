@@ -62,6 +62,9 @@ pub(crate) fn runner_handle_from_hello(
             hello.capabilities.as_ref(),
         ),
         relay_zstd: crate::availability::advertised_relay_zstd(hello.capabilities.as_ref()),
+        separate_relay_ws: crate::availability::advertised_separate_relay_ws(
+            hello.capabilities.as_ref(),
+        ),
         build_sha256: crate::availability::advertised_build_sha256(hello.capabilities.as_ref()),
         slot: hello
             .slot
