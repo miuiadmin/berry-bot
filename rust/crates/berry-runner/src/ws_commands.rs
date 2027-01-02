@@ -35,7 +35,11 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             return;
         }
     };
-    let Some(method) = frame.method else {
+    let Some(method) = frame
+        .method
+        .as_deref()
+        .map(berry_protocol::normalize_runtime_method)
+    else {
         // The hub's answer to a live event batch: the events leave the spool
         // only now (or are split and retried when refused).
         if let Some(id) = frame.id.as_ref()
@@ -54,7 +58,7 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
         }
         return;
     };
-    match method.as_str() {
+    match method.as_ref() {
         methods::HUB_COMMAND_PROMPT => {
             let params = frame.params.unwrap_or(Value::Null);
             match serde_json::from_value::<PromptCommandParams>(params) {

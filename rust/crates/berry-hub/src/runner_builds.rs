@@ -64,6 +64,22 @@ pub fn router() -> Router<AppState> {
             axum::routing::delete(delete_runner_build),
         )
         .route("/api/v1/machines/{id}/upgrade-runner", post(upgrade_runner))
+        .route(
+            "/api/v1/runtime-builds",
+            post(upload_runner_build).get(list_runner_builds),
+        )
+        .route(
+            "/api/v1/runtime-builds/{id}/content",
+            get(download_runner_build),
+        )
+        .route(
+            "/api/v1/runtime-builds/{id}",
+            axum::routing::delete(delete_runner_build),
+        )
+        .route(
+            "/api/v1/machines/{id}/upgrade-runtime",
+            post(upgrade_runner),
+        )
 }
 
 /// One grant: the build it opens and when it stops doing so.

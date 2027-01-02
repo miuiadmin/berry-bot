@@ -88,7 +88,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
   # Fixed certificate identity keeps the macOS TCC designated requirement
   # stable across updates (ad-hoc cdhash changes every build -> re-prompt).
   bash "$WT/rust/deploy/scripts/sign-macos.sh" "$BIN" \
-    || die "macOS runtime signing failed (set BERRY_MACOS_SIGN_IDENTITY; see 2.2-W0-12)"
+    || die "macOS runtime signing failed (configure ~/.berry/signing keychain or BERRY_MACOS_SIGN_IDENTITY; see 2.2-W0-12)"
 fi
 SHA=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum "$BIN" || shasum -a 256 "$BIN") | awk '{print $1}')
 SIZE=$( (command -v stat >/dev/null 2>&1 && { stat -c%s "$BIN" 2>/dev/null || stat -f%z "$BIN"; }) || wc -c < "$BIN" | tr -d ' ')

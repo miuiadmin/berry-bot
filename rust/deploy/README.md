@@ -28,6 +28,8 @@
 - `scripts/build-release.sh` — release 构建本机或 Linux musl 交叉产物（→ `rust/dist/`）；其 `rust/dist/web/` 是 web-next 原型打包，**不用于生产**（只发布 Rust 侧可加 `--no-web`）
 - `env/hub.env.example`、`env/runtime.env.example` — hub / Berry Bot Runtime **生产**环境变量模板（新名 `BERRY_RUNTIME_*`；旧 `BERRY_RUNNER_*` 迁移期别名）
 - `systemd/berry-bot-hub.service`、`systemd/berry-bot-runtime.service` — 生产 systemd 单元（`berry-bot hub` / `berry-bot runtime run`）；`launchd/com.berry.bot.runtime.plist` — macOS LaunchAgent 模板（`com.berry.bot.runtime`，由 `berry-shim` 守护 `~/.berry/runtime`）
+
+**macOS 稳定签名（`2.2-W0-12`）**：默认使用 `~/.berry/signing/berry-signing.keychain-db` 里的固定证书身份 `berry-bot-signer`（`sign-macos.sh` 默认 identity/ keychain；密码文件 `~/.berry/signing/keychain-pass.txt` 600，或 `BERRY_MACOS_SIGN_KEYCHAIN_PASSWORD`）。CI `.github/workflows/rust-release.yml` 从仓库 secrets `BERRY_MACOS_SIGN_CERT_P12_BASE64` / `BERRY_MACOS_SIGN_CERT_PASSWORD` / `BERRY_MACOS_SIGN_IDENTITY` 导入临时 keychain 并签 `berry-bot`/`berry-shim`；requirement 必须是 `identifier "berry-bot" and certificate leaf = H"…"`，拒 ad-hoc `cdhash`。
 - `systemd/berry-bot-runtime-ab.service`、`scripts/install-runtime-ab.sh` — Berry Bot Runtime A/B 槽位守护：`berry-shim` 常驻、`slot-a`（单二进制 `berry-bot` + `berry` 兼容 symlink）初始化与把 systemd 监督切到 `berry-shim`（`--switch-unit`）；macOS launchd 同理把 `ProgramArguments` 指向 `berry-shim run`
 - `nginx/berry.conf` — **W4 目标模板**（旧 Web 改造完成后）：nginx 托管旧 Web 静态 + 同源反代 `/api/v1`、`/ws/v1`、`/health` 到 `berry-hub`；当前生产/原型都不部署 web-next 到生产路径
 

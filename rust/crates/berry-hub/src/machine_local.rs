@@ -73,6 +73,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/machines/{id}/restart-runner", post(restart_runner))
         .route(
+            "/api/v1/machines/{id}/restart-runtime",
+            post(restart_runner),
+        )
+        .route(
             "/api/v1/machines/{id}/agent-sessions",
             get(machine_agent_sessions),
         )

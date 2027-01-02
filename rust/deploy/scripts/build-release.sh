@@ -93,7 +93,8 @@ build_host() {
     echo "== 构建本机 release ($HOST_TARGET) =="
     (cd "$RUST_DIR" && cargo build --locked --release -p berry-bot -p berry-shim --bins)
   fi
-  if [ "$(uname -s)" = "Darwin" ] && [ -n "${BERRY_MACOS_SIGN_IDENTITY:-}" ] && [ -x "$RUST_DIR/deploy/scripts/sign-macos.sh" ]; then
+  if [ "$(uname -s)" = "Darwin" ] && [ -x "$RUST_DIR/deploy/scripts/sign-macos.sh" ] \
+    && { [ -n "${BERRY_MACOS_SIGN_IDENTITY:-}" ] || [ -f "$HOME/.berry/signing/berry-signing.keychain-db" ]; }; then
     for b in berry-bot berry-shim; do
       [ -f "$TARGET_DIR/release/$b" ] && bash "$RUST_DIR/deploy/scripts/sign-macos.sh" "$TARGET_DIR/release/$b"
     done

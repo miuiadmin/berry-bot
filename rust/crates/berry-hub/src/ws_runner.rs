@@ -586,6 +586,7 @@ async fn handle_frame(
     };
     let id = frame.id.clone();
     let params = frame.params.clone().unwrap_or(Value::Null);
+    let method = berry_protocol::normalize_runtime_method(&method).into_owned();
 
     match method.as_str() {
         methods::RUNNER_HELLO => {

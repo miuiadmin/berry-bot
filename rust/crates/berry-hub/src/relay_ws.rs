@@ -374,7 +374,13 @@ async fn wait_relay_hello(
 fn parse_relay_hello(text: &str) -> Result<Option<RelayHelloFrame>, String> {
     let frame: AnyFrame =
         serde_json::from_str(text).map_err(|err| format!("invalid relay frame: {err}"))?;
-    if frame.method.as_deref() != Some(methods::RUNNER_HELLO) {
+    if frame
+        .method
+        .as_deref()
+        .map(berry_protocol::normalize_runtime_method)
+        .as_deref()
+        != Some(methods::RUNNER_HELLO)
+    {
         return Ok(None);
     }
     let parsed = serde_json::from_value::<RunnerHello>(frame.params.unwrap_or(Value::Null))
@@ -462,6 +468,7 @@ fn handle_relay_frame(state: &AppState, control_conn_id: u64, text: &str) {
         return;
     };
     let params = frame.params.unwrap_or(Value::Null);
+    let method = berry_protocol::normalize_runtime_method(&method).into_owned();
     match method.as_str() {
         methods::RUNNER_RELAY_CHUNK | methods::RUNNER_RELAY_END | methods::RUNNER_RELAY_FAILED => {
             crate::relay::runner_relay_frame(state, control_conn_id, method.as_str(), params);

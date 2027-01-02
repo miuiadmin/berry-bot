@@ -330,7 +330,8 @@ pub(super) fn close(slot: &RelayCallSlot, how: CallClosed) {
 /// A frame of a call's answer from a runner. Pieces from a connection other
 /// than the one the call was handed to are not its own, and are ignored.
 pub fn runner_relay_frame(state: &AppState, conn_id: u64, method: &str, params: serde_json::Value) {
-    match method {
+    let method = berry_protocol::normalize_runtime_method(method).into_owned();
+    match method.as_str() {
         methods::RUNNER_RELAY_CHUNK => {
             let Ok(chunk) = serde_json::from_value::<RunnerRelayChunk>(params) else {
                 return;

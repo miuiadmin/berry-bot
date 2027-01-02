@@ -151,7 +151,7 @@ pub fn handle(
         }
         // The connection's reader answers first (see `ws.rs`), then the
         // process ends; what runs the runner starts it again.
-        "runner.restart" => response.restarted = Some(true),
+        "runner.restart" | "runtime.restart" => response.restarted = Some(true),
         "skills" => response.skills = Some(skills(&working_dir(&request)?, agent)),
         "slashCommands" => {
             response.commands = Some(slash_commands(&working_dir(&request)?, agent));

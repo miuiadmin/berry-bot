@@ -17,7 +17,7 @@
 | **Device / Machine** | `machineId` / MySQL `machines` 表 | 注册到 Berry Core 的一台运行 Berry Agent 的机器；代码与协议名固定为 `machine`，产品语义可称设备。 |
 | **客户端（client）** | 协议 client 端点 | **旧前端壳（保留 UI，数据层改造）**：旧 `web/`（React）+ `berry-client-kernel` via wasm；旧 `android/`、`ios/` 后续接 UniFFI。`web-next/`、`android-next/`、`ios-next/` 仅原型，非产品不部署。走 REST + WS `/ws/v1/client` + SSE。 |
 
-> **命名约定（Owner 2027-01-02 定名，取代 2026-12-29「内部不改名」旧约定）**：产品与唯一可执行文件统一为 **Berry Bot / `berry-bot`**；原 runner 角色正式改名 **Berry Bot Runtime**（命令 `berry-bot runtime`），**不再使用 “runner” 作为产品/二进制/进程/服务名**。更深层的概念/模块用 `runtime` 描述（`runtime.*`、`/ws/v1/runtime`、`BERRY_RUNTIME_*`、crate `berry-bot-runtime`）；`runner.*`、`BERRY_RUNNER_*`、`/ws/v1/runner`、`berry-runner` / `berry-hub` 独立产物只允许在 `2.2-W0-12` 迁移窗内作双名兼容，收尾物理清零。Hub 服务端为 `berry-bot hub`（crate `berry-hub` 可保留内部名），MySQL 表名 `machine` 不改。
+> **命名约定（Owner 2027-01-02 定名，取代 2026-12-29「内部不改名」旧约定）**：产品与唯一可执行文件统一为 **Berry Bot / `berry-bot`**；原 runner 角色正式改名 **Berry Bot Runtime**（命令 `berry-bot runtime`），**不再使用 “runner” 作为产品/二进制/进程/服务名**。更深层的概念/模块用 `runtime` 描述（`runtime.*`、`/ws/v1/runtime`、`BERRY_RUNTIME_*`、crate `berry-bot-runtime`）；迁移期输入双别名：hub/runner 接受 `runtime.*` 方法（`berry_protocol::normalize_runtime_method` 映射到内部 `runner.*`）、`/ws/v1/runtime(-relay)` 与 `/api/v1/runtime-builds`、`/api/v1/runtime/auth/enroll`、`/api/v1/machines/{id}/restart-runtime`、`/runtime-tokens`，旧 `runner.*` / `BERRY_RUNNER_*` / `/ws/v1/runner` 同窗兼容，2.2 收尾物理清零。Hub 服务端为 `berry-bot hub`（crate `berry-hub` 可保留内部名），MySQL 表名 `machine` 不改。
 
 ## 2. Workspace crate 地图与依赖方向
 

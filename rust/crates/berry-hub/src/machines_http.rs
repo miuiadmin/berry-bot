@@ -37,6 +37,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/machines/{id}/runner-tokens",
             axum::routing::delete(revoke_runner_tokens),
         )
+        .route(
+            "/api/v1/machines/{id}/runtime-tokens",
+            axum::routing::delete(revoke_runner_tokens),
+        )
         .route("/api/v1/models", axum::routing::get(list_models))
 }
 

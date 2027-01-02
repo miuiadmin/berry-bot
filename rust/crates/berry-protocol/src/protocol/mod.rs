@@ -1,5 +1,6 @@
 //! New protocol v1: transport versions, RPC frames, method names and DTOs.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
@@ -148,6 +149,26 @@ pub mod methods {
     pub const RUNNER_RELAY_CHUNK: &str = "runner.relay_chunk";
     pub const RUNNER_RELAY_END: &str = "runner.relay_end";
     pub const RUNNER_RELAY_FAILED: &str = "runner.relay_failed";
+}
+
+/// Normalize an incoming runtime WebSocket method name (`2.2-W0-12`).
+///
+/// The protocol still emits the legacy `runner.*` spellings so an upgraded
+/// hub/runner can talk to a peer that predates the rename; canonical
+/// `runtime.*` aliases from newer peers are accepted on input by mapping them
+/// onto the internal `runner.*` method names.
+pub fn normalize_runtime_method(method: &str) -> Cow<'_, str> {
+    match method.strip_prefix("runtime.") {
+        Some(rest) => Cow::Owned(format!("runner.{rest}")),
+        None => Cow::Borrowed(method),
+    }
+}
+
+/// The canonical `runtime.*` spelling for a legacy `runner.*` method, if any.
+pub fn canonical_runtime_method(method: &str) -> Option<String> {
+    method
+        .strip_prefix("runner.")
+        .map(|rest| format!("runtime.{rest}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -2680,5 +2701,28 @@ mod tests {
                 "{name}: an empty body must not parse"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod runtime_method_alias_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_runtime_methods_map_onto_legacy_internal_names() {
+        assert_eq!(normalize_runtime_method("runtime.hello"), "runner.hello");
+        assert_eq!(
+            normalize_runtime_method("runtime.terminal_output"),
+            "runner.terminal_output"
+        );
+        assert_eq!(
+            normalize_runtime_method("hub.command.prompt"),
+            "hub.command.prompt"
+        );
+        assert_eq!(
+            canonical_runtime_method("runner.hello").as_deref(),
+            Some("runtime.hello")
+        );
+        assert_eq!(canonical_runtime_method("hub.ping"), None);
     }
 }

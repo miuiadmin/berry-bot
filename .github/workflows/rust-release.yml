@@ -38,6 +38,34 @@ jobs:
             - name: Build release binaries (unified berry-bot + immutable berry-shim)
               working-directory: rust
               run: cargo build --locked --release -p berry-bot -p berry-shim
+            - name: Import stable macOS signing identity
+              if: matrix.platform == 'darwin-arm64'
+              env:
+                  SIGN_CERT_B64: ${{ secrets.BERRY_MACOS_SIGN_CERT_P12_BASE64 }}
+                  SIGN_CERT_PASSWORD: ${{ secrets.BERRY_MACOS_SIGN_CERT_PASSWORD }}
+                  SIGN_IDENTITY: ${{ secrets.BERRY_MACOS_SIGN_IDENTITY }}
+              run: |
+                  set -euo pipefail
+                  [ -n "$SIGN_CERT_B64" ] || { echo "missing secret BERRY_MACOS_SIGN_CERT_P12_BASE64"; exit 1; }
+                  [ -n "$SIGN_CERT_PASSWORD" ] || { echo "missing secret BERRY_MACOS_SIGN_CERT_PASSWORD"; exit 1; }
+                  KC="$RUNNER_TEMP/berry-signing.keychain-db"
+                  echo "$SIGN_CERT_B64" | base64 --decode > "$RUNNER_TEMP/berry-signing.p12"
+                  KC_PASS="$(openssl rand -hex 24)"
+                  security create-keychain -p "$KC_PASS" "$KC"
+                  security set-keychain-settings -lut 21600 "$KC"
+                  security unlock-keychain -p "$KC_PASS" "$KC"
+                  security import "$RUNNER_TEMP/berry-signing.p12" -k "$KC" -P "$SIGN_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+                  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+                  echo "BERRY_MACOS_SIGN_KEYCHAIN=$KC" >> "$GITHUB_ENV"
+                  echo "BERRY_MACOS_SIGN_KEYCHAIN_PASSWORD=$KC_PASS" >> "$GITHUB_ENV"
+                  echo "BERRY_MACOS_SIGN_IDENTITY=${SIGN_IDENTITY:-berry-bot-signer}" >> "$GITHUB_ENV"
+                  rm -f "$RUNNER_TEMP/berry-signing.p12"
+            - name: Sign macOS binaries (stable certificate requirement)
+              if: matrix.platform == 'darwin-arm64'
+              run: |
+                  set -euo pipefail
+                  bash rust/deploy/scripts/sign-macos.sh rust/target/release/berry-bot
+                  bash rust/deploy/scripts/sign-macos.sh rust/target/release/berry-shim
             - name: Package binaries, SHA256SUMS & SBOM provenance
               env:
                   PLATFORM: ${{ matrix.platform }}

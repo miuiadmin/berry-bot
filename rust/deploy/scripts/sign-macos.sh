@@ -9,33 +9,58 @@
 # which stays valid across builds and slots.
 #
 # Usage:
-#   BERRY_MACOS_SIGN_IDENTITY="Developer ID Application: ..." \
-#     rust/deploy/scripts/sign-macos.sh <binary> [--identifier berry-bot]
+#   rust/deploy/scripts/sign-macos.sh <binary> [--identifier berry-bot]
 #
 # Env:
-#   BERRY_MACOS_SIGN_IDENTITY   keychain codesigning identity (required)
-#   BERRY_MACOS_SIGN_IDENTIFIER identifier embedded in the code requirement (default: berry-bot)
+#   BERRY_MACOS_SIGN_IDENTITY      signing identity (default: berry-bot-signer)
+#   BERRY_MACOS_SIGN_KEYCHAIN      keychain holding the identity (default:
+#                                  ~/.berry/signing/berry-signing.keychain-db
+#                                  when present, else the default search list)
+#   BERRY_MACOS_SIGN_KEYCHAIN_PASSWORD  unlock password for that keychain
+#                                  (default: ~/.berry/signing/keychain-pass.txt)
+#   BERRY_MACOS_SIGN_IDENTIFIER    identifier embedded in the code requirement
+#                                  (default: berry-bot)
 set -euo pipefail
 
 die() { echo "sign-macos: $*" >&2; exit 1; }
 [ "$#" -ge 1 ] || die "usage: sign-macos.sh <binary> [--identifier <id>]"
 BIN="$1"; shift
-IDENTITY="${BERRY_MACOS_SIGN_IDENTITY:-}"
+IDENTITY="${BERRY_MACOS_SIGN_IDENTITY:-berry-bot-signer}"
 IDENTIFIER="${BERRY_MACOS_SIGN_IDENTIFIER:-berry-bot}"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --identity) IDENTITY="${2:?}"; shift 2 ;;
     --identifier) IDENTIFIER="${2:?}"; shift 2 ;;
+    --keychain) KEYCHAIN_OVERRIDE="${2:?}"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 [ -f "$BIN" ] || die "binary not found: $BIN"
 [ "$(uname -s)" = "Darwin" ] || die "sign-macos.sh only runs on macOS"
-[ -n "$IDENTITY" ] || die "BERRY_MACOS_SIGN_IDENTITY is required (fixed codesigning certificate identity)"
-security find-identity -v -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\"" \
-  || die "codesigning identity not found in keychain: $IDENTITY"
 
-codesign --force --sign "$IDENTITY" --identifier "$IDENTIFIER" "$BIN" \
+KEYCHAIN="${KEYCHAIN_OVERRIDE:-${BERRY_MACOS_SIGN_KEYCHAIN:-}}"
+if [ -z "$KEYCHAIN" ] && [ -f "$HOME/.berry/signing/berry-signing.keychain-db" ]; then
+  KEYCHAIN="$HOME/.berry/signing/berry-signing.keychain-db"
+fi
+KEYCHAIN_ARGS=()
+if [ -n "$KEYCHAIN" ]; then
+  [ -f "$KEYCHAIN" ] || die "signing keychain not found: $KEYCHAIN"
+  KC_PASS="${BERRY_MACOS_SIGN_KEYCHAIN_PASSWORD:-}"
+  if [ -z "$KC_PASS" ] && [ -f "$(dirname "$KEYCHAIN")/keychain-pass.txt" ]; then
+    KC_PASS="$(cat "$(dirname "$KEYCHAIN")/keychain-pass.txt")"
+  fi
+  if [ -n "$KC_PASS" ]; then
+    security unlock-keychain -p "$KC_PASS" "$KEYCHAIN" || die "cannot unlock signing keychain: $KEYCHAIN"
+  fi
+  security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "\"$IDENTITY\"" \
+    || die "codesigning identity not found in keychain $KEYCHAIN: $IDENTITY"
+  KEYCHAIN_ARGS=(--keychain "$KEYCHAIN")
+else
+  security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\"" \
+    || die "codesigning identity not found in keychain: $IDENTITY"
+fi
+
+codesign --force --sign "$IDENTITY" --identifier "$IDENTIFIER" "${KEYCHAIN_ARGS[@]}" "$BIN" \
   || die "codesign failed for $BIN"
 codesign --verify --strict "$BIN" || die "codesign verification failed: $BIN"
 req="$(codesign -d -r- "$BIN" 2>&1 || true)"

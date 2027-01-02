@@ -32,6 +32,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/runner/auth/enroll",
             axum::routing::post(runner_auth_enroll),
         )
+        .route(
+            "/api/v1/runtime/auth/enroll",
+            axum::routing::post(runner_auth_enroll),
+        )
 }
 
 #[derive(Debug, serde::Deserialize)]
