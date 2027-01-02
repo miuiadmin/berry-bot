@@ -393,7 +393,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_HUB_DELTA_TTL_HOURS` | `24` | 已结算流的旧 delta 保留小时数（`0` 关闭裁剪；每小时裁剪当前 epoch）。 |
 | `BERRY_HUB_SOCKET_WRITE_WAIT_MS` | `20000` | WS 单写任务：一帧写出超过该时长即判半开连接并断开（2026-12-29 半开僵死教训）。 |
 | `BERRY_IMPORTER_SETTINGS` | — | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
-| `BERRY_LEGACY_JWT_SECRET_FILE` | 未设 | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 |
+| `BERRY_LEGACY_JWT_SECRET_FILE` | 未设 | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 | 2.2-W0-02 起旧 HS256 JWT 只映射为普通 `User`（`scopes=user`、按 `ns` 限定 namespace），不再获得 Admin 权限。 |
 | `BERRY_PI_MCP_URL` / `BERRY_PI_MCP_TOKEN_FILE` | 每回合生成 | runner 注入 Pi 子进程的本机回环 MCP 地址与 0600 bearer 令牌文件（内部）。 |
 | `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` | `60000` | 模型中继等待上游首字节超时（5s–30min 夹取；读入类型化 `Config`）。 |
 | `BERRY_RELAY_STREAM_IDLE_TIMEOUT_MS` | `300000` | 模型流开始后最长静默（1s–1h 夹取）。 |

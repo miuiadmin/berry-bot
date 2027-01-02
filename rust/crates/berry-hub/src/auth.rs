@@ -426,52 +426,74 @@ fn legacy_jwt_secret() -> Option<Vec<u8>> {
     loaded
 }
 
-/// Pure helper for tests: verify a legacy HS256 JWT against raw secret bytes.
-pub fn verify_legacy_jwt_with_secret(token: &str, secret: &[u8]) -> bool {
+/// Verified claims of a legacy HS256 JWT (downgraded to a scoped user,
+/// never admin — `2.2-W0-02`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyJwtClaims {
+    pub user_id: String,
+    pub namespace: String,
+}
+
+fn legacy_jwt_claims_with_secret(token: &str, secret: &[u8]) -> Option<LegacyJwtClaims> {
     let mut parts = token.split('.');
     let (Some(header_b64), Some(payload_b64), Some(sig_b64), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return false;
+        return None;
     };
-    let Ok(header_raw) = URL_SAFE_NO_PAD.decode(header_b64) else {
-        return false;
-    };
-    let Ok(header) = serde_json::from_slice::<serde_json::Value>(&header_raw) else {
-        return false;
-    };
+    let header_raw = URL_SAFE_NO_PAD.decode(header_b64).ok()?;
+    let header = serde_json::from_slice::<serde_json::Value>(&header_raw).ok()?;
     if header.get("alg").and_then(|v| v.as_str()) != Some("HS256") {
-        return false;
+        return None;
     }
-    let Ok(sig) = URL_SAFE_NO_PAD.decode(sig_b64) else {
-        return false;
-    };
+    let sig = URL_SAFE_NO_PAD.decode(sig_b64).ok()?;
     let signing_input = format!("{header_b64}.{payload_b64}");
     let expected = hmac_sha256(secret, signing_input.as_bytes());
     if !constant_time_eq(&sig, &expected) {
-        return false;
+        return None;
     }
-    let Ok(payload_raw) = URL_SAFE_NO_PAD.decode(payload_b64) else {
-        return false;
-    };
-    let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&payload_raw) else {
-        return false;
-    };
-    let Some(exp) = payload.get("exp").and_then(|v| v.as_i64()) else {
-        return false;
-    };
+    let payload_raw = URL_SAFE_NO_PAD.decode(payload_b64).ok()?;
+    let payload = serde_json::from_slice::<serde_json::Value>(&payload_raw).ok()?;
+    let exp = payload.get("exp").and_then(|v| v.as_i64())?;
     if exp.saturating_mul(1000) <= now_ms() {
-        return false;
+        return None;
     }
-    // Old hub tokens always carried a namespace (`ns`); require the shape.
-    payload.get("ns").and_then(|v| v.as_str()).is_some()
+    let namespace = payload
+        .get("ns")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty())?
+        .to_string();
+    let user_id = match payload.get("uid") {
+        Some(serde_json::Value::String(uid)) if !uid.trim().is_empty() => uid.trim().to_string(),
+        Some(serde_json::Value::Number(uid)) => uid.to_string(),
+        _ => "legacy".to_string(),
+    };
+    Some(LegacyJwtClaims { user_id, namespace })
+}
+
+/// Pure helper for tests: verify a legacy HS256 JWT against raw secret bytes.
+pub fn verify_legacy_jwt_with_secret(token: &str, secret: &[u8]) -> bool {
+    legacy_jwt_claims_with_secret(token, secret).is_some()
+}
+
+fn legacy_jwt_claims(token: &str) -> Option<LegacyJwtClaims> {
+    let secret = legacy_jwt_secret()?;
+    legacy_jwt_claims_with_secret(token, &secret)
 }
 
 pub fn verify_legacy_jwt(token: &str) -> bool {
-    let Some(secret) = legacy_jwt_secret() else {
-        return false;
-    };
-    verify_legacy_jwt_with_secret(token, &secret)
+    legacy_jwt_claims(token).is_some()
+}
+
+/// Map verified legacy claims to a scoped non-admin caller.
+pub fn legacy_jwt_caller(claims: LegacyJwtClaims) -> Caller {
+    Caller::User {
+        user_id: claims.user_id,
+        namespace: claims.namespace,
+        scopes: "user".to_string(),
+        token_id: "legacy-jwt".to_string(),
+    }
 }
 
 /// Resolve a bearer token to a [`Caller`]. Missing / invalid credentials are
@@ -487,10 +509,16 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
     }
 
     // Legacy old-Web JWT compatibility (optional; migration only): an HS256
-    // token signed by the old TS hub's secret is accepted as the static admin
-    // owner while `BERRY_LEGACY_JWT_SECRET_FILE` is configured.
-    if token.bytes().filter(|b| *b == b'.').count() == 2 && verify_legacy_jwt(token) {
-        return Ok(Caller::Admin);
+    // token signed by the old TS hub's secret is downgraded to a normal user
+    // scoped to its `ns` claim — never the static admin owner (2.2-W0-02).
+    if token.bytes().filter(|b| *b == b'.').count() == 2
+        && let Some(claims) = legacy_jwt_claims(token)
+    {
+        tracing::warn!(
+            namespace = %claims.namespace,
+            "legacy HS256 JWT accepted as downgraded user (no admin privileges)"
+        );
+        return Ok(legacy_jwt_caller(claims));
     }
 
     let hash = sha256_hex(token);
@@ -612,6 +640,14 @@ mod tests {
             &format!("{signing2}.{sig2}"),
             secret
         ));
+        let claims = legacy_jwt_claims_with_secret(&token, secret).expect("claims");
+        assert_eq!(claims.user_id, "1");
+        assert_eq!(claims.namespace, "default");
+        let caller = legacy_jwt_caller(claims);
+        assert!(!caller.is_admin(), "legacy JWT must never be admin");
+        assert_eq!(caller.namespace(), Some("default"));
+        assert_eq!(caller.scopes(), "user");
+        assert_eq!(caller.user_id(), Some("1"));
     }
 
     #[test]
