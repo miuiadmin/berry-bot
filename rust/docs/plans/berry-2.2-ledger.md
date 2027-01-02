@@ -218,6 +218,12 @@
 
 ---
 
+**第二十轮增量（W2-05 UniFFI 回归 default-members，`80e8f5df`）**：
+
+- `rust/Cargo.toml` 的 `default-members` 增 `crates/berry-client-uniffi`，workspace 默认 clippy/test 与 CI 覆盖该 crate；`cargo test -p berry-client-uniffi` 19 测通过、strict clippy 通过。
+
+---
+
 ## 3. 33 项任务进度台账
 
 > 图例：`完成` = 全部门禁与收据齐备；`部分` = 已交付部分并列出真实剩余；未列出的任务均为**未开工**（或仅原 2.1 遗留基底）。
@@ -242,7 +248,7 @@
 | `2.2-W1-06` | 完成（`406df58b`） | 前序 `80663165`…`0debe059` 指标/JSON/OTLP/SQL 直方图；本切片补齐 `held` 计数、`# TYPE` 前导空格、OTLP 退出 flush + 丢弃计数 `berry_hub_otlp_dropped_total`、SQL timer 去嵌套、`hub-sla` 缺样本/前导空格/聚合时间窗 `--lag-window-seconds` 判失败、`--self-test` 独立 fixture 接入 `check.sh`/CI | 生产 `/metrics` 抓取与 `hub-sla --check-mysql-lag` 例行实跑留账 |
 | `2.2-W1-08`（P10） | 部分（约 85–90%） | 全平台采集与网关主线：`51d97b7f`（Claude/Codex/DSH 采集）、`fb506630`（`hub.gateway.configure` 下发 + 热载）、`d7816b71`（删模型发现 + 连通探活一 token + 迁移 `0046_purge_discovered_models.sql`）、`0662bb87`（Pi ACP 采集 + 中继经服务 Runtime 小网关）、`58c6f2ca`（Agent 只连本机网关 `/s/{sourceId}`）、`daaf98e4`/`89c8f139`/`cf6ec0ac`/`5a40d44d`/`3cdeec7c`（Web/Android owner 判定 + 渠道切换分组页 + 服务 Runtime）、`7e1cad26`（OpenCode 采集）、`e5753b7a`（Cursor/Copilot/Agy 通用 JSON 采集）；`4c330808` 合并 3 笔 DSH 重复渠道折叠热修（`19edc9c7`/`c2a63bd6`/`7a1e6112`） | 全端（Hub 含 `0046` + 两台 Runner + Web + Android）部署与真机重报 E2E 收据；删除 `berry-hub/src/relay.rs` 的旧 `send_direct()` Hub 直连上游回退路径（需全网 Runner 升到支持 `gatewayRoutes`）；**网关回环端口改按代际动态分配（`BERRY_RUNNER_MODEL_GATEWAY_BIND=127.0.0.1:0` + 注入子进程环境变量），不再写死 `18790`**；补齐 `W1-04`/`W1-05` 底座（真流式/独立 Relay WS/密钥环）以免本机网关先退化为整包缓冲；Android `compat` 不再新增（现有 P10 切片冻结） |
 | `2.2-W2-04` | 部分（约 85%） | `473512b9` 原生推送平面：FCM v1 / APNs / relay / `berry-push-v1` E2E + `0043_native_push.sql`（含 `push_key`）；`4b83043d` 全失败判错不抑制 webpush | FCM 经海外 Runner 中继真机 E2E 与生产推送收据 |
-| `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core（含 `SqliteStorage`、PTY 等）；`1877168b` Android `:core:uniffi` 绑定；`aed743b9` slice 1 | 移回 `default-members`；清零 `berry-client-uniffi/src/helpers.rs` 的 `block_on`/`thread::park`；接 `W1-07` 强类型 `TimelinePatch`；`macos-14` XCFramework CI 与杀进程恢复测试 |
+| `2.2-W2-05` | 部分 | `21402a2c` 恢复 `berry-client-uniffi` 并对齐 core（含 `SqliteStorage`、PTY 等）；`1877168b` Android `:core:uniffi` 绑定；`aed743b9` slice 1 | `berry-client-uniffi` 已由 `80e8f5df` 移回 `default-members`（`cargo test -p berry-client-uniffi` 19 测通过）；剩余：清零 `berry-client-uniffi/src/helpers.rs` 的 `block_on`/`thread::park`；接 `W1-07` 强类型 `TimelinePatch`；`macos-14` XCFramework CI 与杀进程恢复测试 |
 | `2.2-W2-07`（P11） | 部分（后端主体+磁盘硬帽+206/票据测试完成） | `e8899978`；`52090071`；本切片 `tests/files.rs::download_ticket_range_206_and_cross_namespace_404` | 新增专项集测覆盖：Range 206/`Content-Range`/open-ended/416、跨 namespace bearer 与票据 404、短效票据无 bearer 下载与篡改票据 401；本地无 Docker MySQL 时该带库测试自动跳过，CI MySQL 8.4 执行；剩余：5×200 MiB 并发 RSS `< 30 MiB` 压测实跑、Android/iOS 原生 FileCard 与系统分享（W1-07/W2-05/W3-03）、Phase 3 `file_share_links`/`BlobBackend`（2.4）、生产部署收据 |
 | `2.2-W3-03` | 部分（**compat 已冻结**） | `1877168b`/`aed743b9`/`e5174eaf`/`33e80ef2`；`250f52a9`（`CoreHubStream.kt`）与 `abd8370e`（`CompatSessionRoutes.kt` 等 5,953 LOC）按红队 FIX-02 冻结，只许删不许扩（含 P10 已合入切片） | 待 `W1-07` 落地后 Android/iOS 直消费 6 大 Presenter + 物理删 `android/.../data/compat/` + 抽 `contracts/` |
 | `2.2-W3-05` | 部分（A3 已清零 `c461780d`） | `0c3032b8` `rescue.sh` 接 Rust `berry-runner`/nginx；`relay.rs` 2,631→拆分后 `relay.rs` 1,316 + `relay/{limits 336,machine 686,body 315}`，`ws_runner.rs` 1,472、Web `useSSE.ts` 1,499 均 ≤1,500，全仓 Rust 生产文件 0 个超限；本切片 `785aa4de` `rescue.sh` 适配 `berry-shim`：macOS/USB 支持 `RESCUE_SHIM_LAUNCHD_LABEL`，Linux 优先 `berry-runner-ab.service`，兜底按 `slot-state.json` 选 `berry-shim run` / `berry-runner run`（无 `--cwd`），`runner-status` 追加 shim socket 与 slot-state 摘要；本切片 `78cbccaa` `deploy/scripts/selftest.sh` 新增 rescue 沙盒自测（假 curl/launchctl/systemctl/pkill/sleep：合法签名 restart-runner 兜底启动无 `--cwd`、同 nonce 重放不二次执行、坏签名拒绝并审计、过期静默忽略），selftest 40 项通过 | 生产 OOB 实机演练留账（投递签名命令 → 日志收据）；`ws_runner`/`useSSE` 贴线文件后续改动前先拆 |
