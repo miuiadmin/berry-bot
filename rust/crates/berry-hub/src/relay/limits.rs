@@ -334,3 +334,63 @@ pub(super) fn with_retry_after(response: Response, seconds: u64) -> Response {
     }
     Response::from_parts(parts, body)
 }
+
+/// Global in-flight relay call budget (`2.2-W1-04`): permits are taken at the
+/// middleware before a call enters the relay and released when its response
+/// body finishes or is dropped. Over-budget bursts are refused (429) so a
+/// traffic spike can never overrun upstream concurrency.
+#[derive(Debug)]
+pub struct RelayInflight {
+    limit: usize,
+    semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+impl RelayInflight {
+    pub fn new(limit: usize) -> Self {
+        let limit = limit.clamp(1, 10_000);
+        Self {
+            limit,
+            semaphore: Arc::new(tokio::sync::Semaphore::new(limit)),
+        }
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    pub fn active(&self) -> usize {
+        self.limit
+            .saturating_sub(self.semaphore.available_permits())
+    }
+
+    pub fn try_acquire(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        self.semaphore.clone().try_acquire_owned().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inflight_budget_refuses_over_budget_and_releases_on_drop() {
+        let budget = RelayInflight::new(2);
+        assert_eq!(budget.limit(), 2);
+        let first = budget.try_acquire().expect("permit 1");
+        let second = budget.try_acquire().expect("permit 2");
+        assert_eq!(budget.active(), 2);
+        assert!(
+            budget.try_acquire().is_none(),
+            "burst must not exceed limit"
+        );
+        drop(first);
+        assert_eq!(budget.active(), 1);
+        let third = budget.try_acquire().expect("released permit reusable");
+        drop(second);
+        drop(third);
+        assert_eq!(budget.active(), 0);
+        // Limits clamp to a safe positive range.
+        assert_eq!(RelayInflight::new(0).limit(), 1);
+        assert_eq!(RelayInflight::new(usize::MAX).limit(), 10_000);
+    }
+}

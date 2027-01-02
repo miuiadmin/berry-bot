@@ -403,6 +403,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_RELAY_SCRUB_ERROR_BODIES` | `1` | 是否对 4xx/5xx 小 JSON/文本错误体做上游基础设施脱敏（`projects/<id>`、`aiplatform.googleapis.com`）；流式响应不动。 |
 | `BERRY_RELAY_BREAKER_FAILURES` | `5` | 单源熔断：连续 provider 失败多少次后开路（`0` 关闭熔断）。 |
 | `BERRY_RELAY_BREAKER_COOLDOWN_MS` | `30000` | 单源熔断开路后的冷却时间（1s–1h 夹取；之后半开探一次）。 |
+| `BERRY_RELAY_MAX_INFLIGHT` | `128` | 全局在途模型中继调用上限（1..10000）；超过即 429 `relay_inflight_limit`，许可随响应体结束/断开释放。 |
 | `BERRY_RELAY_MODEL_PRICES_JSON` | 未设 | 模型单价 JSON（按模型名 → `{inputUsdPerMillion, outputUsdPerMillion, cacheReadUsdPerMillion, cacheWriteUsdPerMillion}`），用于 relay 调用成本估算（微美元整数）；未设则只记 usage 不记成本。 |
 | `BERRY_RUNNER_MODEL_GATEWAY_BIND` | `127.0.0.1:18790` | Agent Runtime 内置模型网关监听地址（随 `berry-runner run` 自启；`off`/`0` 关闭；非回环绑定必须配 token）。 |
 | `BERRY_RUNNER_MODEL_GATEWAY_ROUTES` | `<state_dir>/model-gateway.json` 或 `~/.berry/model-gateway.json` | 内置模型网关路由文件（JSON：`routes:[{model,upstreamProtocol|upstream_protocol,baseUrl|base_url,upstreamModel?,apiKeyEnv?,apiKeyFile?}]`；上游 key 只从 env/0600 文件读）。 |

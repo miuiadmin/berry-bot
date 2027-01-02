@@ -28,8 +28,9 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use berry_protocol::{
@@ -1312,6 +1313,37 @@ async fn relay_inner(
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
     *response.headers_mut() = response_headers;
     response
+}
+
+/// `2.2-W1-04` global relay in-flight budget middleware. Takes a permit
+/// before entering the relay; the permit is held by the response body stream
+/// until the call finishes or the client drops it.
+pub(crate) async fn inflight_middleware(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(permit) = state.relay_inflight.try_acquire() else {
+        return with_retry_after(
+            error_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limit_error",
+                "too many concurrent relay calls",
+                "relay_inflight_limit",
+            ),
+            1,
+        );
+    };
+    let response = next.run(request).await;
+    let (parts, body) = response.into_parts();
+    let stream = futures_util::stream::unfold(
+        (body.into_data_stream(), permit),
+        |(mut inner, permit)| async move {
+            let item = inner.next().await?;
+            Some((item, (inner, permit)))
+        },
+    );
+    Response::from_parts(parts, Body::from_stream(stream))
 }
 
 #[cfg(test)]

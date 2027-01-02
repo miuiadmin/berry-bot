@@ -153,6 +153,9 @@ pub const DEFAULT_RELAY_SCRUB_ERROR_BODIES: bool = true;
 pub const DEFAULT_RELAY_BREAKER_FAILURES: u64 = 5;
 /// Model relay: how long an open circuit breaker refuses calls (default 30 s).
 pub const DEFAULT_RELAY_BREAKER_COOLDOWN_MS: u64 = 30_000;
+
+/// `BERRY_RELAY_MAX_INFLIGHT` (default 128): global in-flight relay calls.
+pub const DEFAULT_RELAY_MAX_INFLIGHT: usize = 128;
 pub const DEFAULT_VAPID_SUBJECT: &str = "mailto:admin@berry.ucyy.cn";
 
 /// Web Push: what the hub signs its pushes with — `BERRY_VAPID_PRIVATE_KEY`
@@ -594,6 +597,8 @@ pub struct Config {
     pub relay_breaker_failures: u64,
     /// `BERRY_RELAY_BREAKER_COOLDOWN_MS` (default 30000; 1 s..1 h).
     pub relay_breaker_cooldown_ms: u64,
+    /// `BERRY_RELAY_MAX_INFLIGHT` (default 128): global in-flight relay calls.
+    pub relay_max_inflight: usize,
     /// `BERRY_RELAY_MODEL_PRICES_JSON` (optional JSON object: model name →
     /// `{inputUsdPerMillion, outputUsdPerMillion, cacheReadUsdPerMillion,
     /// cacheWriteUsdPerMillion}`). Unset: relay calls record usage but no cost.
@@ -903,6 +908,11 @@ impl Config {
             DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
         )
         .clamp(1_000, 3_600_000);
+        let relay_max_inflight = parse_non_negative_u64(
+            env_non_empty("BERRY_RELAY_MAX_INFLIGHT"),
+            DEFAULT_RELAY_MAX_INFLIGHT as u64,
+        ) as usize;
+        let relay_max_inflight = relay_max_inflight.clamp(1, 10_000);
         let relay_model_prices_json = env_non_empty("BERRY_RELAY_MODEL_PRICES_JSON");
         Ok(Self {
             bind,
@@ -965,6 +975,7 @@ impl Config {
             relay_scrub_error_bodies,
             relay_breaker_failures,
             relay_breaker_cooldown_ms,
+            relay_max_inflight,
             relay_model_prices_json,
         })
     }
@@ -1226,6 +1237,7 @@ mod tests {
             relay_scrub_error_bodies: DEFAULT_RELAY_SCRUB_ERROR_BODIES,
             relay_breaker_failures: DEFAULT_RELAY_BREAKER_FAILURES,
             relay_breaker_cooldown_ms: DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
+            relay_max_inflight: DEFAULT_RELAY_MAX_INFLIGHT,
             relay_model_prices_json: None,
         };
         let rendered = format!("{config:?}");

@@ -107,6 +107,7 @@
 | `BERRY_RELAY_BREAKER_FAILURES` | `rust/crates/berry-hub/src/config.rs` | 单源熔断：连续 provider 失败多少次后开路（`0` 关闭熔断）。 |
 | `BERRY_RELAY_DRAIN_MS` | `rust/crates/berry-hub/src/config.rs` | Hub 停止信号后在途 LLM 流的最长 drain 窗口（0=立即以 `hub-shutdown` 结束；≤10min）。 |
 | `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` | `rust/crates/berry-hub/src/config.rs` | 模型中继等待上游首字节超时（5s–30min 夹取；读入类型化 `Config`）。 |
+| `BERRY_RELAY_MAX_INFLIGHT` | `rust/crates/berry-hub/src/config.rs` | 全局在途模型中继调用上限（1..10000）；超过即 429 `relay_inflight_limit`，许可随响应体结束/断开释放。 |
 | `BERRY_RELAY_MODEL_PRICES_JSON` | `rust/crates/berry-hub/src/config.rs` | 模型单价 JSON（按模型名 → `{inputUsdPerMillion, outputUsdPerMillion, cacheReadUsdPerMillion, cacheWriteUsdPerMillion}`），用于 relay 调用成本估算（微美元整数）；未设则只记 usage 不记成本。 |
 | `BERRY_RELAY_SCRUB_ERROR_BODIES` | `rust/crates/berry-hub/src/config.rs` | 是否对 4xx/5xx 小 JSON/文本错误体做上游基础设施脱敏（`projects/<id>`、`aiplatform.googleapis.com`）；流式响应不动。 |
 | `BERRY_RELAY_STREAM_IDLE_TIMEOUT_MS` | `rust/crates/berry-hub/src/config.rs` | 模型流开始后最长静默（1s–1h 夹取）。 |

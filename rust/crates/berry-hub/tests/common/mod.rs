@@ -278,6 +278,7 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         relay_scrub_error_bodies: berry_hub::config::DEFAULT_RELAY_SCRUB_ERROR_BODIES,
         relay_breaker_failures: berry_hub::config::DEFAULT_RELAY_BREAKER_FAILURES,
         relay_breaker_cooldown_ms: berry_hub::config::DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
+        relay_max_inflight: berry_hub::config::DEFAULT_RELAY_MAX_INFLIGHT,
         relay_model_prices_json: None,
         delta_ttl_hours: DEFAULT_DELTA_TTL_HOURS,
     }

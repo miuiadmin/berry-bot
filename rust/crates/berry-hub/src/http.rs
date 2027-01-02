@@ -179,7 +179,10 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::model_catalog_http::router())
         .route(
             "/api/v1/relay/{agent}/{gateway}/{*tail}",
-            axum::routing::any(crate::relay::relay),
+            axum::routing::any(crate::relay::relay).layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::relay::inflight_middleware,
+            )),
         )
         .route("/ws/v1/runner", get(crate::ws_runner::runner_ws_handler))
         .route(

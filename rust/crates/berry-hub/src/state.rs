@@ -25,7 +25,9 @@ use crate::http_guard::HttpRateLimiter;
 use crate::model_catalog::{CatalogError as ModelCatalogError, ModelCatalog};
 use crate::model_keys::KeyCipher;
 use crate::notify::Notifier;
-use crate::relay::{PriceTable, RelayBreaker, RelayCallSlots, RelayLimits, RelayRoutes};
+use crate::relay::{
+    PriceTable, RelayBreaker, RelayCallSlots, RelayInflight, RelayLimits, RelayRoutes,
+};
 use crate::terminal::TerminalHandle;
 use crate::ws_util::notification;
 
@@ -351,6 +353,8 @@ pub struct AppState {
     pub model_catalog: Arc<ModelCatalog>,
     /// The relay's own rate limiters (the router's guard leaves its path to them).
     pub relay_limits: Arc<RelayLimits>,
+    /// Global in-flight relay budget (`2.2-W1-04`).
+    pub relay_inflight: Arc<RelayInflight>,
     /// Client the relay calls gateways with: no client-level timeout (each
     /// phase is timed by the relay), no redirects, no decompression — the
     /// gateway's bytes go to the caller as they came.
@@ -505,6 +509,7 @@ impl AppState {
             .map(|catalog| catalog.with_token_idle_ms(config.relay_token_idle_ms))
             .map_err(|err| CatalogError(err.to_string()))?,
         );
+        let relay_max_inflight = config.relay_max_inflight;
         let relay_breaker = Arc::new(RelayBreaker::new(
             config.relay_breaker_failures,
             config.relay_breaker_cooldown_ms,
@@ -569,6 +574,7 @@ impl AppState {
             http_metrics: Arc::new(crate::alerts::HttpMetrics::default()),
             model_catalog,
             relay_limits: Arc::new(RelayLimits::new()),
+            relay_inflight: Arc::new(RelayInflight::new(relay_max_inflight)),
             relay_http,
             runner_rpc: Arc::new(std::sync::Mutex::new(HashMap::new())),
             relay_calls: Arc::new(std::sync::Mutex::new(HashMap::new())),
