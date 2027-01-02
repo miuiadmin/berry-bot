@@ -19,18 +19,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use berry_protocol::{
-    LocalDirectoryEntry, LocalFile, LocalGit, LocalGitFile, LocalRequest, LocalResponse,
-    LocalSkill, LocalSlashCommand, RpcError,
+    LocalGit, LocalGitFile, LocalRequest, LocalResponse, LocalSkill, LocalSlashCommand, RpcError,
 };
 
-/// The most a `readFile` or a diff answers, in bytes; past it the content is
-/// cut and the answer says so.
 const MAX_FILE_BYTES: usize = 1024 * 1024;
+const LIST_LIMIT_MAX: usize = 500;
 /// A skill file past this size is not read as a skill.
 const MAX_SKILL_FILE_BYTES: usize = 128 * 1024;
 /// `searchFiles` answers at most this many paths, however much is asked.
@@ -165,7 +161,12 @@ pub fn handle(
                 &request.path,
                 "path",
             )?)));
-            response.entries = Some(list_directory(&path)?);
+            let limit = request
+                .limit
+                .map(|limit| limit as usize)
+                .unwrap_or(LIST_LIMIT_MAX)
+                .clamp(1, LIST_LIMIT_MAX);
+            response.entries = Some(crate::local_fs::list_directory(&path, limit)?);
         }
         "pathExists" => {
             response.exists =
@@ -173,7 +174,11 @@ pub fn handle(
         }
         "readFile" => {
             let path = expand_home(Path::new(required_field(&request.path, "path")?));
-            response.file = Some(read_file(&path, &working_dir(&request)?, agent)?);
+            response.file = Some(crate::local_fs::read_file(
+                &path,
+                &working_dir(&request)?,
+                agent,
+            )?);
         }
         "searchFiles" => {
             let query = request.query.as_deref().map(str::trim).unwrap_or("");
@@ -301,7 +306,13 @@ pub fn handle(
 /// written, and only when absent.
 fn prepare_bot_home(raw_path: &str, name: &str) -> Result<(String, bool), RpcError> {
     let refusal = |code: &str, message: String| RpcError::new(code, message);
-    let folder = absolute(&expand_home(Path::new(raw_path.trim())));
+    let raw_folder = absolute(&expand_home(Path::new(raw_path.trim())));
+    let folder = crate::local_fs::resolve_for_create(&raw_folder).map_err(|err| {
+        refusal(
+            &err.code,
+            format!("Could not resolve the bot home directory: {}", err.message),
+        )
+    })?;
     // Not the user's home, not anything above it — on either spelling of the
     // path and of the home (`/tmp` vs `/private/tmp` on macOS), so a symlink
     // to the home cannot slip through.
@@ -776,6 +787,8 @@ fn skills_under(
 /// The skills offered to a session working in `cwd` with `agent`: the first
 /// one of a name wins (project, then user, then a plugin's, then the
 /// administrator's), sorted by name.
+pub(crate) use crate::local_fs::read_file;
+
 pub(crate) fn skills(cwd: &Path, agent: &str) -> Vec<LocalSkill> {
     let mut seen = HashSet::new();
     let mut all: Vec<LocalSkill> = Vec::new();
@@ -925,126 +938,6 @@ fn slash_commands(cwd: &Path, agent: &str) -> Vec<LocalSlashCommand> {
 // Directory, file, search
 // ---------------------------------------------------------------------------
 
-fn modified_at_ms(metadata: Option<&fs::Metadata>) -> Option<i64> {
-    metadata
-        .and_then(|metadata| metadata.modified().ok())
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|since| since.as_millis() as i64)
-}
-
-fn list_directory(path: &Path) -> Result<Vec<LocalDirectoryEntry>, RpcError> {
-    let entries = fs::read_dir(path).map_err(|err| {
-        RpcError::new(
-            "local_not_found",
-            format!("{} cannot be listed: {err}", path_text(path)),
-        )
-    })?;
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let is_symlink = kind.is_symlink();
-        let is_dir = kind.is_dir() || (is_symlink && entry.path().is_dir());
-        let metadata = entry.metadata().ok();
-        out.push(LocalDirectoryEntry {
-            name: entry.file_name().to_string_lossy().into_owned(),
-            path: path_text(&entry.path()),
-            is_dir,
-            size: if is_dir {
-                None
-            } else {
-                metadata.as_ref().map(|metadata| metadata.len())
-            },
-            modified_at: modified_at_ms(metadata.as_ref()),
-            is_symlink,
-            is_git_repo: is_dir && entry.path().join(".git").exists(),
-        });
-    }
-    out.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then(a.name.cmp(&b.name))
-    });
-    Ok(out)
-}
-
-fn is_skill_file(path: &Path, agent: &str) -> bool {
-    if path.file_name().is_none_or(|name| name != "SKILL.md") {
-        return false;
-    }
-    let mut roots = user_skills_roots(agent);
-    for (_, install) in installed_plugins(agent) {
-        roots.push(install.join("skills"));
-    }
-    roots.iter().any(|root| {
-        fs::canonicalize(root)
-            .map(|root| path.starts_with(root))
-            .unwrap_or(false)
-    })
-}
-
-pub(crate) fn read_file(path: &Path, cwd: &Path, agent: &str) -> Result<LocalFile, RpcError> {
-    let canonical = fs::canonicalize(path).map_err(|err| {
-        RpcError::new(
-            "local_not_found",
-            format!("{} cannot be read: {err}", path_text(path)),
-        )
-    })?;
-    if !canonical.is_file() {
-        return Err(RpcError::new(
-            "local_not_a_file",
-            format!("{} is not a file", path_text(path)),
-        ));
-    }
-    let within = fs::canonicalize(cwd)
-        .map(|cwd| canonical.starts_with(cwd))
-        .unwrap_or(false);
-    if !within && !is_skill_file(&canonical, agent) {
-        return Err(RpcError::new(
-            "local_outside_root",
-            "the file is not in the session's directory".to_string(),
-        ));
-    }
-    let file = fs::File::open(&canonical).map_err(|err| {
-        RpcError::new(
-            "local_not_found",
-            format!("{} cannot be read: {err}", path_text(&canonical)),
-        )
-    })?;
-    let size = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
-    let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|err| RpcError::new("local_failed", err.to_string()))?;
-    let truncated = bytes.len() > MAX_FILE_BYTES;
-    bytes.truncate(MAX_FILE_BYTES);
-    let (encoding, content) = match String::from_utf8(bytes) {
-        Ok(text) => ("utf-8".to_string(), text),
-        Err(err) if truncated && err.utf8_error().error_len().is_none() => {
-            // Cut inside a character: keep the whole characters there were.
-            let valid = err.utf8_error().valid_up_to();
-            (
-                "utf-8".to_string(),
-                String::from_utf8_lossy(&err.into_bytes()[..valid]).into_owned(),
-            )
-        }
-        Err(err) => ("base64".to_string(), STANDARD.encode(err.into_bytes())),
-    };
-    let modified_at = fs::metadata(&canonical)
-        .ok()
-        .and_then(|metadata| modified_at_ms(Some(&metadata)));
-    Ok(LocalFile {
-        path: path_text(&canonical),
-        size,
-        truncated,
-        encoding,
-        content,
-        modified_at,
-    })
-}
-
 /// Where a searched path matched: its own name counts before the directories
 /// above it.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -1124,6 +1017,7 @@ fn finish_search(mut hits: Vec<(Match, usize, String)>, limit: usize) -> Vec<Str
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
     let mut child = Command::new("git")
+        .env("SUDO_ASKPASS", "/bin/false")
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -1324,6 +1218,7 @@ fn git_numstat(
 /// as a diff. Ended with 1 is success here.
 fn run_git_no_index(cwd: &Path, path: &str) -> Result<String, RpcError> {
     let output = Command::new("git")
+        .env("SUDO_ASKPASS", "/bin/false")
         .args(["diff", "--no-index", "--", "/dev/null", path])
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -1436,5 +1331,76 @@ fn git_state(cwd: &Path, want: Want) -> Result<LocalGit, RpcError> {
                 output: None,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use crate::local_fs::list_directory;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("berry-local-{tag}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_file_allows_arbitrary_directory_but_blocks_credentials() {
+        let dir = scratch("read");
+        let arbitrary = dir.join("report.txt");
+        fs::write(&arbitrary, "hello").unwrap();
+        let cwd = dir.join("workspace");
+        fs::create_dir_all(&cwd).unwrap();
+        let file = read_file(&arbitrary, &cwd, "claude").unwrap();
+        assert_eq!(file.content, "hello");
+
+        let secret_dir = dir.join(".ssh");
+        fs::create_dir_all(&secret_dir).unwrap();
+        let secret = secret_dir.join("id_ed25519");
+        fs::write(&secret, "SECRET").unwrap();
+        let err = read_file(&secret, &cwd, "claude").unwrap_err();
+        assert_eq!(err.code, "permission_denied");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_directory_honours_limit_and_budget() {
+        let dir = scratch("list");
+        for index in 0..12 {
+            fs::write(dir.join(format!("f{index:02}.txt")), "x").unwrap();
+        }
+        let entries = list_directory(&dir, 5).unwrap();
+        assert_eq!(entries.len(), 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_file_reports_symlink_loop_and_prepare_home_resolves_parent_symlink() {
+        let dir = scratch("links");
+        let real_parent = dir.join("real-parent");
+        fs::create_dir_all(&real_parent).unwrap();
+        let link_parent = dir.join("link-parent");
+        std::os::unix::fs::symlink(&real_parent, &link_parent).unwrap();
+        let (resolved, seeded) =
+            prepare_bot_home(link_parent.join("bot-home").to_str().unwrap(), "Test Bot").unwrap();
+        assert!(seeded);
+        let canonical_parent = fs::canonicalize(&real_parent).unwrap();
+        assert!(Path::new(&resolved).starts_with(&canonical_parent));
+
+        let a = dir.join("loop-a");
+        let b = dir.join("loop-b");
+        std::os::unix::fs::symlink(&b, &a).unwrap();
+        std::os::unix::fs::symlink(&a, &b).unwrap();
+        let err = read_file(&a, &dir, "claude").unwrap_err();
+        assert_eq!(err.code, "symlink_loop");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

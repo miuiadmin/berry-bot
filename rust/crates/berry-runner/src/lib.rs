@@ -45,6 +45,7 @@ pub mod host_health;
 pub mod hub_failover;
 pub mod kit;
 pub mod local;
+mod local_fs;
 pub mod machine_id;
 pub mod mcp_bridge;
 pub mod mcp_http;

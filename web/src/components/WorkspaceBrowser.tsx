@@ -216,6 +216,13 @@ export function WorkspaceBrowser(props: {
         () => selectedMachine?.metadata?.workspaceRoots ?? [],
         [selectedMachine?.metadata?.workspaceRoots]
     )
+    // 2.2-W0-09: no workspace-root whitelist — without explicit roots the
+    // machine's filesystem root `/` is browsable and any directory can start
+    // a session.
+    const browseRoots = useMemo(
+        () => workspaceRoots.length > 0 ? workspaceRoots : ['/'],
+        [workspaceRoots]
+    )
 
     const loadDirectory = useCallback(async (path: string, includeHiddenOverride?: boolean) => {
         if (!machineId) return
@@ -242,13 +249,9 @@ export function WorkspaceBrowser(props: {
     }, [api, machineId, queryClient, showHidden])
 
     useEffect(() => {
-        if (workspaceRoots.length === 0) {
-            if (selectedRoot !== null) setSelectedRoot(null)
-            return
-        }
-        if (selectedRoot && workspaceRoots.includes(selectedRoot)) return
-        setSelectedRoot(workspaceRoots[0] ?? null)
-    }, [workspaceRoots, selectedRoot])
+        if (selectedRoot && browseRoots.includes(selectedRoot)) return
+        setSelectedRoot(browseRoots[0] ?? '/')
+    }, [browseRoots, selectedRoot])
 
     // Auto-load selected root when a machine/root is selected
     useEffect(() => {
@@ -260,7 +263,7 @@ export function WorkspaceBrowser(props: {
     // 切换机器时才重置浏览状态；workspaceRoots 的刷新由上面的 effect
     // 只做 root 有效性校正，避免 metadata 更新时清空用户当前浏览位置。
     useEffect(() => {
-        setSelectedRoot(workspaceRoots[0] ?? null)
+        setSelectedRoot(browseRoots[0] ?? '/')
         setCurrentPath(null)
         setEntries([])
         setError(null)
@@ -341,39 +344,19 @@ export function WorkspaceBrowser(props: {
         )
     }
 
-    // Selected machine hasn't reported workspace roots — show an info state.
-    // Browsing is opt-in, triggered by `--workspace-root`.
-    if (selectedMachine && workspaceRoots.length === 0) {
-        return (
-            <div className="flex flex-col h-full">
-                <div className="px-3 py-2 border-b border-[var(--app-divider)]">{machineSelector}</div>
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
-                    <div className="text-sm text-[var(--app-fg)] font-medium">{t('browse.noRootTitle')}</div>
-                    <div className="max-w-md text-sm text-[var(--app-hint)]">{t('browse.noRootHint')}</div>
-                    <code className="px-3 py-1.5 text-xs rounded bg-[var(--app-subtle-bg)] text-[var(--app-fg)]">
-                        berry-bot runner start --workspace-root /path/a --workspace-root /path/b
-                    </code>
-                    <div className="text-xs text-[var(--app-hint)] mt-2">
-                        {t('browse.noRootFooter')}
-                    </div>
-                </div>
-            </div>
-        )
-    }
-
     return (
         <div className="flex flex-col h-full">
             <div className="px-3 py-2 border-b border-[var(--app-divider)]">
                 {machineSelector}
 
-                {workspaceRoots.length > 1 && (
+                {browseRoots.length > 1 && (
                     <div className="mt-2">
                         <SelectControl
                             value={selectedRoot ?? ''}
                             onChange={(e) => setSelectedRoot(e.target.value || null)}
                             className="bg-transparent text-xs text-[var(--app-hint)] outline-none"
                         >
-                            {workspaceRoots.map((root) => (
+                            {browseRoots.map((root) => (
                                 <option key={root} value={root}>
                                     {root}
                                 </option>

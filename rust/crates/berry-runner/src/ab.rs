@@ -798,6 +798,7 @@ pub fn launch_candidate(slot: Slot, generation: u64) -> Result<(), String> {
     std::fs::create_dir_all(&run_dir)
         .map_err(|err| format!("create {}: {err}", run_dir.display()))?;
     let mut cmd = std::process::Command::new(&bin);
+    cmd.env("SUDO_ASKPASS", "/bin/false");
     // Preserve the original `run ...` arguments for a direct spawn.
     cmd.args(std::env::args_os().skip(1));
     cmd.env(ROLE_ENV, Role::Candidate.as_str())

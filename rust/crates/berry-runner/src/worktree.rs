@@ -85,6 +85,7 @@ pub fn sanitize_worktree_name(raw: Option<&str>) -> String {
 
 fn branch_exists(repo_dir: &Path, branch: &str) -> bool {
     Command::new("git")
+        .env("SUDO_ASKPASS", "/bin/false")
         .args([
             "rev-parse",
             "--verify",
@@ -99,6 +100,7 @@ fn branch_exists(repo_dir: &Path, branch: &str) -> bool {
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String, RpcError> {
     let output = Command::new("git")
+        .env("SUDO_ASKPASS", "/bin/false")
         .args(args)
         .current_dir(cwd)
         .output()
@@ -238,6 +240,8 @@ pub fn apply_worktree_env(
     cmd: &mut tokio::process::Command,
     worktree: Option<&berry_protocol::WorktreeInfo>,
 ) {
+    // Agent child processes must never be able to answer an OS sudo prompt.
+    cmd.env("SUDO_ASKPASS", "/bin/false");
     let Some(worktree) = worktree else {
         return;
     };
@@ -369,10 +373,17 @@ mod tests {
             get("BERRY_WORKTREE_CREATED_AT").as_deref(),
             Some("1700000000000")
         );
-        assert_eq!(env.len(), 5, "exactly the five contract variables: {env:?}");
+        assert_eq!(
+            env.len(),
+            6,
+            "five contract variables + SUDO_ASKPASS: {env:?}"
+        );
+        assert_eq!(get("SUDO_ASKPASS").as_deref(), Some("/bin/false"));
 
         let mut bare = tokio::process::Command::new("true");
         apply_worktree_env(&mut bare, None);
-        assert_eq!(bare.as_std().get_envs().count(), 0);
+        let bare_env: Vec<_> = bare.as_std().get_envs().collect();
+        assert_eq!(bare_env.len(), 1);
+        assert!(bare_env.iter().any(|(k, _)| *k == "SUDO_ASKPASS"));
     }
 }

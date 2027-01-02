@@ -294,20 +294,8 @@ pub(crate) fn display_image(arguments: &Value, cwd: &Path) -> Value {
     // P0 S-02 (A-02): prevent prompt-injected arbitrary file reads via
     // display_image. Reject sensitive paths (e.g. ~/.ssh, ~/.aws, /etc) and
     // require the canonical file to live inside the session cwd or system temp.
-    let home = crate::sensitive_paths::home_dir();
-    if crate::sensitive_paths::is_sensitive_resolved(&path, home.as_deref()) {
+    if crate::sensitive_paths::is_credential_sensitive_resolved(&path) {
         return fail("Failed to display image: path is in a protected/sensitive location");
-    }
-    let allowed_root = std::fs::canonicalize(cwd)
-        .map(|c| path.starts_with(&c))
-        .unwrap_or(false)
-        || std::fs::canonicalize(std::env::temp_dir())
-            .map(|t| path.starts_with(&t))
-            .unwrap_or(false)
-        || path.starts_with("/tmp")
-        || path.starts_with("/private/tmp");
-    if !allowed_root {
-        return fail("Failed to display image: path must be inside the session working directory");
     }
     let Ok(metadata) = std::fs::metadata(&path) else {
         return fail(format!("Failed to display image: cannot read {raw_path}"));
@@ -632,18 +620,26 @@ mod tests {
     }
 
     #[test]
-    fn display_image_blocks_sensitive_and_outside_cwd_paths() {
+    fn display_image_blocks_credentials_and_allows_other_paths() {
         let dir = std::env::temp_dir().join(format!("berry-disp-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // /etc/hosts is outside cwd and sensitive
-        let res = display_image(&json!({"path": "/etc/hosts"}), &dir);
-        assert_eq!(res["isError"], true, "must reject /etc/hosts: {res}");
+        std::fs::create_dir_all(dir.join(".ssh")).unwrap();
+        let key = dir.join(".ssh").join("id_ed25519");
+        std::fs::write(&key, "PRIVATE KEY").unwrap();
+        let res = display_image(&json!({"path": key}), &dir);
+        assert_eq!(res["isError"], true, "must reject credential file: {res}");
         let msg = res["content"][0]["text"].as_str().unwrap_or_default();
-        assert!(
-            msg.contains("protected/sensitive") || msg.contains("working directory"),
-            "{msg}"
-        );
+        assert!(msg.contains("protected/sensitive"), "{msg}");
+        // A non-credential path outside cwd is no longer rejected by a
+        // directory whitelist; it fails only on unsupported image content.
+        let other =
+            std::env::temp_dir().join(format!("berry-disp-other-{}.txt", std::process::id()));
+        std::fs::write(&other, "not an image").unwrap();
+        let res = display_image(&json!({"path": other}), &dir);
+        let msg = res["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(!msg.contains("protected/sensitive"), "{msg}");
+        assert!(!msg.contains("working directory"), "{msg}");
+        let _ = std::fs::remove_file(&other);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

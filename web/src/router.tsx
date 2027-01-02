@@ -235,12 +235,9 @@ export function SessionsPage() {
         }
         return byId
     }, [machines])
-    // Workspace browsing is opt-in per runner (`--workspace-root`); only show
-    // browse affordances when at least one machine reported roots.
-    const canBrowse = useMemo(
-        () => machines.some(m => (m.metadata?.workspaceRoots?.length ?? 0) > 0),
-        [machines]
-    )
+    // 2.2-W0-09: any connected machine can browse from `/` even without
+    // `--workspace-root` / `BERRY_WORKSPACE_ROOTS`.
+    const canBrowse = machines.length > 0
     const sessionMatch = matchRoute({ to: '/sessions/$sessionId', fuzzy: true })
     const selectedSessionId = sessionMatch && sessionMatch.sessionId !== 'new' ? sessionMatch.sessionId : null
     // The row the user last opened keeps its highlight on the list after

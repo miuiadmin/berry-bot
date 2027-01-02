@@ -34,6 +34,7 @@ const SENSITIVE_SEGMENT_PATTERNS: &[&[&str]] = &[
     &[".docker"],
     &[".berry-bot"],
     &[".berry-runner"],
+    &[".berry-rust"],
     &[".config", "gcloud"],
     &[".config", "gh"],
     &["Library", "Keychains"],
@@ -75,7 +76,14 @@ const SENSITIVE_BASENAMES: &[&str] = &[
 ];
 
 /// Suffixes of key and certificate files.
-const SENSITIVE_SUFFIXES: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".keystore"];
+const SENSITIVE_SUFFIXES: &[&str] = &[
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".keystore",
+    ".credentials.env",
+];
 
 /// Directories whose `settings.json` / `config.json` belong to an agent.
 const AGENT_CONFIG_DIRS: &[&str] = &[".claude", ".berry", ".dsh", ".codex", ".cursor", ".config"];
@@ -305,8 +313,12 @@ fn basename_is_sensitive(base: &str) -> bool {
             .any(|suffix| folded.ends_with(&fold_case(suffix)))
 }
 
-/// Check an already-resolved absolute path against the valve.
-pub fn is_sensitive_resolved(path: &Path, home: Option<&Path>) -> bool {
+/// Policy A — credential / secret exfiltration blacklist. Applies machine-wide
+/// and independent of `$HOME`: credential files must never be sent, uploaded,
+/// read by `read_file`, or written by `file_put`, wherever they live. This is
+/// the only path policy outbound file transfer uses (arbitrary other paths
+/// remain allowed, `2.2-W0-09`).
+pub fn is_credential_sensitive_resolved(path: &Path) -> bool {
     if !path.is_absolute() {
         return true;
     }
@@ -345,6 +357,20 @@ pub fn is_sensitive_resolved(path: &Path, home: Option<&Path>) -> bool {
         }) {
             return true;
         }
+    }
+    false
+}
+
+/// Policy B — auto-allow / permission valve: credential blacklist plus the
+/// `$HOME` directory constraint and system-directory guard. Only used to
+/// decide when a path must still be put to the person; never to block
+/// arbitrary outbound file transfer.
+pub fn is_sensitive_resolved(path: &Path, home: Option<&Path>) -> bool {
+    if !path.is_absolute() {
+        return true;
+    }
+    if is_credential_sensitive_resolved(path) {
+        return true;
     }
     if temp_dir_roots()
         .iter()
@@ -1004,5 +1030,38 @@ mod tests {
         assert!(parse_shell_command("echo 'unclosed").is_err());
         assert!(parse_shell_command("echo $(id)").is_err());
         assert!(parse_shell_command("echo hi > /tmp/a").is_err());
+    }
+}
+
+#[cfg(test)]
+mod credential_policy_tests {
+    use super::*;
+
+    #[test]
+    fn credential_blacklist_includes_harness_dirs_and_credentials_env() {
+        assert!(is_credential_sensitive_resolved(Path::new(
+            "/Users/x/.berry-rust/runner.env"
+        )));
+        assert!(is_credential_sensitive_resolved(Path::new(
+            "/opt/worker/release.credentials.env"
+        )));
+        assert!(is_credential_sensitive_resolved(Path::new(
+            "/Users/x/.ssh/id_ed25519"
+        )));
+    }
+
+    #[test]
+    fn arbitrary_non_credential_paths_are_allowed_for_exfiltration() {
+        assert!(!is_credential_sensitive_resolved(Path::new(
+            "/var/tmp/build/report.pdf"
+        )));
+        assert!(!is_credential_sensitive_resolved(Path::new(
+            "/Users/x/elsewhere/notes.txt"
+        )));
+        // Policy B still guards outside-home/system for auto-allow.
+        assert!(is_sensitive_resolved(
+            Path::new("/var/tmp/build/report.pdf"),
+            Some(Path::new("/Users/x"))
+        ));
     }
 }

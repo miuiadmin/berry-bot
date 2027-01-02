@@ -96,8 +96,8 @@ fn runner_predates_local() -> ApiError {
 fn local_error(err: RpcError) -> ApiError {
     match err.code.as_str() {
         "local_not_found" | "local_not_a_file" => ApiError::not_found(err.code, err.message),
-        "local_outside_root" => ApiError::forbidden(err.code, err.message),
-        "invalid_params" => ApiError::bad_request(err.code, err.message),
+        "local_outside_root" | "permission_denied" => ApiError::forbidden(err.code, err.message),
+        "invalid_params" | "symlink_loop" => ApiError::bad_request(err.code, err.message),
         "method_not_found" => ApiError::new(StatusCode::NOT_IMPLEMENTED, err.code, err.message),
         _ => ApiError::conflict(err.code, err.message),
     }

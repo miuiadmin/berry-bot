@@ -57,7 +57,7 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
 # Missing config = machine not enrolled: silent exit by design.
 [ -f "$ENV_FILE" ] || exit 0
 . "$ENV_FILE"
-[ -n "${RESCUE_URL:-}" ] && [ -n "${RESCUE_SECRET:-}" ] && [ -n "${RUNNER_WORKSPACE_ROOT:-}" ] || exit 0
+[ -n "${RESCUE_URL:-}" ] && [ -n "${RESCUE_SECRET:-}" ] || exit 0
 
 log() {
   printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"
@@ -159,10 +159,10 @@ case "$cmd" in
         . "$RUNNER_ENV"
         set +a
       fi
-      cd "$RUNNER_WORKSPACE_ROOT" || exit 0
-      nohup "$RUNNER_BIN" run --cwd "$RUNNER_WORKSPACE_ROOT" \
+      # 2.2-W0-09: no directory whitelist; start without --cwd.
+      nohup "$RUNNER_BIN" run \
         >> "$LOG_DIR/runner-start.log" 2>&1 &
-      log "action=restart-runner: started pid $! via $RUNNER_BIN run --cwd $RUNNER_WORKSPACE_ROOT"
+      log "action=restart-runner: started pid $! via $RUNNER_BIN run"
     fi
     ;;
   kill-agents)
@@ -179,7 +179,7 @@ case "$cmd" in
     {
       echo "runner processes (pgrep -fl 'berry-runne[r]'):"
       pgrep -fl 'berry-runne[r]' || echo "(none)"
-      echo "runner binary: ${BERRY_RUNNER_BIN:-berry-runner}  workspace: $RUNNER_WORKSPACE_ROOT"
+      echo "runner binary: ${BERRY_RUNNER_BIN:-berry-runner}  workspace: ${RUNNER_WORKSPACE_ROOT:-(unrestricted)}"
       echo "claude processes: $(pgrep -f 'claude --output-forma[t]' | wc -l | tr -d ' ')"
       echo "dsh acp processes: $(pgrep -f 'dsh ac[p]' | wc -l | tr -d ' ')"
       echo "codex processes: $(pgrep -f 'codex app-serve[r]' | wc -l | tr -d ' ')"

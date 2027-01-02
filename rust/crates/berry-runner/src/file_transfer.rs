@@ -128,8 +128,7 @@ pub fn validate_outbound_path(raw: &str, cwd: &Path) -> Result<(PathBuf, u64), S
         }
         Err(_) => return Err(format!("file not found: {trimmed}")),
     };
-    let home = crate::sensitive_paths::home_dir();
-    if crate::sensitive_paths::is_sensitive_resolved(&canonical, home.as_deref())
+    if crate::sensitive_paths::is_credential_sensitive_resolved(&canonical)
         || extra_sensitive_check(&canonical)
     {
         return Err("path is in a protected/sensitive location".to_string());
@@ -648,8 +647,7 @@ pub async fn tool_file_get(hub: &str, token: &str, cwd: &Path, args: &Value) -> 
         None => cwd.join(".berry-received").join(&safe_name),
     };
 
-    let home = crate::sensitive_paths::home_dir();
-    if crate::sensitive_paths::is_sensitive_resolved(&dest, home.as_deref())
+    if crate::sensitive_paths::is_credential_sensitive_resolved(&dest)
         || extra_sensitive_check(&dest)
     {
         return fail("Refused to write file into a protected/sensitive location.");
@@ -730,10 +728,13 @@ mod tests {
 
     #[test]
     fn outbound_path_blocks_sensitive_credentials() {
-        let cwd = std::env::temp_dir();
-        assert!(validate_outbound_path("/etc/hosts", &cwd).is_err());
         let dir = std::env::temp_dir().join(format!("berry-ft-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
+        let ssh_dir = dir.join(".ssh");
+        let _ = std::fs::create_dir_all(&ssh_dir);
+        let key_file = ssh_dir.join("id_ed25519");
+        let _ = std::fs::write(&key_file, "PRIVATE KEY\n");
+        assert!(validate_outbound_path(key_file.to_str().unwrap(), &dir).is_err());
         let env_file = dir.join(".env");
         let _ = std::fs::write(&env_file, "SECRET=1\n");
         assert!(validate_outbound_path(env_file.to_str().unwrap(), &dir).is_err());
