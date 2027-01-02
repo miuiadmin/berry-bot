@@ -422,10 +422,9 @@ impl BerryClientFfi {
     ) -> Result<String, ClientFfiError> {
         let snapshot_state: SnapshotState = serde_json::from_str(&state_json)
             .map_err(|err| ClientFfiError::message(format!("invalid SnapshotState JSON: {err}")))?;
-        let changes = block_on(
-            self.inner
-                .apply_snapshot_state(&session_id, &snapshot_state),
-        );
+        let changes = self
+            .inner
+            .apply_snapshot_state_sync(&session_id, &snapshot_state);
         Ok(serde_json::to_string(&changes)?)
     }
 
@@ -633,34 +632,27 @@ impl BerryClientFfi {
     pub fn apply_event_json(&self, event_json: String) -> Result<String, ClientFfiError> {
         let event: BerryEvent = serde_json::from_str(&event_json)
             .map_err(|err| ClientFfiError::message(format!("invalid BerryEvent JSON: {err}")))?;
-        let changes = block_on(self.inner.apply_event(&event));
+        let changes = self.inner.apply_event_sync(&event);
         Ok(serde_json::to_string(&changes)?)
     }
 
     /// Full `ClientSnapshot` JSON (`{connection, sessions}`).
     ///
-    /// Synchronous and lock-free on the common path: reads the in-memory
-    /// state through the non-blocking snapshot read (no thread parking); only
-    /// when a writer holds the state lock at that instant does it wait.
+    /// Synchronous: reads the in-memory state through the core's short-lived
+    /// `std::sync::RwLock` (never parks a tokio runtime worker).
     pub fn snapshot_json(&self) -> String {
-        let snapshot = match self.inner.try_snapshot() {
-            Some(snapshot) => snapshot,
-            None => block_on(self.inner.snapshot()),
-        };
+        let snapshot = self.inner.snapshot_sync();
         serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             r#"{"connection":{"status":"disconnected"},"sessions":[]}"#.to_string()
         })
     }
 
     /// One session's `SessionView` JSON, or `None` when the session is
-    /// unknown. Lock-free on the common path (non-blocking read, same
-    /// fallback as [`Self::snapshot_json`]).
+    /// unknown. Synchronous, same lock semantics as [`Self::snapshot_json`].
     pub fn session_view_json(&self, session_id: String) -> Option<String> {
-        let view = match self.inner.try_session_view(&session_id) {
-            Some(view) => Some(view),
-            None => block_on(self.inner.session_view(&session_id)),
-        };
-        view.and_then(|view| serde_json::to_string(&view).ok())
+        self.inner
+            .session_view_sync(&session_id)
+            .and_then(|view| serde_json::to_string(&view).ok())
     }
 
     /// Register (or replace) the notification listener.
@@ -1021,7 +1013,9 @@ impl BerryClientFfi {
         session_id: String,
         reason: String,
     ) -> Result<String, ClientFfiError> {
-        let changes = block_on(self.inner.handle_snapshot_required(&session_id, &reason));
+        let changes = self
+            .inner
+            .handle_snapshot_required_sync(&session_id, &reason);
         Ok(serde_json::to_string(&changes)?)
     }
 
@@ -1029,7 +1023,7 @@ impl BerryClientFfi {
     /// (clears `needsResync`) → `StateChange[]` JSON.
     pub fn apply_snapshot_json(&self, snapshot_json: String) -> Result<String, ClientFfiError> {
         let snapshot: SessionSnapshot = parse_json(&snapshot_json, "SessionSnapshot")?;
-        let changes = block_on(self.inner.apply_snapshot(&snapshot));
+        let changes = self.inner.apply_snapshot_sync(&snapshot);
         Ok(serde_json::to_string(&changes)?)
     }
 
@@ -1434,7 +1428,7 @@ pub fn ack_read_state_json(
 }
 
 mod helpers;
-use helpers::{block_on, cursor_from, empty_to_none, notification_parts};
+use helpers::{cursor_from, empty_to_none, notification_parts};
 
 #[cfg(test)]
 mod tests {
@@ -1969,6 +1963,180 @@ mod tests {
         let again = BerryClientFfi::open(offline_config(), db_path).unwrap();
         assert_eq!(again.outbox_json(), "[]");
         cleanup_db(&db);
+    }
+
+    /// Child half of [`kill_process_restart_recovers_sqlite_state_outbox_and_attachments`]:
+    /// only runs when the parent re-executes this test binary with the env
+    /// vars set, writes through SQLite, signals readiness and then spins until
+    /// the parent sends SIGKILL (no graceful close, no WAL checkpoint).
+    #[tokio::test]
+    async fn child_process_restart_writer() {
+        let Ok(db_path) = std::env::var("BERRY_UNIFFI_RESTART_CHILD_DB") else {
+            return;
+        };
+        let marker = std::env::var("BERRY_UNIFFI_RESTART_CHILD_MARKER").expect("marker path");
+        let ffi = BerryClientFfi::open(offline_config(), db_path).expect("open sqlite db");
+        ffi.apply_event_json(sample_event_json("s_kill_a", "evt_k1", 1, "before-kill"))
+            .expect("apply first event");
+        ffi.apply_event_json(sample_event_json("s_kill_b", "evt_k2", 1, "second-session"))
+            .expect("apply second event");
+        ffi.save_persisted_state().await.expect("save state");
+        let attachments = json!([{
+            "fileId": "file_kill",
+            "filename": "report.pdf",
+            "mime": "application/pdf",
+            "size": 7
+        }])
+        .to_string();
+        let err = ffi
+            .send_prompt_with(
+                "s_kill_a".to_string(),
+                "survive kill".to_string(),
+                Some("cm_kill".to_string()),
+                Some("cmd_kill".to_string()),
+                Some(attachments),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("transport error"), "got: {err}");
+        std::fs::write(&marker, "ready").expect("write ready marker");
+        // Wait to be SIGKILLed: keeping every handle open without any close
+        // or checkpoint is the crash we want to recover from.
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    #[tokio::test]
+    async fn kill_process_restart_recovers_sqlite_state_outbox_and_attachments() {
+        let db = temp_db("kill_restart");
+        let db_path = db.to_string_lossy().to_string();
+        let marker = format!("{db_path}.ready");
+        let _ = std::fs::remove_file(&marker);
+
+        let exe = std::env::current_exe().expect("current test binary");
+        let mut child = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "tests::child_process_restart_writer",
+                "--nocapture",
+            ])
+            .env("BERRY_UNIFFI_RESTART_CHILD_DB", &db_path)
+            .env("BERRY_UNIFFI_RESTART_CHILD_MARKER", &marker)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn child writer process");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !std::path::Path::new(&marker).exists() {
+            if let Some(status) = child.try_wait().expect("poll child writer") {
+                panic!("child writer exited before signalling readiness: {status}");
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                cleanup_db(&db);
+                panic!("child writer did not become ready within 60s");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        // Hard kill: the child never closes the SQLite connection, so the WAL
+        // stays un-checkpointed and recovery relies on SQLite crash safety.
+        child.kill().expect("SIGKILL child writer");
+        let status = child.wait().expect("reap child writer");
+        assert!(!status.success(), "child must die from the kill signal");
+
+        // A fresh process (this one) opens the same database file.
+        let reopened =
+            BerryClientFfi::open(offline_config(), db_path.clone()).expect("reopen sqlite db");
+        let outbox: Vec<serde_json::Value> =
+            serde_json::from_str(&reopened.outbox_json()).expect("outbox json");
+        assert_eq!(outbox.len(), 1, "outbox row survived SIGKILL");
+        assert_eq!(outbox[0]["clientMessageId"], "cm_kill");
+        assert_eq!(outbox[0]["sessionId"], "s_kill_a");
+        assert_eq!(outbox[0]["prompt"], "survive kill");
+        assert_eq!(outbox[0]["commandId"], "cmd_kill");
+        assert_eq!(outbox[0]["attachments"][0]["fileId"], "file_kill");
+        assert_eq!(outbox[0]["attachments"][0]["filename"], "report.pdf");
+        assert_eq!(outbox[0]["attachments"][0]["mime"], "application/pdf");
+        assert_eq!(outbox[0]["attachments"][0]["size"], 7);
+
+        assert!(
+            reopened.load_persisted_state().await.unwrap(),
+            "whole client state survived SIGKILL"
+        );
+        let snapshot: serde_json::Value =
+            serde_json::from_str(&reopened.snapshot_json()).expect("snapshot json");
+        let sessions = snapshot["sessions"].as_array().expect("sessions array");
+        assert!(sessions.iter().any(|s| s["sessionId"] == "s_kill_a"));
+        assert!(sessions.iter().any(|s| s["sessionId"] == "s_kill_b"));
+        let view: serde_json::Value = serde_json::from_str(
+            &reopened
+                .session_view_json("s_kill_a".to_string())
+                .expect("session view"),
+        )
+        .expect("view json");
+        assert_eq!(view["streams"][0]["text"], "before-kill");
+
+        // Removing the restored outbox entry persists across another reopen.
+        assert!(reopened.remove_outbox_entry("cm_kill".to_string()));
+        let again = BerryClientFfi::open(offline_config(), db_path).unwrap();
+        assert_eq!(again.outbox_json(), "[]");
+        cleanup_db(&db);
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sync_state_methods_are_thread_safe_inside_tokio() {
+        let ffi = client();
+        let mut handles = Vec::new();
+        for index in 0..8 {
+            let ffi = ffi.clone();
+            handles.push(std::thread::spawn(move || {
+                let session_id = format!("s_concurrent_{index}");
+                let event = sample_event_json(&session_id, &format!("evt_c{index}"), 1, "ok");
+                ffi.apply_event_json(event).expect("apply from worker");
+                let view = ffi
+                    .session_view_json(session_id.clone())
+                    .expect("view from worker");
+                assert!(view.contains(&session_id));
+                assert!(!ffi.snapshot_json().is_empty());
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("worker thread panicked");
+        }
+        let snapshot: serde_json::Value =
+            serde_json::from_str(&ffi.snapshot_json()).expect("snapshot json");
+        let sessions = snapshot["sessions"].as_array().expect("sessions array");
+        assert_eq!(sessions.len(), 8);
+    }
+
+    #[test]
+    fn sync_methods_can_reenter_from_listener_callback() {
+        let ffi = client();
+        let nested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        struct Reentrant(Arc<BerryClientFfi>, Arc<std::sync::atomic::AtomicBool>);
+        impl ClientListener for Reentrant {
+            fn on_notification(&self, _kind: String, _payload: String) {
+                if !self.1.swap(true, Ordering::SeqCst) {
+                    // Re-entrant sync call while the outer call is unwinding its
+                    // notification: must not deadlock on a non-reentrant lock.
+                    let _ = self
+                        .0
+                        .apply_event_json(sample_event_json("nested", "evt_n", 1, "inner"));
+                }
+            }
+        }
+        ffi.set_listener(Box::new(Reentrant(ffi.clone(), nested.clone())));
+        ffi.apply_event_json(sample_event_json("outer", "evt_o", 1, "outer"))
+            .expect("outer apply");
+        assert!(nested.load(Ordering::SeqCst));
+        let view = ffi
+            .session_view_json("nested".to_string())
+            .expect("nested session created from callback");
+        assert!(view.contains("nested"));
     }
 
     #[tokio::test]

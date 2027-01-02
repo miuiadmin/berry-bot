@@ -363,7 +363,7 @@ pub(super) async fn run_reconnect_supervisor(
         loop {
             let delay = inner.reconnect_delay(attempt);
             {
-                let mut state = inner.state.write().await;
+                let mut state = inner.state_write();
                 state.connection.status = ConnectionStatus::Reconnecting;
                 state.connection.reconnect_attempt = attempt.saturating_add(1);
             }
@@ -378,7 +378,7 @@ pub(super) async fn run_reconnect_supervisor(
                 Ok(next_receiver) => {
                     attempt = 0;
                     {
-                        let mut state = inner.state.write().await;
+                        let mut state = inner.state_write();
                         state.connection.status = ConnectionStatus::Connected;
                         state.connection.last_connected_at = Some(now_ms());
                         state.connection.reconnect_attempt = 0;
@@ -391,7 +391,7 @@ pub(super) async fn run_reconnect_supervisor(
                 Err(err) => {
                     tracing::warn!(error = %err, attempt, "ws reconnect attempt failed");
                     {
-                        let mut state = inner.state.write().await;
+                        let mut state = inner.state_write();
                         state.connection.last_error = Some(err.to_string());
                     }
                     attempt = attempt.saturating_add(1);
@@ -459,7 +459,7 @@ impl BerryClientInner {
             // MUST recover via snapshot+resubscribe immediately on WS reconnect
             // instead of blindly subscribing from a stale cursor.
             let (needs_resync_ids, requests): (Vec<String>, Vec<(String, Option<EventCursor>)>) = {
-                let state = self.state.read().await;
+                let state = self.state_read();
                 let mut resync_ids = Vec::new();
                 let mut normal_reqs = Vec::new();
                 for session_id in sessions {
@@ -520,7 +520,7 @@ impl BerryClientInner {
     /// Cursor of the last applied event for `session_id`, if known.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) async fn session_cursor(&self, session_id: &str) -> Option<EventCursor> {
-        let state = self.state.read().await;
+        let state = self.state_read();
         state
             .sessions
             .get(session_id)
@@ -684,12 +684,12 @@ impl BerryClientInner {
         }
     }
 
-    /// Apply one event on a non-live path (direct API / REST replay):
-    /// notifies the resulting `StateChanges`.
-    pub(super) async fn apply_event(&self, event: &BerryEvent) -> Vec<StateChange> {
+    /// Synchronous version of [`BerryClientInner::apply_event`]: same state
+    /// machine + persistence + notification, without awaiting a runtime lock.
+    pub(super) fn apply_event_sync(&self, event: &BerryEvent) -> Vec<StateChange> {
         let should_persist = self.has_storage();
         let (changes, session) = {
-            let mut state = self.state.write().await;
+            let mut state = self.state_write();
             let changes = apply_event(&mut state, event);
             let session = if should_persist {
                 state.sessions.get(&event.session_id).cloned()
@@ -703,6 +703,12 @@ impl BerryClientInner {
         }
         self.notify_changes(changes.clone());
         changes
+    }
+
+    /// Apply one event on a non-live path (direct API / REST replay):
+    /// notifies the resulting `StateChanges`.
+    pub(super) async fn apply_event(&self, event: &BerryEvent) -> Vec<StateChange> {
+        self.apply_event_sync(event)
     }
 
     /// Apply one live `hub.event`: state machine + persistence, then notify
@@ -722,7 +728,7 @@ impl BerryClientInner {
         );
         let should_persist = self.has_storage() && !is_ephemeral_delta;
         let (changes, session) = {
-            let mut state = self.state.write().await;
+            let mut state = self.state_write();
             let changes = apply_event(&mut state, event);
             let session = if should_persist {
                 state.sessions.get(&event.session_id).cloned()
@@ -758,12 +764,12 @@ impl BerryClientInner {
     ) -> Result<SnapshotSyncOutcome, ClientError> {
         let snapshot = self.rest.fetch_snapshot(session_id, limit).await?;
         let (changes, applied) = {
-            let mut state = self.state.write().await;
+            let mut state = self.state_write();
             apply_remote_snapshot(&mut state, session_id, &snapshot)
                 .map_err(|err| ClientError::Protocol(err.to_string()))?
         };
         if self.has_storage() {
-            let session = { self.state.read().await.sessions.get(session_id).cloned() };
+            let session = self.state_read().sessions.get(session_id).cloned();
             if let Some(session) = session {
                 self.persist_session(&session);
             }
@@ -815,7 +821,7 @@ impl BerryClientInner {
                         "automatic snapshot resync failed"
                     );
                     {
-                        let mut state = self.state.write().await;
+                        let mut state = self.state_write();
                         state.connection.last_error = Some(err.to_string());
                         if let Some(sess) = state.sessions.get_mut(session_id) {
                             sess.needs_resync = true;
@@ -834,7 +840,7 @@ impl BerryClientInner {
     /// Re-send `client.subscribe` for one session from its current local cursor.
     pub(super) async fn resubscribe_session(&self, session_id: &str) {
         let after = {
-            let state = self.state.read().await;
+            let state = self.state_read();
             state.sessions.get(session_id).and_then(|s| s.cursor)
         };
         let params = match crate::frame::to_json_value(&ClientSubscribeParams {
@@ -903,13 +909,13 @@ impl BerryClientInner {
         }
     }
 
-    pub(super) async fn mark_snapshot_required(
+    pub(super) fn mark_snapshot_required_sync(
         &self,
         session_id: &str,
         reason: &str,
     ) -> Vec<StateChange> {
         let (changes, session) = {
-            let mut state = self.state.write().await;
+            let mut state = self.state_write();
             let changes = handle_snapshot_required(&mut state, session_id, reason);
             let session = state.sessions.get(session_id).cloned();
             (changes, session)
@@ -921,9 +927,17 @@ impl BerryClientInner {
         changes
     }
 
+    pub(super) async fn mark_snapshot_required(
+        &self,
+        session_id: &str,
+        reason: &str,
+    ) -> Vec<StateChange> {
+        self.mark_snapshot_required_sync(session_id, reason)
+    }
+
     pub(super) async fn set_welcome(&self, welcome: &HubWelcome) {
         {
-            let mut state = self.state.write().await;
+            let mut state = self.state_write();
             state.connection.status = ConnectionStatus::Connected;
             state.connection.hub_version = Some(welcome.hub_version.clone());
             state.connection.protocol_version = Some(welcome.protocol_version);
@@ -940,7 +954,7 @@ impl BerryClientInner {
 
     pub(super) async fn set_disconnected(&self, message: String) {
         {
-            let mut state = self.state.write().await;
+            let mut state = self.state_write();
             state.connection.status = ConnectionStatus::Disconnected;
             state.connection.last_error = Some(message.clone());
         }

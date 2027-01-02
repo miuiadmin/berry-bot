@@ -1611,7 +1611,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt_with() and 0xFFFF) != 2645) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() and 0xFFFF) != 25290) {
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() and 0xFFFF) != 58139) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_listener() and 0xFFFF) != 8676) {
@@ -1626,7 +1626,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_shutdown() and 0xFFFF) != 9862) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() and 0xFFFF) != 5255) {
+    if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() and 0xFFFF) != 64027) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_berry_client_uniffi_checksum_method_berryclientffi_steer_queued() and 0xFFFF) != 16879) {
@@ -2585,8 +2585,7 @@ public interface BerryClientFfiInterface {
     
     /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown. Lock-free on the common path (non-blocking read, same
-     * fallback as [`Self::snapshot_json`]).
+     * unknown. Synchronous, same lock semantics as [`Self::snapshot_json`].
      */
     fun `sessionViewJson`(`sessionId`: kotlin.String): kotlin.String?
     
@@ -2622,9 +2621,8 @@ public interface BerryClientFfiInterface {
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous and lock-free on the common path: reads the in-memory
-     * state through the non-blocking snapshot read (no thread parking); only
-     * when a writer holds the state lock at that instant does it wait.
+     * Synchronous: reads the in-memory state through the core's short-lived
+     * `std::sync::RwLock` (never parks a tokio runtime worker).
      */
     fun `snapshotJson`(): kotlin.String
     
@@ -4302,8 +4300,7 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
     
     /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown. Lock-free on the common path (non-blocking read, same
-     * fallback as [`Self::snapshot_json`]).
+     * unknown. Synchronous, same lock semantics as [`Self::snapshot_json`].
      */override fun `sessionViewJson`(`sessionId`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
@@ -4425,9 +4422,8 @@ open class BerryClientFfi: Disposable, AutoCloseable, BerryClientFfiInterface
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous and lock-free on the common path: reads the in-memory
-     * state through the non-blocking snapshot read (no thread parking); only
-     * when a writer holds the state lock at that instant does it wait.
+     * Synchronous: reads the in-memory state through the core's short-lived
+     * `std::sync::RwLock` (never parks a tokio runtime worker).
      */override fun `snapshotJson`(): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {

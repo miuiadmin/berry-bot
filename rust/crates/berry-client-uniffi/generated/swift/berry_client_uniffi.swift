@@ -1011,8 +1011,7 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     
     /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown. Lock-free on the common path (non-blocking read, same
-     * fallback as [`Self::snapshot_json`]).
+     * unknown. Synchronous, same lock semantics as [`Self::snapshot_json`].
      */
     func sessionViewJson(sessionId: String)  -> String?
     
@@ -1048,9 +1047,8 @@ public protocol BerryClientFfiProtocol: AnyObject, Sendable {
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous and lock-free on the common path: reads the in-memory
-     * state through the non-blocking snapshot read (no thread parking); only
-     * when a writer holds the state lock at that instant does it wait.
+     * Synchronous: reads the in-memory state through the core's short-lived
+     * `std::sync::RwLock` (never parks a tokio runtime worker).
      */
     func snapshotJson()  -> String
     
@@ -2321,8 +2319,7 @@ open func sendPromptWith(sessionId: String, prompt: String, clientMessageId: Str
     
     /**
      * One session's `SessionView` JSON, or `None` when the session is
-     * unknown. Lock-free on the common path (non-blocking read, same
-     * fallback as [`Self::snapshot_json`]).
+     * unknown. Synchronous, same lock semantics as [`Self::snapshot_json`].
      */
 open func sessionViewJson(sessionId: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
@@ -2416,9 +2413,8 @@ open func shutdown()async   {
     /**
      * Full `ClientSnapshot` JSON (`{connection, sessions}`).
      *
-     * Synchronous and lock-free on the common path: reads the in-memory
-     * state through the non-blocking snapshot read (no thread parking); only
-     * when a writer holds the state lock at that instant does it wait.
+     * Synchronous: reads the in-memory state through the core's short-lived
+     * `std::sync::RwLock` (never parks a tokio runtime worker).
      */
 open func snapshotJson() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -4248,7 +4244,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_send_prompt_with() != 2645) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() != 25290) {
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_session_view_json() != 58139) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_set_listener() != 8676) {
@@ -4263,7 +4259,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_shutdown() != 9862) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() != 5255) {
+    if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_snapshot_json() != 64027) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_berry_client_uniffi_checksum_method_berryclientffi_steer_queued() != 16879) {

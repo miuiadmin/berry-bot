@@ -1,10 +1,6 @@
 //! Private helpers for the UniFFI shell, split out of `lib.rs` to keep the
 //! production file within the architecture line budget.
 
-use std::future::Future;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
-
 use berry_client_core::ClientNotification;
 use berry_protocol::EventCursor;
 use serde_json::json;
@@ -81,32 +77,5 @@ pub(super) fn notification_parts(notification: &ClientNotification) -> (String, 
             "scope_subscribed".to_string(),
             serde_json::to_string(notification).unwrap_or_else(|_| "null".to_string()),
         ),
-    }
-}
-
-/// Minimal `block_on` for the synchronous state-machine helpers. The futures
-/// passed here (`apply_event` / `snapshot` / `session_view`) only acquire
-/// `tokio::sync` locks and never touch the tokio reactor, so polling them on
-/// the calling thread works from any context (including inside foreign async
-/// runtimes and re-entrant listener callbacks).
-pub(super) fn block_on<F: Future>(future: F) -> F::Output {
-    struct ThreadWaker(std::thread::Thread);
-    impl Wake for ThreadWaker {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-        fn wake_by_ref(self: &Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-
-    let mut future = std::pin::pin!(future);
-    let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));
-    let mut cx = Context::from_waker(&waker);
-    loop {
-        match future.as_mut().poll(&mut cx) {
-            Poll::Ready(output) => return output,
-            Poll::Pending => std::thread::park(),
-        }
     }
 }

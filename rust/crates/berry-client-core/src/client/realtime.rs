@@ -7,7 +7,7 @@ impl BerryClient {
     pub async fn connect_ws(&self) -> Result<(), ClientError> {
         self.stop_socket().await;
         {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             state.connection.status = ConnectionStatus::Connecting;
             state.connection.last_error = None;
         }
@@ -19,7 +19,7 @@ impl BerryClient {
             }
         };
         {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             state.connection.status = ConnectionStatus::Connected;
             state.connection.last_connected_at = Some(now_ms());
             state.connection.reconnect_attempt = 0;
@@ -69,7 +69,7 @@ impl BerryClient {
     pub async fn connect_ws_with_reconnect(&self) -> Result<(), ClientError> {
         self.stop_socket().await;
         {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             state.connection.status = ConnectionStatus::Connecting;
             state.connection.last_error = None;
             state.connection.reconnect_attempt = 0;
@@ -82,7 +82,7 @@ impl BerryClient {
             }
         };
         {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             state.connection.status = ConnectionStatus::Connected;
             state.connection.last_connected_at = Some(now_ms());
             state.connection.reconnect_attempt = 0;
@@ -113,7 +113,7 @@ impl BerryClient {
     pub async fn connect_ws_persistent(&self) -> Result<(), ClientError> {
         self.stop_socket().await;
         {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             state.connection.status = ConnectionStatus::Connecting;
             state.connection.last_error = None;
             state.connection.reconnect_attempt = 0;
@@ -121,7 +121,7 @@ impl BerryClient {
         match self.inner.open_ws_socket().await {
             Ok(receiver) => {
                 {
-                    let mut state = self.inner.state.write().await;
+                    let mut state = self.inner.state_write();
                     state.connection.status = ConnectionStatus::Connected;
                     state.connection.last_connected_at = Some(now_ms());
                     state.connection.reconnect_attempt = 0;
@@ -173,7 +173,7 @@ impl BerryClient {
     pub async fn disconnect_ws(&self) {
         self.stop_socket().await;
         {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             state.connection.status = ConnectionStatus::Disconnected;
         }
         self.inner.notify(ClientNotification::Disconnected {
@@ -273,7 +273,7 @@ impl BerryClient {
         let effective_after = match after {
             Some(cursor) => Some(cursor),
             None => {
-                let state = self.inner.state.read().await;
+                let state = self.inner.state_read();
                 state.sessions.get(session_id).and_then(|s| s.cursor)
             }
         };
@@ -342,7 +342,7 @@ impl BerryClient {
         let effective_after = match after {
             Some(cursor) => Some(cursor),
             None => {
-                let state = self.inner.state.read().await;
+                let state = self.inner.state_read();
                 state.sessions.get(session_id).and_then(|s| s.cursor)
             }
         };
@@ -430,7 +430,7 @@ impl BerryClient {
         let effective_after = match after {
             Some(cursor) => Some(cursor),
             None => {
-                let state = self.inner.state.read().await;
+                let state = self.inner.state_read();
                 state.sessions.get(session_id).and_then(|s| s.cursor)
             }
         };
@@ -496,7 +496,7 @@ impl BerryClient {
         };
         loaded.connection.status = ConnectionStatus::Disconnected;
         loaded.rebuild_derived_status();
-        let mut state = self.inner.state.write().await;
+        let mut state = self.inner.state_write();
         *state = loaded;
         Ok(true)
     }
@@ -506,7 +506,7 @@ impl BerryClient {
         let Some(storage) = self.inner.storage() else {
             return Ok(());
         };
-        let state = self.inner.state.read().await.clone();
+        let state = self.inner.state_read().clone();
         storage.save_state(&state)
     }
 
@@ -553,19 +553,11 @@ impl BerryClient {
             );
         }
         let changes = {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             append_local_user_message(&mut state, session_id, client_message_id, prompt)
         };
         if self.inner.has_storage() {
-            let session = {
-                self.inner
-                    .state
-                    .read()
-                    .await
-                    .sessions
-                    .get(session_id)
-                    .cloned()
-            };
+            let session = self.inner.state_read().sessions.get(session_id).cloned();
             if let Some(session) = session {
                 self.inner.persist_session(&session);
             }

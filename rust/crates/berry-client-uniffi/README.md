@@ -144,6 +144,8 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
 - **持久化**：`BerryClientFfi.open(config, dbPath)` 用内置 SQLite（`SqliteStorage`）建句柄——整份状态、会话行与
   outbox（含附件）随进程重启恢复；`loadPersistedState()` / `savePersistedState()` 对应
   `load_persisted_state` / `save_persisted_state`。`open` 创建时已从 SQLite 恢复 outbox。
+  单测含**真杀进程**恢复：子进程写入状态/outbox/附件后被 SIGKILL（不关连接、不 checkpoint），
+  新进程重新 `open` 同一 SQLite 文件恢复整份状态、会话行、outbox 与附件。
 - **Outbox 附件与删清**：`OutboxEntry.attachments`（`AttachmentRef[]`，camelCase）随失败 prompt 入 outbox 并在
   `retryPrompt` 时重发；新增 `removeOutboxEntry(clientMessageId) -> Boolean`、`clearOutbox() -> UInt`。
 - **补齐核心方法**：`healthJson`、`getSessionJson`、`patchSessionJson`、`createSessionRequestJson`、
@@ -152,8 +154,13 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
   `syncFromSnapshotWithLimitJson`、`fetchSnapshotJson`、`connectWsPersistent`、`wsSubscribe`、
   `wsUnsubscribe`、`wsPing`、`wsSendNotification`、`subscribeNamespace`、`unsubscribeNamespace`、
   `setVisibility`、`handleSnapshotRequiredJson`、`applySnapshotJson`。
-- **无锁快照读**：`snapshotJson` / `sessionViewJson` 先走 `try_snapshot` / `try_session_view`（不阻塞、不 park），
-  仅当写锁正好被持有时才回退等待。
+- **同步状态机（零 `block_on`/`thread::park`）**：`berry-client-core` 的 `ClientState` 锁改为
+  `std::sync::RwLock`（临界区短且不含 `.await`）；新增同步方法 `snapshot_sync` / `session_view_sync` /
+  `apply_event_sync` / `handle_snapshot_required_sync` / `apply_snapshot_sync` / `apply_snapshot_state_sync`，
+  原 async API 全部保留并委托给同步实现（async 调用方兼容）。UniFFI 同步方法
+  （`applyEventJson` / `snapshotJson` / `sessionViewJson` / `applySnapshotStateJson` /
+  `handleSnapshotRequiredJson` / `applySnapshotJson`）直接调用上述同步方法，不 park tokio worker；
+  可在 tokio runtime 内、多线程以及 listener 回调重入时安全调用（单测覆盖）。
 - **22 个 domain 辅助 + 版本**：`sortSessionsJson`、`sessionAttentionJson`、`sessionJobStateJson`、
   `attachedJobClaimJson`、`sessionInProgressJson`、`deduplicateSessionsJson`、`prepareSidebarSessionsJson`、
   `filterSessionsStatusJson`、`filterWorkingSessionsJson`、`sessionDedupKeyJson`、`sessionShouldShowJson`、
@@ -169,3 +176,9 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
   `opening` / `ready` / `output`（已做跨帧 UTF-8 流式解码）/ `exit` / `error` / `disconnected`。
 - **生成与校验**：`bash rust/scripts/uniffi-bindings.sh`（重新生成 + Kotlin 2.x 补丁 + kotlinc/swiftc 编译校验），
   `--check` 检查 `generated/` 是否与 bindgen 输出一致（CI `rust-check.yml` 已接入，STRICT=1）。
+- **iOS XCFramework**：`bash rust/scripts/build-uniffi-xcframework.sh` 在 macOS + 完整 Xcode 上构建
+  `BerryClientUniffi.xcframework`（`ios-arm64` 设备 + `ios-arm64_x86_64-simulator` 模拟器，`libtool` 合并
+  双模拟器架构）；脚本强校验 host/工具、`aarch64-apple-ios` / `aarch64-apple-ios-sim` / `x86_64-apple-ios`
+  三个 rustup target、各 `libberry_client_uniffi.a` 存在非空与 `lipo -archs` 架构、生成头与 Darwin
+  modulemap、xcframework slice 的库/头/导出 UniFFI 符号（失败不留半成品）。CI `rust-check.yml`
+  新增 `uniffi-xcframework` job（`runs-on: macos-14`）构建并上传产物。

@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use berry_protocol::EventCursor;
@@ -329,7 +329,11 @@ type Listener = Arc<dyn ListenerFn>;
 struct BerryClientInner {
     config: BerryClientConfig,
     rest: RestClient,
-    state: tokio::sync::RwLock<ClientState>,
+    /// Synchronous state-machine lock: the state machine is pure/short and
+    /// never held across an `.await`, so a `std::sync::RwLock` lets FFI
+    /// layers read/write it from foreign threads without parking a tokio
+    /// runtime worker or needing a `block_on` helper.
+    state: std::sync::RwLock<ClientState>,
     listener: Mutex<Option<Listener>>,
     broadcast: tokio::sync::broadcast::Sender<ClientNotification>,
     ws_sender: tokio::sync::Mutex<Option<WsSender>>,
@@ -352,6 +356,20 @@ struct BerryClientInner {
     outbox: Mutex<Vec<OutboxEntry>>,
     sse_tasks: Mutex<HashMap<String, SseTask>>,
     local_counter: AtomicU64,
+}
+
+impl BerryClientInner {
+    fn state_read(&self) -> RwLockReadGuard<'_, ClientState> {
+        self.state
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn state_write(&self) -> RwLockWriteGuard<'_, ClientState> {
+        self.state
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
 }
 
 /// Cheap-to-clone (`Arc`) client handle.
@@ -390,7 +408,7 @@ impl BerryClient {
             inner: Arc::new(BerryClientInner {
                 config,
                 rest,
-                state: tokio::sync::RwLock::new(ClientState::default()),
+                state: std::sync::RwLock::new(ClientState::default()),
                 listener: Mutex::new(None),
                 broadcast,
                 ws_sender: tokio::sync::Mutex::new(None),
@@ -449,12 +467,19 @@ impl BerryClient {
 
     /// Clone of the full client state (for debugging / persistence).
     pub async fn state(&self) -> ClientState {
-        self.inner.state.read().await.clone()
+        self.inner.state_read().clone()
     }
 
     /// Read-only UI snapshot of all sessions + connection state.
     pub async fn snapshot(&self) -> ClientSnapshot {
-        self.inner.state.read().await.snapshot()
+        self.snapshot_sync()
+    }
+
+    /// Synchronous [`BerryClient::snapshot`]: takes the short-lived state
+    /// read lock on the calling thread and never awaits or parks a runtime
+    /// worker. Safe to call from FFI threads / listener callbacks.
+    pub fn snapshot_sync(&self) -> ClientSnapshot {
+        self.inner.state_read().snapshot()
     }
 
     /// Read-only view of one session.
@@ -478,13 +503,24 @@ impl BerryClient {
     }
 
     pub async fn session_view(&self, session_id: &str) -> Option<SessionView> {
-        self.inner.state.read().await.session_view(session_id)
+        self.session_view_sync(session_id)
+    }
+
+    /// Synchronous [`BerryClient::session_view`] (see
+    /// [`BerryClient::snapshot_sync`]).
+    pub fn session_view_sync(&self, session_id: &str) -> Option<SessionView> {
+        self.inner.state_read().session_view(session_id)
     }
 
     /// Apply one event to the state machine, persist the affected session,
     /// and notify `StateChanges`. Returns the changes.
     pub async fn apply_event(&self, event: &BerryEvent) -> Vec<StateChange> {
-        self.inner.apply_event(event).await
+        self.inner.apply_event_sync(event)
+    }
+
+    /// Synchronous [`BerryClient::apply_event`] for FFI shells.
+    pub fn apply_event_sync(&self, event: &BerryEvent) -> Vec<StateChange> {
+        self.inner.apply_event_sync(event)
     }
 
     /// Flag a session as needing a resync snapshot (e.g. from
@@ -494,25 +530,36 @@ impl BerryClient {
         session_id: &str,
         reason: &str,
     ) -> Vec<StateChange> {
-        self.inner.mark_snapshot_required(session_id, reason).await
+        self.inner.mark_snapshot_required_sync(session_id, reason)
+    }
+
+    /// Synchronous [`BerryClient::handle_snapshot_required`] for FFI shells.
+    pub fn handle_snapshot_required_sync(
+        &self,
+        session_id: &str,
+        reason: &str,
+    ) -> Vec<StateChange> {
+        self.inner.mark_snapshot_required_sync(session_id, reason)
     }
 
     /// Replace a session with an authoritative snapshot (clears `needs_resync`).
     pub async fn apply_snapshot(&self, snapshot: &SessionSnapshot) -> Vec<StateChange> {
+        self.apply_snapshot_sync(snapshot)
+    }
+
+    /// Synchronous [`BerryClient::apply_snapshot`] for FFI shells.
+    pub fn apply_snapshot_sync(&self, snapshot: &SessionSnapshot) -> Vec<StateChange> {
         let changes = {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             state_apply_snapshot(&mut state, snapshot)
         };
         if self.inner.has_storage() {
-            let session = {
-                self.inner
-                    .state
-                    .read()
-                    .await
-                    .sessions
-                    .get(&snapshot.session_id)
-                    .cloned()
-            };
+            let session = self
+                .inner
+                .state_read()
+                .sessions
+                .get(&snapshot.session_id)
+                .cloned();
             if let Some(session) = session {
                 self.inner.persist_session(&session);
             }
@@ -533,20 +580,21 @@ impl BerryClient {
         session_id: &str,
         snapshot_state: &SnapshotState,
     ) -> Vec<StateChange> {
+        self.apply_snapshot_state_sync(session_id, snapshot_state)
+    }
+
+    /// Synchronous [`BerryClient::apply_snapshot_state`] for FFI shells.
+    pub fn apply_snapshot_state_sync(
+        &self,
+        session_id: &str,
+        snapshot_state: &SnapshotState,
+    ) -> Vec<StateChange> {
         let changes = {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             crate::snapshot_state::apply_snapshot_state(&mut state, session_id, snapshot_state)
         };
         if self.inner.has_storage() {
-            let session = {
-                self.inner
-                    .state
-                    .read()
-                    .await
-                    .sessions
-                    .get(session_id)
-                    .cloned()
-            };
+            let session = self.inner.state_read().sessions.get(session_id).cloned();
             if let Some(session) = session {
                 self.inner.persist_session(&session);
             }
@@ -1077,20 +1125,12 @@ impl BerryClient {
     ) -> Result<SnapshotSyncOutcome, ClientError> {
         let snapshot = self.inner.rest.fetch_snapshot_light(session_id).await?;
         let (changes, applied) = {
-            let mut state = self.inner.state.write().await;
+            let mut state = self.inner.state_write();
             apply_remote_snapshot(&mut state, session_id, &snapshot)
                 .map_err(|err| ClientError::Protocol(err.to_string()))?
         };
         if self.inner.has_storage() {
-            let session = {
-                self.inner
-                    .state
-                    .read()
-                    .await
-                    .sessions
-                    .get(session_id)
-                    .cloned()
-            };
+            let session = self.inner.state_read().sessions.get(session_id).cloned();
             if let Some(session) = session {
                 self.inner.persist_session(&session);
             }
