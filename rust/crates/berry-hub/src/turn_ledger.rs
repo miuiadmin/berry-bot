@@ -1,0 +1,632 @@
+//! Dual-write bridge between the hub's live turn lifecycle and the durable
+//! `turn_jobs` ledger (`2.2-W1-03`).
+//!
+//! During the expand window the legacy `ActiveTurn` cache and durable
+//! session queue still drive dispatch; every prompt enqueue, offer, start,
+//! end, cancel and requeue is mirrored into the fenced ledger through the
+//! pure reducer. Writes are best-effort here (a ledger failure is logged and
+//! never drops a user prompt) until the switch-over makes the ledger the
+//! single write authority.
+
+use berry_protocol::{
+    BlockedBy, TurnJob, TurnJobAction, TurnJobClass, TurnJobCommand, TurnJobDecision,
+    TurnJobOutcome, TurnJobState,
+};
+use berry_store::StoreError;
+
+use crate::queue_reconcile::TASK_PROMPT_PREFIX;
+use crate::state::AppState;
+
+/// Lease TTL used while the legacy dispatcher is still the one sending the
+/// prompt. Expiry sweep/lease renewal move here with the authoritative cut.
+const LEASE_TTL_MS: u64 = 30_000;
+
+fn class_for_prompt(prompt_message_id: &str) -> TurnJobClass {
+    if prompt_message_id.starts_with(TASK_PROMPT_PREFIX) {
+        TurnJobClass::Background
+    } else {
+        TurnJobClass::Interactive
+    }
+}
+
+fn command_for(job: &TurnJob, lease_id: Option<&str>, action: TurnJobAction) -> TurnJobCommand {
+    TurnJobCommand {
+        job_id: job.job_id.clone(),
+        expected_revision: job.revision,
+        expected_attempt: job.attempt,
+        lease_id: lease_id.map(str::to_string),
+        action,
+    }
+}
+
+async fn ensure_queued(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+    blocked_by: BlockedBy,
+    now_ms: i64,
+) -> Result<Option<TurnJob>, StoreError> {
+    if let Some(existing) = state
+        .store
+        .find_turn_job_by_prompt(session_id, prompt_message_id)
+        .await?
+    {
+        return Ok(Some(existing));
+    }
+    let job = TurnJob::queued(
+        state.gen_id("job"),
+        session_id,
+        Some(prompt_message_id.to_string()),
+        class_for_prompt(prompt_message_id),
+        now_ms,
+        blocked_by,
+    );
+    match state.store.insert_turn_job(&job, now_ms).await {
+        Ok(inserted) => Ok(Some(inserted)),
+        Err(StoreError::Conflict(_)) => Ok(state
+            .store
+            .find_turn_job_by_prompt(session_id, prompt_message_id)
+            .await?),
+        Err(err) => Err(err),
+    }
+}
+
+async fn find_for_event(
+    state: &AppState,
+    session_id: &str,
+    turn_id: Option<&str>,
+) -> Result<Option<TurnJob>, StoreError> {
+    if let Some(turn_id) = turn_id
+        && let Some(job) = state
+            .store
+            .find_turn_job_by_turn_id(session_id, turn_id)
+            .await?
+    {
+        return Ok(Some(job));
+    }
+    state
+        .store
+        .find_in_flight_turn_job_for_session(session_id)
+        .await
+}
+
+async fn apply_command(
+    state: &AppState,
+    label: &str,
+    job: &TurnJob,
+    lease_id: Option<&str>,
+    action: TurnJobAction,
+    now_ms: i64,
+) -> Option<TurnJobDecision> {
+    let command = command_for(job, lease_id, action);
+    match state
+        .store
+        .apply_turn_job_command(&job.job_id, &command, now_ms)
+        .await
+    {
+        Ok(decision) => {
+            if decision.accepted {
+                Some(decision)
+            } else {
+                tracing::debug!(
+                    job_id = %job.job_id,
+                    label,
+                    rejection = ?decision.rejection,
+                    "turn ledger command fenced out"
+                );
+                None
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                job_id = %job.job_id,
+                label,
+                "turn ledger transition failed"
+            );
+            None
+        }
+    }
+}
+
+/// Create the queued ledger job for a prompt accepted by the hub (queued or
+/// about to be offered directly). Idempotent on `(session_id, prompt message)`.
+pub(crate) async fn enqueue_prompt_best_effort(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+    blocked_by: BlockedBy,
+    now_ms: i64,
+) -> Option<TurnJob> {
+    match ensure_queued(state, session_id, prompt_message_id, blocked_by, now_ms).await {
+        Ok(job) => job,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, prompt_message_id, "turn ledger enqueue failed");
+            None
+        }
+    }
+}
+
+/// Offer a queued prompt to a runner: Queued -> Leased under a fresh lease,
+/// issuing `SendPrompt`. Returns the persisted job when the offer committed.
+pub(crate) async fn offer_prompt_best_effort(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+    turn_id: &str,
+    lease_id: &str,
+    blocked_by: BlockedBy,
+    now_ms: i64,
+) -> Option<TurnJob> {
+    let job = match ensure_queued(state, session_id, prompt_message_id, blocked_by, now_ms).await {
+        Ok(Some(job)) => job,
+        Ok(None) => return None,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, prompt_message_id, "turn ledger lookup before offer failed");
+            return None;
+        }
+    };
+    if job.state.is_terminal() || job.state.lease_id().is_some() {
+        tracing::debug!(
+            job_id = %job.job_id,
+            phase = ?job.state,
+            "turn ledger offer skipped: job is not queued"
+        );
+        return None;
+    }
+    let action = TurnJobAction::Offer {
+        lease_id: lease_id.to_string(),
+        turn_id: turn_id.to_string(),
+        lease_ttl_ms: LEASE_TTL_MS,
+    };
+    apply_command(state, "offer", &job, None, action, now_ms)
+        .await
+        .map(|decision| decision.job)
+}
+
+/// Queue-time helper for prompt intake: derives the wait reason from the
+/// live session/machine state and creates the queued ledger job.
+pub(crate) async fn enqueue_for_session(
+    state: &AppState,
+    session_id: &str,
+    machine_id: Option<&str>,
+    prompt_message_id: &str,
+    now_ms: i64,
+) {
+    let blocked_by = if crate::queue::active_turn(state, session_id).await.is_some() {
+        BlockedBy::SessionTurn
+    } else if let Some(machine_id) = machine_id.map(str::trim).filter(|m| !m.is_empty()) {
+        if state.runners.read().await.contains_key(machine_id) {
+            if crate::machine_admission::machine_can_admit(state, machine_id).await {
+                BlockedBy::PriorityWait
+            } else {
+                BlockedBy::MachineCapacity
+            }
+        } else {
+            BlockedBy::RunnerOffline
+        }
+    } else {
+        BlockedBy::RunnerOffline
+    };
+    enqueue_prompt_best_effort(state, session_id, prompt_message_id, blocked_by, now_ms).await;
+}
+
+/// Offer a directly dispatched prompt (generating a lease + using the hub
+/// clock) without spreading ledger plumbing through the HTTP dispatch path.
+pub(crate) async fn offer_direct(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+    turn_id: &str,
+    now_ms: i64,
+) {
+    let lease_id = state.gen_id("lease");
+    offer_prompt_best_effort(
+        state,
+        session_id,
+        prompt_message_id,
+        turn_id,
+        &lease_id,
+        BlockedBy::PriorityWait,
+        now_ms,
+    )
+    .await;
+}
+
+/// Offer a queued prompt picked by the machine admission scheduler.
+pub(crate) async fn offer_queued(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+    turn_id: &str,
+) {
+    let lease_id = state.gen_id("lease");
+    offer_prompt_best_effort(
+        state,
+        session_id,
+        prompt_message_id,
+        turn_id,
+        &lease_id,
+        BlockedBy::PriorityWait,
+        crate::state::now_ms(),
+    )
+    .await;
+}
+
+/// Direct-dispatch send failure: close the offered job as cancelled.
+pub(crate) async fn on_send_failed(state: &AppState, session_id: &str, turn_id: &str) {
+    on_turn_ended_best_effort(
+        state,
+        session_id,
+        Some(turn_id),
+        "cancelled",
+        Some("runner_unavailable"),
+        crate::state::now_ms(),
+    )
+    .await;
+}
+
+/// Online cancel request for the in-flight turn (clock-stamped by the hub).
+pub(crate) async fn on_cancel_requested(
+    state: &AppState,
+    session_id: &str,
+    turn_id: Option<&str>,
+    reason: Option<&str>,
+) {
+    on_cancel_requested_best_effort(state, session_id, turn_id, reason, crate::state::now_ms())
+        .await;
+}
+
+/// Queued prompt cancelled (hub clock).
+pub(crate) async fn on_prompt_cancelled(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+) {
+    on_prompt_cancelled_best_effort(state, session_id, prompt_message_id, crate::state::now_ms())
+        .await;
+}
+
+/// Prompt handed back to the queue (hub clock).
+pub(crate) async fn on_prompt_requeued(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+) {
+    on_prompt_requeued_best_effort(state, session_id, prompt_message_id, crate::state::now_ms())
+        .await;
+}
+
+/// A matching `turn.started` was observed. If the offer hook was skipped
+/// (for example a steered prompt or a replayed turn), queue+offer is created
+/// first so the ledger still converges on `Running`.
+pub(crate) async fn on_turn_started_best_effort(
+    state: &AppState,
+    session_id: &str,
+    turn_id: Option<&str>,
+    prompt_message_id: Option<&str>,
+    started_at_ms: i64,
+) {
+    let now = if started_at_ms > 0 {
+        started_at_ms
+    } else {
+        crate::state::now_ms()
+    };
+    let mut found = None;
+    if let Some(turn_id) = turn_id {
+        match state
+            .store
+            .find_turn_job_by_turn_id(session_id, turn_id)
+            .await
+        {
+            Ok(job) => found = job,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id, "turn ledger lookup by turn failed");
+                return;
+            }
+        }
+    }
+    if found.is_none()
+        && let Some(prompt_message_id) = prompt_message_id
+    {
+        match state
+            .store
+            .find_turn_job_by_prompt(session_id, prompt_message_id)
+            .await
+        {
+            Ok(job) => found = job,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id, "turn ledger lookup by prompt failed");
+                return;
+            }
+        }
+    }
+    if found.is_none() {
+        match state
+            .store
+            .find_in_flight_turn_job_for_session(session_id)
+            .await
+        {
+            Ok(job) => found = job,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id, "turn ledger in-flight lookup failed");
+                return;
+            }
+        }
+    }
+    let mut job = match found {
+        Some(job) => job,
+        None => {
+            let Some(prompt_message_id) = prompt_message_id else {
+                return;
+            };
+            let Some(created) = enqueue_prompt_best_effort(
+                state,
+                session_id,
+                prompt_message_id,
+                BlockedBy::PriorityWait,
+                now,
+            )
+            .await
+            else {
+                return;
+            };
+            created
+        }
+    };
+    if job.state.is_terminal() {
+        return;
+    }
+    if job.state.is_queued() {
+        let Some(turn_id) = turn_id else {
+            return;
+        };
+        // A steered prompt starts a fresh turn while the old turn is still
+        // in flight in the legacy hub; retire the old ledger job first so
+        // the session single-flight key is free for the new offer.
+        if let Ok(Some(old)) = state
+            .store
+            .find_in_flight_turn_job_for_session(session_id)
+            .await
+            && old.job_id != job.job_id
+        {
+            let old_lease = old.state.lease_id().map(str::to_string);
+            apply_command(
+                state,
+                "start:supersede-old",
+                &old,
+                old_lease.as_deref(),
+                TurnJobAction::End {
+                    outcome: TurnJobOutcome::Cancelled,
+                    error_code: Some("superseded".to_string()),
+                },
+                now,
+            )
+            .await;
+        }
+        let lease_id = state.gen_id("lease");
+        let Some(decision) = apply_command(
+            state,
+            "start:offer",
+            &job,
+            None,
+            TurnJobAction::Offer {
+                lease_id,
+                turn_id: turn_id.to_string(),
+                lease_ttl_ms: LEASE_TTL_MS,
+            },
+            now,
+        )
+        .await
+        else {
+            return;
+        };
+        job = decision.job;
+    }
+    if matches!(
+        job.state,
+        TurnJobState::Running { .. } | TurnJobState::Cancelling { .. }
+    ) {
+        return;
+    }
+    let Some(lease_id) = job.state.lease_id().map(str::to_string) else {
+        return;
+    };
+    apply_command(
+        state,
+        "start",
+        &job,
+        Some(&lease_id),
+        TurnJobAction::Start,
+        now,
+    )
+    .await;
+}
+
+fn outcome_from_wire(raw: &str) -> TurnJobOutcome {
+    match raw {
+        "completed" | "success" => TurnJobOutcome::Completed,
+        "cancelled" | "canceled" => TurnJobOutcome::Cancelled,
+        "interrupted" => TurnJobOutcome::Interrupted,
+        "rejected" => TurnJobOutcome::Rejected,
+        _ => TurnJobOutcome::Failed,
+    }
+}
+
+/// A `turn.ended` (or hub-synthesized end) was observed: end the matching
+/// in-flight job under its lease fence. First terminal wins; late replays
+/// are dropped by the reducer.
+pub(crate) async fn on_turn_ended_best_effort(
+    state: &AppState,
+    session_id: &str,
+    turn_id: Option<&str>,
+    outcome_raw: &str,
+    error: Option<&str>,
+    ended_at_ms: i64,
+) {
+    let now = if ended_at_ms > 0 {
+        ended_at_ms
+    } else {
+        crate::state::now_ms()
+    };
+    let job = match find_for_event(state, session_id, turn_id).await {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, "turn ledger lookup on end failed");
+            return;
+        }
+    };
+    if job.state.is_terminal() {
+        return;
+    }
+    if job.state.is_queued() {
+        if matches!(outcome_from_wire(outcome_raw), TurnJobOutcome::Cancelled) {
+            apply_command(
+                state,
+                "end:queued-cancel",
+                &job,
+                None,
+                TurnJobAction::Cancel {
+                    reason: Some("ended_before_offer".to_string()),
+                },
+                now,
+            )
+            .await;
+        }
+        return;
+    }
+    let outcome = outcome_from_wire(outcome_raw);
+    let error_code = match outcome {
+        TurnJobOutcome::Failed => Some(
+            error
+                .filter(|e| !e.trim().is_empty())
+                .unwrap_or("turn_failed")
+                .to_string(),
+        ),
+        _ => None,
+    };
+    let lease_id = job.state.lease_id().map(str::to_string);
+    apply_command(
+        state,
+        "end",
+        &job,
+        lease_id.as_deref(),
+        TurnJobAction::End {
+            outcome,
+            error_code,
+        },
+        now,
+    )
+    .await;
+}
+
+/// A cancellation was requested for the session's in-flight turn. Moves the
+/// job to `Cancelling` and emits `SendCancel`; a queued job ends at once.
+pub(crate) async fn on_cancel_requested_best_effort(
+    state: &AppState,
+    session_id: &str,
+    turn_id: Option<&str>,
+    reason: Option<&str>,
+    now_ms: i64,
+) {
+    let job = match find_for_event(state, session_id, turn_id).await {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, "turn ledger lookup on cancel failed");
+            return;
+        }
+    };
+    if job.state.is_terminal() || matches!(job.state, TurnJobState::Cancelling { .. }) {
+        return;
+    }
+    let lease_id = job.state.lease_id().map(str::to_string);
+    apply_command(
+        state,
+        "cancel",
+        &job,
+        lease_id.as_deref(),
+        TurnJobAction::Cancel {
+            reason: reason.map(str::to_string),
+        },
+        now_ms,
+    )
+    .await;
+}
+
+/// A queued prompt was cancelled from the queue (by a person or a task).
+pub(crate) async fn on_prompt_cancelled_best_effort(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+    now_ms: i64,
+) {
+    let job = match state
+        .store
+        .find_turn_job_by_prompt(session_id, prompt_message_id)
+        .await
+    {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, prompt_message_id, "turn ledger lookup on prompt cancel failed");
+            return;
+        }
+    };
+    if job.state.is_terminal() {
+        return;
+    }
+    let lease_id = job.state.lease_id().map(str::to_string);
+    apply_command(
+        state,
+        "cancel-prompt",
+        &job,
+        lease_id.as_deref(),
+        TurnJobAction::Cancel {
+            reason: Some("cancelled".to_string()),
+        },
+        now_ms,
+    )
+    .await;
+}
+
+/// A prompt was handed back to the durable queue without being taken by the
+/// runner: Leased/Accepted -> Queued under the same attempt and turn id.
+pub(crate) async fn on_prompt_requeued_best_effort(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+    now_ms: i64,
+) {
+    let job = match state
+        .store
+        .find_turn_job_by_prompt(session_id, prompt_message_id)
+        .await
+    {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, prompt_message_id, "turn ledger lookup on requeue failed");
+            return;
+        }
+    };
+    if !matches!(
+        job.state,
+        TurnJobState::Leased { .. } | TurnJobState::Accepted { .. }
+    ) {
+        return;
+    }
+    let lease_id = job.state.lease_id().map(str::to_string);
+    apply_command(
+        state,
+        "requeue",
+        &job,
+        lease_id.as_deref(),
+        TurnJobAction::Requeue {
+            blocked_by: BlockedBy::RunnerOffline,
+        },
+        now_ms,
+    )
+    .await;
+}

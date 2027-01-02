@@ -237,6 +237,8 @@ pub(crate) async fn take_back_untaken_prompt(
         },
     );
     append_hub_event(state, session_id, event).await?;
+    crate::turn_ledger::on_prompt_requeued_best_effort(state, session_id, message_id, now_ms())
+        .await;
     Ok(true)
 }
 
@@ -417,6 +419,17 @@ pub async fn dispatch_queue_for_machine(
         {
             tracing::warn!(error = %err, session_id = %turn.session_id, "failed to persist the turn the runner reported");
         }
+        // Reconcile the durable ledger with the reconnecting runner: a job
+        // that was only Leased before the hub/connection dropped becomes
+        // Running under the same lease fence.
+        crate::turn_ledger::on_turn_started_best_effort(
+            state,
+            &turn.session_id,
+            Some(&turn.turn_id),
+            turn.prompt_message_id.as_deref(),
+            started_at_ms,
+        )
+        .await;
     }
     // One machine-wide admission pass: a runner with capacity gets at most
     // its free slots' worth of prompts, chosen fairly across sessions.
@@ -531,6 +544,14 @@ pub(crate) async fn observe_turn_event(
                 .as_deref()
                 .and_then(|turn_id| state.take_handed_out(session_id, turn_id));
             let prompt_message_id = prompt_message_id.or(handed_out);
+            crate::turn_ledger::on_turn_started_best_effort(
+                state,
+                session_id,
+                turn_id.as_deref(),
+                prompt_message_id.as_deref(),
+                started,
+            )
+            .await;
             // The prompt's own timestamp starts the first-live metric
             // (`residual-latency-9`): it is read once here, at the turn's
             // start, and the first live delta compares against it.
@@ -587,11 +608,24 @@ pub(crate) async fn observe_turn_event(
             }
             false
         }
-        BerryEventPayload::TurnEnded { .. } => {
+        BerryEventPayload::TurnEnded { outcome, error, .. } => {
             let ended_turn = event
                 .turn_id
                 .clone()
                 .or_else(|| event.source.native_turn_id.clone());
+            crate::turn_ledger::on_turn_ended_best_effort(
+                state,
+                session_id,
+                ended_turn.as_deref(),
+                outcome,
+                error.as_deref(),
+                if event.timestamp > 0 {
+                    event.timestamp
+                } else {
+                    now_ms()
+                },
+            )
+            .await;
             // A superseded turn (steer/cancel race) ending must never clear the
             // newer active turn or trigger queue dispatch.
             {
@@ -965,6 +999,13 @@ pub(crate) async fn restore_queue_row(state: &AppState, item: &QueuedPromptRow, 
         return;
     }
     realign_queued_projection(state, session_id).await;
+    crate::turn_ledger::on_prompt_requeued_best_effort(
+        state,
+        session_id,
+        &item.client_message_id,
+        now_ms(),
+    )
+    .await;
 }
 
 /// Re-align the queued block's projection order with the queue: the head

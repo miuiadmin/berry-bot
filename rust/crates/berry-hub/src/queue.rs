@@ -46,6 +46,7 @@ use crate::queue_reconcile::{
     take_back_untaken_prompts,
 };
 use crate::state::{ActiveTurn, AppState, SuspendedTurn, now_ms, runner_request};
+use crate::turn_ledger as ledger;
 use crate::ws_util::notification;
 
 /// Read the session's active turn snapshot.
@@ -237,6 +238,14 @@ pub async fn enqueue_prompt_locked(
             return Err(err);
         }
     }
+    ledger::enqueue_for_session(
+        state,
+        session_id,
+        session.machine_id.as_deref(),
+        &msg_id,
+        now,
+    )
+    .await;
     crate::queue_wait::sync_prompt_wait_state(state, session_id).await;
     Ok(CommandResponse {
         command_id,
@@ -286,6 +295,7 @@ pub async fn cancel_queued_prompt(
         return cancel_leftover_prompt(state, session_id, client_message_id).await;
     }
     record_prompt_cancelled(state, session_id, client_message_id).await?;
+    ledger::on_prompt_cancelled(state, session_id, client_message_id).await;
     crate::queue_wait::sync_prompt_wait_state(state, session_id).await;
     Ok(cancelled_response(client_message_id))
 }
@@ -596,7 +606,7 @@ pub async fn steer_queued_prompt(
             ActiveTurn {
                 turn_id: Some(turn_id.clone()),
                 started_at_ms: 0,
-                waiting_since_ms: crate::state::now_ms(),
+                waiting_since_ms: now_ms(),
                 machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                 command_id: Some(item.command_id.clone()),
                 prompt_message_id: Some(item.client_message_id.clone()),
@@ -967,6 +977,9 @@ pub(crate) async fn dispatch_session_head_locked(state: &AppState, session_id: &
             tracing::warn!(error = %err, session_id = %session_id, "failed to re-sequence dispatched queued prompt");
         }
 
+        // Durable ledger expand window: offer the queued job under a fresh
+        // lease alongside the legacy ActiveTurn placeholder.
+        ledger::offer_queued(state, session_id, &item.client_message_id, &turn_id).await;
         // Remembered past the placeholder: should its connection go and the
         // prompt come back as never accepted, the turn's `turn.started` —
         // heard later, in a replay — still says which prompt it runs.
@@ -979,7 +992,7 @@ pub(crate) async fn dispatch_session_head_locked(state: &AppState, session_id: &
                 ActiveTurn {
                     turn_id: Some(turn_id),
                     started_at_ms: 0,
-                    waiting_since_ms: crate::state::now_ms(),
+                    waiting_since_ms: now_ms(),
                     machine_id: session.machine_id.clone().filter(|m| !m.trim().is_empty()),
                     command_id: Some(item.command_id.clone()),
                     prompt_message_id: Some(item.client_message_id.clone()),
@@ -1037,6 +1050,7 @@ pub(crate) async fn dispatch_session_head_locked(state: &AppState, session_id: &
                 }
             }
             sync_active_turn(state, session_id).await;
+            ledger::on_prompt_requeued(state, session_id, &item.client_message_id).await;
             if let Err(state_err) = state
                 .store
                 .set_message_delivery_state(session_id, &item.client_message_id, "queued")

@@ -343,6 +343,41 @@ impl Store {
         rows.iter().map(row_to_job).collect()
     }
 
+    /// The job currently holding the session's single-flight (leased,
+    /// accepted, running or cancelling), if any. At most one exists by the
+    /// database's generated unique key.
+    pub async fn find_in_flight_turn_job_for_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<TurnJob>> {
+        let sql = format!(
+            "SELECT {TURN_JOB_COLUMNS} FROM turn_jobs              WHERE session_id = ? AND phase IN ('leased', 'accepted', 'running', 'cancelling')              ORDER BY revision DESC, queued_at_ms DESC LIMIT 1"
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(row_to_job).transpose()
+    }
+
+    /// The job carrying `turn_id` in a session (turn_id stays stable across
+    /// re-leases/attempts of the same job).
+    pub async fn find_turn_job_by_turn_id(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Option<TurnJob>> {
+        let sql = format!(
+            "SELECT {TURN_JOB_COLUMNS} FROM turn_jobs              WHERE session_id = ? AND turn_id = ?              ORDER BY queued_at_ms ASC, job_id ASC LIMIT 1"
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(turn_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(row_to_job).transpose()
+    }
+
     /// Fetch the job that a prompt message enqueued in a session, for
     /// idempotent enqueue / retry lookups.
     pub async fn find_turn_job_by_prompt(

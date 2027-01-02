@@ -31,6 +31,7 @@ pub(crate) use crate::sessions_http::{
     initial_read_version, maybe_auto_title, reader_key, unread_content_count,
 };
 use crate::state::{ActiveTurn, AppState, CommandMeta, RunnerHandle, now_ms};
+use crate::turn_ledger as ledger;
 use crate::ws_util::notification;
 
 pub fn router(state: AppState) -> Router {
@@ -1209,6 +1210,7 @@ pub(crate) async fn dispatch_prompt_in(
             Some(cid) if !cid.trim().is_empty() => cid.to_string(),
             _ => state.gen_id("msg"),
         };
+        ledger::offer_direct(state, session_id, &msg_id, &turn_id, now).await;
         // Remembered past the placeholder: should its connection go and the
         // prompt come back as never accepted, the turn's `turn.started` —
         // heard later, in a replay — still says which prompt it runs.
@@ -1224,7 +1226,7 @@ pub(crate) async fn dispatch_prompt_in(
                     // The hub assigned the turn's identity: it is known
                     // before the runner's first event, and the runner will
                     // echo it on `turn.started` / `turn.ended`.
-                    turn_id: Some(turn_id),
+                    turn_id: Some(turn_id.clone()),
                     // Dispatch time is not turn start time: `turn.started`
                     // writes the real start; until then this is 0 and the
                     // session is a brief starting placeholder, not running.
@@ -1282,6 +1284,7 @@ pub(crate) async fn dispatch_prompt_in(
             }
         };
         if let Err(err) = send_command_frame(&runner.tx, &frame).await {
+            ledger::on_send_failed(state, session_id, &turn_id).await;
             {
                 let mut guard = state.active_turns.write().await;
                 let ours = guard
@@ -1395,12 +1398,14 @@ pub async fn dispatch_cancel(
     // Before the frame: the runner's `turn.ended` may follow it at once, and
     // the ending of a turn the client asked to stop is not told of.
     crate::queue::note_client_stopped_active_turn(state, session_id).await;
+    let cancel_turn_id = params.turn_id.clone();
     if let Err(err) = send_command_frame(&runner, &frame).await {
         // Not sent: the turn was not stopped by anyone, and its ending is
         // told of like any other.
         crate::queue::forget_client_stopped_turn(state, session_id);
         return Err(err);
     }
+    ledger::on_cancel_requested(state, session_id, cancel_turn_id.as_deref(), reason).await;
 
     record_command(state, &command_id, session_id, "cancel").await;
     Ok(CommandResponse {

@@ -72,6 +72,7 @@ pub mod terminal;
 pub mod timeline;
 pub mod tool_images;
 pub mod transcript;
+pub mod turn_ledger;
 pub mod turn_notices;
 pub mod watchdog;
 pub mod workflow;
