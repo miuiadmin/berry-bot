@@ -132,6 +132,14 @@ function getVendorChunkName(id: string): string | undefined {
         return 'vendor-terminal'
     }
 
+    // W2-03/W3-02: the router + query runtime is a stable vendor chunk. Keeping
+    // it out of the entry file lets the entry stay within the 350 KiB gate
+    // without changing the eager preload closure (the chunk is still imported
+    // synchronously from the entry).
+    if (id.includes('/node_modules/@tanstack/')) {
+        return 'vendor-tanstack'
+    }
+
     // NOTE: @assistant-ui used to be pinned to a manual 'vendor-assistant'
     // chunk. With route-level splitting that pin backfired twice: rollup
     // merges every module shared with a manual chunk INTO that chunk (react

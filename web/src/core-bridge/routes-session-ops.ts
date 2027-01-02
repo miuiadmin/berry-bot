@@ -15,7 +15,7 @@
 
 import { CoreBridgeError, isCoreBridgeError, isRecord } from './index'
 import { projectMessages, projectSessionSummary } from './projections'
-import { draftEntry } from './routes-drafts'
+import { nativeDraftEntry as draftEntry } from '@/api/coreDrafts'
 import { coreRequest, parseBodyObject } from './routes-helpers'
 import type { HandlerResult, RouteContext, RouteDef } from './routes-helpers'
 

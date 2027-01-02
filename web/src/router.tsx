@@ -20,7 +20,6 @@ import {
     PRESERVE_SESSION_SIDEBAR_SCROLL,
     shouldShowSessionSidebar,
 } from '@/lib/sessionNavigation'
-import { App } from '@/App'
 import { useSessionListView } from '@/hooks/useSessionListView'
 import { isSseDownFor, useSseConnected } from '@/lib/sseHealth'
 import { useEagerSessionPrefetch } from '@/hooks/queries/useEagerSessionPrefetch'
@@ -784,8 +783,22 @@ function BrowsePage() {
     )
 }
 
+// W2-03/W3-02: the app shell (SSE wiring, theme/color bathers, login and
+// banners) is the first chunk after the entry; loading it lazily keeps the
+// entry file within the 350 KiB gate while the root still paints immediately
+// through the shared Suspense fallback.
+const App = lazyWithRetry(() => import('@/App').then((mod) => ({ default: mod.App })), { preloadInTests: true })
+
+function RootRouteComponent() {
+    return (
+        <Suspense fallback={<RouteFallback />}>
+            <App />
+        </Suspense>
+    )
+}
+
 const rootRoute = createRootRoute({
-    component: App,
+    component: RootRouteComponent,
 })
 
 const indexRoute = createRoute({

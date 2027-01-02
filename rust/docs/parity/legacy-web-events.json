@@ -1,10 +1,10 @@
 {
   "kind": "berry-2.1-legacy-web-events-baseline",
   "generatedBy": "rust/scripts/gen-web-parity-baseline.py",
-  "generatedAt": "2027-01-02T09:53:38+00:00",
-  "sourceCommit": "a634f01c",
+  "generatedAt": "2027-01-02T11:17:13+00:00",
+  "sourceCommit": "b50d8bae",
   "generatedFrom": {
-    "sourceCommit": "a634f01c",
+    "sourceCommit": "b50d8bae",
     "files": [
       "shared/src/schemas.ts#SyncEventSchema",
       "shared/src/sse.ts#SSEStreamEventSchema",

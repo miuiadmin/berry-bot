@@ -5,16 +5,10 @@ import { CoreAuth, parseLegacyAccessToken } from './auth'
 import { publishBridgeEvent } from './events'
 import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { projectArtifactFile } from './projectionSession'
-import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
 import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
-import { settingsRoutes } from './routes-settings'
-import { machineRoutes } from './routes-machine'
-import { draftRoutes } from './routes-drafts'
-import { maintenanceRoutes } from './routes-maintenance'
 import { sessionOpsRoutes } from './routes-session-ops'
-import { agentSessionRoutes } from './routes-agent-sessions'
 import { taskRoutes } from './routes-tasks'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
 import {
@@ -134,13 +128,8 @@ export const routes: RouteDef[] = [
     // Session operations and what a session's machine does for the page
     // (fork, rewind, restart, clear, receipts, skills, files, Git): before
     // the generic `/api/sessions/:id` reads and before any degradation.
-    ...draftRoutes,
-    ...maintenanceRoutes,
     ...sessionOpsRoutes,
-    ...machineRoutes,
-    ...agentSessionRoutes,
     ...searchRoutes,
-    ...degradeRoutes,
     {
         method: 'GET',
         pattern: new RegExp(`^/api/sessions/${SESSION_ID}$`),
@@ -701,11 +690,7 @@ export const routes: RouteDef[] = [
     // W1.6 session creation / model discovery / session setters.
     ...sessionRoutes,
     // Session tasks (C-06, H-14): the hub's scheduler behind the old routes.
-    ...taskRoutes,
-    // Bots (G-05, H-15): the hub's own routes under the old names.
-    // W2.3 the model catalog: the Rust hub's own routes under their old names.
-    // W1.6 settings / usage / maintenance safe routes.
-    ...settingsRoutes
+    ...taskRoutes
 ]
 
 export function matchRoute(method: string, pathname: string): { def: RouteDef; params: string[] } | null {

@@ -279,7 +279,10 @@ def render_md(routes: list[dict], events: dict, commit: str) -> str:
     out.append("> - **口径**：RouteDef 是旧 Web 经 `core-bridge` 打到 hub 的旧 `/api/*` 路由；`degrade` 模块 = 现在用安全空形状/占位答复的降级路由，其余 `bridge` = 转发/适配 Rust `/api/v1`（部分为桥接合成）。分类是**按模块**的静态口径，逐路由的「真生效 / 降级 / 待迁」以 parity addendum 的 `WB-*` 条目为准。\n")
     out.append("## 1. 总览\n")
     out.append(f"- 路由模块 {len(by_module)} 个，静态可枚举 RouteDef **{len(routes)}** 条（其中 `degrade` {degrade} 条 / `bridge` {bridge} 条）")
-    out.append(f"- 动态路由族：`routes-agent-sessions.ts` 的 `FLAVORS.flatMap(...)` 为每个 flavor 生成 `GET /api/<flavor>/sessions`（`get<Flavor>Sessions`）与 `POST /api/<flavor>/import-sessions`（`import<Flavor>Sessions`）；flavor 清单见 `shared/src/flavors.ts`（打捞件 [`fixtures/legacy-flavors.json`](fixtures/legacy-flavors.json)）")
+    if (ROOT / "web" / "src" / "core-bridge" / "routes-agent-sessions.ts").exists():
+        out.append(f"- 动态路由族：`routes-agent-sessions.ts` 的 `FLAVORS.flatMap(...)` 为每个 flavor 生成 `GET /api/<flavor>/sessions`（`get<Flavor>Sessions`）与 `POST /api/<flavor>/import-sessions`（`import<Flavor>Sessions`）；flavor 清单见 `shared/src/flavors.ts`（打捞件 [`fixtures/legacy-flavors.json`](fixtures/legacy-flavors.json)）")
+    else:
+        out.append("- 动态路由族：原 `routes-agent-sessions.ts` 的 `GET /api/<flavor>/sessions` / `POST /api/<flavor>/import-sessions` 已迁至 ApiClient 原生 `coreAgentSessions` 适配器（W2-03/W3-02 切片）")
     out.append(f"- 旧 SSE 事件契约：`SyncEventSchema` {len(events['syncEventTypes'])} 种 + 流事件 {len(events['streamEventTypes'])} 种（见 §3 与 [`legacy-web-events.json`](legacy-web-events.json)）")
     out.append("- 旧 Socket.IO 面：见 [`../plans/berry-2.1-parity-addendum.md`](../plans/berry-2.1-parity-addendum.md)——旧 `/socket.io` 终端通道与 `socket.io-client` 已由 `2.1-W2-04` 迁走；保留的终端走 `/ws/v1/terminal`。\n")
     out.append("## 2. 路由清单（按模块）\n")

@@ -213,7 +213,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 ### 3.11 客户端内核 K2：BerryClient 进 wasm（12-29）
 
-- **结构**：`berry-client-kernel` 的完整 `BerryClient`（REST/Ws/SSE、重连+心跳、订阅游标、快照同步与自动 resync、outbox、storage trait）已能跑在 wasm32（`runtime.rs`、`ws_browser.rs`、`rest.rs` 浏览器 fetch、`BrowserLocalStorage`）；`berry-client-wasm` 导出 `BerryClientWasm`（web 实际使用的方法 + 六个 Presenter 视图，`pkg` ~1.73MB raw / ~521KB gzip，W1-07 终态 ≤520 KiB）；`web/src/core-bridge/` 退为薄适配（I/O 垫片 + 旧组件视图适配）；`berry-client-uniffi` 映射同一 `ClientNotification`（`event`/`sessions_changed`/`bots_changed`/`scope_subscribed`）。
+- **结构**：`berry-client-kernel` 的完整 `BerryClient`（REST/Ws/SSE、重连+心跳、订阅游标、快照同步与自动 resync、outbox、storage trait）已能跑在 wasm32（`runtime.rs`、`ws_browser.rs`、`rest.rs` 浏览器 fetch、`BrowserLocalStorage`）；`berry-client-wasm` 导出 `BerryClientWasm`（web 实际使用的方法 + 六个 Presenter 视图，`pkg` ~1.73MB raw / ~521KB gzip，W1-07 终态 ≤520 KiB）；`web/src/core-bridge/` 退为薄适配（I/O 垫片 + 旧组件视图适配；W2-03/W3-02 切片后核心模式直接走 `web/src/core/` 原生传输 + `web/src/api/core*.ts` 原生 `/api/v1` 适配器，`core-bridge` 12,374 LOC / 44 条 Legacy RouteDef 待迁）；`berry-client-uniffi` 映射同一 `ClientNotification`（`event`/`sessions_changed`/`bots_changed`/`scope_subscribed`）。
 - **持久化现状**：wasm localStorage 只写不读（session 存了但 `load` 未接线；outbox 真实路径仍是壳 `web/src/lib/sendOutbox.ts`），750ms 合并写 + `pagehide` 同步 flush + 单会话 >2MB 不落盘。K2-3 去留见 2.0 架构计划 D9。
 - **已知待修（P1/P2）**：每事件整会话深克隆 + 持久化再克隆；wasm fetch 无超时/AbortSignal/`cache:'no-store'`；自动 resync 在单条 WS 读循环内 await 快照；每帧 `HubFrame` 序列化；心跳 select 泄漏 JS timer + 非单调 `Date.now`；订阅跟踪泄漏；`inSnapshotCall` 全局抑制与 `needs_resync` 过滤；缺 wasm32 门禁。详见 2.0 架构计划 W5-5 / `k2k3-1..15`。
 - `?core=old` 旧桥保留；`web-next/` 等仍非产品。

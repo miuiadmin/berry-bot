@@ -414,6 +414,15 @@
 - iOS：`BerryProtocol` 新增 `DeliveredFileContent`/`DeliveredFileBlock`（`ChatBlock.deliveredFile`）贯通 `NormalizeAgent`/`ReducerTimeline`/`FixtureProjection`；`BerryClient::FileShareEndpoints` 增 download-ticket/patch/create/list/revoke；`DeliveredFileCard.swift` 共享展示契约 + `DeliveredFileCardTests`（5 测）；app 新增 `DeliveredFileCardView.swift`（SwiftUI 原生 FileCard + `UIActivityViewController` 系统分享 + 复制/撤销链接）与 `DeliveredFileService`，接入 `ChatBlockCard`/`ChatModel`/`ChatView`；`swift build --target BerryProtocol --target BerryClient` 通过（本机 CLI 工具链无 `Testing` 模块，Swift Testing 单测待 CI/`xcodebuild`）。
 
 
+
+**第四十四轮增量（W2-03/W3-02 Web 退场续：原生 `/api/v1` 路由迁移 + 入口 350 KiB 门禁）**：
+
+- 再迁 **58 条 Legacy RouteDef** 到原生 `/api/v1` REST：`routes-maintenance.ts`(16)、`routes-settings.ts`(10)、`routes-machine.ts`(10)、`routes-degrade.ts`(7)、`routes-drafts.ts`(7)、`routes-agent-sessions.ts`(8) 物理删除；`facadeRoutes` 去掉对应展开；新增 `web/src/api/coreNative.ts` / `coreMaintenance.ts` / `coreSettings.ts` / `coreSettingsSafe.ts` / `coreMachine.ts` / `coreDrafts.ts` / `coreAgentSessions.ts` 及 `ApiClientBase.coreV1Raw`/`nativeCore()`（raw 上传/分块上传/流式下载），核心模式 ApiClient 方法经 `usesNativeCoreRoutes()` 直连 `/api/v1`（旧模式保留 legacy 路径）；`routes-session-ops` 导出改用 `coreDrafts.nativeDraftEntry`。
+- `core-bridge` 生产代码 14,222 → **12,374 LOC**（剩 4 个 routes 模块 + `routes-helpers`）；parity baseline 重生成 `102 → **44 routes**`（`--check` 通过，动态 flavor 说明随删除更新）。
+- Web 入口瘦身：`App` 壳改为根路由 lazy chunk + `@tanstack/*` 独立 `vendor-tanstack` chunk + 原生适配器动态 import + `coreSettings`/`coreDrafts` 依赖（zod 语义）离开入口；`index-*.js` 由 **527.95 KiB → 161.69 KiB raw**；`check-bundle-size.mjs` 收紧到 **350 KiB**（W3-02 门禁）；App chunk 198.8KB / vendor-tanstack 121KB 按原 eager 闭包并行加载。
+- 测试：新增 `web/src/api/client.coreNativeRoutes.test.ts`（35 测覆盖 settings/overlay/usage/maintenance/uploads/runner upgrade/restart-all/machine/files/drafts/agent-sessions/degrade/bind/offline fallback）；`routes-w16`/`client-wiring` 去除已迁 facade 断言；typecheck/build/check:bundle-size/architecture/pitfalls 通过。
+- 剩余：`routes-search`(4)、`routes-session-ops`(23)、`routes-sessions`(11)、`routes-tasks`(6) 与 `facadeRoutes` P0 表 / `useSSE`→`events` 影子状态/23.7K TS 状态清零（W3-02 终局）。
+
 **第三十八轮增量（workflow 第四轮：W2-03/W3-02 Web 退场 / W1-07+W1-02 终态 Wasm 520KiB + kernel/native / W2-01 残项 / W2-02 双钥 / W2-07 Phase 3）**：
 
 - `b50d8bae` + `c305d359` W2-03/W3-02 Web 退场：原生核心层（mode/transport/wasm/terminal/multiTabSync/clientStorage）物理迁出 `web/src/core-bridge` → `web/src/core`；新增 no-core-depends-on-bridge 门禁；`core-bridge` 17,939→14,222 LOC（46→37 文件）；物理删除 Push/Bots/模型目录 31 条 Legacy RouteDef，核心模式 ApiClient 直连 `/api/v1` REST + stream-ticket WS + Rust Wasm；Web entry 527.95 KiB ≤550 KiB；parity baseline 102 routes --check 通过；typecheck/build/check:bundle-size/pitfalls/architecture/受影响 852 tests 通过。

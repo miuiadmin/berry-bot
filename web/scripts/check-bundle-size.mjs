@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// W0-05 entry bundle ceiling: main entry raw JS <= 550 KiB, vendor-voice absent.
+// W0-05 / W2-03 / W3-02 entry bundle ceiling: main entry raw JS <= 350 KiB, vendor-voice absent.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -12,7 +12,7 @@ if (!match) {
 }
 const entry = join(dist, match[0].replace(/^\//, ''))
 const bytes = statSync(entry).size
-const limit = 550 * 1024
+const limit = 350 * 1024
 const name = entry.slice(dist.length + 1)
 console.log(`entry ${name}: ${bytes} bytes (${(bytes / 1024).toFixed(2)} KiB), limit ${limit} bytes`)
 if (bytes > limit) {

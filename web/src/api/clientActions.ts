@@ -59,6 +59,7 @@ import {
 import { isAuthRejectionStatus } from '@/lib/authConnection'
 import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import type { LegacyTransport } from '@/core-bridge/facade'
+import { decodeBase64Bytes, isHubFileId, isRecord } from './coreNative'
 import type {
     AttachmentMetadata,
     AbortChunkedUploadResponse,
@@ -174,6 +175,10 @@ import { ApiClientMessages } from './clientMessages'
 
 export class ApiClientActions extends ApiClientMessages {
     async readSessionFile(sessionId: string, path: string, maxBytes?: number, options?: { signal?: AbortSignal }): Promise<FileReadResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeReadSessionFile } = await import('./coreMachine')
+            return await nativeReadSessionFile(this.nativeCore(), sessionId, path, options)
+        }
         const params = new URLSearchParams()
         params.set('path', path)
         if (maxBytes !== undefined) params.set('maxBytes', String(maxBytes))
@@ -181,6 +186,10 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async listSessionDirectory(sessionId: string, path?: string, options?: { signal?: AbortSignal }): Promise<ListDirectoryResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListSessionDirectory } = await import('./coreMachine')
+            return await nativeListSessionDirectory(this.nativeCore(), sessionId, path, options)
+        }
         const params = new URLSearchParams()
         if (path) {
             params.set('path', path)
@@ -200,6 +209,15 @@ export class ApiClientActions extends ApiClientMessages {
         mimeType: string,
         options?: { signal?: AbortSignal; timeoutMs?: number | null }
     ): Promise<UploadFileResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const name = typeof filename === 'string' ? filename.trim() : ''
+            const bytes = decodeBase64Bytes(content)
+            if (!name || !bytes) {
+                return { success: false, error: 'filename and base64 content are required', code: 'upload_invalid_chunk' }
+            }
+            const { nativeLegacyUploadFile } = await import('./coreMaintenance')
+            return await nativeLegacyUploadFile(this.nativeCore(), sessionId, name, bytes, mimeType || 'application/octet-stream')
+        }
         // No wait of the page's by default: the file is as long on its way up as the line takes to carry it.
         return await this.request<UploadFileResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/upload`, {
             method: 'POST',
@@ -214,6 +232,10 @@ export class ApiClientActions extends ApiClientMessages {
         payload: InitChunkedUploadRequest,
         options?: { signal?: AbortSignal; timeoutMs?: number | null }
     ): Promise<InitChunkedUploadResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeInitChunkedUpload } = await import('./coreMaintenance')
+            return await nativeInitChunkedUpload(this.nativeCore(), sessionId, payload, options)
+        }
         return await this.request<InitChunkedUploadResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`, {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -229,6 +251,10 @@ export class ApiClientActions extends ApiClientMessages {
         chunk: Blob | ArrayBuffer | Uint8Array,
         options?: { signal?: AbortSignal; timeoutMs?: number | null }
     ): Promise<UploadChunkResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUploadFileChunk } = await import('./coreMaintenance')
+            return await nativeUploadFileChunk(this.nativeCore(), uploadId, index, chunk, options)
+        }
         return await this.request<UploadChunkResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/uploads/${encodeURIComponent(uploadId)}/chunk?index=${index}`,
             {
@@ -247,6 +273,10 @@ export class ApiClientActions extends ApiClientMessages {
         uploadId: string,
         options?: { signal?: AbortSignal; timeoutMs?: number | null }
     ): Promise<UploadFileResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeFinalizeChunkedUpload } = await import('./coreMaintenance')
+            return await nativeFinalizeChunkedUpload(this.nativeCore(), uploadId, options)
+        }
         return await this.request<UploadFileResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/uploads/${encodeURIComponent(uploadId)}/finalize`,
             {
@@ -259,6 +289,10 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async abortChunkedUpload(sessionId: string, uploadId: string): Promise<AbortChunkedUploadResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeAbortChunkedUpload } = await import('./coreMaintenance')
+            return await nativeAbortChunkedUpload(this.nativeCore(), uploadId)
+        }
         return await this.request<AbortChunkedUploadResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/uploads/${encodeURIComponent(uploadId)}/abort`,
             {
@@ -268,6 +302,17 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async deleteUploadFile(sessionId: string, path: string): Promise<DeleteUploadResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const trimmed = typeof path === 'string' ? path.trim() : ''
+            if (isHubFileId(trimmed)) {
+                try {
+                    await this.nativeCore().raw('DELETE', `/api/v1/files/${encodeURIComponent(trimmed)}`)
+                } catch {
+                    // Best effort: the upload delete ignores a failure, as the legacy adapter did.
+                }
+            }
+            return { success: true }
+        }
         return await this.request<DeleteUploadResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/upload/delete`, {
             method: 'POST',
             body: JSON.stringify({ path })
@@ -290,6 +335,17 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async getCursorChatStoreStatus(sessionId: string, options?: { signal?: AbortSignal }): Promise<CursorChatStoreStatus> {
+        if (this.usesNativeCoreRoutes()) {
+            try {
+                const raw = await this.nativeCore().request('GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/cursor-chat-store`, { signal: options?.signal })
+                if (isRecord(raw) && typeof raw.onDisk === 'boolean') {
+                    return { onDisk: raw.onDisk, store: (raw.store ?? null) as CursorChatStoreStatus['store'] }
+                }
+            } catch {
+                // Fall back safely when the runner is offline or older.
+            }
+            return { onDisk: false, store: null }
+        }
         return await this.request<CursorChatStoreStatus>(
             `/api/sessions/${encodeURIComponent(sessionId)}/cursor-chat-store`,
             options
@@ -718,6 +774,10 @@ export class ApiClientActions extends ApiClientMessages {
      * "Starting…" with both of its buttons disabled (2026-12-11 audit).
      */
     async runSessionRestartAll(body: SessionRestartAllRequest = {}): Promise<SessionRestartRunStarted> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeRunSessionRestartAll } = await import('./coreMaintenance')
+            return await nativeRunSessionRestartAll(this.nativeCore(), body)
+        }
         return await this.request<SessionRestartRunStarted>(
             '/api/maintenance/sessions/restart-all',
             { method: 'POST', body: JSON.stringify(body) }
@@ -737,10 +797,12 @@ export class ApiClientActions extends ApiClientMessages {
         body: SessionRestartAllRequest = {},
         options?: { signal?: AbortSignal }
     ): Promise<SessionRestartPlanCounts> {
-        const answer = await this.request<{ plan?: unknown; counts: SessionRestartPlanCounts }>(
-            '/api/maintenance/sessions/restart-all',
-            { method: 'POST', body: JSON.stringify({ ...body, dryRun: true }), signal: options?.signal }
-        )
+        const answer = this.usesNativeCoreRoutes()
+            ? await (await import('./coreMaintenance')).nativePreviewSessionRestartAll(this.nativeCore(), body, options)
+            : await this.request<{ plan?: unknown; counts: SessionRestartPlanCounts }>(
+                '/api/maintenance/sessions/restart-all',
+                { method: 'POST', body: JSON.stringify({ ...body, dryRun: true }), signal: options?.signal }
+            )
         // The one plan, with its stale meters: the confirm's numbers and the records it can clear both come from the
         // same dry run, so a page cannot offer to clear a meter the plan would not list (2026-12-11 audit, I-4).
         const staleMeters = staleJobMetersOf(answer.plan)
@@ -753,10 +815,12 @@ export class ApiClientActions extends ApiClientMessages {
      * back to — and the request asks for no copy of its own either.
      */
     async getCurrentSessionRestartRun(options?: { signal?: AbortSignal }): Promise<SessionRestartRun | null> {
-        const answer = await this.request<{ current: SessionRestartRun | null }>(
-            '/api/maintenance/sessions/restart-all',
-            { signal: options?.signal, cache: 'no-store' }
-        )
+        const answer = this.usesNativeCoreRoutes()
+            ? await (await import('./coreMaintenance')).nativeCurrentSessionRestartRun(this.nativeCore(), options)
+            : await this.request<{ current: SessionRestartRun | null }>(
+                '/api/maintenance/sessions/restart-all',
+                { signal: options?.signal, cache: 'no-store' }
+            )
         return answer.current ?? null
     }
 
@@ -767,6 +831,10 @@ export class ApiClientActions extends ApiClientMessages {
      * heard of.
      */
     async getSessionRestartRun(runId: string, options?: { signal?: AbortSignal }): Promise<SessionRestartRun> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSessionRestartRun } = await import('./coreMaintenance')
+            return await nativeSessionRestartRun(this.nativeCore(), runId, options)
+        }
         return await this.request<SessionRestartRun>(
             `/api/maintenance/sessions/restart-all/${encodeURIComponent(runId)}`,
             { signal: options?.signal, cache: 'no-store' }
@@ -780,6 +848,10 @@ export class ApiClientActions extends ApiClientMessages {
      * (the run is still going), not a request left hanging (2026-12-11 audit).
      */
     async cancelSessionRestartRun(runId: string): Promise<{ cancelling: true }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeCancelSessionRestartRun } = await import('./coreMaintenance')
+            return await nativeCancelSessionRestartRun(this.nativeCore(), runId)
+        }
         return await this.request<{ cancelling: true }>(
             `/api/maintenance/sessions/restart-all/${encodeURIComponent(runId)}/cancel`,
             { method: 'POST', body: '{}' }
@@ -868,6 +940,11 @@ export class ApiClientActions extends ApiClientMessages {
         options?: RequestSignalOptions
     ): Promise<{ ok: boolean; reason?: string }> {
         const path = `/api/sessions/${encodeURIComponent(sessionId)}/model-error/bridge`
+        if (this.usesNativeCoreRoutes()) {
+            void eventId
+            void options
+            return { ok: false, reason: 'Model error bridging is not available in core mode' }
+        }
         if (isCoreModeEnabled()) {
             // Direct fetch would bypass the core facade and reach the old hub;
             // the Rust hub has no model-error bridge yet (safe ok:false result).
@@ -991,6 +1068,17 @@ export class ApiClientActions extends ApiClientMessages {
         options?: RequestSignalOptions
     ): Promise<CursorMigrateOutcome> {
         const path = `/api/sessions/${encodeURIComponent(sessionId)}/migrate-to-acp`
+        if (this.usesNativeCoreRoutes()) {
+            void body
+            void options
+            return {
+                ok: false,
+                sessionId,
+                reason: 'no_legacy_store_on_disk',
+                message: 'Cursor session migration is not available in core mode',
+                durationMs: 0
+            }
+        }
         if (isCoreModeEnabled()) {
             // Route through the facade (structured refusal) rather than the
             // legacy direct fetch, which would hit the old hub.
@@ -1153,14 +1241,26 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async getSqliteStorageUsage(options?: { signal?: AbortSignal }): Promise<SqliteStorageUsageResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSqliteStorageUsage } = await import('./coreSettingsSafe')
+            return nativeSqliteStorageUsage()
+        }
         return await this.request<SqliteStorageUsageResponse>('/api/storage/sqlite', options)
     }
 
     async getHubSettings(options?: { signal?: AbortSignal }): Promise<HubSettingsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetHubSettings } = await import('./coreSettings')
+            return await nativeGetHubSettings(this.nativeCore(), options)
+        }
         return await this.request<HubSettingsResponse>('/api/hub-settings', options)
     }
 
     async updateHubSettings(settings: UpdateHubSettingsRequest): Promise<HubSettingsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUpdateHubSettings } = await import('./coreSettings')
+            return await nativeUpdateHubSettings(this.nativeCore(), settings)
+        }
         return await this.request<HubSettingsResponse>('/api/hub-settings', {
             method: 'PUT',
             body: JSON.stringify(settings)
@@ -1168,12 +1268,21 @@ export class ApiClientActions extends ApiClientMessages {
     }
 
     async getAgentModelConfig(options?: { signal?: AbortSignal }): Promise<AgentModelConfigStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeAgentModelConfig } = await import('./coreSettingsSafe')
+            return await nativeAgentModelConfig()
+        }
         return await this.request<AgentModelConfigStatusResponse>('/api/agent-model-config', options)
     }
 
     async updateAgentModelConfig(
         payload: UpdateAgentModelConfigRequest
     ): Promise<AgentModelConfigStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            void payload
+            const { nativeAgentModelConfig } = await import('./coreSettingsSafe')
+            return nativeAgentModelConfig()
+        }
         return await this.request<AgentModelConfigStatusResponse>('/api/agent-model-config', {
             method: 'PUT',
             body: JSON.stringify(payload)

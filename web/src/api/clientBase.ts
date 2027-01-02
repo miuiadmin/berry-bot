@@ -169,6 +169,7 @@ import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest
 import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
 import { deadlinePassed } from '@berry/protocol/wait'
 
+import type { CoreNativeTransport, CoreV1RawInit, CoreV1RawResponse, CoreV1RequestInit } from './coreNative'
 import { ApiError, ApiTimeoutError, READ_REQUEST_TIMEOUT_MS, SESSION_EXPIRED_MESSAGE, WRITE_REQUEST_TIMEOUT_MS, authFailureStatusText, beginWait, chunkContentSearchSessionIds, immediateLegacyTransport, loadRustLegacyTransport, mergeContentSearchResponses, parseErrorCode, parseErrorDisplay } from './clientTypes'
 import type { ApiClientOptions, ApiRequestInit, ConditionalRead, PrefetchedPage, TimelineFeatures, TimelineScope } from './clientTypes'
 
@@ -203,15 +204,6 @@ async function legacyTransportBody(body: unknown): Promise<string | Uint8Array |
         })
     }
     return null
-}
-
-export interface CoreV1RequestInit {
-    query?: Record<string, string | number | boolean | null | undefined>
-    body?: unknown
-    signal?: AbortSignal
-    timeoutMs?: number
-    attempt?: number
-    overrideToken?: string | null
 }
 
 export class ApiClientBase {
@@ -565,7 +557,9 @@ export class ApiClientBase {
     ): Promise<T> {
         const upper = method.toUpperCase()
         const changesSomething = upper === 'POST' || upper === 'PUT' || upper === 'PATCH' || upper === 'DELETE'
-        const waitMs = init.timeoutMs ?? (changesSomething ? WRITE_REQUEST_TIMEOUT_MS : READ_REQUEST_TIMEOUT_MS)
+        const waitMs = init.timeoutMs !== undefined
+            ? init.timeoutMs
+            : (changesSomething ? WRITE_REQUEST_TIMEOUT_MS : READ_REQUEST_TIMEOUT_MS)
         const liveToken = this.getToken ? this.getToken() : null
         const authToken = init.overrideToken !== undefined
             ? (init.overrideToken ?? (liveToken ?? this.token))
@@ -642,6 +636,83 @@ export class ApiClientBase {
         } finally {
             wait.stopWaiting()
         }
+    }
+
+    /**
+     * One raw request against the Rust hub's native `/api/v1` surface: no JSON
+     * parsing of the body, no typed error envelope. Used by chunked uploads
+     * (byte bodies) and file uploads, which the old facade used `rawFetch`
+     * for. The caller decides what a non-2xx answer means.
+     */
+    protected async coreV1Raw(
+        method: string,
+        path: string,
+        init: CoreV1RawInit = {}
+    ): Promise<CoreV1RawResponse> {
+        const upper = method.toUpperCase()
+        const headers = new Headers(init.headers)
+        const authToken = this.getToken ? this.getToken() : this.token
+        if (authToken) headers.set('authorization', `Bearer ${authToken}`)
+        const params = new URLSearchParams()
+        for (const [key, value] of Object.entries(init.query ?? {})) {
+            if (value === null || value === undefined) continue
+            params.append(key, String(value))
+        }
+        const query = params.toString()
+        const base = resolveCoreConfig().httpBase.replace(/\/+$/, '')
+        const url = `${base}${path}${query ? (path.includes('?') ? '&' : '?') + query : ''}`
+        const res = await fetchThroughAuthProxy(url, {
+            method: upper,
+            headers,
+            ...(init.body !== undefined && init.body !== null ? { body: init.body } : {}),
+            ...(init.signal ? { signal: init.signal } : {})
+        })
+        const text = res.status === 204 ? '' : await res.text().catch(() => '')
+        let json: unknown = null
+        if (text) {
+            try {
+                json = JSON.parse(text) as unknown
+            } catch {
+                json = null
+            }
+        }
+        return { status: res.status, ok: res.ok, text, json, headers: res.headers }
+    }
+
+    /**
+     * The native-core surface handed to the `core*.ts` adapters: the two
+     * request helpers bound to this client plus the small ambient facts the
+     * legacy route modules used to read off the facade (`now`, namespace).
+     */
+    protected nativeCore(): CoreNativeTransport {
+        return {
+            owner: this,
+            request: <T = unknown>(method: string, path: string, init?: CoreV1RequestInit): Promise<T> =>
+                this.coreV1Request<T>(method, path, init),
+            raw: (method: string, path: string, init?: CoreV1RawInit): Promise<CoreV1RawResponse> =>
+                this.coreV1Raw(method, path, init),
+            token: () => (this.getToken ? this.getToken() : this.token),
+            now: () => Date.now(),
+            namespace: () => this.coreNamespaceHint()
+        }
+    }
+
+    /** The namespace filter the legacy facade applied to list/usage reads. */
+    protected coreNamespaceHint(): string | null {
+        const config = resolveCoreConfig()
+        if (config.namespaceFilter === null) return null
+        const token = this.getToken ? this.getToken() : this.token
+        if (token) {
+            const i = token.lastIndexOf(':')
+            if (i > 0 && i < token.length - 1) {
+                const base = token.slice(0, i)
+                const namespace = token.slice(i + 1)
+                if (base && namespace && base.trim() === base && namespace.trim() === namespace && namespace !== 'default') {
+                    return namespace
+                }
+            }
+        }
+        return config.namespaceHint || 'default'
     }
 
     /** The model catalog's page status: the hub's sentence becomes the page's two words + reason. */
@@ -1011,6 +1082,10 @@ export class ApiClientBase {
     }
 
     async bind(auth: { initData: string; accessToken: string }): Promise<AuthResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { coreNativeError } = await import('./coreNative')
+            throw coreNativeError(501, 'core_auth_unsupported', 'Telegram login is not supported by the Rust hub yet')
+        }
         const direct = await this.postDirectLegacy<AuthResponse>('/api/bind', auth, 'Bind failed')
         if (direct.routed) return direct.value
         const requestOrigin = this.getActiveTransportOrigin()
@@ -1113,6 +1188,10 @@ export class ApiClientBase {
     }
 
     async getScratchlistSessionIds(options?: { signal?: AbortSignal }): Promise<string[]> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetScratchlistSessionIds } = await import('./coreDrafts')
+            return await nativeGetScratchlistSessionIds(this.nativeCore(), options)
+        }
         const response = await this.request<ScratchlistSessionIdsResponse>('/api/sessions/scratchlist-status', options)
         return response.sessionIds
     }
@@ -1209,6 +1288,10 @@ export class ApiClientBase {
     }
 
     async syncCodexSession(payload?: CodexDesktopSyncRequest): Promise<CodexDesktopScriptResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSyncCodexSession } = await import('./coreAgentSessions')
+            return await nativeSyncCodexSession(this.nativeCore(), (payload ?? {}) as Record<string, unknown>) as unknown as CodexDesktopScriptResponse
+        }
         // 中文注释：当前按钮语义已改为“从 Codex 导入到 Berry Bot”；这里提交的是本地 transcript 对应的 Codex thread ID 列表。
         return await this.request<CodexDesktopScriptResponse>('/api/codex/sync-session', {
             method: 'POST',
@@ -1218,6 +1301,10 @@ export class ApiClientBase {
     }
 
     async getCodexSessions(cwd?: string | null, machineId?: string | null): Promise<CodexLocalSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListAgentSessions } = await import('./coreAgentSessions')
+            return await nativeListAgentSessions(this.nativeCore(), 'codex', { cwd, machineId }) as unknown as CodexLocalSessionsResponse
+        }
         const params = new URLSearchParams()
         if (cwd?.trim()) params.set('cwd', cwd.trim())
         if (machineId?.trim()) params.set('machineId', machineId.trim())
@@ -1226,6 +1313,10 @@ export class ApiClientBase {
     }
 
     async getPiSessions(cwd?: string | null, machineId?: string | null): Promise<PiLocalSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListAgentSessions } = await import('./coreAgentSessions')
+            return await nativeListAgentSessions(this.nativeCore(), 'pi', { cwd, machineId }) as unknown as PiLocalSessionsResponse
+        }
         const params = new URLSearchParams()
         if (cwd?.trim()) params.set('cwd', cwd.trim())
         if (machineId?.trim()) params.set('machineId', machineId.trim())
@@ -1234,6 +1325,10 @@ export class ApiClientBase {
     }
 
     async importPiSessions(payload: { sessionIds: string[]; cwd?: string | null; machineId?: string | null }): Promise<PiImportSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeImportAgentSessions } = await import('./coreAgentSessions')
+            return await nativeImportAgentSessions(this.nativeCore(), 'pi', payload as unknown as Record<string, unknown>) as unknown as PiImportSessionsResponse
+        }
         return await this.request<PiImportSessionsResponse>('/api/pi/import-sessions', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -1242,6 +1337,10 @@ export class ApiClientBase {
     }
 
     async getOpencodeSessions(cwd?: string | null, machineId?: string | null): Promise<OpencodeLocalSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListAgentSessions } = await import('./coreAgentSessions')
+            return await nativeListAgentSessions(this.nativeCore(), 'opencode', { cwd, machineId }) as unknown as OpencodeLocalSessionsResponse
+        }
         const params = new URLSearchParams()
         if (cwd?.trim()) params.set('cwd', cwd.trim())
         if (machineId?.trim()) params.set('machineId', machineId.trim())
@@ -1250,6 +1349,10 @@ export class ApiClientBase {
     }
 
     async importOpencodeSessions(payload: { sessionIds: string[]; cwd?: string | null; machineId?: string | null; model?: string | null; modelReasoningEffort?: string | null; permissionMode?: PermissionMode }): Promise<OpencodeImportSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeImportAgentSessions } = await import('./coreAgentSessions')
+            return await nativeImportAgentSessions(this.nativeCore(), 'opencode', payload as unknown as Record<string, unknown>) as unknown as OpencodeImportSessionsResponse
+        }
         return await this.request<OpencodeImportSessionsResponse>('/api/opencode/import-sessions', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -1258,6 +1361,10 @@ export class ApiClientBase {
     }
 
     async getClaudeSessions(cwd?: string | null, machineId?: string | null): Promise<ClaudeLocalSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListAgentSessions } = await import('./coreAgentSessions')
+            return await nativeListAgentSessions(this.nativeCore(), 'claude', { cwd, machineId }) as unknown as ClaudeLocalSessionsResponse
+        }
         const params = new URLSearchParams()
         if (cwd?.trim()) params.set('cwd', cwd.trim())
         if (machineId?.trim()) params.set('machineId', machineId.trim())
@@ -1266,6 +1373,10 @@ export class ApiClientBase {
     }
 
     async importClaudeSessions(payload: { sessionIds: string[]; cwd?: string | null; machineId?: string | null; model?: string | null; effort?: string | null; permissionMode?: PermissionMode }): Promise<ClaudeImportSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeImportAgentSessions } = await import('./coreAgentSessions')
+            return await nativeImportAgentSessions(this.nativeCore(), 'claude', payload as unknown as Record<string, unknown>) as unknown as ClaudeImportSessionsResponse
+        }
         return await this.request<ClaudeImportSessionsResponse>('/api/claude/import-sessions', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -1274,6 +1385,10 @@ export class ApiClientBase {
     }
 
     async getDshSessions(cwd?: string | null, machineId?: string | null): Promise<DshLocalSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListAgentSessions } = await import('./coreAgentSessions')
+            return await nativeListAgentSessions(this.nativeCore(), 'dsh', { cwd, machineId }) as unknown as DshLocalSessionsResponse
+        }
         const params = new URLSearchParams()
         if (cwd?.trim()) params.set('cwd', cwd.trim())
         if (machineId?.trim()) params.set('machineId', machineId.trim())

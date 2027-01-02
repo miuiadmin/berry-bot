@@ -59,6 +59,7 @@ import {
 import { isAuthRejectionStatus } from '@/lib/authConnection'
 import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import type { LegacyTransport } from '@/core-bridge/facade'
+
 import type {
     AttachmentMetadata,
     AbortChunkedUploadResponse,
@@ -362,6 +363,10 @@ export class ApiClient extends ApiClientActions {
         timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         options?: { signal?: AbortSignal }
     ): Promise<UsageSummaryResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUsageSummary } = await import('./coreSettings')
+            return await nativeUsageSummary(this.nativeCore(), range, options)
+        }
         const params = new URLSearchParams({
             range,
             timeZone
@@ -370,10 +375,18 @@ export class ApiClient extends ApiClientActions {
     }
 
     async getUsageQuotas(refresh?: boolean, options?: { signal?: AbortSignal }): Promise<UsageQuotasResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUsageQuotas } = await import('./coreSettingsSafe')
+            return nativeUsageQuotas(this.nativeCore())
+        }
         return await this.request<UsageQuotasResponse>(`/api/usage/quotas${refresh ? '?refresh=1' : ''}`, options)
     }
 
     async getMachineAgentQuotas(machineId: string, refresh?: boolean, options?: { signal?: AbortSignal }): Promise<AgentQuotasResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeMachineAgentQuotas } = await import('./coreSettingsSafe')
+            return nativeMachineAgentQuotas(this.nativeCore())
+        }
         return await this.request<AgentQuotasResponse>(
             `/api/machines/${encodeURIComponent(machineId)}/agent-quotas${refresh ? '?refresh=1' : ''}`,
             options
@@ -381,6 +394,10 @@ export class ApiClient extends ApiClientActions {
     }
 
     async restartMachineRunner(machineId: string): Promise<{ message: string }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeRestartMachineRunner } = await import('./coreMaintenance')
+            return await nativeRestartMachineRunner(this.nativeCore(), machineId)
+        }
         return await this.request<{ message: string }>(
             `/api/machines/${encodeURIComponent(machineId)}/restart-runner`,
             { method: 'POST', body: '{}' }
@@ -398,6 +415,10 @@ export class ApiClient extends ApiClientActions {
      * is exactly what makes a row appear, and a cached answer would hide it.
      */
     async getAttendedUpgrades(options?: { signal?: AbortSignal }): Promise<AttendedUpgradesResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeAttendedUpgrades } = await import('./coreSettingsSafe')
+            return await nativeAttendedUpgrades(this.nativeCore(), options)
+        }
         return await this.request('/api/machines/attended-upgrade', { signal: options?.signal, cache: 'no-store' })
     }
 
@@ -405,6 +426,10 @@ export class ApiClient extends ApiClientActions {
         machineId: string,
         options?: { signal?: AbortSignal }
     ): Promise<MachineRecoveryResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeMachineRecovery } = await import('./coreSettingsSafe')
+            return await nativeMachineRecovery(this.nativeCore(), machineId, options)
+        }
         return await this.request(
             `/api/machines/${encodeURIComponent(machineId)}/recovery`,
             { signal: options?.signal, cache: 'no-store' }
@@ -416,6 +441,10 @@ export class ApiClient extends ApiClientActions {
         request: UpgradeRunnerRequest = {},
         options?: { signal?: AbortSignal }
     ): Promise<UpgradeRunnerResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUpgradeRunner } = await import('./coreMaintenance')
+            return await nativeUpgradeRunner(this.nativeCore(), machineId, request)
+        }
         return await this.request<UpgradeRunnerResponse>(
             `/api/machines/${encodeURIComponent(machineId)}/upgrade-runner`,
             {
@@ -436,6 +465,10 @@ export class ApiClient extends ApiClientActions {
         request: HubUpgradeRequest,
         options?: { signal?: AbortSignal }
     ): Promise<HubUpgradeStatus> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeHubUpgrade } = await import('./coreMaintenance')
+            return await nativeHubUpgrade(this.nativeCore(), request)
+        }
         return await this.request<HubUpgradeStatus>(
             '/api/maintenance/hub-upgrade',
             {
@@ -453,6 +486,10 @@ export class ApiClient extends ApiClientActions {
      * the Core is switching is the "switching" signal, not an error to surface.
      */
     async hubUpgradeStatus(options?: { signal?: AbortSignal }): Promise<HubUpgradeStatus> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeHubUpgradeStatus } = await import('./coreMaintenance')
+            return await nativeHubUpgradeStatus(this.nativeCore())
+        }
         return await this.request<HubUpgradeStatus>('/api/maintenance/hub-upgrade', {
             cache: 'no-store',
             signal: options?.signal,
@@ -461,6 +498,10 @@ export class ApiClient extends ApiClientActions {
 
     /** Takes back an idle upgrade that is still only waiting. */
     async cancelHubUpgrade(options?: { signal?: AbortSignal }): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeCancelHubUpgrade } = await import('./coreMaintenance')
+            return await nativeCancelHubUpgrade()
+        }
         await this.request<unknown>('/api/maintenance/hub-upgrade/cancel', {
             method: 'POST',
             signal: options?.signal,
@@ -468,6 +509,10 @@ export class ApiClient extends ApiClientActions {
     }
 
     async dbPruneStatus(options?: { signal?: AbortSignal }): Promise<DbPruneStatus> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeDbPruneStatus } = await import('./coreMaintenance')
+            return await nativeDbPruneStatus(this.nativeCore())
+        }
         return await this.request<DbPruneStatus>('/api/maintenance/db-prune', {
             cache: 'no-store',
             signal: options?.signal,
@@ -478,6 +523,10 @@ export class ApiClient extends ApiClientActions {
         request: Omit<DbPruneRunRequest, 'dryRun'> = {},
         options?: { signal?: AbortSignal }
     ): Promise<DbPruneDryRunResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeDbPruneDryRun } = await import('./coreMaintenance')
+            return await nativeDbPruneDryRun(request)
+        }
         return await this.request<DbPruneDryRunResponse>('/api/maintenance/db-prune', {
             method: 'POST',
             body: JSON.stringify({ ...request, dryRun: true }),
@@ -490,6 +539,10 @@ export class ApiClient extends ApiClientActions {
         request: Omit<DbPruneRunRequest, 'dryRun'> = {},
         options?: { signal?: AbortSignal }
     ): Promise<{ started: true; runId: string; status: DbPruneStatus }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeDbPruneStart } = await import('./coreMaintenance')
+            return await nativeDbPruneStart(this.nativeCore())
+        }
         return await this.request<{ started: true; runId: string; status: DbPruneStatus }>('/api/maintenance/db-prune', {
             method: 'POST',
             body: JSON.stringify({ ...request, dryRun: false }),
@@ -499,6 +552,10 @@ export class ApiClient extends ApiClientActions {
     }
 
     async cancelDbPrune(options?: { signal?: AbortSignal }): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeCancelDbPrune } = await import('./coreMaintenance')
+            return await nativeCancelDbPrune()
+        }
         await this.request<unknown>('/api/maintenance/db-prune/cancel', {
             method: 'POST',
             signal: options?.signal,
@@ -510,6 +567,10 @@ export class ApiClient extends ApiClientActions {
         path: string,
         options?: { includeHidden?: boolean }
     ): Promise<MachineListDirectoryResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeListMachineDirectory } = await import('./coreMachine')
+            return await nativeListMachineDirectory(this.nativeCore(), machineId, path, options?.includeHidden === true)
+        }
         return await this.request<MachineListDirectoryResponse>(
             `/api/machines/${encodeURIComponent(machineId)}/list-directory`,
             {
@@ -530,6 +591,10 @@ export class ApiClient extends ApiClientActions {
         machineId: string,
         paths: string[]
     ): Promise<MachinePathsExistsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeCheckMachinePathsExists } = await import('./coreMachine')
+            return await nativeCheckMachinePathsExists(this.nativeCore(), machineId, paths)
+        }
         return await this.request<MachinePathsExistsResponse>(
             `/api/machines/${encodeURIComponent(machineId)}/paths/exists`,
             {
@@ -850,6 +915,10 @@ export class ApiClient extends ApiClientActions {
     }
 
     async getSlashCommands(sessionId: string, options?: { signal?: AbortSignal }): Promise<SlashCommandsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetSlashCommands } = await import('./coreMachine')
+            return await nativeGetSlashCommands(this.nativeCore(), sessionId, options)
+        }
         return await this.request<SlashCommandsResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/slash-commands`,
             options
@@ -857,6 +926,10 @@ export class ApiClient extends ApiClientActions {
     }
 
     async getSkills(sessionId: string, options?: { signal?: AbortSignal }): Promise<SkillsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetSkills } = await import('./coreMachine')
+            return await nativeGetSkills(this.nativeCore(), sessionId, options)
+        }
         return await this.request<SkillsResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/skills`,
             options
@@ -1062,6 +1135,9 @@ export class ApiClient extends ApiClientActions {
         /** The criterion: `live` is work in progress, `stale` is a record to clear, `none` is nothing running. */
         primaryState: AttachedJobPrimaryState
     }> {
+        if (this.usesNativeCoreRoutes()) {
+            return { jobs: [], primary: null, primaryState: 'none' }
+        }
         return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/jobs`, options)
     }
 
@@ -1088,6 +1164,10 @@ export class ApiClient extends ApiClientActions {
             attachments: import('@berry/protocol').ScratchlistAttachmentMetadata[]
         }>
     }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGetScratchlist } = await import('./coreDrafts')
+            return await nativeGetScratchlist(this.nativeCore(), sessionId, options)
+        }
         return await this.request(
             `/api/sessions/${encodeURIComponent(sessionId)}/scratchlist`,
             options
@@ -1105,6 +1185,10 @@ export class ApiClient extends ApiClientActions {
         error?: string
         code?: string
     }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUploadScratchlistAttachment } = await import('./coreDrafts')
+            return await nativeUploadScratchlistAttachment(this.nativeCore(), sessionId, filename, content, mimeType)
+        }
         return await this.request(
             `/api/sessions/${encodeURIComponent(sessionId)}/scratchlist/upload`,
             {
@@ -1235,6 +1319,11 @@ export class ApiClient extends ApiClientActions {
     }
 
     async deleteScratchlistAttachment(sessionId: string, attachmentId: string): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeDeleteScratchlistAttachment } = await import('./coreDrafts')
+            await nativeDeleteScratchlistAttachment(this.nativeCore(), sessionId, attachmentId)
+            return
+        }
         await this.request(
             `/api/sessions/${encodeURIComponent(sessionId)}/scratchlist/attachments/${encodeURIComponent(attachmentId)}`,
             { method: 'DELETE' }
@@ -1258,6 +1347,10 @@ export class ApiClient extends ApiClientActions {
             attachments: import('@berry/protocol').ScratchlistAttachmentMetadata[]
         }
     }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeCreateScratchlistEntry } = await import('./coreDrafts')
+            return await nativeCreateScratchlistEntry(this.nativeCore(), sessionId, body)
+        }
         return await this.request(
             `/api/sessions/${encodeURIComponent(sessionId)}/scratchlist`,
             {
@@ -1280,6 +1373,10 @@ export class ApiClient extends ApiClientActions {
             attachments: import('@berry/protocol').ScratchlistAttachmentMetadata[]
         }
     }> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeUpdateScratchlistEntry } = await import('./coreDrafts')
+            return await nativeUpdateScratchlistEntry(this.nativeCore(), sessionId, entryId, text)
+        }
         return await this.request(
             `/api/sessions/${encodeURIComponent(sessionId)}/scratchlist/${encodeURIComponent(entryId)}`,
             {
@@ -1290,6 +1387,11 @@ export class ApiClient extends ApiClientActions {
     }
 
     async deleteScratchlistEntry(sessionId: string, entryId: string): Promise<void> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeDeleteScratchlistEntry } = await import('./coreDrafts')
+            await nativeDeleteScratchlistEntry(this.nativeCore(), sessionId, entryId)
+            return
+        }
         await this.request(
             `/api/sessions/${encodeURIComponent(sessionId)}/scratchlist/${encodeURIComponent(entryId)}`,
             { method: 'DELETE' }

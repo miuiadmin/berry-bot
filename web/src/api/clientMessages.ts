@@ -59,6 +59,7 @@ import {
 import { isAuthRejectionStatus } from '@/lib/authConnection'
 import { isCoreModeEnabled, resolveCoreConfig } from '@/core/mode'
 import type { LegacyTransport } from '@/core-bridge/facade'
+
 import type {
     AttachmentMetadata,
     AbortChunkedUploadResponse,
@@ -185,6 +186,9 @@ export type FileShareLinkDto = {
 
 export class ApiClientMessages extends ApiClientBase {
     async importDshSessions(payload: { sessionIds: string[]; cwd?: string | null; machineId?: string | null; model?: string | null; modelReasoningEffort?: string | null; permissionMode?: PermissionMode }): Promise<DshImportSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await (await import('./coreAgentSessions')).nativeImportAgentSessions(this.nativeCore(), 'dsh', payload as unknown as Record<string, unknown>) as unknown as DshImportSessionsResponse
+        }
         return await this.request<DshImportSessionsResponse>('/api/dsh/import-sessions', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -193,6 +197,9 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async getCursorSessions(cwd?: string | null, machineId?: string | null): Promise<CursorLocalSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await (await import('./coreAgentSessions')).nativeListAgentSessions(this.nativeCore(), 'cursor', { cwd, machineId }) as unknown as CursorLocalSessionsResponse
+        }
         const params = new URLSearchParams()
         if (cwd?.trim()) params.set('cwd', cwd.trim())
         if (machineId?.trim()) params.set('machineId', machineId.trim())
@@ -201,6 +208,9 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async importCursorSessions(payload: { sessionIds: string[]; cwd?: string | null; machineId?: string | null }): Promise<CursorImportSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            return await (await import('./coreAgentSessions')).nativeImportAgentSessions(this.nativeCore(), 'cursor', payload as unknown as Record<string, unknown>) as unknown as CursorImportSessionsResponse
+        }
         return await this.request<CursorImportSessionsResponse>('/api/cursor/import-sessions', {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -209,6 +219,10 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async archiveCodexSession(sessionId: string, machineId?: string | null): Promise<CodexArchiveSessionResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeArchiveCodexSession } = await import('./coreAgentSessions')
+            return await nativeArchiveCodexSession({ sessionId, machineId }) as unknown as CodexArchiveSessionResponse
+        }
         // The hub gives the machine 120s to archive it.
         return await this.request<CodexArchiveSessionResponse>('/api/codex/archive-session', {
             method: 'POST',
@@ -218,10 +232,19 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async getCodexDesktopStatus(): Promise<CodexDesktopStatusResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeCodexDesktopStatus } = await import('./coreAgentSessions')
+            return await nativeCodexDesktopStatus() as unknown as CodexDesktopStatusResponse
+        }
         return await this.request<CodexDesktopStatusResponse>('/api/codex/status')
     }
 
     async getCodexDuplicateSessions(payload: CodexDesktopSyncRequest): Promise<CodexDuplicateSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            void payload
+            const { nativeCodexDuplicateSessions } = await import('./coreAgentSessions')
+            return await nativeCodexDuplicateSessions() as unknown as CodexDuplicateSessionsResponse
+        }
         // 中文注释：重复会话检测只传本次用户勾选导入的 codexSessionId，避免把未选中的历史会话也纳入提示。
         return await this.request<CodexDuplicateSessionsResponse>('/api/codex/duplicate-sessions', {
             method: 'POST',
@@ -231,6 +254,11 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async mergeCodexDuplicateSessions(payload: CodexDesktopSyncRequest): Promise<CodexMergeDuplicateSessionsResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            void payload
+            const { nativeMergeCodexDuplicateSessions } = await import('./coreAgentSessions')
+            return await nativeMergeCodexDuplicateSessions() as unknown as CodexMergeDuplicateSessionsResponse
+        }
         // 中文注释：真正执行合并时沿用同一批选中 codexSessionId，保证检测范围与执行范围一致。
         return await this.request<CodexMergeDuplicateSessionsResponse>('/api/codex/merge-duplicate-sessions', {
             method: 'POST',
@@ -240,6 +268,10 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async restartCodexDesktop(): Promise<CodexDesktopScriptResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeRestartCodexDesktop } = await import('./coreAgentSessions')
+            return await nativeRestartCodexDesktop() as unknown as CodexDesktopScriptResponse
+        }
         // The hub gives the script on the machine 60s.
         return await this.request<CodexDesktopScriptResponse>('/api/codex/restart-desktop', {
             method: 'POST',
@@ -1114,16 +1146,28 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async getGitStatus(sessionId: string, options?: { signal?: AbortSignal }): Promise<GitCommandResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGitStatus } = await import('./coreMachine')
+            return await nativeGitStatus(this.nativeCore(), sessionId, options)
+        }
         return await this.request<GitCommandResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/git-status`, options)
     }
 
     async getGitDiffNumstat(sessionId: string, staged: boolean, options?: { signal?: AbortSignal }): Promise<GitCommandResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGitDiffNumstat } = await import('./coreMachine')
+            return await nativeGitDiffNumstat(this.nativeCore(), sessionId, staged, options)
+        }
         const params = new URLSearchParams()
         params.set('staged', staged ? 'true' : 'false')
         return await this.request<GitCommandResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/git-diff-numstat?${params.toString()}`, options)
     }
 
     async getGitDiffFile(sessionId: string, path: string, staged?: boolean, options?: { signal?: AbortSignal }): Promise<GitCommandResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeGitDiffFile } = await import('./coreMachine')
+            return await nativeGitDiffFile(this.nativeCore(), sessionId, path, staged, options)
+        }
         const params = new URLSearchParams()
         params.set('path', path)
         if (staged !== undefined) {
@@ -1133,6 +1177,10 @@ export class ApiClientMessages extends ApiClientBase {
     }
 
     async searchSessionFiles(sessionId: string, query: string, limit?: number, signal?: AbortSignal): Promise<FileSearchResponse> {
+        if (this.usesNativeCoreRoutes()) {
+            const { nativeSearchSessionFiles } = await import('./coreMachine')
+            return await nativeSearchSessionFiles(this.nativeCore(), sessionId, query, limit, signal)
+        }
         const params = new URLSearchParams()
         if (query) {
             params.set('query', query)

@@ -329,9 +329,6 @@ describe('ApiClient + real CoreFacade (integration through the hook)', () => {
         const promptReq = recorder.requests.find((r) => r.path === '/api/v1/sessions/s1/prompt')!
         expect(promptReq.body).toEqual({ prompt: 'next', clientMessageId: 'local-1' })
 
-        // The Codex desktop app is not part of the Rust stack: the page is told
-        // so, plainly, and nothing is asked of the retired hub.
-        expect(await api.getCodexDesktopStatus()).toEqual({ success: true, codexDesktopRunning: false, codexClientAvailable: false })
         expect(recorder.requests.every((r) => r.url.startsWith(HUB))).toBe(true)
     })
 })
@@ -440,9 +437,6 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
 
         const availability = await api.getMachineAgentAvailability('m1')
         expect(availability.agents.map((entry) => entry.agent)).toEqual(['claude', 'codex'])
-        // Whether a path exists is the machine's to say, asked through the hub; a hub that cannot answer says "not there".
-        expect((await api.checkMachinePathsExists('m1', ['/work/proj'])).exists).toEqual({ '/work/proj': false })
-        expect(await api.listMachineDirectory('m1', '/work')).toMatchObject({ success: false })
 
         const search = await api.searchSessionContent('hello', 10)
         expect(search.results).toHaveLength(1)
@@ -455,27 +449,15 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
         expect(context?.targetMessageId).toBe('m1')
         expect(context?.messages.map((m) => m.id)).toEqual(['m1', 'm2'])
 
-        const settings = await api.getHubSettings()
-        expect(settings).toMatchObject({ sessionSummaryContract: false, agentQuotaAutoRefresh: true, telemetryLevel: 0 })
-        const usage = await api.getUsageSummary('7d', 'UTC')
-        expect(usage.totals).toMatchObject({ inputTokens: 10, outputTokens: 5, totalTokens: 15, requests: 1 })
 
         const models = await api.getMachineClaudeModels('m1')
         expect(models.success).toBe(true)
         expect(models.availableModels?.[0]).toMatchObject({ value: 'sonnet', displayName: 'Sonnet' })
 
-        expect(await api.getSlashCommands('s1')).toEqual({ success: true, commands: [] })
-        expect(await api.getSkills('s1')).toEqual({ success: true, skills: [] })
         expect(await api.listSessionTasks('s1')).toEqual({
             // In the old web's shape: prompts as `{ text }`, and what ends the task.
             tasks: [{ id: 't1', sessionId: 's1', kind: 'repeat', state: 'active', items: [{ text: 'loop' }], intervalMs: 600_000, runCount: 2, nextRunAt: 900, totalRuns: null }]
         })
-        expect(await api.listSessionJobs('s1')).toEqual({ jobs: [], primary: null, primaryState: 'none' })
-        expect(await api.getScratchlist('s1')).toEqual({ entries: [] })
-        expect(await api.getScratchlistSessionIds()).toEqual([])
-        expect(await api.getUsageQuotas()).toEqual({ machines: [], updatedAt: 2_222 })
-        expect(await api.getMachineRecovery('m1')).toEqual({ items: [] })
-        expect(await api.getAgentModelConfig()).toEqual({ config: null, machines: [] })
 
         expect(recorder.requests.every((r) => r.url.startsWith(HUB))).toBe(true)
     })
