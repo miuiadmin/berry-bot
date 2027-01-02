@@ -214,27 +214,6 @@ fn reconnect_backoff_is_exponential_and_capped() {
 }
 
 #[test]
-fn ws_url_with_token_appends_only_once() {
-    assert_eq!(
-        ws_url_with_token("wss://berry.ucyy.cn/ws/v1/client", None),
-        "wss://berry.ucyy.cn/ws/v1/client"
-    );
-    assert_eq!(
-        ws_url_with_token("wss://berry.ucyy.cn/ws/v1/client", Some("tok/en")),
-        "wss://berry.ucyy.cn/ws/v1/client?token=tok%2Fen"
-    );
-    assert_eq!(
-        ws_url_with_token("ws://127.0.0.1:8787/ws/v1/client?foo=1", Some("abc")),
-        "ws://127.0.0.1:8787/ws/v1/client?foo=1&token=abc"
-    );
-    // Existing token is preserved untouched.
-    assert_eq!(
-        ws_url_with_token("ws://h/ws/v1/client?token=already", Some("other")),
-        "ws://h/ws/v1/client?token=already"
-    );
-}
-
-#[test]
 fn client_notification_serde_shape() {
     let notification = ClientNotification::StateChanges {
         changes: vec![StateChange::NeedsResync {

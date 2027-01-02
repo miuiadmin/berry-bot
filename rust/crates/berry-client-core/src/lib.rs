@@ -89,7 +89,7 @@ pub use client::{
 pub use error::ClientError;
 pub use frame::{
     HubFrame, RECONNECT_BACKOFF_FACTOR, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS,
-    parse_hub_frame, reconnect_delay, reconnect_delay_ms, ws_url_with_token,
+    parse_hub_frame, reconnect_delay, reconnect_delay_ms,
 };
 pub use rest::{MachineDto, MachineListResponse, MessageJson, PromptAck, RestClient};
 pub use snapshot_state::{

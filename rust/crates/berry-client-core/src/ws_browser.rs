@@ -273,13 +273,14 @@ pub struct WsClient {
 }
 
 impl WsClient {
-    /// Connect to `ws_url_with_token` (e.g. `wss://host/ws/v1/client?token=`).
-    pub async fn connect(ws_url_with_token: &str) -> Result<Self, ClientError> {
-        let (sender, receiver) = connect_split(ws_url_with_token).await?;
+    /// Connect to a prepared WS URL (e.g. `wss://host/ws/v1/client?ticket=`).
+    pub async fn connect(ws_url: &str) -> Result<Self, ClientError> {
+        let (sender, receiver) = connect_split(ws_url).await?;
         Ok(Self { sender, receiver })
     }
 
-    /// Connect to a base WS URL + separate token (appended as `?token=`).
+    /// Connect to a base WS URL; browsers cannot set headers, so the URL must
+    /// already carry a 30s stream ticket (the token argument is unused).
     pub async fn connect_with_token(
         ws_url: &str,
         token: Option<&str>,

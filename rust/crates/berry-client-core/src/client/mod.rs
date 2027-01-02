@@ -68,7 +68,7 @@ pub struct BerryClientConfig {
     /// WS URL without token, e.g. `wss://berry.ucyy.cn/ws/v1/client`
     /// (a token embedded in the query string is also accepted).
     pub ws_url: String,
-    /// Client bearer token (sent as `Authorization: Bearer` and `?token=`).
+    /// Client bearer token (sent as `Authorization: Bearer` or exchanged for a stream ticket).
     #[serde(default)]
     pub client_token: Option<String>,
     /// Client version string sent in `client.hello`.

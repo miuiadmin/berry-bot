@@ -10,7 +10,7 @@
 //!   `terminal.exit`, `terminal.error`.
 //!
 //! The connection mints a 30 s single-use stream ticket on every connect and
-//! reconnect (falling back to `?token=` for pre-2.1 hubs), keeps the terminal
+//! reconnect (minting a fresh stream ticket, or sending the token as a Bearer header), keeps the terminal
 //! alive across drops (the hub keeps the PTY detached for a page that comes
 //! back; every `terminal.open` asks to `reattach`), and streams output bytes
 //! through a small UTF-8 decoder so multi-byte characters split across frames
@@ -354,7 +354,7 @@ impl TerminalInner {
     }
 
     /// Build the terminal WS URL: fresh stream ticket when the hub supports
-    /// it, `?token=` otherwise; `sessionId` is informational for the hub.
+    /// it; `sessionId` is informational for the hub.
     async fn open_url(&self) -> String {
         let session_id = self.config.session_id.as_str();
         let separator = if self.config.ws_url.contains('?') {

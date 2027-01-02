@@ -409,7 +409,7 @@ impl BerryClientInner {
         // Berry 2.1 `2.1-W0-03`: mint a fresh 30s single-use stream ticket on
         // EVERY connect & reconnect so long-lived bearer tokens stay out of WS
         // URLs and reconnects never hit 401 replay loops. Falls back to
-        // `?token=` cleanly when connecting to a pre-2.1 hub without the route.
+        // a Bearer header cleanly when the ticket route is unavailable.
         let url = if self
             .config
             .client_token

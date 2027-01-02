@@ -327,7 +327,7 @@ export function createEmulatedClient(options: EmulatedClientOptions): EmulatedCl
 
     const openSocket = (): EmulatedSocket => {
         const base = `${options.hubBaseUrl.replace(/^http/, 'ws').replace(/\/+$/, '')}/ws/v1/client`
-        const url = `${base}?token=${encodeURIComponent(options.token)}`
+        const url = `${base}?ticket=${encodeURIComponent('emulated-ticket')}`
         const socket = new EmulatedSocket(url, {
             onFrame: (frame) => {
                 if (current === socket) handleFrame(socket, frame)

@@ -29,7 +29,7 @@ use crate::error::ClientError;
 
 pub use crate::frame::{
     HubFrame, RECONNECT_BACKOFF_FACTOR, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS,
-    parse_hub_frame, reconnect_delay, reconnect_delay_ms, ws_url_with_token,
+    parse_hub_frame, reconnect_delay, reconnect_delay_ms,
 };
 
 /// Underlying WebSocket stream type (plain `ws://` or TLS `wss://`).
@@ -174,7 +174,7 @@ pub fn split_stream(stream: WsStream) -> (WsSender, WsReceiver) {
 }
 
 /// Connect to a `ws://` or `wss://` URL (token may be embedded in the query
-/// string, e.g. `ws://host/ws/v1/client?token=...`) and split the socket into
+/// string, e.g. `ws://host/ws/v1/client?ticket=...`) and split the socket into
 /// a [`WsSender`] and a [`WsReceiver`].
 pub async fn connect_split(url: &str) -> Result<(WsSender, WsReceiver), ClientError> {
     connect_split_with_token(url, None).await
@@ -221,13 +221,13 @@ pub struct WsClient {
 }
 
 impl WsClient {
-    /// Connect to `ws_url_with_token` (e.g. `wss://host/ws/v1/client?token=`).
+    /// Connect to a prepared WS URL (e.g. `wss://host/ws/v1/client?ticket=`).
     pub async fn connect(ws_url_with_token: &str) -> Result<Self, ClientError> {
         let (sender, receiver) = connect_split(ws_url_with_token).await?;
         Ok(Self { sender, receiver })
     }
 
-    /// Connect to a base WS URL + separate token (appended as `?token=`).
+    /// Connect to a base WS URL with the token in `Authorization: Bearer`.
     pub async fn connect_with_token(
         ws_url: &str,
         token: Option<&str>,

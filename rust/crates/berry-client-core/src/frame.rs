@@ -215,19 +215,6 @@ pub(crate) fn encode_component(input: &str) -> String {
     out
 }
 
-/// Append `?token=` / `&token=` to a WS URL when a token is configured and
-/// the URL does not already carry one.
-pub fn ws_url_with_token(ws_url: &str, token: Option<&str>) -> String {
-    let Some(token) = token.filter(|t| !t.is_empty()) else {
-        return ws_url.to_string();
-    };
-    if ws_url.contains("token=") {
-        return ws_url.to_string();
-    }
-    let separator = if ws_url.contains('?') { '&' } else { '?' };
-    format!("{ws_url}{separator}token={}", encode_component(token))
-}
-
 /// Append `?ticket=` / `&ticket=` to a WS URL using a freshly minted 30s
 /// single-use stream ticket (Berry 2.1 `2.1-W0-03`, avoiding long-lived
 /// `?token=` in URLs and access logs).

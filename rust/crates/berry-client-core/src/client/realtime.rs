@@ -1,7 +1,7 @@
 use super::*;
 
 impl BerryClient {
-    /// Connect the client WebSocket (`?token=` appended when needed), send
+    /// Connect the client WebSocket (stream ticket or Bearer header), send
     /// `client.hello`, and spawn the background read loop that applies
     /// `hub.event` frames to the state machine and emits notifications.
     pub async fn connect_ws(&self) -> Result<(), ClientError> {
