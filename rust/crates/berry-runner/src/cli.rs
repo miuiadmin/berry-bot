@@ -84,6 +84,89 @@ async fn execute_doctor(args: DoctorArgs) -> i32 {
     if report.ok { 0 } else { 1 }
 }
 
+fn enroll_runner(
+    state_dir: &std::path::Path,
+    hub: &str,
+    token: &str,
+    machine_id: &str,
+    namespace: Option<&str>,
+) -> i32 {
+    let http_base = if let Some(rest) = hub.trim().strip_prefix("wss://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = hub.trim().strip_prefix("ws://") {
+        format!("http://{rest}")
+    } else {
+        hub.trim().to_string()
+    };
+    let Ok(mut url) = reqwest::Url::parse(&http_base) else {
+        eprintln!("berry-runner auth enroll: invalid hub URL");
+        return 1;
+    };
+    url.set_path("/api/v1/runner/auth/enroll");
+    url.set_query(None);
+    let mut body = serde_json::json!({ "machineId": machine_id.trim() });
+    if let Some(namespace) = namespace.map(str::trim).filter(|ns| !ns.is_empty()) {
+        body["namespace"] = serde_json::Value::String(namespace.to_string());
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("berry-runner auth enroll: runtime error: {err}");
+            return 1;
+        }
+    };
+    let result = runtime.block_on(async {
+        let response = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|err| err.to_string())?;
+        let status = response.status();
+        let payload: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|err| format!("invalid response: {err}"))?;
+        if !status.is_success() {
+            let message = payload
+                .pointer("/error/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("enrollment refused");
+            return Err(format!("{message} (HTTP {})", status.as_u16()));
+        }
+        payload
+            .get("token")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| "enrollment response missing token".to_string())
+    });
+    match result {
+        Ok(new_token) => match save_auth(state_dir, hub, &new_token) {
+            Ok(stored) => {
+                println!(
+                    "enrolled machine {} (hub: {}, token: <redacted>, saved to {})",
+                    machine_id.trim(),
+                    stored.hub_url,
+                    crate::auth::auth_file(state_dir).display()
+                );
+                0
+            }
+            Err(err) => {
+                eprintln!("berry-runner auth enroll: save failed: {err}");
+                1
+            }
+        },
+        Err(err) => {
+            eprintln!("berry-runner auth enroll: {err}");
+            1
+        }
+    }
+}
+
 fn execute_auth(args: AuthArgs) -> i32 {
     let Some(state_dir) = resolve_state_dir_or_default(args.state_dir.as_deref()) else {
         eprintln!("berry-runner auth: no state directory (set BERRY_RUNNER_STATE_DIR or HOME)");
@@ -108,6 +191,12 @@ fn execute_auth(args: AuthArgs) -> i32 {
                 1
             }
         },
+        Some(AuthCommand::Enroll {
+            hub,
+            token,
+            machine_id,
+            namespace,
+        }) => enroll_runner(&state_dir, &hub, &token, &machine_id, namespace.as_deref()),
         Some(AuthCommand::Logout) => {
             if clear_auth(&state_dir) {
                 println!(
@@ -179,6 +268,7 @@ fn auth_help() -> &'static str {
      \n\
      Usage:\n\
        berry-runner auth login --hub <ws://...> --token <token>\n\
+       berry-runner auth enroll --hub <ws://...> --token <token> --machine-id <id>\n\
        berry-runner auth status [--json]\n\
        berry-runner auth logout\n\
      \n\

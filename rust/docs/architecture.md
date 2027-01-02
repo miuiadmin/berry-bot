@@ -297,6 +297,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_WORKSPACE_ROOTS` | （默认回退 `cwd`） | 逗号/分号分隔的 Runner 工作区根目录列表；经 `runner.hello` 的 `capabilities.workspaceRoots` 上报 Hub 供前端工作区浏览（`2.1-W1-06`/`RC-M8`）。 |
 | `BERRY_HUB_TOKEN` | — | 共用回退 token；下列具体 token 未设时使用。 |
 | `BERRY_RUNNER_TOKEN` | 回退 `BERRY_HUB_TOKEN` | runner 端点 Bearer token（缺省则一律 401）。 |
+| `BERRY_RUNNER_AUTH_MODE` | `dual` | Runner WS 凭据模式：`dual` 同时接受共享 `BERRY_RUNNER_TOKEN` 与机器绑定的 per-machine token（`X-Berry-Machine-Id` + `machine_tokens` 哈希）；`per_machine` 只接受合法 per-machine token。切换前先用 `POST /api/v1/runner/auth/enroll` 为每台机器换取凭据。 |
 | `BERRY_CLIENT_TOKEN` | 回退 `BERRY_HUB_TOKEN` | 静态管理员（Admin）token。 |
 | `BERRY_HUB_VERSION` | crate 版本 | `/health` 返回的 `version`。 |
 | `BERRY_PUBLIC_URL` | 未设 | 中枢的公网地址（如 `https://berry.example.com`）：会话的中继令牌指向 `{url}/api/v1/relay`。未设时会话的中转无法进行，只有本机持 key 的网关可用。 |

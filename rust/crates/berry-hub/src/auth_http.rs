@@ -28,6 +28,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/auth/stream-ticket",
             axum::routing::post(mint_stream_ticket),
         )
+        .route(
+            "/api/v1/runner/auth/enroll",
+            axum::routing::post(runner_auth_enroll),
+        )
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -398,4 +402,89 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Sta
         crate::auth::invalidate_auth_cache();
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunnerEnrollRequest {
+    machine_id: String,
+    #[serde(default)]
+    namespace: Option<String>,
+}
+
+/// `POST /api/v1/runner/auth/enroll` (`2.2-W0-02`): exchange the legacy
+/// shared runner token (or a static admin token) for a per-machine credential
+/// bound to `(machine_id, namespace)`. Plaintext is returned once; only its
+/// SHA-256 hash is stored. Existing credentials of that machine are revoked.
+async fn runner_auth_enroll(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<RunnerEnrollRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let provided = bearer_from_headers(&headers);
+    let authorized = token_matches(state.config.runner_token.as_deref(), provided.as_deref())
+        || token_matches(state.config.client_token.as_deref(), provided.as_deref());
+    if !authorized {
+        return Err(ApiError::unauthorized(
+            "invalid or missing runner enrollment token",
+        ));
+    }
+    let req = parse_json(body)?;
+    let machine_id = req.machine_id.trim();
+    if machine_id.is_empty()
+        || machine_id.len() > 128
+        || !machine_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | ':'))
+    {
+        return Err(ApiError::bad_request(
+            "invalid_machine_id",
+            "machineId must be 1..=128 chars of [A-Za-z0-9_.:-]",
+        ));
+    }
+    let machine = state
+        .store
+        .get_machine(machine_id)
+        .await
+        .map_err(ApiError::from_store)?;
+    let namespace = match (machine.as_ref(), req.namespace.as_deref()) {
+        (Some(row), _) => row.namespace.clone(),
+        (None, Some(requested)) if is_valid_namespace(requested) => requested.to_string(),
+        (None, Some(_)) => {
+            return Err(ApiError::bad_request(
+                "invalid_namespace",
+                "namespace must be 1..=64 chars of [A-Za-z0-9_.-]",
+            ));
+        }
+        (None, None) => "default".to_string(),
+    };
+    let revoked = state
+        .store
+        .revoke_machine_tokens(machine_id)
+        .await
+        .map_err(ApiError::from_store)?;
+    let token = format!("brm_{}", generate_token());
+    let hash = sha256_hex(&token);
+    let row = state
+        .store
+        .create_machine_token(&namespace, machine_id, &hash)
+        .await
+        .map_err(ApiError::from_store)?;
+    tracing::info!(
+        machine_id = %machine_id,
+        namespace = %namespace,
+        revoked,
+        token_id = %row.id,
+        "issued per-machine runner credential"
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "ok": true,
+            "token": token,
+            "tokenId": row.id,
+            "machineId": row.machine_id,
+            "namespace": row.namespace,
+        })),
+    ))
 }

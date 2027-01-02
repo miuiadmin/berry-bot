@@ -18,6 +18,7 @@ mod events;
 mod files;
 mod fork;
 pub mod ingest_metrics;
+mod machine_tokens;
 mod machines;
 mod maintenance;
 mod messages;
@@ -63,6 +64,7 @@ pub use fork::{MessageCut, PromptCut};
 pub use ingest_metrics::{
     INGEST_BUCKETS, IngestLagSnapshot, append_tx_snapshot, ingest_lag_snapshots,
 };
+pub use machine_tokens::MachineTokenRow;
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
 pub use messages::extract_searchable_text;
 pub use models::*;

@@ -717,6 +717,12 @@ async fn run_once_inner(
     {
         request.headers_mut().insert("Authorization", value);
     }
+    // 2.2-W0-02: per-machine credentials bind to this runner identity.
+    if !config.machine_id.trim().is_empty()
+        && let Ok(value) = HeaderValue::from_str(config.machine_id.trim())
+    {
+        request.headers_mut().insert("X-Berry-Machine-Id", value);
+    }
     // rustls 0.23 needs an explicit process-level CryptoProvider when both
     // aws-lc-rs and ring are compiled in; ring is intentionally pinned here
     // to keep berry-runner zero-C-dep on musl/macOS builds.

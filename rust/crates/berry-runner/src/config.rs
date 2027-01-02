@@ -226,6 +226,22 @@ pub enum AuthCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Exchange a shared runner token for a per-machine credential bound to
+    /// this machine id (2.2-W0-02), then store it in `auth.json`.
+    Enroll {
+        /// Hub WebSocket URL (e.g. wss://hub.example/ws/v1/runner).
+        #[arg(long)]
+        hub: String,
+        /// Existing shared runner token (or static admin token).
+        #[arg(long)]
+        token: String,
+        /// This machine's id (also sent as `X-Berry-Machine-Id` on connect).
+        #[arg(long = "machine-id")]
+        machine_id: String,
+        /// Namespace (defaults to the machine's namespace, else `default`).
+        #[arg(long)]
+        namespace: Option<String>,
+    },
     /// Remove stored credentials.
     Logout,
 }

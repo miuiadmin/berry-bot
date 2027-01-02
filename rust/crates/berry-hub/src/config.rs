@@ -359,6 +359,18 @@ impl NativePushConfig {
     }
 }
 
+/// Runner WebSocket credential mode (`BERRY_RUNNER_AUTH_MODE`, 2.2-W0-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunnerAuthMode {
+    /// Accept both the legacy shared `BERRY_RUNNER_TOKEN` and per-machine
+    /// machine-bound tokens (rolling migration default).
+    #[default]
+    Dual,
+    /// Accept only valid per-machine tokens bound to `X-Berry-Machine-Id`;
+    /// the shared runner token is refused for runner sockets.
+    PerMachine,
+}
+
 /// Environment-driven hub configuration.
 #[derive(Clone)]
 pub struct Config {
@@ -369,6 +381,8 @@ pub struct Config {
     /// `BERRY_RUNNER_TOKEN` (falls back to `BERRY_HUB_TOKEN`). When absent,
     /// runner endpoints reject every request with 401.
     pub runner_token: Option<String>,
+    /// `BERRY_RUNNER_AUTH_MODE` (`dual` default, `per_machine`).
+    pub runner_auth_mode: RunnerAuthMode,
     /// `BERRY_CLIENT_TOKEN` (falls back to `BERRY_HUB_TOKEN`). Static admin
     /// token: when absent, no static admin credential exists (user tokens from
     /// `auth_tokens` still authenticate; anonymous requests still get 401).
@@ -582,6 +596,7 @@ impl fmt::Debug for Config {
                 "runner_token",
                 &self.runner_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("runner_auth_mode", &self.runner_auth_mode)
             .field(
                 "client_token",
                 &self.client_token.as_ref().map(|_| "<redacted>"),
@@ -680,6 +695,17 @@ impl Config {
         let mysql_url = env_non_empty("BERRY_HUB_MYSQL_URL").ok_or(ConfigError::MissingMysqlUrl)?;
         let hub_token = env_non_empty("BERRY_HUB_TOKEN");
         let runner_token = env_non_empty("BERRY_RUNNER_TOKEN").or_else(|| hub_token.clone());
+        let runner_auth_mode = match env_non_empty("BERRY_RUNNER_AUTH_MODE")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("per_machine" | "per-machine") => RunnerAuthMode::PerMachine,
+            Some("dual") | None => RunnerAuthMode::Dual,
+            Some(other) => {
+                tracing::warn!(value = %other, "unknown BERRY_RUNNER_AUTH_MODE; using dual");
+                RunnerAuthMode::Dual
+            }
+        };
         let client_token = env_non_empty("BERRY_CLIENT_TOKEN").or(hub_token);
         let hub_version = env_non_empty("BERRY_HUB_VERSION")
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
@@ -877,6 +903,7 @@ impl Config {
             bind,
             mysql_url,
             runner_token,
+            runner_auth_mode,
             client_token,
             hub_version,
             auth_token_ttl_days,
@@ -1119,6 +1146,7 @@ mod tests {
             bind: "127.0.0.1:0".to_string(),
             mysql_url: "mysql://user:db-password@127.0.0.1/db".to_string(),
             runner_token: Some("runner-secret-ivory".to_string()),
+            runner_auth_mode: RunnerAuthMode::Dual,
             client_token: Some("client-secret-ivory".to_string()),
             hub_version: "test".to_string(),
             auth_token_ttl_days: 30,

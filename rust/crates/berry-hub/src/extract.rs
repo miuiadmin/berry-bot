@@ -14,8 +14,10 @@ use axum::http::request::Parts;
 use std::collections::HashMap;
 
 use crate::auth::{
-    Caller, bearer_from_headers, refuse_non_bot_tools, refuse_tool_tokens, token_matches,
+    Caller, bearer_from_headers, refuse_non_bot_tools, refuse_tool_tokens, sha256_hex,
+    token_matches,
 };
+use crate::config::RunnerAuthMode;
 use crate::error::ApiError;
 use crate::http::{require_bot_or_human, require_client};
 use crate::state::AppState;
@@ -131,8 +133,35 @@ impl FromRequestParts<AppState> for RunnerCaller {
             return Err(err);
         }
         let token = header_token.or(query_token);
-        runner_token_gate(state.config.runner_token.as_deref(), token.as_deref())?;
-        Ok(RunnerCaller)
+        let mode = state.config.runner_auth_mode;
+        if mode == RunnerAuthMode::Dual
+            && runner_token_gate(state.config.runner_token.as_deref(), token.as_deref()).is_ok()
+        {
+            return Ok(RunnerCaller);
+        }
+        // Per-machine credential: token hash must match `(machine_id,
+        // namespace)` and the request must name the same machine in the
+        // `X-Berry-Machine-Id` header.
+        let machine_id = parts
+            .headers
+            .get("x-berry-machine-id")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let (Some(token), Some(machine_id)) = (token.as_deref(), machine_id) {
+            let hash = sha256_hex(token);
+            match state.store.find_valid_machine_token(&hash).await {
+                Ok(Some(row)) if row.machine_id == machine_id => return Ok(RunnerCaller),
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::error!(error = %err, "per-machine runner token lookup failed");
+                    return Err(ApiError::from_store(err));
+                }
+            }
+        }
+        Err(ApiError::unauthorized(
+            "invalid or missing runner credentials",
+        ))
     }
 }
 

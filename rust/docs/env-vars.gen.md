@@ -58,9 +58,9 @@
 | `BERRY_HUB_AUTO_TITLE_PER_TURN` | `rust/crates/berry-hub/src/config.rs` | Claude 会话每轮经 `change_title` 改写标题的开关（见 §3.9）。 |
 | `BERRY_HUB_BIND` | `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs` | 监听地址。 |
 | `BERRY_HUB_DELTA_TTL_HOURS` | `rust/crates/berry-hub/src/config.rs` | 已结算流的旧 delta 保留小时数（`0` 关闭裁剪；每小时裁剪当前 epoch）。 |
-| `BERRY_HUB_MYSQL_URL` | `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs`, `rust/crates/berry-runner/src/terminal.rs` 等 4 处 | MySQL DSN；启动时自动跑 migrations。 |
+| `BERRY_HUB_MYSQL_URL` | `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs`, `rust/crates/berry-runner/src/child_env.rs` 等 4 处 | MySQL DSN；启动时自动跑 migrations。 |
 | `BERRY_HUB_SOCKET_WRITE_WAIT_MS` | `rust/crates/berry-hub/src/config.rs` | WS 单写任务：一帧写出超过该时长即判半开连接并断开（2026-12-29 半开僵死教训）。 |
-| `BERRY_HUB_TOKEN` | `rust/crates/berry-hub/src/config.rs`, `rust/crates/berry-runner/src/cli.rs`, `rust/crates/berry-runner/src/config.rs` 等 6 处 | 共用回退 token；下列具体 token 未设时使用。 |
+| `BERRY_HUB_TOKEN` | `rust/crates/berry-hub/src/config.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/cli.rs` 等 6 处 | 共用回退 token；下列具体 token 未设时使用。 |
 | `BERRY_HUB_TURN_STALL_MS` | `rust/crates/berry-hub/src/config.rs` | 中枢单一沉默权威（D7）：仅统计可见进展（非 thinking-only / usage），超时发提示并走 `NoServerChan` 告警；`0` 关掉（`protocol-v1.md` §25）。 |
 | `BERRY_HUB_UPGRADE_CUT_QUIET_MS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_HUB_URL` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/doctor.rs` 等 4 处 | Berry Core WS URL，如 `ws://127.0.0.1:8787/ws/v1/runner`。 |
@@ -80,7 +80,7 @@
 | `BERRY_IMPORTER_SQLITE` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_IOS_PUSH` | `rust/crates/berry-hub/src/config.rs` | 原生推送（iOS）传输：`relay` / `apns` / `off`。 |
 | `BERRY_KEYRING_WRITE_V1` | `rust/crates/berry-hub/src/state.rs` | 密钥环扩展/收缩开关：`1/true/on/yes` 时新封存记录写 `v1\\|\\|kid\\|\\|nonce\\|\\|ciphertext`，否则写 legacy `nonce\\|\\|ciphertext`；无论取值，打开均兼容两种格式。全网 Runner 升级完成后再切 `1` 并轮换。 |
-| `BERRY_LEGACY_JWT_SECRET_FILE` | `rust/crates/berry-hub/src/auth.rs` | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 |
+| `BERRY_LEGACY_JWT_SECRET_FILE` | `rust/crates/berry-hub/src/auth.rs` | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 \| 2.2-W0-02 起旧 HS256 JWT 只映射为普通 `User`（`scopes=user`、按 `ns` 限定 namespace），不再获得 Admin 权限。 |
 | `BERRY_LOG_FORMAT` | `rust/crates/berry-hub/src/main.rs` | `json` 时 Hub 日志以 NDJSON 输出（带 current span 字段），供日志采集；默认纯文本。 |
 | `BERRY_MACHINE_ID` | `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/machine_id.rs` | `runner.hello` 中的稳定 machine id（或 `--machine-id`）。未配置时依次取本机旧安装的 `~/.berry-bot/settings.json` → `machineId`、`runner.state.json` → `startedWithMachineId`（兼容 `~/.hapi`），都没有才用主机名；这样迁移过来的会话仍属于本机。旧 Runner 还在同一机器 ID 下运行时拒绝启动（`BERRY_RUNNER_ALLOW_LEGACY_RUNNER=1` 可越过）。 |
 | `BERRY_MAINTENANCE_DEFAULT_DAYS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
@@ -97,7 +97,7 @@
 | `BERRY_OTLP_LOGS_URL` | `rust/crates/berry-hub/src/otlp_logs.rs` | 设置 `http(s)://…/v1/logs` 后 Hub 额外把 tracing 事件以 OTLP/HTTP JSON 批量导出（有界队列 1024、2s/200 条批）；不设则只写 stdout。 |
 | `BERRY_PERMISSION_RULES` | `rust/crates/berry-runner/src/permission_rules.rs` | always-allow 规则 kill switch：`off`/`0`/`false`/`no` 时不读也不记规则（每次请求都问），磁盘上已有规则文件保持不动；其他值/未设照常。 |
 | `BERRY_PI_COMMAND` | `rust/crates/berry-runner/src/adapters/pi/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_PI_MCP_TOKEN_FILE` | `rust/crates/berry-runner/src/adapters/pi/runtime.rs`, `rust/crates/berry-runner/src/terminal.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_PI_MCP_TOKEN_FILE` | `rust/crates/berry-runner/src/adapters/pi/runtime.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_PI_MCP_URL` | `rust/crates/berry-runner/src/adapters/pi/runtime.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_PI_PATH` | `rust/crates/berry-runner/src/adapters/pi/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_PUBLIC_URL` | `rust/crates/berry-hub/src/config.rs` | 中枢的公网地址（如 `https://berry.example.com`）：会话的中继令牌指向 `{url}/api/v1/relay`。未设时会话的中转无法进行，只有本机持 key 的网关可用。 |
@@ -115,6 +115,7 @@
 | `BERRY_RETENTION_SWEEP_MS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_AB` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_ALLOW_LEGACY_RUNNER` | `rust/crates/berry-runner/src/machine_id.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_AUTH_MODE` | `rust/crates/berry-hub/src/config.rs` | Runner WS 凭据模式：`dual` 同时接受共享 `BERRY_RUNNER_TOKEN` 与机器绑定的 per-machine token（`X-Berry-Machine-Id` + `machine_tokens` 哈希）；`per_machine` 只接受合法 per-machine token。切换前先用 `POST /api/v1/runner/auth/enroll` 为每台机器换取凭据。 |
 | `BERRY_RUNNER_CANARY_MACHINES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_GENERATION` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_HEARTBEAT_MS` | `rust/crates/berry-runner/src/config.rs` | 心跳间隔。 |
@@ -144,7 +145,7 @@
 | `BERRY_RUNNER_STREAM_HOLD_MS` | `rust/crates/berry-runner/src/config.rs` | 流式 delta 合并窗口（`0` 关闭，见 §3.18）。 |
 | `BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` | `rust/crates/berry-runner/src/util.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_TERMINAL_SHELL` | `rust/crates/berry-runner/src/util.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_TOKEN` | `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs`, `rust/crates/berry-runner/src/cli.rs` 等 7 处 | runner Bearer token。 |
+| `BERRY_RUNNER_TOKEN` | `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs`, `rust/crates/berry-runner/src/child_env.rs` 等 7 处 | runner Bearer token。 |
 | `BERRY_RUNNER_TURN_STALL_MS` | `rust/crates/berry-runner/src/config.rs` | runner 本地沉默提示阈值（D7 默认 `0` 关闭，由中枢单一判定；设 `>0` 时每 5min 重复至上限）。 |
 | `BERRY_RUNNER_TURN_TIMEOUT_MS` | `rust/crates/berry-runner/src/config.rs` | 单回合硬超时（非 0 时生效）；不要用短超时掩盖生命周期状态机缺失。 |
 | `BERRY_RUNNER_UPGRADE_SOAK_MS` | `rust/crates/berry-hub/src/config.rs` | canary 机器升级后的浸泡观察时长。 |
@@ -153,7 +154,7 @@
 | `BERRY_RUNTIME_ROOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_SLOT` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_SECRET_KEY` | `rust/crates/berry-hub/src/config.rs` | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
-| `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/state.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
+| `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/state.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。开启 `BERRY_KEYRING_WRITE_V1=1` 后新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
 | `BERRY_SERVERCHAN_API_BASE` | `rust/crates/berry-hub/src/notify.rs` | ServerChan API 基址。 |
 | `BERRY_SERVERCHAN_BACKGROUND_ONLY` | `rust/crates/berry-hub/src/notify.rs` | 设为 `1`/`true` 时，若当前 namespace 有前台可见网页客户端在线，则跳过 ServerChan 推送以节省每日 5 条免费额度（`2.1-W2-03`/`PS-P4`）。 |
 | `BERRY_SERVERCHAN_DAILY_CAP` | `rust/crates/berry-hub/src/notify.rs` | 中枢 ServerChan 日上限；免费档与主机共享每日 5 条，生产应设置（安全默认 2 待 D1）。 |
@@ -180,8 +181,8 @@
 | `BERRY_TITLE_LLM_URL` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：低成本自动标题 OpenAI 兼容网关基址（如 `https://llm.supertoken.lol/v1`），驱动 `POST /api/v1/sessions/{id}/title-suggestion` 与异步标题精修（`HB-P5`）。 |
 | `BERRY_TITLE_PER_TURN` | `rust/crates/berry-runner/src/adapters/acp/interactions.rs`, `rust/crates/berry-runner/src/adapters/codex/runtime.rs`, `rust/crates/berry-runner/src/session_tools.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_TITLE_TOOL` | `rust/crates/berry-runner/src/adapters/acp/interactions.rs`, `rust/crates/berry-runner/src/adapters/codex/runtime.rs`, `rust/crates/berry-runner/src/session_tools.rs` | 是否给 agent 暴露 `change_title` 工具（`0` 关闭，如 Codex 子进程）。 |
-| `BERRY_TOKEN` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/terminal.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
-| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/terminal.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
+| `BERRY_TOKEN` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
+| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
 | `BERRY_UPLOAD_CHUNK_BYTES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_UPLOAD_MIME_ALLOWLIST` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_USER_TERMINAL` | `rust/crates/berry-runner/src/terminal.rs` | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |
