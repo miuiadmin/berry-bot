@@ -82,28 +82,51 @@ export function decideShellReaction(context: {
 }
 
 export type ClientAction = 'leave' | 'reload' | 'tell'
-/** Whether an in-view page should bring itself over to the new shell once
- *  it has been idle: a visible page does not reload mid-sentence, and is not
- *  left on an old shell forever after a deploy either. */
+/** After a shell offer, wait this long before the first idle reload attempt. */
 export const SHELL_IDLE_RELOAD_DELAY_MS = 20_000
 /** At most one automatic shell reload in this window per tab; later deploys
  *  while the tab stays open keep offering the banner instead of reloading
  *  again and again. */
 export const SHELL_IDLE_RELOAD_COOLDOWN_MS = 10 * 60_000
+/** A page that is writing or hidden when the attempt fires is retried after
+ *  this long instead of giving up the reload for good. */
+export const SHELL_IDLE_RELOAD_RETRY_MS = 5_000
+/** Wait for this much quiet (no touch, key, scroll) before reloading a visible page. */
+export const SHELL_IDLE_QUIET_MS = 8_000
 
+export type IdleShellReloadDecision =
+    | { action: 'reload' }
+    | { action: 'wait'; delayMs: number }
+    | { action: 'cooldown' }
+
+/**
+ * Whether an idle reload attempt should reload the page now, wait and try
+ * again, or stop because this tab already auto-reloaded inside the cooldown.
+ *
+ * Only the cooldown is a final "no". Being hidden or writing in a field used
+ * to skip the reload forever (the attempt returned without rescheduling), so a
+ * phone with its composer focused stayed on an old shell after every deploy;
+ * those states now wait for the next attempt. Recent activity is a wait for
+ * the rest of the quiet window.
+ */
 export function decideIdleShellReload(context: {
     visibility: DocumentVisibilityState
     composing: boolean
+    /** Milliseconds since the last touch/key/scroll, or null when there was none yet. */
+    idleForMs: number | null
     lastAutoReloadAt: number | null
     now: number
-}): 'schedule' | 'skip' {
-    if (context.visibility !== 'visible') return 'skip'
-    if (context.composing) return 'skip'
+}): IdleShellReloadDecision {
+    if (context.visibility !== 'visible') return { action: 'wait', delayMs: SHELL_IDLE_RELOAD_RETRY_MS }
+    if (context.composing) return { action: 'wait', delayMs: SHELL_IDLE_RELOAD_RETRY_MS }
+    if (context.idleForMs !== null && context.idleForMs < SHELL_IDLE_QUIET_MS) {
+        return { action: 'wait', delayMs: SHELL_IDLE_QUIET_MS - context.idleForMs }
+    }
     if (context.lastAutoReloadAt !== null
         && context.now - context.lastAutoReloadAt < SHELL_IDLE_RELOAD_COOLDOWN_MS) {
-        return 'skip'
+        return { action: 'cooldown' }
     }
-    return 'schedule'
+    return { action: 'reload' }
 }
 /** Whether a page is in view (`DocumentVisibilityState` under either lib, the page's and the worker's). */
 export type PageVisibility = 'hidden' | 'visible'
@@ -180,12 +203,39 @@ export async function announceActivatedShell(options: {
             answered: typeof running === 'string',
         })
         if (action === 'reload') {
-            await client.navigate(client.url).catch(() => { /* a page that cannot be navigated is told instead */ })
-            reloaded++
+            const navigated = await navigateClient(client)
+            if (navigated) {
+                reloaded++
+            } else {
+                // `navigate()` rejects or resolves null when the browser refuses to
+                // navigate the page (a hidden tab on some Android Chrome builds did
+                // this silently after a deploy). Tell the page instead so it can
+                // bring itself over — a hidden page reloads on hearing this.
+                postActivated(client, options.entry)
+                told++
+            }
         } else if (action === 'tell') {
-            client.postMessage({ type: SHELL_ACTIVATED, entry: options.entry } satisfies ShellMessage, [])
+            postActivated(client, options.entry)
             told++
         }
     }
     return { reloaded, told }
+}
+
+/** Whether the browser carried out the navigation (`navigate()` resolves to the window client, or null when it did not). */
+async function navigateClient(client: ShellClientLike): Promise<boolean> {
+    try {
+        const result = await client.navigate(client.url)
+        return result !== null && result !== undefined
+    } catch {
+        return false
+    }
+}
+
+function postActivated(client: ShellClientLike, entry: string | null): void {
+    try {
+        client.postMessage({ type: SHELL_ACTIVATED, entry } satisfies ShellMessage, [])
+    } catch {
+        // The page is gone; nothing to tell.
+    }
 }

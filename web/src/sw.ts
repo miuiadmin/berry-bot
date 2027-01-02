@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
+import { addRoute as registerPrecacheRoute, createHandlerBoundToURL, precache } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
@@ -12,6 +12,7 @@ import { shareTargetPathname } from './lib/sharePath'
 import { cacheJavaScriptOnly } from './lib/swCachePolicy'
 import { focusOrOpenNotificationClient, resolveNotificationTarget } from './lib/notificationClick'
 import { announceActivatedShell, shellEntryOf } from './lib/shellUpdate'
+import { registerShellRoutes } from './lib/swShellRoutes'
 
 const sharePath = shareTargetPathname()
 
@@ -33,7 +34,10 @@ type PushPayload = {
 }
 
 const precacheManifest = self.__WB_MANIFEST
-precacheAndRoute(precacheManifest)
+// The manifest must be in the controller before `createHandlerBoundToURL`
+// binds `index.html`; the route that serves it is registered further down,
+// after the navigation route.
+precache(precacheManifest)
 
 // A new generation takes over as soon as its precache is complete. It used to
 // wait for the person to accept a prompt, and a refresh kept answering with the
@@ -50,8 +54,13 @@ const precachedShell = createHandlerBoundToURL('index.html')
 // serves now whichever generation is in control (a new one activates by itself
 // a moment later); offline, the precached shell still answers. API, CLI,
 // Socket.IO, and static hashed asset paths are not navigations of the shell.
-registerRoute(
-    new NavigationRoute(async ({ url, request, event }) => {
+// The navigation route must be registered before the precache route: Workbox
+// takes the first route that matches, and the precache route matches a
+// navigation to `/` through its `directoryIndex` (`index.html`) — registered
+// first it answers every root navigation from the precached (possibly older)
+// shell and the network-first route below is never reached.
+registerShellRoutes({
+    navigationRoute: new NavigationRoute(async ({ url, request, event }) => {
         try {
             const response = await fetch(request)
             if (response.ok) return response
@@ -62,7 +71,9 @@ registerRoute(
     }, {
         denylist: [/^\/api\//, /^\/cli\//, /^\/socket\.io\//, /^\/assets\//],
     }),
-)
+    registerRoute: (route) => { registerRoute(route) },
+    registerPrecacheRoute,
+})
 
 registerRoute(
     ({ url }) => url.origin === self.location.origin && /\/assets\/shiki-[^/]+\.js$/.test(url.pathname),

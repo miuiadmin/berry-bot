@@ -8,6 +8,8 @@ import {
     runningShellEntry,
     shellEntryOf,
     SHELL_IDLE_RELOAD_COOLDOWN_MS,
+    SHELL_IDLE_RELOAD_RETRY_MS,
+    SHELL_IDLE_QUIET_MS,
     SHELL_ACTIVATED,
     type PageVisibility,
     type ShellClientLike,
@@ -76,22 +78,38 @@ describe('a page told that another shell is now served', () => {
 
 describe('idle auto reload of a page in view', () => {
     const now = 10_000_000
+    const base = {
+        visibility: 'visible' as DocumentVisibilityState,
+        composing: false,
+        idleForMs: null as number | null,
+        lastAutoReloadAt: null as number | null,
+        now,
+    }
 
-    it('schedules only for a visible page that is not being written in', () => {
-        expect(decideIdleShellReload({ visibility: 'visible', composing: false, lastAutoReloadAt: null, now })).toBe('schedule')
-        expect(decideIdleShellReload({ visibility: 'visible', composing: true, lastAutoReloadAt: null, now })).toBe('skip')
-        expect(decideIdleShellReload({ visibility: 'hidden', composing: false, lastAutoReloadAt: null, now })).toBe('skip')
+    it('reloads a visible, idle page that is not being written in', () => {
+        expect(decideIdleShellReload(base)).toEqual({ action: 'reload' })
+    })
+
+    it('waits instead of giving up when the page is writing, hidden, or was just active', () => {
+        expect(decideIdleShellReload({ ...base, composing: true }))
+            .toEqual({ action: 'wait', delayMs: SHELL_IDLE_RELOAD_RETRY_MS })
+        expect(decideIdleShellReload({ ...base, visibility: 'hidden' }))
+            .toEqual({ action: 'wait', delayMs: SHELL_IDLE_RELOAD_RETRY_MS })
+        expect(decideIdleShellReload({ ...base, idleForMs: SHELL_IDLE_QUIET_MS - 1_000 }))
+            .toEqual({ action: 'wait', delayMs: 1_000 })
+        expect(decideIdleShellReload({ ...base, idleForMs: SHELL_IDLE_QUIET_MS }))
+            .toEqual({ action: 'reload' })
     })
 
     it('keeps the banner instead of reloading again within the cooldown', () => {
         expect(decideIdleShellReload({
-            visibility: 'visible', composing: false,
-            lastAutoReloadAt: now - SHELL_IDLE_RELOAD_COOLDOWN_MS + 1_000, now,
-        })).toBe('skip')
+            ...base,
+            lastAutoReloadAt: now - SHELL_IDLE_RELOAD_COOLDOWN_MS + 1_000,
+        })).toEqual({ action: 'cooldown' })
         expect(decideIdleShellReload({
-            visibility: 'visible', composing: false,
-            lastAutoReloadAt: now - SHELL_IDLE_RELOAD_COOLDOWN_MS - 1_000, now,
-        })).toBe('schedule')
+            ...base,
+            lastAutoReloadAt: now - SHELL_IDLE_RELOAD_COOLDOWN_MS - 1_000,
+        })).toEqual({ action: 'reload' })
     })
 })
 
@@ -132,7 +150,7 @@ describe('the activated worker and its pages', () => {
             },
             navigate(url) {
                 navigations.push(`${id} → ${url}`)
-                return Promise.resolve()
+                return Promise.resolve({ id })
             },
         })
         const clients = [
@@ -148,5 +166,33 @@ describe('the activated worker and its pages', () => {
             'old-hidden → https://berry.example/sessions/old-hidden',
         ])
         expect(told).toEqual(['old-visible'])
+    })
+
+    it('tells a hidden page instead of counting a navigation the browser refused (null or rejected)', async () => {
+        const told: string[] = []
+        const make = (id: string, outcome: 'null' | 'reject'): ShellClientLike => ({
+            id,
+            url: `https://berry.example/sessions/${id}`,
+            visibilityState: 'hidden',
+            postMessage(message) {
+                if ((message as { type: string }).type === SHELL_ACTIVATED) told.push(id)
+            },
+            navigate() {
+                return outcome === 'null'
+                    ? Promise.resolve(null)
+                    : Promise.reject(new Error('Failed to navigate'))
+            },
+        })
+        const clients = [make('refused-null', 'null'), make('refused-reject', 'reject')]
+        const result = await announceActivatedShell({
+            clients: { matchAll: async () => clients },
+            entry: NEW,
+            answerWaitMs: 20,
+        })
+        // Both are pages of this protocol (they answer nothing without a port here, so they
+        // read as unanswered hidden pages and are routed to reload). No navigation succeeded,
+        // so both are told instead.
+        expect(result).toEqual({ reloaded: 0, told: 2 })
+        expect(told.sort()).toEqual(['refused-null', 'refused-reject'])
     })
 })

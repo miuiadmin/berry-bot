@@ -8,6 +8,8 @@ import {
     SHELL_ACTIVATED,
     SHELL_IDLE_RELOAD_COOLDOWN_MS,
     SHELL_IDLE_RELOAD_DELAY_MS,
+    SHELL_IDLE_RELOAD_RETRY_MS,
+    SHELL_IDLE_QUIET_MS,
     SHELL_PING,
     SHELL_PONG,
     type ShellMessage,
@@ -63,20 +65,26 @@ function shellVersionKey(stamp: ShellVersionStamp | null | undefined): string | 
     return `${sha}:${build}`
 }
 
+/** The build identity this page's own bundle carries. */
+function runningShellVersionKey(): string | null {
+    return shellVersionKey(typeof __WEB_BUILD__ !== 'undefined' ? __WEB_BUILD__ : null)
+}
+
 export function setupShellVersionUpdateChecks(
     registration: ServiceWorkerRegistration,
     options: {
         fetchFn?: typeof fetch
         intervalMs?: number
         runningStamp?: ShellVersionStamp | null
+        /** Called once per newly seen server build when this page runs another one. */
+        onShellChanged?: () => void
     } = {},
 ): () => void {
-    const runningKey = shellVersionKey(
-        options.runningStamp !== undefined
-            ? options.runningStamp
-            : (typeof __WEB_BUILD__ !== 'undefined' ? __WEB_BUILD__ : null)
-    )
+    const runningKey = options.runningStamp !== undefined
+        ? shellVersionKey(options.runningStamp)
+        : runningShellVersionKey()
     let lastSeenKey: string | null = null
+    let offeredKey: string | null = null
     let checking = false
     const check = async () => {
         if (checking || !runningKey) return
@@ -86,14 +94,24 @@ export function setupShellVersionUpdateChecks(
             if (!result.ok) return
             const serverKey = shellVersionKey(result.stamp)
             if (!serverKey || serverKey === lastSeenKey) return
-            lastSeenKey = serverKey
             if (serverKey !== runningKey) {
+                // The hub serves a build this page does not run. The worker may be a
+                // new generation that activated while the page was hidden (its
+                // navigation silently did not happen, and no ping reaches the page
+                // afterwards), so the server stamp itself asks the page the same way
+                // the worker's activation message does. Offered once per build; if the
+                // worker update fails, the next poll still retries it.
+                if (offeredKey !== serverKey) {
+                    offeredKey = serverKey
+                    options.onShellChanged?.()
+                }
                 try {
                     await Promise.resolve(registration.update())
                 } catch {
-                    // Best effort; the next poll retries.
+                    return
                 }
             }
+            lastSeenKey = serverKey
         } finally {
             checking = false
         }
@@ -111,8 +129,25 @@ export function setupShellVersionUpdateChecks(
 }
 /** sessionStorage stamp of the last idle auto-reload: one per ten minutes per tab. */
 const SHELL_IDLE_RELOAD_STORAGE_KEY = 'berry:shell-idle-reload-at'
-/** After the timer fires, wait for this much quiet before reloading a visible page. */
-const SHELL_IDLE_QUIET_MS = 8_000
+
+function readLastIdleReloadAt(): number | null {
+    try {
+        const raw = sessionStorage.getItem(SHELL_IDLE_RELOAD_STORAGE_KEY)
+        if (!raw) return null
+        const at = Number(raw)
+        return Number.isFinite(at) && at > 0 ? at : null
+    } catch {
+        return null
+    }
+}
+
+function writeLastIdleReloadAt(at: number): void {
+    try {
+        sessionStorage.setItem(SHELL_IDLE_RELOAD_STORAGE_KEY, String(at))
+    } catch {
+        // Private mode: the reload still runs; only the cooldown is lost.
+    }
+}
 
 async function notifyWaitingServiceWorkerSkipWaiting(): Promise<void> {
     try {
@@ -232,6 +267,67 @@ export function usePwaUpdate() {
     const registrationRef = useRef<ServiceWorkerRegistration | null>(null)
     const idleReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const lastUserActivityRef = useRef(0)
+    const attemptIdleReloadRef = useRef<() => void>(() => {})
+
+    const scheduleIdleReload = useCallback((delayMs: number) => {
+        if (idleReloadTimerRef.current !== null) {
+            clearTimeout(idleReloadTimerRef.current)
+        }
+        idleReloadTimerRef.current = setTimeout(() => {
+            idleReloadTimerRef.current = null
+            attemptIdleReloadRef.current()
+        }, delayMs)
+    }, [])
+
+    const attemptIdleReload = useCallback((): void => {
+        const now = Date.now()
+        const decision = decideIdleShellReload({
+            visibility: document.visibilityState,
+            composing: personIsComposing(),
+            idleForMs: lastUserActivityRef.current > 0 ? now - lastUserActivityRef.current : null,
+            lastAutoReloadAt: readLastIdleReloadAt(),
+            now,
+        })
+        if (decision.action === 'wait') {
+            // Composing, hidden or still active: try again shortly rather than
+            // dropping the update for the lifetime of the tab.
+            scheduleIdleReload(decision.delayMs)
+            return
+        }
+        if (decision.action === 'cooldown') return
+        writeLastIdleReloadAt(now)
+        recordReloadDiagnostic('shell-idle-auto')
+        void flushWebDiagnostics(true)
+        window.location.reload()
+    }, [scheduleIdleReload])
+
+    useEffect(() => {
+        attemptIdleReloadRef.current = attemptIdleReload
+    }, [attemptIdleReload])
+
+    /**
+     * Offer the new shell to this page. A hidden page reloads at once (nobody is
+     * reading it); a visible page shows the banner, and an automatic offer (from
+     * the worker or the version poll) also schedules an idle reload unless this
+     * tab already auto-reloaded inside the cooldown.
+     */
+    const offerShellUpdate = useCallback((
+        source: 'activated' | 'version',
+        options: { autoReload?: boolean } = {},
+    ): void => {
+        const autoReload = options.autoReload !== false
+        if (autoReload && document.visibilityState === 'hidden') {
+            recordReloadDiagnostic(source === 'version' ? 'shell-version-hidden' : 'shell-activated')
+            void flushWebDiagnostics(true)
+            window.location.reload()
+            return
+        }
+        setNeedRefresh(true)
+        if (!autoReload) return
+        const last = readLastIdleReloadAt()
+        if (last !== null && Date.now() - last < SHELL_IDLE_RELOAD_COOLDOWN_MS) return
+        scheduleIdleReload(SHELL_IDLE_RELOAD_DELAY_MS)
+    }, [scheduleIdleReload])
 
     // Reading without touching anything still counts as idle; scrolling,
     // touching or typing postpones the idle shell reload while it lasts.
@@ -265,7 +361,16 @@ export function usePwaUpdate() {
                 }
 
                 cleanupRef.current = setupRegistrationUpdateChecks(registration)
-                versionCleanupRef.current = setupShellVersionUpdateChecks(registration)
+                versionCleanupRef.current = setupShellVersionUpdateChecks(registration, {
+                    onShellChanged: () => {
+                        recordShellUpdateDiagnostic({
+                            action: 'version-changed',
+                            visibility: document.visibilityState,
+                            composing: personIsComposing(),
+                        })
+                        offerShellUpdate('version')
+                    },
+                })
             },
             onRegisterError(error) {
                 console.error('SW registration error:', error)
@@ -282,7 +387,7 @@ export function usePwaUpdate() {
             updateSWRef.current = null
             registrationRef.current = null
         }
-    }, [])
+    }, [offerShellUpdate])
 
     // A worker of a new generation takes its pages over as soon as it is
     // installed (sw.ts), asks each which shell it runs, and tells the ones on
@@ -321,61 +426,32 @@ export function usePwaUpdate() {
                 void flushWebDiagnostics(true)
                 window.location.reload()
             } else if (reaction === 'ask') {
-                setNeedRefresh(true)
-                const readLastIdleReloadAt = (): number | null => {
-                    try {
-                        const raw = sessionStorage.getItem(SHELL_IDLE_RELOAD_STORAGE_KEY)
-                        if (!raw) return null
-                        const at = Number(raw)
-                        return Number.isFinite(at) && at > 0 ? at : null
-                    } catch {
-                        return null
-                    }
-                }
-                if (decideIdleShellReload({
-                    visibility,
-                    composing,
-                    lastAutoReloadAt: readLastIdleReloadAt(),
-                    now: Date.now(),
-                }) === 'schedule') {
-                    if (idleReloadTimerRef.current !== null) {
-                        clearTimeout(idleReloadTimerRef.current)
-                    }
-                    const attemptIdleReload = (): void => {
-                        idleReloadTimerRef.current = null
-                        if (document.visibilityState === 'visible') {
-                            if (personIsComposing()) return
-                            const idleFor = Date.now() - lastUserActivityRef.current
-                            if (lastUserActivityRef.current > 0 && idleFor < SHELL_IDLE_QUIET_MS) {
-                                idleReloadTimerRef.current = setTimeout(attemptIdleReload, SHELL_IDLE_QUIET_MS - idleFor)
-                                return
-                            }
-                        }
-                        const now = Date.now()
-                        const last = readLastIdleReloadAt()
-                        if (last !== null && now - last < SHELL_IDLE_RELOAD_COOLDOWN_MS) return
-                        try {
-                            sessionStorage.setItem(SHELL_IDLE_RELOAD_STORAGE_KEY, String(now))
-                        } catch {
-                            // Private mode: the reload still runs; only the cooldown is lost.
-                        }
-                        recordReloadDiagnostic('shell-idle-auto')
-                        void flushWebDiagnostics(true)
-                        window.location.reload()
-                    }
-                    idleReloadTimerRef.current = setTimeout(attemptIdleReload, SHELL_IDLE_RELOAD_DELAY_MS)
-                }
+                offerShellUpdate('activated')
             }
         }
         worker.addEventListener('message', onMessage)
         return () => {
             worker.removeEventListener('message', onMessage)
+        }
+    }, [offerShellUpdate])
+
+    // A reload attempt that was waiting (hidden, composing, or recent activity) is
+    // tried as soon as the page is back in view instead of waiting for the next retry tick.
+    useEffect(() => {
+        const onVisibility = () => {
+            if (document.visibilityState === 'visible' && idleReloadTimerRef.current !== null) {
+                scheduleIdleReload(0)
+            }
+        }
+        document.addEventListener('visibilitychange', onVisibility)
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibility)
             if (idleReloadTimerRef.current !== null) {
                 clearTimeout(idleReloadTimerRef.current)
                 idleReloadTimerRef.current = null
             }
         }
-    }, [])
+    }, [scheduleIdleReload])
 
     const reload = useCallback(() => {
         if (idleReloadTimerRef.current !== null) {
@@ -395,25 +471,36 @@ export function usePwaUpdate() {
      * Asks the browser whether the hub has a build newer than this page — now,
      * rather than at the next hourly check.
      *
-     * The deploy this page is for ends with a `systemctl restart`, and "did it
-     * take?" is a question nobody could answer from the page: the interval is an
-     * hour and there is no other way in (2026-12-11 audit, W4). A found update
-     * reaches the page through `needRefresh` as any other does, so this only
-     * needs to say whether one was found. Best-effort: a browser without a
-     * registration, or an update that could not be asked for, answers `false`
-     * rather than throwing into a settings page.
+     * A found update reaches the page through `needRefresh` as any other does.
+     * When a new worker is already active there is no `waiting` entry to report
+     * even though this page still runs the previous shell (it activated while
+     * the tab was hidden), so the hub's `/version.json` build stamp is checked
+     * as well. Best-effort: a browser without a registration, or an update that
+     * could not be asked for, answers `false` rather than throwing into a
+     * settings page.
      */
     const checkForUpdate = useCallback(async (): Promise<boolean> => {
         const registration = registrationRef.current
             ?? await navigator.serviceWorker?.getRegistration?.().catch(() => undefined)
-        if (!registration) return false
-        try {
-            await registration.update()
-            return registration.waiting !== null || registration.installing !== null
-        } catch {
-            return false
+        let found = false
+        if (registration) {
+            try {
+                await registration.update()
+                found = registration.waiting !== null || registration.installing !== null
+            } catch {
+                found = false
+            }
         }
-    }, [])
+        if (!found) {
+            const runningKey = runningShellVersionKey()
+            const version = await fetchShellVersion()
+            if (runningKey && version.ok && shellVersionKey(version.stamp) !== runningKey) {
+                found = true
+                offerShellUpdate('version', { autoReload: false })
+            }
+        }
+        return found
+    }, [offerShellUpdate])
 
     return { needRefresh, reload, checkForUpdate, clearCachesAndReload }
 }

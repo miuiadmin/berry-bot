@@ -315,6 +315,35 @@ describe('usePwaUpdate', () => {
 
         vi.useRealTimers()
     })
+
+    it('offers the new shell when /version.json reports another build while the new worker is already active', async () => {
+        const originalFetch = globalThis.fetch
+        globalThis.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({ gitSha: 'newsha', buildNumber: 2 }),
+        }) as unknown as typeof fetch
+        try {
+            const registration = {
+                update: vi.fn().mockResolvedValue(undefined),
+                waiting: null,
+                installing: null,
+            } as unknown as ServiceWorkerRegistration
+            const { result } = renderHook(() => usePwaUpdate())
+
+            act(() => {
+                capturedOptions.onRegistered?.(registration)
+            })
+            // No waiting worker exists (it already activated while the page was hidden),
+            // yet the server serves a build this page does not run: the banner comes up.
+            await vi.waitFor(() => expect(result.current.needRefresh).toBe(true))
+
+            await act(async () => {
+                expect(await result.current.checkForUpdate()).toBe(true)
+            })
+        } finally {
+            globalThis.fetch = originalFetch
+        }
+    })
 })
 
 describe('setupShellVersionUpdateChecks', () => {
@@ -349,5 +378,33 @@ describe('setupShellVersionUpdateChecks', () => {
         await Promise.resolve()
         expect(registration.update).not.toHaveBeenCalled()
         cleanup()
+    })
+
+    it('offers each new server build once and retries a failed worker update on the next poll', async () => {
+        const update = vi.fn()
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValue(undefined)
+        const registration = { update } as unknown as ServiceWorkerRegistration
+        const fetchFn = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({ gitSha: 'news1234', buildNumber: 99 }),
+        })
+        const onShellChanged = vi.fn()
+        const cleanup = setupShellVersionUpdateChecks(registration, {
+            fetchFn: fetchFn as unknown as typeof fetch,
+            runningStamp: { gitSha: 'old12345', buildNumber: 98 },
+            intervalMs: 20,
+            onShellChanged,
+        })
+        try {
+            // The first update failed: the next poll sees the same build again, does not
+            // offer it a second time, and retries the worker update until it succeeds.
+            await vi.waitFor(() => expect(update.mock.calls.length).toBeGreaterThanOrEqual(2))
+            await new Promise((resolve) => setTimeout(resolve, 60))
+            expect(update.mock.calls.length).toBe(2)
+            expect(onShellChanged).toHaveBeenCalledTimes(1)
+        } finally {
+            cleanup()
+        }
     })
 })
