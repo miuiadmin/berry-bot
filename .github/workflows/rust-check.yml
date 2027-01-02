@@ -89,6 +89,7 @@ jobs:
                   bash rust/scripts/build-wasm-pkg.sh --ensure
                   bash rust/scripts/check-wasm-fresh.sh
                   bash rust/scripts/check-wasm-size.sh
+                  bash rust/scripts/check-wasm-symbols.sh
             # 迁移只增不改的历史检查（K3-6）：相对 HEAD^1 没有已提交的迁移被修改/删除/改名；自带自检。
             - name: migrations are add-only (committed migration files unmodified)
               run: |

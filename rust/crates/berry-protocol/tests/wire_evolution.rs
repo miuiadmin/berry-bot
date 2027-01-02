@@ -179,3 +179,43 @@ fn usage_payloads_decode_from_the_shape_providers_wrote_and_stay_that_shape() {
     assert_eq!(wire["utilization"], "high");
     assert_eq!(wire["window"], "5h");
 }
+
+/// W1-02 wire budget: a minimal `message.delta` envelope (required fields only,
+/// no null padding) stays within 300 bytes.
+#[test]
+fn minimal_message_delta_event_stays_within_300_bytes() {
+    let mut event = BerryEvent::new(
+        "e1",
+        "s1",
+        Channel::Transcript,
+        BerryEventPayload::MessageDelta {
+            stream: berry_protocol::StreamRef {
+                stream_id: "st1".into(),
+                kind: berry_protocol::StreamKind::Text,
+            },
+            offset: 0,
+            delta: "hi".into(),
+            revision: None,
+        },
+    );
+    event.epoch = Some(1);
+    event.seq = Some(2);
+    event.timestamp = 1_700_000_000_000;
+    event.origin = Some(Origin::Live);
+    let json = serde_json::to_string(&event).unwrap();
+    assert!(
+        json.len() <= 300,
+        "minimal message.delta event is {} bytes (> 300): {json}",
+        json.len()
+    );
+    assert!(
+        !json.contains("null"),
+        "wire event must not carry null padding: {json}"
+    );
+    // Round-trips through the typed decoder and the payload's hand parser.
+    let decoded: BerryEvent = serde_json::from_str(&json).unwrap();
+    assert!(matches!(
+        decoded.payload,
+        BerryEventPayload::MessageDelta { offset: 0, .. }
+    ));
+}

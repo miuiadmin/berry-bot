@@ -1,12 +1,24 @@
 //! W1-07 Presenter exports for the browser (`wasm-bindgen`): the six pure
-//! Rust presenters plus a stateful incremental `TimelinePresenterWasm` that
-//! streams [`TimelinePatch`] JSON instead of whole session trees.
+//! Rust presenters over the live [`crate::client::BerryClientWasm`] state plus
+//! a stateful incremental `TimelinePresenterWasm` that streams
+//! [`TimelinePatch`] JSON instead of whole session trees.
+//!
+//! Only the presenters the browser shell actually consumes are exported:
+//! per-session views (`timelineModelJson` / `interactionJson` / `composerJson`
+//! / `draftsOutboxJson` / `turnViewJson` on `BerryClientWasm`), the sidebar
+//! view, and the streaming `TimelinePresenterWasm`. All per-session presenters
+//! read the live `SessionView` directly from Rust state — no `SessionView`
+//! JSON round-trip and no `Deserialize` for `SessionView`/`StateChange` in the
+//! Wasm artifact (W1-02/W1-07 size budget). The native `PushDecoder` lives in
+//! the native layer; DeepLink routing stays available as `pushRouteJson`.
 
 use std::sync::Mutex;
 
 use berry_client_core::presenters::api;
-use berry_client_core::{SessionView, TimelineRenderModel};
+use berry_client_core::{BerryClient, TimelineRenderModel};
 use wasm_bindgen::prelude::*;
+
+use crate::client::BerryClientWasm;
 
 fn js_err(err: impl ToString) -> JsValue {
     JsValue::from_str(&err.to_string())
@@ -16,11 +28,15 @@ fn encode<T: serde::Serialize>(value: &T) -> Result<String, JsValue> {
     serde_json::to_string(value).map_err(js_err)
 }
 
-/// Stateful incremental timeline presenter: construct from the session's
-/// initial `SessionView` JSON, then call `apply(sessionViewJson, changesJson)`
-/// after each reducer step.
+/// Stateful incremental timeline presenter bound to one live session of a
+/// `BerryClientWasm`. Construct it with the client and session id, then call
+/// `apply(changesJson)` after each reducer step (the `state_changes` payload
+/// emitted by the client listener) to receive the incremental `TimelinePatch`
+/// JSON.
 #[wasm_bindgen]
 pub struct TimelinePresenterWasm {
+    client: BerryClient,
+    session_id: String,
     inner: Mutex<TimelineRenderModel>,
 }
 
@@ -28,23 +44,32 @@ pub struct TimelinePresenterWasm {
 impl TimelinePresenterWasm {
     #[wasm_bindgen(constructor)]
     pub fn new(
-        session_view_json: &str,
+        client: &BerryClientWasm,
+        session_id: &str,
         max_rows: Option<u32>,
     ) -> Result<TimelinePresenterWasm, JsValue> {
-        let view: SessionView = serde_json::from_str(session_view_json).map_err(js_err)?;
+        let client = client.inner_client();
+        let view = client
+            .try_session_view(session_id)
+            .ok_or_else(|| JsValue::from_str(&format!("unknown session: {session_id}")))?;
+        let model = TimelineRenderModel::from_view(&view, max_rows.map(|rows| rows as usize));
         Ok(TimelinePresenterWasm {
-            inner: Mutex::new(TimelineRenderModel::from_view(
-                &view,
-                max_rows.map(|rows| rows as usize),
-            )),
+            client,
+            session_id: session_id.to_string(),
+            inner: Mutex::new(model),
         })
     }
 
-    /// Apply one reducer step and return the incremental `TimelinePatch` JSON.
-    pub fn apply(&self, session_view_json: &str, changes_json: &str) -> Result<String, JsValue> {
+    /// Apply one reducer step's `StateChange[]` JSON and return the
+    /// incremental `TimelinePatch` JSON.
+    pub fn apply(&self, changes_json: &str) -> Result<String, JsValue> {
+        let changes = api::parse_change_events(changes_json).map_err(js_err)?;
+        let view = self
+            .client
+            .try_session_view(&self.session_id)
+            .ok_or_else(|| JsValue::from_str(&format!("unknown session: {}", self.session_id)))?;
         let mut model = self.inner.lock().map_err(js_err)?;
-        let patch = api::timeline_patch_step(&mut model, session_view_json, changes_json)
-            .map_err(js_err)?;
+        let patch = model.apply_change_events(&view, &changes);
         encode(&patch)
     }
 
@@ -67,70 +92,10 @@ pub fn presenter_contract_version() -> u32 {
     berry_client_core::presenters::PRESENTER_CONTRACT_VERSION
 }
 
-/// Full `TimelineRenderModel` JSON for a `SessionView` JSON.
-#[wasm_bindgen(js_name = timelineModelJson)]
-pub fn timeline_model_json(
-    session_view_json: &str,
-    max_rows: Option<u32>,
-) -> Result<String, JsValue> {
-    api::timeline_model_json(session_view_json, max_rows.map(|rows| rows as usize)).map_err(js_err)
-}
-
 /// `SidebarViewModel` JSON from `SidebarSessionRow[]` + optional `SidebarParams`.
 #[wasm_bindgen(js_name = sidebarViewJson)]
 pub fn sidebar_view_json(rows_json: &str, params_json: Option<String>) -> Result<String, JsValue> {
     api::sidebar_view_json(rows_json, params_json.as_deref()).map_err(js_err)
-}
-
-/// `ComposerCapabilityModel` JSON from a `SessionView` + optional model catalog
-/// + optional agent capabilities.
-#[wasm_bindgen(js_name = composerViewJson)]
-pub fn composer_view_json(
-    session_view_json: &str,
-    models_json: Option<String>,
-    capabilities_json: Option<String>,
-) -> Result<String, JsValue> {
-    api::composer_view_json(
-        session_view_json,
-        models_json.as_deref(),
-        capabilities_json.as_deref(),
-    )
-    .map_err(js_err)
-}
-
-/// `InteractionPresenter` JSON from a `SessionView`.
-#[wasm_bindgen(js_name = interactionViewJson)]
-pub fn interaction_view_json(session_view_json: &str) -> Result<String, JsValue> {
-    api::interaction_view_json(session_view_json).map_err(js_err)
-}
-
-/// `DraftsOutboxPresenter` JSON from a `SessionView` + optional drafts/outbox.
-#[wasm_bindgen(js_name = draftsOutboxJson)]
-pub fn drafts_outbox_json(
-    session_view_json: &str,
-    drafts_json: Option<String>,
-    outbox_json: Option<String>,
-    now: Option<f64>,
-) -> Result<String, JsValue> {
-    api::drafts_outbox_json(
-        session_view_json,
-        drafts_json.as_deref(),
-        outbox_json.as_deref(),
-        now.map(|value| value as i64),
-    )
-    .map_err(js_err)
-}
-
-/// `TurnView` / `PromptWaitView` JSON from a `SessionView`.
-#[wasm_bindgen(js_name = turnViewJson)]
-pub fn turn_view_json(session_view_json: &str, now: Option<f64>) -> Result<String, JsValue> {
-    api::turn_view_json(session_view_json, now.map(|value| value as i64)).map_err(js_err)
-}
-
-/// Decode one `berry-push-v1` envelope: `{payload, route}` JSON.
-#[wasm_bindgen(js_name = pushDecodeJson)]
-pub fn push_decode_json(key_base64: &str, envelope_base64: &str) -> Result<String, JsValue> {
-    api::push_decode_json(key_base64, envelope_base64).map_err(js_err)
 }
 
 /// Route a DeepLink URL (optional session/request fallbacks).

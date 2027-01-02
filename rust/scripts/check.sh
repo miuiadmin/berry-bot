@@ -153,6 +153,11 @@ if ! bash "$SCRIPT_DIR/check-wasm-size.sh"; then
     echo "FAIL: browser wasm 产物超过 D10 体积预算（见 rust/scripts/check-wasm-size.sh）。" >&2
     exit 1
 fi
+if ! bash "$SCRIPT_DIR/check-wasm-symbols.sh"; then
+    echo "" >&2
+    echo "FAIL: browser wasm 符号预算门禁未通过（见 rust/scripts/check-wasm-symbols.sh）。" >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # 4d. hub-sla offline fixtures（healthy / slow / missing-sample / leading-space）

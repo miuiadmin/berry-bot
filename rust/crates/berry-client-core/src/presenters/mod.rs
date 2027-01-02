@@ -63,8 +63,8 @@ pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
 
 /// Stable hash of any serializable presenter payload (`16` hex chars).
 pub fn stable_hash<T: Serialize>(value: &T) -> String {
-    let bytes = serde_json::to_vec(value).unwrap_or_default();
-    format!("{:016x}", fnv1a64(&bytes))
+    let text = serde_json::to_string(value).unwrap_or_default();
+    format!("{:016x}", fnv1a64(text.as_bytes()))
 }
 
 /// Serialize a presenter payload as compact JSON.

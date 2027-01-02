@@ -13,9 +13,11 @@ use std::future::Future;
 
 use berry_client_core::rest::SessionListQuery;
 use berry_client_core::{
-    BerryClient, BerryClientConfig, ClientError, ClientNotification, PromptAck,
+    BerryClient, BerryClientConfig, ClientError, ClientNotification, ComposerCapabilityModel,
+    DraftsOutboxPresenter, OutboxEntry, PromptAck,
 };
-use berry_protocol::{AttachmentRef, EventCursor};
+use berry_protocol::flavors::AgentCapabilities;
+use berry_protocol::{AttachmentRef, DraftDto, EventCursor, ModelInfo};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -60,6 +62,26 @@ fn parse_optional<T: DeserializeOwned>(
         None => Ok(None),
         Some(text) if text.trim().is_empty() || text.trim() == "null" => Ok(None),
         Some(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|err| JsValue::from_str(&format!("invalid {what}: {err}"))),
+    }
+}
+
+fn parse_json_list<T: DeserializeOwned>(raw: Option<&str>, what: &str) -> Result<Vec<T>, JsValue> {
+    match raw.map(str::trim) {
+        None | Some("") | Some("null") => Ok(Vec::new()),
+        Some(text) => serde_json::from_str(text)
+            .map_err(|err| JsValue::from_str(&format!("invalid {what}: {err}"))),
+    }
+}
+
+fn parse_json_optional<T: DeserializeOwned>(
+    raw: Option<&str>,
+    what: &str,
+) -> Result<Option<T>, JsValue> {
+    match raw.map(str::trim) {
+        None | Some("") | Some("null") => Ok(None),
+        Some(text) => serde_json::from_str(text)
             .map(Some)
             .map_err(|err| JsValue::from_str(&format!("invalid {what}: {err}"))),
     }
@@ -123,6 +145,12 @@ pub struct BerryClientWasm {
 
 #[wasm_bindgen]
 impl BerryClientWasm {
+    /// Shared handle to the underlying client (used by the stateful
+    /// `TimelinePresenterWasm` without exposing it to JS).
+    pub(crate) fn inner_client(&self) -> BerryClient {
+        self.client.clone()
+    }
+
     #[wasm_bindgen(constructor)]
     pub fn new(config_json: &str) -> Result<BerryClientWasm, JsValue> {
         let config: BerryClientConfig = parse_required(config_json, "BerryClientConfig")?;
@@ -256,15 +284,13 @@ impl BerryClientWasm {
         let Some(view) = self.client.try_session_view(session_id) else {
             return Ok(None);
         };
-        let view_json = serde_json::to_string(&view)
-            .map_err(|err| JsValue::from_str(&format!("cannot encode view: {err}")))?;
-        berry_client_core::presenters::api::composer_view_json(
-            &view_json,
-            models_json.as_deref(),
-            capabilities_json.as_deref(),
-        )
-        .map(Some)
-        .map_err(|err| JsValue::from_str(&err))
+        let models: Vec<ModelInfo> = parse_json_list(models_json.as_deref(), "ModelInfo[]")?;
+        let capabilities: Option<AgentCapabilities> =
+            parse_json_optional(capabilities_json.as_deref(), "AgentCapabilities")?;
+        let model = ComposerCapabilityModel::from_view(&view, &models, capabilities.as_ref());
+        serde_json::to_string(&model)
+            .map(Some)
+            .map_err(|err| JsValue::from_str(&format!("cannot encode composer: {err}")))
     }
 
     /// `TurnView` / `PromptWaitView` JSON for one session.
@@ -297,16 +323,13 @@ impl BerryClientWasm {
         let Some(view) = self.client.try_session_view(session_id) else {
             return Ok(None);
         };
-        let view_json = serde_json::to_string(&view)
-            .map_err(|err| JsValue::from_str(&format!("cannot encode view: {err}")))?;
-        berry_client_core::presenters::api::drafts_outbox_json(
-            &view_json,
-            drafts_json.as_deref(),
-            outbox_json.as_deref(),
-            now.map(|value| value as i64),
-        )
-        .map(Some)
-        .map_err(|err| JsValue::from_str(&err))
+        let drafts: Vec<DraftDto> = parse_json_list(drafts_json.as_deref(), "DraftDto[]")?;
+        let outbox: Vec<OutboxEntry> = parse_json_list(outbox_json.as_deref(), "OutboxEntry[]")?;
+        let presenter =
+            DraftsOutboxPresenter::from_view(&view, &drafts, &outbox, now.map(|v| v as i64));
+        serde_json::to_string(&presenter)
+            .map(Some)
+            .map_err(|err| JsValue::from_str(&format!("cannot encode drafts/outbox: {err}")))
     }
 
     /// Query sessions with filter/cursor options (`SessionListQuery` JSON).

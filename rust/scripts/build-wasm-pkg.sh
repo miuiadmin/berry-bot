@@ -94,6 +94,9 @@ cargo build -p berry-client-wasm --target wasm32-unknown-unknown --profile wasm-
 TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 WASM="$TARGET_DIR/wasm32-unknown-unknown/wasm-release/berry_client_wasm.wasm"
 [ -f "$WASM" ] || die "构建后找不到 $WASM"
+# W1-02/W1-07 符号预算（ContentDeserializer=0 / 无 SessionView+StateChange 反序列化 /
+# 无 PushDecoder / 单 Presenter 预算）在 bindgen 前去 name 段之前核验。
+bash "$ROOT/rust/scripts/check-wasm-symbols.sh" --wasm "$WASM"
 
 if [ "$MODE" = verify ]; then
   OUT="$(mktemp -d "${TMPDIR:-/tmp}/berry-wasm-verify-XXXXXX")"

@@ -34,6 +34,73 @@ use crate::state::{
 };
 use crate::view::SessionView;
 
+/// Lightweight projection of one reducer [`StateChange`] that the incremental
+/// timeline patch actually reacts to.
+///
+/// Keeping this separate from `StateChange` means the Wasm shell can feed
+/// `StateChange[]` JSON through a tiny hand-written scanner instead of
+/// deserializing the whole ~50-variant enum (and its nested records) into
+/// Wasm (W1-02/W1-07 size budget).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TimelineChange {
+    NeedsResync {
+        reason: String,
+    },
+    StreamDelta {
+        stream_id: String,
+        offset: u64,
+        delta: String,
+        revision: u64,
+    },
+    ToolUpdated {
+        call_id: String,
+    },
+    UsageChanged,
+    RateLimitChanged {
+        info: Value,
+    },
+    UsageRoundSummary {
+        summary: Value,
+    },
+    StreamDesync,
+    Other,
+}
+
+impl TimelineChange {
+    /// Project a typed reducer change into the minimal signal.
+    pub fn from_state_change(change: &StateChange) -> Self {
+        match change {
+            StateChange::NeedsResync { reason, .. } => Self::NeedsResync {
+                reason: reason.clone(),
+            },
+            StateChange::StreamDelta {
+                stream_id,
+                offset,
+                delta,
+                revision,
+                ..
+            } => Self::StreamDelta {
+                stream_id: stream_id.clone(),
+                offset: *offset,
+                delta: delta.clone(),
+                revision: *revision,
+            },
+            StateChange::ToolUpdated { call_id, .. } => Self::ToolUpdated {
+                call_id: call_id.clone(),
+            },
+            StateChange::UsageChanged { .. } => Self::UsageChanged,
+            StateChange::RateLimitChanged { info, .. } => {
+                Self::RateLimitChanged { info: info.clone() }
+            }
+            StateChange::UsageRoundSummary { summary, .. } => Self::UsageRoundSummary {
+                summary: summary.clone(),
+            },
+            StateChange::StreamDesync { .. } => Self::StreamDesync,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// Contract version of the `RenderItem[]` payload.
 pub const TIMELINE_RENDER_CONTRACT: u32 = 1;
 
@@ -144,14 +211,19 @@ pub fn row_hash_of(item: &RenderItem) -> String {
     super::stable_hash(&copy)
 }
 
+// Reuse the same compact JSON serializer already instantiated for the wire
+// types (instead of adding a second serde_json `Value` serializer per record
+// type); the parsed `Value` is byte-identical.
 fn json_value<T: Serialize>(value: &T) -> Option<Value> {
-    serde_json::to_value(value).ok()
+    serde_json::to_string(value)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
 }
 
 fn enum_wire<T: Serialize>(value: &T) -> Option<String> {
-    serde_json::to_value(value)
+    serde_json::to_string(value)
         .ok()
-        .and_then(|value| value.as_str().map(str::to_string))
+        .map(|text| text.trim_matches('"').to_string())
 }
 
 fn value_text(value: &Value) -> Option<String> {
@@ -773,6 +845,20 @@ impl TimelineRenderModel {
     /// Apply the reducer's changes (against the already-updated `view`) and
     /// return only what changed. Never resends unchanged rows.
     pub fn apply_changes(&mut self, view: &SessionView, changes: &[StateChange]) -> TimelinePatch {
+        let events: Vec<TimelineChange> = changes
+            .iter()
+            .map(TimelineChange::from_state_change)
+            .collect();
+        self.apply_change_events(view, &events)
+    }
+
+    /// Apply lightweight change signals (see [`TimelineChange`]). Used by the
+    /// Wasm shell with a hand-parsed `StateChange[]` stream.
+    pub fn apply_change_events(
+        &mut self,
+        view: &SessionView,
+        changes: &[TimelineChange],
+    ) -> TimelinePatch {
         if changes.is_empty() {
             self.sync_meta(view);
             return self.empty_patch();
@@ -798,15 +884,14 @@ impl TimelineRenderModel {
 
         for change in changes {
             match change {
-                StateChange::NeedsResync { reason, .. } => {
+                TimelineChange::NeedsResync { reason } => {
                     resync_reason = Some(reason.clone());
                 }
-                StateChange::StreamDelta {
+                TimelineChange::StreamDelta {
                     stream_id,
                     offset,
                     delta,
                     revision,
-                    ..
                 } => {
                     if let Some(index) = self.rows.iter().position(|row| {
                         row.streaming && row.stream_id.as_deref() == Some(stream_id)
@@ -829,23 +914,23 @@ impl TimelineRenderModel {
                         dirty = true;
                     }
                 }
-                StateChange::ToolUpdated { call_id, .. } => {
+                TimelineChange::ToolUpdated { call_id } => {
                     tool_changed.insert(call_id.clone());
                     dirty = true;
                 }
-                StateChange::UsageChanged { .. } => {
+                TimelineChange::UsageChanged => {
                     usage_touched = true;
                 }
-                StateChange::RateLimitChanged { info, .. } => {
+                TimelineChange::RateLimitChanged { info } => {
                     rate_limit_update = Some(info.clone());
                 }
-                StateChange::UsageRoundSummary { summary, .. } => {
+                TimelineChange::UsageRoundSummary { summary } => {
                     round_summary_update = Some(summary.clone());
                 }
-                StateChange::StreamDesync { .. } => {
+                TimelineChange::StreamDesync => {
                     dirty = true;
                 }
-                _ => {
+                TimelineChange::Other => {
                     dirty = true;
                 }
             }
