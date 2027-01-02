@@ -534,6 +534,8 @@ interface CoreSessionSource {
     suspend fun snapshotJson(): String
     suspend fun sessionViewJson(sessionId: String): String?
     suspend fun syncFromSnapshotLightJson(sessionId: String): String
+    /** Flush the core's whole state into its SQLite store (background / teardown). */
+    suspend fun savePersistedState() {}
 }
 
 /** [CoreSessionSource] over a [BerryCoreClient]. */
@@ -560,6 +562,8 @@ class BerryCoreSessionSource(private val client: BerryCoreClient) : CoreSessionS
 
     override suspend fun syncFromSnapshotLightJson(sessionId: String): String =
         client.syncFromSnapshotLightJson(sessionId)
+
+    override suspend fun savePersistedState() = client.savePersistedState()
 }
 
 

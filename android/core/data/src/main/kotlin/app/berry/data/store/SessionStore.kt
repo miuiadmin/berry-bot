@@ -205,6 +205,25 @@ interface SessionDetailStore : SessionListStore {
     fun updateDetailLocal(sessionId: String, transform: (Session) -> Session)
 }
 
+/**
+ * The concrete hub-scoped store surface `HubGraph` exposes to the app:
+ * [SessionDetailStore] plus the list refresh status and the persistence flush
+ * the background/trim-memory paths call. Implemented by the legacy
+ * [SessionStore] and the Berry 2.2 core-backed
+ * [app.berry.data.core.CoreSessionStore] alike, so `HubGraph` can swap the
+ * implementation without the UI knowing which one is in use.
+ */
+interface SessionStoreSurface : SessionDetailStore {
+    /** Freshness of the session list's last REST snapshot. */
+    val listRefreshState: StateFlow<SessionListRefreshState>
+
+    /** Session ids whose scratchlist changed (ScratchlistStore refetches them). */
+    val scratchlistInvalidations: SharedFlow<String>
+
+    /** Writes every debounced snapshot the store still holds (background / teardown). */
+    suspend fun flushPersistence() {}
+}
+
 /** Freshness of the session list's last REST snapshot (independent of cached rows). */
 enum class SessionListRefreshState { NOT_LOADED, REFRESHING, READY, FAILED }
 
@@ -245,7 +264,7 @@ class SessionStore(
      * explicit [flushPersistence] (the background flush), not from the timer.
      */
     snapshotDebounceMs: Long = JsonSnapshotStore.DEFAULT_DEBOUNCE_MS,
-) : SessionDetailStore {
+) : SessionStoreSurface {
 
     private val snapshot: JsonSnapshotStore<List<SessionSummary>>? = snapshotDir?.let { dir ->
         JsonSnapshotStore(
@@ -260,7 +279,7 @@ class SessionStore(
     override val sessions: StateFlow<List<SessionSummary>> = _sessions.asStateFlow()
 
     private val _listRefreshState = MutableStateFlow(SessionListRefreshState.NOT_LOADED)
-    val listRefreshState: StateFlow<SessionListRefreshState> = _listRefreshState.asStateFlow()
+    override val listRefreshState: StateFlow<SessionListRefreshState> = _listRefreshState.asStateFlow()
 
     private val _details = MutableStateFlow<Map<String, Session>>(emptyMap())
     private val detailLock = Any()
@@ -287,7 +306,7 @@ class SessionStore(
      * refetches observed sessions (the web twin invalidates the React-Query
      * key in `useSSE.ts`).
      */
-    val scratchlistInvalidations: SharedFlow<String> = _scratchlistInvalidations.asSharedFlow()
+    override val scratchlistInvalidations: SharedFlow<String> = _scratchlistInvalidations.asSharedFlow()
 
     private val refreshMutex = Mutex()
     private val refreshQueued = AtomicBoolean(false)
@@ -380,7 +399,7 @@ class SessionStore(
      * restores the list as it was *before* the change (2026-12-12 audit, A: iOS has flushed from
      * `enterBackground()` all along and Android had no caller at all).
      */
-    suspend fun flushPersistence() {
+    override suspend fun flushPersistence() {
         snapshot?.flush()
     }
 

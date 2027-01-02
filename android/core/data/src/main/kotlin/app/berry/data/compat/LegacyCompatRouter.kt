@@ -13,14 +13,12 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class LegacyCompatRouter {
     private val routes: List<CompatRoute> = buildList {
-        addAll(featureRoutes)
         addAll(sessionRoutes)
         addAll(taskRoutes)
         addAll(machineFileRoutes)
         addAll(searchRoutes)
         addAll(flavorRoutes)
         addAll(machineRoutes)
-        addAll(catalogRoutes)
     }
 
     private val byMethod: Map<String, List<CompatRoute>> = routes.groupBy { it.method }

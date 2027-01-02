@@ -90,6 +90,7 @@ import app.berry.data.sse.ConnectionState
 import app.berry.data.sse.EngineEvent
 import app.berry.data.sse.OutageNotice
 import app.berry.data.sse.HubStreamEngine
+import app.berry.data.core.CoreTimelineSession
 import app.berry.data.sse.SseSubscriptionKey
 import app.berry.data.sse.SyncEventRouter
 import app.berry.data.send.AbortedSendNotice
@@ -1686,6 +1687,12 @@ class ChatViewModel internal constructor(
      * when re-entering a cached session (zero skeleton / header-ring flicker).
      */
     private val uiSnapshots: ChatUiSnapshotCache? = null,
+    /**
+     * Berry 2.2 (`2.2-W3-03`): the Rust W1-07 `TimelinePresenter` feed over
+     * UniFFI for this session (null in JVM tests / unpaired graphs). The chat
+     * consumes its `RenderItem[]` and strongly-typed incremental patches.
+     */
+    private val coreTimeline: CoreTimelineSession? = null,
     initialTarget: ChatOpenTarget? = null,
 ) {
     private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -1693,6 +1700,14 @@ class ChatViewModel internal constructor(
         runCatching { android.util.Log.w("ChatViewModel", "Uncaught coroutine failure", throwable) }
         CrashLogStore.recordNonFatal("ChatViewModel", throwable)
     }
+
+    /** `RenderItem[]` JSON derived by the Rust `TimelinePresenter` (null when no native core). */
+    internal val coreTimelineRows: StateFlow<String?> =
+        coreTimeline?.rowsJson ?: MutableStateFlow(null)
+
+    /** Full `TimelineRenderModel` JSON derived by the Rust `TimelinePresenter`. */
+    internal val coreTimelineModel: StateFlow<String?> =
+        coreTimeline?.modelJson ?: MutableStateFlow(null)
 
     // The holder's scope is a Default worker scope, NOT the coordinator's
     // executor. Share its lifetime, but serialize all history/lifecycle state

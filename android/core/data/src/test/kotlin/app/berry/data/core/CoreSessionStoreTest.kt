@@ -309,8 +309,37 @@ class CoreSessionStoreTest {
         val store = CoreSessionStore(fake, scope)
         assertEquals("Suggested title", store.suggestSessionTitle("s1"))
         assertTrue(store.titleSuggestionAvailable())
-        assertFailsWith<UnsupportedOperationException> { store.reopenSession("s1") }
-        Unit
+        fake.dtos["s1"] = baseDto("s1").let { JsonObject(it + ("status" to JsonPrimitive("archived"))) }
+        store.refresh()
+        val reopened = store.reopenSession("s1")
+        assertTrue(reopened.resumed)
+        assertEquals("active", fake.patches.last().third["status"]?.jsonPrimitive?.content)
+        assertTrue(store.sessions.value.first { it.id == "s1" }.active)
+    }
+
+    @Test
+    fun externalRefsPatchMetadataAndUpdateProjectedRows() = runBlocking {
+        val fake = fixture("s1")
+        val store = CoreSessionStore(fake, scope)
+        store.refresh()
+        store.loadSessionDetail("s1")
+        val ref = app.berry.protocol.wire.GithubPrExternalRef(
+            repo = "berry/berry",
+            number = 42,
+            url = "https://github.com/berry/berry/pull/42",
+        )
+        store.upsertExternalRef("s1", ref)
+        val upsertPatch = fake.patches.last().third["metadataPatch"] as JsonObject
+        val refs = upsertPatch["externalRefs"] as kotlinx.serialization.json.JsonArray
+        assertEquals(1, refs.size)
+        assertEquals("berry/berry", (refs[0] as JsonObject)["repo"]?.jsonPrimitive?.content)
+        assertEquals("berry/berry", store.currentDetail("s1")?.metadata?.externalRefs?.single()?.repo)
+
+        store.removePrimaryExternalRef("s1")
+        val removedPatch = fake.patches.last().third["metadataPatch"] as JsonObject
+        val after = removedPatch["externalRefs"] as kotlinx.serialization.json.JsonArray
+        assertEquals("secondary", (after[0] as JsonObject)["role"]?.jsonPrimitive?.content)
+        assertEquals("secondary", store.currentDetail("s1")?.metadata?.externalRefs?.single()?.role)
     }
 
     @Test

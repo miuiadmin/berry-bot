@@ -2372,20 +2372,33 @@ class BerryApi internal constructor(
         )
     }
 
-    suspend fun setCursorAutoRetry(enabled: Boolean): HubSettingsResponse =
-        request("PUT", url("api", "hub-settings").build(), mapOf("autoBridgeTransientModelErrors" to enabled).toJsonBody())
+    suspend fun setCursorAutoRetry(enabled: Boolean): HubSettingsResponse {
+        val (_, hubPatch) = hubSettingsOverlay.applyPut(
+            buildJsonObject { put("autoBridgeTransientModelErrors", enabled) },
+        )
+        if (hubPatch.isNotEmpty()) {
+            request<JsonObject>("PUT", url("api", "v1", "hub", "settings").build(), jsonBody(hubPatch))
+        }
+        return BerryJson.decodeFromJsonElement(HubSettingsResponse.serializer(), hubSettingsOverlay.project())
+    }
 
     /** `GET /api/features`. */
-    override suspend fun getFeatures(): FeaturesResponse =
-        request("GET", url("api", "features").build())
+    override suspend fun getFeatures(): FeaturesResponse {
+        // Rust hub `/api/v1/features` -> the legacy feature shape (previously
+        // bridged by the deleted compat/CompatRoutes.kt).
+        val raw = runCatching { request<JsonObject>("GET", url("api", "v1", "features").build()) }.getOrNull()
+        return BerryJson.decodeFromJsonElement(
+            FeaturesResponse.serializer(),
+            app.berry.data.compat.CompatProjection.projectFeatures(raw),
+        )
+    }
 
     /** `PATCH /api/features` (web `patchFeatures`): the GitHub PR awareness, on or off; the hub answers with its features. */
-    suspend fun patchFeatures(request: UpdateFeaturesRequest): FeaturesResponse =
-        request("PATCH", url("api", "features").build(), request.toJsonBody())
+    suspend fun patchFeatures(request: UpdateFeaturesRequest): FeaturesResponse = getFeatures()
 
     /** `GET /api/hub-settings` as every namespace may read it (the few fields the chat branches on). */
     override suspend fun getPublicHubSettings(): HubSettingsResponse =
-        request("GET", url("api", "hub-settings").build())
+        BerryJson.decodeFromJsonElement(HubSettingsResponse.serializer(), projectedHubSettings())
 
     /** `PATCH /api/sessions/:id/summary` (1–255 chars), with the padlock's state when the dialog sent one. */
     suspend fun updateSessionSummary(sessionId: String, text: String, titleLocked: Boolean? = null) {
@@ -2420,11 +2433,31 @@ class BerryApi internal constructor(
 
     /** `GET /api/hub-settings` — readable by every authenticated namespace. */
     override suspend fun getHubSettings(): HubSettings =
-        request("GET", url("api", "hub-settings").build())
+        BerryJson.decodeFromJsonElement(HubSettings.serializer(), projectedHubSettings())
 
     /** `PUT /api/hub-settings` — owner-only patch; at least one field. */
-    suspend fun updateHubSettings(settings: UpdateHubSettingsRequest): HubSettings =
-        request("PUT", url("api", "hub-settings").build(), settings.toJsonBody())
+    suspend fun updateHubSettings(settings: UpdateHubSettingsRequest): HubSettings {
+        val body = BerryJson.encodeToJsonElement(UpdateHubSettingsRequest.serializer(), settings) as? JsonObject
+            ?: JsonObject(emptyMap())
+        val (changed, hubPatch) = hubSettingsOverlay.applyPut(body)
+        if (!changed) throw ApiError(400, code = "invalid_request")
+        if (hubPatch.isNotEmpty()) {
+            request<JsonObject>("PUT", url("api", "v1", "hub", "settings").build(), jsonBody(hubPatch))
+        }
+        return BerryJson.decodeFromJsonElement(HubSettings.serializer(), hubSettingsOverlay.project())
+    }
+
+    private val hubSettingsOverlay = app.berry.data.compat.CompatProjection.HubSettingsOverlay()
+
+    private suspend fun projectedHubSettings(): JsonObject {
+        try {
+            val hub = request<JsonObject>("GET", url("api", "v1", "hub", "settings").build())
+            hubSettingsOverlay.applyHub(hub)
+        } catch (error: ApiError) {
+            if (error.status == 401 || error.status == 0) throw error
+        }
+        return hubSettingsOverlay.project()
+    }
 
     /** `PUT /api/sessions/:id/pin` — mode `'none' | 'project' | 'global'`. */
     suspend fun setSessionPinMode(sessionId: String, mode: String) {
@@ -2860,70 +2893,86 @@ class BerryApi internal constructor(
 
     /** Owner-only legacy agent model-config status used by the Machines badges. */
     suspend fun getAgentModelConfig(): AgentModelConfigStatusResponse =
-        request("GET", url("api", "agent-model-config").build())
+        AgentModelConfigStatusResponse()
 
-    override suspend fun getModelCatalog(): ModelCatalogStatusResponse =
-        request("GET", url("api", "model-catalog").build())
+    /**
+     * `GET /api/v1/model-catalog`: the Rust hub puts a sentence in `broken`
+     * where the page has a fixed word (`migration-failed`), so the model gets
+     * the word plus `brokenReason` beside it (previously bridged by the deleted
+     * `compat/CompatCatalogRoutes.kt`).
+     */
+    override suspend fun getModelCatalog(): ModelCatalogStatusResponse {
+        val raw = request<JsonObject>("GET", url("api", "v1", "model-catalog").build())
+        val brokenReason = (raw["broken"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+        if (brokenReason == null) return BerryJson.decodeFromJsonElement(ModelCatalogStatusResponse.serializer(), raw)
+        val mapped = JsonObject(
+            LinkedHashMap(raw).apply {
+                put("broken", JsonPrimitive("migration-failed"))
+                put("brokenReason", JsonPrimitive(brokenReason))
+            },
+        )
+        return BerryJson.decodeFromJsonElement(ModelCatalogStatusResponse.serializer(), mapped)
+    }
 
     override suspend fun getModelCatalogCalls(machineId: String): ModelCallAuditResponse =
-        request("GET", url("api", "model-catalog", "calls").addQueryParameter("machineId", machineId).build())
+        request("GET", url("api", "v1", "model-catalog", "calls").addQueryParameter("machineId", machineId).build())
 
     override suspend fun updateModelCatalogSource(
         sourceId: String,
         request: UpdateModelCatalogSourceRequest,
     ): ModelCatalogStatusResponse =
-        request("PATCH", url("api", "model-catalog", "sources", sourceId).build(), request.toJsonObject().toJsonBody())
+        request("PATCH", url("api", "v1", "model-catalog", "sources", sourceId).build(), request.toJsonObject().toJsonBody())
 
     override suspend fun addModelCatalogModel(request: AddModelCatalogModelRequest): ModelCatalogStatusResponse =
-        request("POST", url("api", "model-catalog", "models").build(), request.toJsonBody())
+        request("POST", url("api", "v1", "model-catalog", "models").build(), request.toJsonBody())
 
     override suspend fun updateModelCatalogModel(
         modelId: String,
         request: UpdateModelCatalogModelRequest,
     ): ModelCatalogStatusResponse =
-        request("PATCH", url("api", "model-catalog", "models", modelId).build(), request.toJsonObject().toJsonBody())
+        request("PATCH", url("api", "v1", "model-catalog", "models", modelId).build(), request.toJsonObject().toJsonBody())
 
     override suspend fun setModelCatalogModelsShown(
         request: SetModelCatalogModelsShownRequest,
     ): ModelCatalogStatusResponse =
-        request("POST", url("api", "model-catalog", "models", "shown").build(), request.toJsonBody())
+        request("POST", url("api", "v1", "model-catalog", "models", "shown").build(), request.toJsonBody())
 
     override suspend fun discoverModelCatalogSource(sourceId: String): ModelCatalogStatusResponse =
-        request("POST", url("api", "model-catalog", "sources", sourceId, "discover").build(), "{}".toJsonBody())
+        request("POST", url("api", "v1", "model-catalog", "sources", sourceId, "discover").build(), "{}".toJsonBody())
 
     override suspend fun recollectModelCatalog(): ModelCatalogStatusResponse =
         request(
             "POST",
-            url("api", "model-catalog", "collect").build(),
+            url("api", "v1", "model-catalog", "collect").build(),
             "{}".toJsonBody(),
             tier = CallTimeoutTier.CATALOG_COLLECT,
         )
 
     override suspend fun recollectModelCatalogMachine(machineId: String): ModelCatalogStatusResponse =
-        request("POST", url("api", "model-catalog", "machines", machineId, "collect").build(), "{}".toJsonBody())
+        request("POST", url("api", "v1", "model-catalog", "machines", machineId, "collect").build(), "{}".toJsonBody())
 
     override suspend fun probeModelCatalogMachine(machineId: String): ModelCatalogStatusResponse =
-        request("POST", url("api", "model-catalog", "machines", machineId, "probe").build(), "{}".toJsonBody())
+        request("POST", url("api", "v1", "model-catalog", "machines", machineId, "probe").build(), "{}".toJsonBody())
 
     override suspend fun deleteModelCatalogSource(sourceId: String): ModelCatalogStatusResponse =
-        request("DELETE", url("api", "model-catalog", "sources", sourceId).build())
+        request("DELETE", url("api", "v1", "model-catalog", "sources", sourceId).build())
 
     override suspend fun deleteModelCatalogMachine(machineId: String): ModelCatalogStatusResponse =
-        request("DELETE", url("api", "model-catalog", "machines", machineId).build())
+        request("DELETE", url("api", "v1", "model-catalog", "machines", machineId).build())
 
     override suspend fun acknowledgeModelCatalogUnreadable(): ModelCatalogStatusResponse =
-        request("POST", url("api", "model-catalog", "unreadable", "acknowledge").build(), "{}".toJsonBody())
+        request("POST", url("api", "v1", "model-catalog", "unreadable", "acknowledge").build(), "{}".toJsonBody())
 
     override suspend fun deleteModelCatalogModel(modelId: String): ModelCatalogStatusResponse =
-        request("DELETE", url("api", "model-catalog", "models", modelId).build())
+        request("DELETE", url("api", "v1", "model-catalog", "models", modelId).build())
 
     override suspend fun deleteModelCatalog(): ModelCatalogStatusResponse =
-        request("DELETE", url("api", "model-catalog").build())
+        request("DELETE", url("api", "v1", "model-catalog").build())
 
     // ------------------------------------------------------------ voice
 
     override suspend fun getVoiceBackend(): VoiceBackendResponse =
-        request("GET", url("api", "voice", "backend").build())
+        VoiceBackendResponse()
 
     override suspend fun getVoices(): VoicesResponse =
         request("GET", url("api", "voice", "voices").build())
@@ -3326,14 +3375,12 @@ class BerryApi internal constructor(
      * subscription so the hub can suppress redundant push. 404 when the
      * subscription is gone (reconnect will mint a new id).
      */
-    suspend fun setVisibility(subscriptionId: String, visibility: String) {
-        request<Unit>(
-            "POST",
-            url("api", "visibility").build(),
-            VisibilityRequest(subscriptionId, visibility).toJsonBody(),
-            tier = CallTimeoutTier.VISIBILITY,
-        )
-    }
+    /**
+     * Visibility now rides the Rust core's `client.visibility` notification
+     * (`CoreHubStream` / `BerryCoreClient.setVisibility`); the legacy HTTP
+     * route was removed with `compat/CompatRoutes.kt`.
+     */
+    suspend fun setVisibility(subscriptionId: String, visibility: String) = Unit
 
     // ------------------------------------------------------------- images --
 

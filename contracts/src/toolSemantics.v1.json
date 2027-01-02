@@ -1,0 +1,26 @@
+{
+    "version": 1,
+    "tools": [
+        { "category": "shell", "canonicalName": "Bash", "aliases": ["bash", "Shell", "shell", "terminal", "run_command", "execute_command", "exec_command", "run_shell_command", "shell_command"] },
+        { "category": "shell", "canonicalName": "CodexBash", "aliases": [] },
+        { "category": "file-read", "canonicalName": "Read", "aliases": ["read", "read_file", "view_file", "readFile"] },
+        { "category": "file-read", "canonicalName": "NotebookRead", "aliases": [] },
+        { "category": "file-change", "canonicalName": "Edit", "aliases": ["edit", "edit_file", "replace_file_content", "replace", "editFile"] },
+        { "category": "file-change", "canonicalName": "MultiEdit", "aliases": ["multiedit", "multi_edit"] },
+        { "category": "file-change", "canonicalName": "Write", "aliases": ["write", "write_file", "write_to_file", "writeFile"] },
+        { "category": "file-change", "canonicalName": "NotebookEdit", "aliases": [] },
+        { "category": "file-change", "canonicalName": "CodexPatch", "aliases": ["apply_patch", "patch"] },
+        { "category": "file-change", "canonicalName": "CodexDiff", "aliases": [] },
+        { "category": "search", "canonicalName": "Grep", "aliases": ["grep", "grep_search", "search_file_content"] },
+        { "category": "search", "canonicalName": "Glob", "aliases": ["glob", "search_files", "find_files"] },
+        { "category": "search", "canonicalName": "LS", "aliases": ["ls", "list", "list_dir", "list_directory"] },
+        { "category": "web", "canonicalName": "WebSearch", "aliases": ["websearch", "web_search", "google_web_search", "search_web"] },
+        { "category": "web", "canonicalName": "WebFetch", "aliases": ["webfetch", "web_fetch", "web_extract", "fetch_url"] },
+        { "category": "agent", "canonicalName": "Agent", "aliases": ["agent", "subagent", "subagent_fork"] },
+        { "category": "agent", "canonicalName": "Task", "aliases": ["task"] },
+        { "category": "agent", "canonicalName": "CodexAgent", "aliases": [] },
+        { "category": "agent", "canonicalName": "spawn_agent", "aliases": [] },
+        { "category": "plan", "canonicalName": "TodoWrite", "aliases": ["todo_write", "todo_list", "todowrite", "write_todos"] },
+        { "category": "plan", "canonicalName": "update_plan", "aliases": [] }
+    ]
+}

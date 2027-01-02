@@ -2746,7 +2746,7 @@ private class ChatViewModelHolder(
 
     val viewModel = ChatViewModel(
         sessionId = sessionId,
-        api = hubGraph.session.api,
+        api = hubGraph.chatApi,
         sessionStore = hubGraph.sessionStore,
         machineStore = hubGraph.machineStore,
         lastSeenStore = hubGraph.lastSeenStore,
@@ -2790,6 +2790,7 @@ private class ChatViewModelHolder(
         mentionPrefs = DataStoreMentionPrefs(appContext.berryDataStore),
         markdownCache = hubGraph.markdownCache,
         uiSnapshots = hubGraph.chatUiSnapshots,
+        coreTimeline = hubGraph.openCoreTimeline(sessionId, scope),
         initialTarget = initialTarget?.takeUnless { targetState?.get<Boolean>(CHAT_TARGET_CONSUMED) == true },
     )
 

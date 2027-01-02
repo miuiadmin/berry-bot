@@ -26,6 +26,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // `android/scripts/build-rust.sh` drops the cross-compiled libraries at
+    // `src/main/jniLibs/<abi>/libberry_client_uniffi.so`; declaring the source
+    // set explicitly keeps the AAR/APK packaging contract visible (the files
+    // themselves stay gitignored — CI/release builds them before :app:assemble).
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir("src/main/jniLibs")
+        }
+    }
+
     // The generated binding uses JNA direct mapping (`Native.register`), so no
     // JNA runtime classpath scanning is needed; the `@aar` ships the Android
     // native libs JNA itself needs.

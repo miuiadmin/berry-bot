@@ -32,13 +32,19 @@ android {
         // Adding an `android.*` call to this suite must now fail loudly (the mockable
         // jar throws "not mocked") instead of silently reading zero.
         unitTests.all { test ->
-            // Golden fixtures live at the repo root (outside the Gradle root
-            // dir); the pagination conformance suite replays them against the
-            // real MessageWindowStore (same wiring as :core:protocol).
+            // Golden fixtures live at the repo root under contracts/ (outside
+            // the Gradle root dir); the pagination conformance suite replays
+            // them against the real MessageWindowStore (same wiring as :core:protocol).
             test.systemProperty(
                 "berry.fixtures.dir",
-                rootDir.parentFile.resolve("shared/fixtures").absolutePath,
+                rootDir.parentFile.resolve("contracts/fixtures").absolutePath,
             )
+            // Optional host build of the Rust core (same property as
+            // :core:uniffi): lets core-backed data tests drive the real
+            // presenters when the native library is available.
+            val hostLibDir = (rootProject.findProperty("berryUniffiHostLibDir") as String?)
+                ?: rootProject.file("../rust/target/debug").absolutePath
+            test.systemProperty("jna.library.path", hostLibDir)
         }
     }
 }

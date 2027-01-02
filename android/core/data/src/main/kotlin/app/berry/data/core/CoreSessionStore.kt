@@ -4,6 +4,8 @@ import app.berry.data.sse.SseSubscriptionKey
 import app.berry.data.store.SessionDetailStore
 import app.berry.data.store.SessionListRefreshState
 import app.berry.data.store.SessionListStore
+import app.berry.data.store.SessionStoreSurface
+import app.berry.protocol.wire.BerryJson
 import app.berry.protocol.wire.GithubPrExternalRef
 import app.berry.protocol.wire.ReopenSessionResponse
 import app.berry.protocol.wire.Session
@@ -30,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -68,7 +71,7 @@ class CoreSessionStore(
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
     private val refreshDelayMs: Long = 16,
-) : SessionDetailStore {
+) : SessionStoreSurface {
     private val lock = Any()
     private val dtoById = LinkedHashMap<String, JsonObject>()
     private val viewById = LinkedHashMap<String, JsonObject>()
@@ -83,10 +86,10 @@ class CoreSessionStore(
     val details: StateFlow<Map<String, Session>> = _details.asStateFlow()
 
     private val _listRefreshState = MutableStateFlow(SessionListRefreshState.NOT_LOADED)
-    val listRefreshState: StateFlow<SessionListRefreshState> = _listRefreshState.asStateFlow()
+    override val listRefreshState: StateFlow<SessionListRefreshState> = _listRefreshState.asStateFlow()
 
     private val _scratchlistInvalidations = MutableSharedFlow<String>(extraBufferCapacity = 16)
-    val scratchlistInvalidations: SharedFlow<String> = _scratchlistInvalidations.asSharedFlow()
+    override val scratchlistInvalidations: SharedFlow<String> = _scratchlistInvalidations.asSharedFlow()
 
     private val refreshMutex = Mutex()
     private var scheduledRefresh: Job? = null
@@ -391,15 +394,65 @@ class CoreSessionStore(
     }
 
     override suspend fun reopenSession(sessionId: String): ReopenSessionResponse {
-        throw UnsupportedOperationException("POST /sessions/{id}/reopen is not exposed on /api/v1 yet")
+        // v1 reopens an archived session by patching its status back to active.
+        val dto = patchSession(sessionId, buildJsonObject { put("status", "active") })
+        val id = dto.text("id") ?: sessionId
+        val nowMs = now()
+        val session = synchronized(lock) {
+            dtoById[id] = dto
+            val projected = CoreProjection.projectSession(dto, viewById[id], contextFor(id, viewById[id], nowMs))
+            val active = projected.copy(active = true, activeAt = maxOf(projected.activeAt, nowMs))
+            _details.value = _details.value + (id to active)
+            upsertSummary(CoreProjection.projectSessionSummary(dto, viewById[id], contextFor(id, viewById[id], nowMs)))
+            active
+        }
+        if (id != sessionId) scheduleRefreshNow()
+        return ReopenSessionResponse(ok = true, sessionId = session.id, resumed = true)
     }
 
     override suspend fun upsertExternalRef(sessionId: String, ref: GithubPrExternalRef) {
-        throw UnsupportedOperationException("external refs upsert is not exposed on /api/v1 yet")
+        val encode: (GithubPrExternalRef) -> JsonElement = { BerryJson.encodeToJsonElement(GithubPrExternalRef.serializer(), it) }
+        val current = existingExternalRefs(sessionId)
+        val incoming = encode(ref) as JsonObject
+        val isPrimary = ref.role == "primary" || (incoming["primary"] as? JsonPrimitive)?.booleanOrNull == true
+        fun key(candidate: JsonObject): String =
+            (candidate.text("kind") ?: "") + ":" + (candidate.text("repo") ?: "") + "#" +
+                (candidate["number"]?.toString() ?: candidate.text("url").orEmpty())
+        val others = current.filter { key(it) != key(incoming) }
+        val externalRefs = if (isPrimary) {
+            val rest = others.map { other ->
+                if (other.text("role") == "primary" || (other["primary"] as? JsonPrimitive)?.booleanOrNull == true) {
+                    JsonObject(LinkedHashMap(other).apply { put("role", JsonPrimitive("secondary")); put("primary", JsonPrimitive(false)) })
+                } else {
+                    other
+                }
+            }
+            listOf(JsonObject(LinkedHashMap(incoming).apply {
+                put("role", JsonPrimitive("primary")); put("primary", JsonPrimitive(true))
+            })) + rest
+        } else {
+            others + incoming
+        }
+        patchExternalRefs(sessionId, externalRefs)
     }
 
     override suspend fun removePrimaryExternalRef(sessionId: String) {
-        throw UnsupportedOperationException("external refs removal is not exposed on /api/v1 yet")
+        val externalRefs = existingExternalRefs(sessionId).mapIndexed { index, ref ->
+            val primary = index == 0 || ref.text("role") == "primary" || (ref["primary"] as? JsonPrimitive)?.booleanOrNull == true
+            if (primary) {
+                JsonObject(LinkedHashMap(ref).apply {
+                    put("role", JsonPrimitive("secondary"))
+                    put("primary", JsonPrimitive(false))
+                })
+            } else {
+                ref
+            }
+        }
+        patchExternalRefs(sessionId, externalRefs)
+    }
+
+    override suspend fun flushPersistence() {
+        source.savePersistedState()
     }
 
     // -----------------------------------------------------------------------
@@ -456,6 +509,26 @@ class CoreSessionStore(
     private suspend fun patchSession(sessionId: String, patch: JsonObject): JsonObject =
         parseObjectOrNull(source.patchSessionJson(sessionId, patch.toString()))
             ?: throw IllegalStateException("PATCH session $sessionId returned no JSON object")
+
+    private suspend fun existingExternalRefs(sessionId: String): List<JsonObject> {
+        val dto = synchronized(lock) { dtoById[sessionId] }
+            ?: runCatching { source.getSessionJson(sessionId) }.getOrNull()?.let(::parseObjectOrNull)
+            ?: return emptyList()
+        val refs = dto.obj("metadata")?.get("externalRefs") as? JsonArray ?: return emptyList()
+        return refs.mapNotNull { it as? JsonObject }
+    }
+
+    private suspend fun patchExternalRefs(sessionId: String, externalRefs: List<JsonObject>) {
+        val patch = buildJsonObject {
+            put(
+                "metadataPatch",
+                buildJsonObject {
+                    put("externalRefs", JsonArray(externalRefs))
+                },
+            )
+        }
+        applyPatchedDto(patchSession(sessionId, patch))
+    }
 
     private suspend fun applyPatchedDto(dto: JsonObject) {
         val id = dto.text("id") ?: return

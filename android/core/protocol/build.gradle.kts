@@ -2,7 +2,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // Pure Kotlin/JVM module: hub wire types, chat pipeline, pagination/window logic,
 // patch application, BindLink parsing. NO Android dependencies -- tests run in
-// milliseconds on any JVM and validate against shared/fixtures/** golden files.
+// milliseconds on any JVM and validate against contracts/fixtures/** golden files
+// (the TS-free transitional bundle extracted from shared/ for 2.2-W3-03).
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
@@ -38,12 +39,11 @@ dependencies {
 
 // The renderer only honors hub rules matching this client's supported catalog.
 tasks.processResources {
-    from(rootDir.parentFile.resolve("shared/src/toolSemantics.v1.json"))
+    from(rootDir.parentFile.resolve("contracts/src/toolSemantics.v1.json"))
 }
 
 tasks.test {
-    // Golden fixtures live at the repo root (outside the Gradle root dir).
-    // Track K (M2) drops conformance fixtures into shared/fixtures/; protocol
-    // tests read them via this system property -- no build changes needed then.
-    systemProperty("berry.fixtures.dir", rootDir.parentFile.resolve("shared/fixtures").absolutePath)
+    // Golden fixtures live at the repo root under contracts/ (outside the Gradle
+    // root dir): the TS-free bundle Android reads instead of shared/ (W3-03).
+    systemProperty("berry.fixtures.dir", rootDir.parentFile.resolve("contracts/fixtures").absolutePath)
 }

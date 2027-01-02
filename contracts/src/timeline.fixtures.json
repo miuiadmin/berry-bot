@@ -1,0 +1,255 @@
+[
+  {
+    "request": {
+      "contract": 1,
+      "intent": {
+        "kind": "tail",
+        "limit": 200
+      },
+      "projection": "messages.v1"
+    },
+    "response": {
+      "contract": 1,
+      "sessionId": "s",
+      "projection": "messages.v1",
+      "result": "replace",
+      "next": "view-1",
+      "page": {
+        "limit": 200,
+        "direction": "latest",
+        "epoch": 0,
+        "hasMore": false,
+        "reset": false,
+        "nextBeforeSeq": 1,
+        "nextBeforeAt": 1000,
+        "nextAfterSeq": null,
+        "nextAfterAt": null,
+        "snapshotHeadSeq": 2,
+        "snapshotHeadAt": 1000,
+        "readThroughRevision": 2,
+        "rowHashes": [
+          {
+            "id": "m1",
+            "hash": "000000000001"
+          },
+          {
+            "id": "m2",
+            "hash": "000000000002"
+          }
+        ]
+      },
+      "messages": [
+        {
+          "id": "m1",
+          "localId": null,
+          "seq": 1,
+          "createdAt": 1000,
+          "invokedAt": 1000,
+          "rowHash": "000000000001",
+          "content": {
+            "role": "user",
+            "content": {
+              "type": "text",
+              "text": "消息 1 🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓"
+            }
+          }
+        },
+        {
+          "id": "m2",
+          "localId": null,
+          "seq": 2,
+          "createdAt": 1000,
+          "invokedAt": 1000,
+          "rowHash": "000000000002",
+          "content": {
+            "role": "user",
+            "content": {
+              "type": "text",
+              "text": "消息 2 🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓"
+            }
+          }
+        }
+      ]
+    },
+    "expectedIds": [
+      "m1",
+      "m2"
+    ]
+  },
+  {
+    "request": {
+      "contract": 1,
+      "intent": {
+        "kind": "tail",
+        "limit": 200
+      },
+      "projection": "messages.v1",
+      "base": "view-1"
+    },
+    "response": {
+      "contract": 1,
+      "sessionId": "s",
+      "projection": "messages.v1",
+      "result": "unchanged",
+      "base": "view-1",
+      "next": "view-1",
+      "page": {
+        "limit": 200,
+        "direction": "latest",
+        "epoch": 0,
+        "hasMore": false,
+        "reset": false,
+        "nextBeforeSeq": 1,
+        "nextBeforeAt": 1000,
+        "nextAfterSeq": null,
+        "nextAfterAt": null,
+        "snapshotHeadSeq": 2,
+        "snapshotHeadAt": 1000,
+        "readThroughRevision": 2,
+        "rowHashes": [
+          {
+            "id": "m1",
+            "hash": "000000000001"
+          },
+          {
+            "id": "m2",
+            "hash": "000000000002"
+          }
+        ]
+      },
+      "messages": []
+    },
+    "expectedIds": [
+      "m1",
+      "m2"
+    ]
+  },
+  {
+    "request": {
+      "contract": 1,
+      "intent": {
+        "kind": "tail",
+        "limit": 200
+      },
+      "projection": "messages.v1",
+      "base": "view-1"
+    },
+    "response": {
+      "contract": 1,
+      "sessionId": "s",
+      "projection": "messages.v1",
+      "result": "patch",
+      "base": "view-1",
+      "next": "view-2",
+      "page": {
+        "limit": 200,
+        "direction": "latest",
+        "epoch": 0,
+        "hasMore": false,
+        "reset": false,
+        "nextBeforeSeq": 1,
+        "nextBeforeAt": 1000,
+        "nextAfterSeq": null,
+        "nextAfterAt": null,
+        "snapshotHeadSeq": 3,
+        "snapshotHeadAt": 1000,
+        "readThroughRevision": 3,
+        "rowHashes": [
+          {
+            "id": "m1",
+            "hash": "000000000001"
+          },
+          {
+            "id": "m2",
+            "hash": "000000000002"
+          },
+          {
+            "id": "m3",
+            "hash": "000000000003"
+          }
+        ]
+      },
+      "messages": [
+        {
+          "id": "m3",
+          "localId": null,
+          "seq": 3,
+          "createdAt": 1000,
+          "invokedAt": 1000,
+          "rowHash": "000000000003",
+          "content": {
+            "role": "user",
+            "content": {
+              "type": "text",
+              "text": "消息 3 🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓"
+            }
+          }
+        }
+      ]
+    },
+    "expectedIds": [
+      "m1",
+      "m2",
+      "m3"
+    ]
+  },
+  {
+    "request": {
+      "contract": 1,
+      "intent": {
+        "kind": "tail",
+        "limit": 200
+      },
+      "projection": "messages.v1",
+      "base": "view-2"
+    },
+    "response": {
+      "contract": 1,
+      "sessionId": "s",
+      "projection": "messages.v1",
+      "result": "reset",
+      "base": "view-2",
+      "next": "view-3",
+      "page": {
+        "limit": 200,
+        "direction": "latest",
+        "epoch": 1,
+        "hasMore": false,
+        "reset": true,
+        "nextBeforeSeq": 1,
+        "nextBeforeAt": 1000,
+        "nextAfterSeq": null,
+        "nextAfterAt": null,
+        "snapshotHeadSeq": 1,
+        "snapshotHeadAt": 1000,
+        "readThroughRevision": 4,
+        "rowHashes": [
+          {
+            "id": "m1",
+            "hash": "000000000001"
+          }
+        ]
+      },
+      "messages": [
+        {
+          "id": "m1",
+          "localId": null,
+          "seq": 1,
+          "createdAt": 1000,
+          "invokedAt": 1000,
+          "rowHash": "000000000001",
+          "content": {
+            "role": "user",
+            "content": {
+              "type": "text",
+              "text": "消息 1 🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓🍓"
+            }
+          }
+        }
+      ]
+    },
+    "expectedIds": [
+      "m1"
+    ]
+  }
+]

@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import app.berry.companion.CrashLogStore
+import app.berry.companion.BuildConfig
 import androidx.annotation.RequiresApi
 import app.berry.companion.feature.agentupgrade.AgentUpgradeCoordinator
 import app.berry.companion.feature.chat.ChatUiSnapshotCache
@@ -23,7 +24,10 @@ import app.berry.companion.feature.telemetry.TelemetryService
 import app.berry.companion.feature.toasts.HubNoticeSource
 import app.berry.companion.feature.toasts.HubToasts
 import app.berry.data.HubSession
+import app.berry.data.api.ChatSessionApi
+import app.berry.data.api.MessagesApi
 import app.berry.data.api.MessagesQuery
+import app.berry.data.compat.CoreCompatCallbacks
 import app.berry.data.clock.HubClock
 import app.berry.data.auth.AuthEvents
 import app.berry.data.auth.CredentialStore
@@ -45,6 +49,11 @@ import app.berry.data.sse.SseTokenProvider
 import app.berry.data.sse.SyncEventRouter
 import app.berry.data.sse.SyncTargets
 import app.berry.data.sse.VisibilityReporter
+import app.berry.data.core.CoreBackedChatSessionApi
+import app.berry.data.core.CoreHubStream
+import app.berry.data.core.CoreMessagesApi
+import app.berry.data.core.CoreSessionStore
+import app.berry.data.core.CoreTimelineSession
 import app.berry.data.store.AgyCatalogAnnouncements
 import app.berry.data.store.BotStore
 import app.berry.data.store.JsonSnapshotStore
@@ -60,6 +69,7 @@ import app.berry.data.store.HeartbeatTimelineRecovery
 import app.berry.data.store.recoverForTimelineStamp
 import app.berry.data.store.ScratchlistStore
 import app.berry.data.store.SessionStore
+import app.berry.data.store.SessionStoreSurface
 import app.berry.data.store.SessionTaskStore
 import app.berry.data.store.SessionPreviewBatcher
 import app.berry.data.store.SessionWarmupCoordinator
@@ -76,6 +86,15 @@ import app.berry.protocol.wire.TelemetryDeviceWire
 import app.berry.protocol.wire.TelemetryLevel
 import app.berry.protocol.wire.UpdateFeaturesRequest
 import app.berry.protocol.wire.UpgradeRunnerRequest
+import app.berry.uniffi.BerryCoreClient
+import app.berry.uniffi.BerryCoreConfig
+import app.berry.uniffi.BerryCoreMessagesSource
+import app.berry.uniffi.BerryCorePresenters
+import app.berry.uniffi.BerryCoreSessionSource
+import app.berry.uniffi.BerryCoreStreamSource
+import app.berry.uniffi.CoreMessagesSource
+import app.berry.uniffi.CorePresenterSource
+import app.berry.uniffi.CoreSessionSource
 import coil.ImageLoader
 import coil.decode.Decoder
 import coil.decode.GifDecoder
@@ -103,7 +122,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 
 /**
@@ -218,6 +243,61 @@ class HubGraph(
         hubClock = hubClock,
     )
 
+    // ------------------------------------------------------------ Berry Core --
+
+    /**
+     * Berry 2.2 (`2.2-W3-03`): the Rust core over UniFFI owns transport,
+     * state machine, reconnect, outbox and SQLite persistence. The native
+     * client is opened for a paired hub (an opaque bearer token is present);
+     * unauthenticated JVM tests and previews without credentials keep the
+     * legacy in-memory transport so no native library is loaded there.
+     */
+    private val coreToken: String? = runCatching {
+        credentialStore.get(normalizedPrimaryUrl)?.let { it.accessToken ?: it.jwt }
+    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+    private val coreClient: BerryCoreClient? = coreToken?.let { token ->
+        val config = BerryCoreConfig.fromHub(
+            hubUrl = session.hubUrl,
+            token = token,
+            clientVersion = "berry-android/${BuildConfig.VERSION_NAME}",
+        )
+        val dbPath = File(
+            File(File(context.filesDir, "hubs"), dirNameFor(session.hubUrl)),
+            "core/state.sqlite3",
+        ).absolutePath
+        runCatching { BerryCoreClient.open(config, dbPath) }.getOrElse { error ->
+            runCatching { Log.w("HubGraph", "Berry Core native client unavailable; using legacy transport", error) }
+            null
+        }
+    }
+
+    private val coreSessionSource: CoreSessionSource? = coreClient?.let(::BerryCoreSessionSource)
+
+    private val coreStreamSource = coreClient?.let(::BerryCoreStreamSource)
+
+    /** The core-backed event stream (null only when no paired token / native lib exists). */
+    private val coreHubStream: CoreHubStream? = coreStreamSource?.let { source ->
+        CoreHubStream(
+            core = source,
+            scope = scope,
+            now = { hubClock.now() },
+            uptimeMs = nowMs,
+        )
+    }
+
+    private val coreMessagesSource: CoreMessagesSource? = coreClient?.let(::BerryCoreMessagesSource)
+
+    /** The W1-07 Rust presenters over UniFFI (`TimelinePresenter`/Sidebar/Composer/...). */
+    val presenters: CorePresenterSource = BerryCorePresenters
+
+    /**
+     * Open one chat's stateful Rust `TimelinePresenter` feed when the native
+     * core client is present (null for unpaired/test graphs).
+     */
+    fun openCoreTimeline(sessionId: String, scope: CoroutineScope): CoreTimelineSession? =
+        coreStreamSource?.let { CoreTimelineSession(sessionId, it, presenters, scope) }
+
     /** Normalized primary origin (logical hub identity / persistence key). */
     val hubUrl: String get() = session.hubUrl
 
@@ -226,8 +306,12 @@ class HubGraph(
      * hook and cleared immediately on SSE close/unsubscribe so historical
      * sessions never accumulate.
      */
+    private val reportVisibility: suspend (String, String) -> Unit = { subscriptionId, visibility ->
+        if (coreClient == null) session.api.setVisibility(subscriptionId, visibility)
+    }
+
     val visibilityReporter: VisibilityReporter =
-        VisibilityReporter(session.api::setVisibility, scope)
+        VisibilityReporter(reportVisibility, scope)
 
     val networkProfileMonitor: NetworkProfileMonitor = NetworkProfileMonitor()
 
@@ -258,7 +342,7 @@ class HubGraph(
         recover = ::recoverWindowForTimelineStamp,
     )
 
-    val sseEngine: HubStreamEngine = SseEngine(
+    val sseEngine: HubStreamEngine = coreHubStream ?: SseEngine(
         baseUrlProvider = { endpointRouter.currentBaseUrl },
         transport = sseTransport,
         tokenProvider = SessionTokenProvider(session, credentialStore),
@@ -346,12 +430,39 @@ class HubGraph(
     /** Per-hub snapshot root (filesDir — survives cache pressure). */
     private val snapshotDir: File = File(File(context.filesDir, "hubs"), dirNameFor(session.hubUrl))
 
-    val sessionStore: SessionStore = SessionStore(
-        api = session.api,
-        scope = scope,
-        snapshotDir = snapshotDir,
-        snapshotDebounceMs = sessionSnapshotDebounceMs,
-    )
+    val sessionStore: SessionStoreSurface = if (coreSessionSource != null) {
+        CoreSessionStore(
+            source = coreSessionSource,
+            scope = scope,
+            now = { hubClock.now() },
+        )
+    } else {
+        SessionStore(
+            api = session.api,
+            scope = scope,
+            snapshotDir = snapshotDir,
+            snapshotDebounceMs = sessionSnapshotDebounceMs,
+        )
+    }
+
+    /**
+     * The message-plane REST seam: core-backed when the native client is open,
+     * otherwise the legacy BerryApi. `MessageWindowStores` and the chat
+     * ViewModel both read through this.
+     */
+    val messagesApi: MessagesApi = if (coreMessagesSource != null && coreClient != null) {
+        CoreMessagesApi(
+            source = coreMessagesSource,
+            epochOf = { sessionId -> coreSessionEpoch(coreClient, sessionId) },
+            now = { hubClock.now() },
+        )
+    } else {
+        session.api
+    }
+
+    /** The chat session seam with the message plane delegated to [messagesApi]. */
+    val chatApi: ChatSessionApi =
+        if (messagesApi !== session.api) CoreBackedChatSessionApi(session.api, messagesApi) else session.api
 
     /** Usage quota cache + hub setting (agentQuotaAutoRefresh), per Web stale times. */
     val usageQuotaStore: UsageQuotaStore = UsageQuotaStore(
@@ -451,7 +562,7 @@ class HubGraph(
     }
 
     val messageWindows: MessageWindowStores = MessageWindowStores(
-        api = session.api,
+        api = chatApi,
         scope = scope,
         snapshots = WindowSnapshots(File(snapshotDir, "windows"), scope = scope),
         historyRetentionLimit = app.berry.protocol.window.OLDER_LOAD_WINDOW_SIZE,
@@ -806,7 +917,45 @@ class HubGraph(
      * model): queued/consumed bookkeeping and list badges stay fresh no
      * matter which screen is open. Torn down with [scope] on [close].
      */
-    val globalPipe: GlobalSsePipe = GlobalSsePipe(sseEngine, syncTargets, scope).also { it.start() }
+    val globalPipe: GlobalSsePipe = GlobalSsePipe(sseEngine, syncTargets, scope)
+
+    init {
+        // The Rust core restores its SQLite state before the first live
+        // subscribe. Unpaired/test graphs have no core client and start the
+        // legacy pipe immediately as before.
+        val client = coreClient
+        if (client != null) {
+            // Legacy SSE carried `visibility=visible` on connect; the Rust
+            // core only remembers a visibility once told, so seed the current
+            // foreground state before the first subscribe (push suppression).
+            coreHubStream?.setLifecycleForeground(lifecycleForeground.value)
+            scope.launch {
+                runCatching { client.loadPersistedState() }
+                globalPipe.start()
+            }
+        } else {
+            globalPipe.start()
+        }
+    }
+
+    init {
+        // Remaining legacy `/api/...` routes ride the compat bridge onto the
+        // Rust hub's `/api/v1/...`; the bridge reads the core's live session
+        // view and publishes synthetic queue acks into CoreHubStream.
+        session.api.enableLegacyCompat(
+            CoreCompatCallbacks(
+                viewJson = { sessionId ->
+                    runCatching { coreClient?.sessionViewJson(sessionId) }.getOrNull()
+                },
+                publish = { sessionId, event -> coreHubStream?.publish(sessionId, event) },
+                setVisibility = { visible ->
+                    scope.launch { runCatching { coreClient?.setVisibility(visible) } }
+                },
+                namespace = { readNamespace },
+                appVersion = { "berry-android/${BuildConfig.VERSION_NAME}" },
+            )
+        )
+    }
 
     /**
      * Process foreground/background: defer/release SSE retries and report
@@ -871,6 +1020,7 @@ class HubGraph(
      */
     suspend fun flushPersistence() {
         sessionStore.flushPersistence()
+        runCatching { coreClient?.savePersistedState() }
         machineStore.flushPersistence()
         messageWindows.flush()
     }
@@ -940,6 +1090,17 @@ class HubGraph(
     val composerDraftSnapshots: ComposerDraftSnapshots = ComposerDraftSnapshots()
 
     override fun close() {
+        runCatching {
+            coreClient?.let { client ->
+                runBlocking {
+                    withTimeoutOrNull(1_000) {
+                        runCatching { client.savePersistedState() }
+                        client.shutdown()
+                    }
+                }
+            }
+        }
+        runCatching { coreClient?.close() }
         runCatching { networkMonitor.close() }
         runCatching { endpointRouter.close() }
         runCatching { lastSeenStore.shutdown() }
@@ -953,6 +1114,17 @@ class HubGraph(
         runCatching { session.api.clearPrefetchedMessages() }
         runCatching { warmupCoordinator.reset() }
         runCatching { session.close() }
+    }
+
+    private suspend fun coreSessionEpoch(client: BerryCoreClient, sessionId: String): Long {
+        fun parseEpoch(raw: String?): Long? {
+            raw ?: return null
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+            val value = obj["epoch"] as? JsonPrimitive ?: return null
+            return if (value.isString) null else value.longOrNull
+        }
+        parseEpoch(runCatching { client.sessionViewJson(sessionId) }.getOrNull())?.let { return it }
+        return parseEpoch(runCatching { client.getSessionJson(sessionId) }.getOrNull()) ?: 0L
     }
 
     private companion object {

@@ -15,8 +15,15 @@ class FakeSseTransport : SseTransport {
 
     val opened = Channel<FakeConnection>(Channel.UNLIMITED)
 
-    override fun open(url: String, lastEventId: String?): Flow<TransportEvent> = flow {
-        val connection = FakeConnection(url, lastEventId)
+    override fun open(url: String, lastEventId: String?): Flow<TransportEvent> =
+        openAuthenticated(url, lastEventId, token = null)
+
+    override fun openAuthenticated(
+        url: String,
+        lastEventId: String?,
+        token: String?,
+    ): Flow<TransportEvent> = flow {
+        val connection = FakeConnection(url, lastEventId, token)
         opened.send(connection)
         try {
             for (event in connection.incoming) {
@@ -30,6 +37,7 @@ class FakeSseTransport : SseTransport {
     class FakeConnection(
         val url: String,
         val lastEventId: String?,
+        val token: String? = null,
     ) {
         val incoming = Channel<TransportEvent>(Channel.UNLIMITED)
 

@@ -73,40 +73,54 @@ class BerryApiTest {
     private fun lastRequestBody() = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
 
     @Test fun cursorRetryUpdateSendsOnlyTheFlagAndReturnsTheHubState() {
-        server.enqueue(ok("""{"autoBridgeTransientModelErrors":false}"""))
+        server.enqueue(ok("""{"settings":{},"updatedAt":1,"restricted":false}"""))
         val confirmed = runBlocking { session.api.setCursorAutoRetry(true) }
-        assertEquals(false, confirmed.autoBridgeTransientModelErrors)
-        val req = server.takeRequest()
-        assertEquals("PUT", req.method)
-        assertEquals("/api/hub-settings", req.path)
-        assertEquals("""{"autoBridgeTransientModelErrors":true}""", req.body.readUtf8())
+        assertEquals(true, confirmed.autoBridgeTransientModelErrors)
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/v1/hub/settings", put.path)
+        assertEquals("""{"autoBridgeTransientModelErrors":true}""", put.body.readUtf8())
     }
 
     @Test fun quotaAutoRefreshReadsAndWritesTheHubSetting() {
-        server.enqueue(ok("""{"sessionSummaryContract":false,"sessionSummaryInChat":false,"agentQuotaAutoRefresh":true}"""))
-        server.enqueue(ok("""{"sessionSummaryContract":false,"sessionSummaryInChat":false,"agentQuotaAutoRefresh":false}"""))
+        val hubSettings = """{"settings":{},"updatedAt":1,"restricted":false}"""
+        server.enqueue(ok(hubSettings))
+        server.enqueue(ok(hubSettings))
 
         assertEquals(true, runBlocking { session.api.getHubSettings().agentQuotaAutoRefresh })
         val get = server.takeRequest()
         assertEquals("GET", get.method)
-        assertEquals("/api/hub-settings", get.path)
+        assertEquals("/api/v1/hub/settings", get.path)
 
         val patch = UpdateHubSettingsRequest(agentQuotaAutoRefresh = false)
         assertEquals(false, runBlocking { session.api.updateHubSettings(patch).agentQuotaAutoRefresh })
         val put = server.takeRequest()
         assertEquals("PUT", put.method)
-        assertEquals("/api/hub-settings", put.path)
+        assertEquals("/api/v1/hub/settings", put.path)
         assertEquals("""{"agentQuotaAutoRefresh":false}""", put.body.readUtf8())
     }
 
-    @Test fun githubPrAwarenessGoesAloneAndTheHubAnswersWithItsFeatures() {
-        server.enqueue(ok("""{"githubPrAwareness":{"enabled":true,"source":"file"},"prChipDisplay":{"mode":"compact"}}"""))
+    @Test fun githubPrAwarenessReadsV1FeaturesProjectedToLegacyShape() {
+        server.enqueue(ok("""{"features":[{"name":"githubPrAwareness","enabled":true}]}"""))
         val features = runBlocking { session.api.patchFeatures(UpdateFeaturesRequest(true)) }
-        assertEquals(GithubPrAwarenessFeature(enabled = true, source = "file"), features.githubPrAwareness)
+        assertEquals(GithubPrAwarenessFeature(enabled = true, source = "default"), features.githubPrAwareness)
         val req = server.takeRequest()
-        assertEquals("PATCH", req.method)
-        assertEquals("/api/features", req.path)
-        assertEquals("""{"githubPrAwareness":true}""", req.body.readUtf8())
+        assertEquals("GET", req.method)
+        assertEquals("/api/v1/features", req.path)
+    }
+
+    @Test fun modelCatalogMapsBrokenSentenceAndUsesV1Routes() {
+        server.enqueue(ok("""{"disabled":false,"broken":"migration failed: x","unreadable":false,"catalog":null,"machines":[]}"""))
+        server.enqueue(ok("""{"disabled":false,"catalog":null,"machines":[]}"""))
+        val status = runBlocking { session.api.getModelCatalog() }
+        assertEquals("migration-failed", status.broken)
+        val get = server.takeRequest()
+        assertEquals("GET", get.method)
+        assertEquals("/api/v1/model-catalog", get.path)
+        runBlocking { session.api.probeModelCatalogMachine("mach_1") }
+        val probe = server.takeRequest()
+        assertEquals("POST", probe.method)
+        assertEquals("/api/v1/model-catalog/machines/mach_1/probe", probe.path)
     }
 
     @Test

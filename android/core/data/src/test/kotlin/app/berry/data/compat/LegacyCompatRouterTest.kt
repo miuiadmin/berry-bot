@@ -114,45 +114,6 @@ class LegacyCompatRouterTest {
     }
 
     @Test
-    fun featuresProjectFromV1FeatureFlags() = runBlocking {
-        val host = FakeHost { _, path, _, _ ->
-            assertEquals("/api/v1/features", path)
-            """{"features":[{"name":"githubProxy","enabled":true},{"name":"terminal","enabled":true}]}"""
-        }
-        val response = call(host, "GET", "/api/features")
-        assertEquals(200, response.status)
-        val parsed = Json.parseToJsonElement(response.body).jsonObject
-        assertEquals(true, parsed.obj("githubPrAwareness")?.bool("enabled"))
-        assertEquals(false, parsed.obj("inputTranslation")?.bool("available"))
-        assertEquals(false, parsed.bool("telemetry"))
-    }
-
-    @Test
-    fun hubSettingsOverlayReadsHubAndMapsPutOntoV1Whitelist() = runBlocking {
-        val host = FakeHost { method, path, _, body ->
-            assertEquals("/api/v1/hub/settings", path)
-            if (method == "GET") {
-                """{"settings":{},"peerSpawnDefaults":{"agent":"codex","permissionMode":"auto","models":{"codex":"gpt-5"}},""" +
-                    """"telemetryEnabled":true,"featureFlags":{"disablePeerTools":true}}"""
-            } else {
-                val patch = Json.parseToJsonElement(body!!).jsonObject
-                assertEquals(true, patch.bool("translateInputByDefault"))
-                assertEquals(false, patch.bool("telemetryEnabled"))
-                assertEquals(true, patch.bool("peerSpawnDefaults") == null)
-                """{"settings":{},"updatedAt":1,"restricted":false}"""
-            }
-        }
-        val get = Json.parseToJsonElement(call(host, "GET", "/api/hub-settings").body).jsonObject
-        assertEquals(true, get.bool("disablePeerTools"))
-        assertEquals(1L, get.long("telemetryLevel"))
-        assertEquals("codex", get.obj("peerSpawnDefaults")?.text("agent"))
-        val putBody = """{"translateInputByDefault":true,"telemetryLevel":0}"""
-        val put = Json.parseToJsonElement(call(host, "PUT", "/api/hub-settings", body = putBody).body).jsonObject
-        assertEquals(true, put.bool("translateInputByDefault"))
-        assertEquals(0L, put.long("telemetryLevel"))
-    }
-
-    @Test
     fun getSessionProjectsDtoAndViewIntoLegacySession() = runBlocking {
         val host = FakeHost { method, path, _, _ ->
             assertEquals("GET", method)
@@ -371,48 +332,6 @@ class LegacyCompatRouterTest {
         assertEquals(1L, real.long("deletedCount"))
         val deleteCall = host.calls.last { it.method == "DELETE" }
         assertEquals("3", deleteCall.query["expectedEpoch"])
-    }
-
-    @Test
-    fun modelCatalogStatusMapsBrokenAndForwardsCatalogWrites() = runBlocking {
-        val host = FakeHost { method, path, query, body ->
-            when {
-                method == "GET" && path == "/api/v1/model-catalog" ->
-                    """{"disabled":false,"broken":"migration failed: x","unreadable":false,"catalog":{"revision":1,"updatedAt":2,"sources":[],"models":[]},"machines":[]}"""
-                method == "GET" && path == "/api/v1/model-catalog/calls" -> {
-                    assertEquals("m-1", query["machineId"])
-                    """{"calls":[],"retainedDays":7}"""
-                }
-                method == "PATCH" && path == "/api/v1/model-catalog/sources/src_1" -> {
-                    val req = Json.parseToJsonElement(body!!).jsonObject
-                    assertEquals("New", req.text("name"))
-                    """{"disabled":false,"catalog":null,"machines":[]}"""
-                }
-                method == "POST" && path == "/api/v1/model-catalog/models/shown" -> {
-                    val req = Json.parseToJsonElement(body!!).jsonObject
-                    assertEquals(false, req.bool("shown"))
-                    assertEquals("m_1", req.stringList("ids").single())
-                    """{"disabled":false,"catalog":null,"machines":[]}"""
-                }
-                method == "POST" && path == "/api/v1/model-catalog/machines/mach_1/probe" -> """{"disabled":false,"catalog":null,"machines":[]}"""
-                method == "DELETE" && path == "/api/v1/model-catalog/machines/mach_1" -> """{"disabled":false,"catalog":null,"machines":[]}"""
-                else -> error("unexpected $method $path")
-            }
-        }
-        val status = Json.parseToJsonElement(call(host, "GET", "/api/model-catalog").body).jsonObject
-        assertEquals("migration-failed", status.text("broken"))
-        assertEquals("migration failed: x", status.text("brokenReason"))
-        val calls = Json.parseToJsonElement(
-            call(host, "GET", "/api/model-catalog/calls", mapOf("machineId" to "m-1")).body,
-        ).jsonObject
-        assertEquals(7L, calls.long("retainedDays"))
-        val patched = Json.parseToJsonElement(
-            call(host, "PATCH", "/api/model-catalog/sources/src_1", body = """{"name":"New"}""").body,
-        ).jsonObject
-        assertEquals(false, patched.bool("disabled"))
-        assertEquals(200, call(host, "POST", "/api/model-catalog/models/shown", body = """{"ids":["m_1"],"shown":false}""").status)
-        assertEquals(200, call(host, "POST", "/api/model-catalog/machines/mach_1/probe").status)
-        assertEquals(200, call(host, "DELETE", "/api/model-catalog/machines/mach_1").status)
     }
 
     @Test

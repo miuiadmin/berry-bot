@@ -1,22 +1,22 @@
 package app.berry.data.compat
 
-import app.berry.data.core.CoreMessageProjection
 import app.berry.data.core.CoreProjection
-import app.berry.protocol.catalog.AgentFlavor
 import app.berry.protocol.wire.Session
 import app.berry.protocol.wire.SessionSummary
-import app.berry.protocol.wire.SyncEvent
 import app.berry.protocol.wire.sortSessionSummaries
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/**
+ * Shared route plumbing kept after `CompatRoutes.kt` was retired in
+ * `2.2-W3-03` (its feature/hub-settings/voice/visibility/notice handlers moved
+ * into `BerryApi`'s direct `/api/v1/...` calls): route/response constructors
+ * and the shared session-list/conversation helpers the remaining session and
+ * auxiliary compat routes still use.
+ */
 internal class CompatRoute(
     val method: String,
     val pattern: Regex,
@@ -120,67 +120,3 @@ internal suspend fun CompatContext.conversation(sessionId: String, max: Int = 50
     }
     return if (rows.size > max) rows.subList(rows.size - max, rows.size) else rows
 }
-
-// ---------------------------------------------------------------------------
-// Settings & features routes (routes-settings.ts / facadeHelpers.ts twins)
-// ---------------------------------------------------------------------------
-
-internal val featureRoutes: List<CompatRoute> = listOf(
-    CompatRoute("GET", Regex("^/api/features$"), "getFeatures") { ctx ->
-        val raw = runCatching { ctx.v1("GET", "/api/v1/features") as? JsonObject }.getOrNull()
-        okObject(CompatProjection.projectFeatures(raw))
-    },
-    CompatRoute("PATCH", Regex("^/api/features$"), "patchFeatures") { ctx ->
-        // The Rust hub has no PATCH /features; answer the current projection.
-        val raw = runCatching { ctx.v1("GET", "/api/v1/features") as? JsonObject }.getOrNull()
-        okObject(CompatProjection.projectFeatures(raw))
-    },
-    CompatRoute("GET", Regex("^/api/hub-settings$"), "getHubSettings") { ctx ->
-        val overlay = ctx.host.hubSettingsOverlay()
-        try {
-            val hub = ctx.v1("GET", "/api/v1/hub/settings") as? JsonObject
-            overlay.applyHub(hub)
-        } catch (error: CompatException) {
-            if (error.status == 401 || error.status == 0) throw error
-        }
-        okObject(overlay.project())
-    },
-    CompatRoute("PUT", Regex("^/api/hub-settings$"), "updateHubSettings") { ctx ->
-        val body = ctx.bodyObject()
-        val overlay = ctx.host.hubSettingsOverlay()
-        val (changed, hubPatch) = overlay.applyPut(body)
-        if (!changed) throw badRequest("invalid_request", "At least one hub setting field is required")
-        if (hubPatch.isNotEmpty()) {
-            ctx.v1("PUT", "/api/v1/hub/settings", body = hubPatch)
-        }
-        okObject(overlay.project())
-    },
-    CompatRoute("GET", Regex("^/api/agent-model-config$"), "getAgentModelConfig") {
-        okObject(buildJsonObject { put("machines", JsonArray(emptyList())) })
-    },
-    CompatRoute("GET", Regex("^/api/voice/backend$"), "getVoiceBackend") {
-        okObject(
-            buildJsonObject {
-                put("backend", JsonNull)
-                put("backends", JsonArray(emptyList()))
-            },
-        )
-    },
-    CompatRoute("POST", Regex("^/api/visibility$"), "setVisibility") { ctx ->
-        val body = ctx.bodyObject()
-        ctx.host.setVisibility(body.text("visibility") == "visible")
-        okTrue()
-    },
-    CompatRoute("POST", Regex("^/api/notices/([^/]+)/ack$"), "ackNotice") { ctx ->
-        val noticeId = ctx.param(2)
-        val raw = ctx.v1("POST", "/api/v1/notices/${enc(noticeId)}/ack")
-        ctx.rememberSessionFrom(null)
-        okBody(raw)
-    },
-)
-
-/** One overlay per host (a graph/pairing's lifetime). */
-private val overlays = java.util.WeakHashMap<CompatHost, CompatProjection.HubSettingsOverlay>()
-
-internal fun CompatHost.hubSettingsOverlay(): CompatProjection.HubSettingsOverlay =
-    synchronized(overlays) { overlays.getOrPut(this) { CompatProjection.HubSettingsOverlay() } }

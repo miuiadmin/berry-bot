@@ -124,7 +124,8 @@ class SseEngineTest {
             h.engine.subscribe(SseSubscriptionKey.Global)
             val conn = h.awaitOpen()
             assertTrue(conn.url.startsWith("https://hub.test/api/events?"), conn.url)
-            assertContains(conn.url, "to" + "ken=cred-1")
+            assertEquals("cred-1", conn.token)
+            assertFalse(conn.url.contains("to" + "ken="))
             assertContains(conn.url, "visibility=visible")
             assertContains(conn.url, "all=true")
             assertContains(conn.url, "hold=true")
@@ -337,12 +338,12 @@ class SseEngineTest {
         val h = harness(supplyCred = { forceRefresh -> if (forceRefresh) "cred-fresh" else "cred-stale" })
         h.engine.subscribe(SseSubscriptionKey.Global)
         val conn1 = h.awaitOpen()
-        assertContains(conn1.url, "to" + "ken=cred-stale")
+        assertEquals("cred-stale", conn1.token)
         conn1.fail(401)
 
         val conn2 = h.awaitOpen() // immediate forced refresh, no backoff attempt spent
         assertEquals(0L, testScheduler.currentTime)
-        assertContains(conn2.url, "to" + "ken=cred-fresh")
+        assertEquals("cred-fresh", conn2.token)
         conn2.fail(401) // second 401 in the same cycle: normal backoff path
 
         val conn3 = h.awaitOpen() // attempt 0 → immediate
@@ -742,7 +743,7 @@ class SseEngineTest {
         runCurrent()
         val conn = h.awaitOpen()
         assertEquals(1_000L, testScheduler.currentTime)
-        assertContains(conn.url, "to" + "ken=cred-late")
+        assertEquals("cred-late", conn.token)
     }
 
     @Test

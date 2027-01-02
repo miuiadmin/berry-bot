@@ -217,24 +217,30 @@ android {
             // tests were dying of a gigabyte on CI (2026-12-11). Two gigabytes
             // leaves room for the bitmap work plus the live fixture heap.
             test.maxHeapSize = "2g"
-            // Chat pipeline smoke tests replay golden fixtures from the repo
-            // root (same wiring as :core:protocol / :core:data).
+            // Chat pipeline smoke tests replay golden fixtures from contracts/
+            // at the repo root (same wiring as :core:protocol / :core:data).
             test.systemProperty(
                 "berry.fixtures.dir",
-                rootDir.parentFile.resolve("shared/fixtures").absolutePath,
+                rootDir.parentFile.resolve("contracts/fixtures").absolutePath,
             )
             // The theme parity suite reads the design tokens generated from
             // the web client (BerryTokensParityTest).
             test.systemProperty(
                 "berry.tokens.file",
-                rootDir.parentFile.resolve("shared/tokens/berry-tokens.json").absolutePath,
+                rootDir.parentFile.resolve("contracts/tokens/berry-tokens.json").absolutePath,
             )
             // The icon parity suite reads the icons generated from the web
             // client's JSX (BerryIconsParityTest).
             test.systemProperty(
                 "berry.icons.file",
-                rootDir.parentFile.resolve("shared/icons/berry-icons.json").absolutePath,
+                rootDir.parentFile.resolve("contracts/icons/berry-icons.json").absolutePath,
             )
+            // Optional host build of the Rust core (same property as
+            // :core:uniffi / :core:data): lets HubGraph's core-wiring test
+            // open the real native client; it skips when the library is absent.
+            val hostLibDir = (rootProject.findProperty("berryUniffiHostLibDir") as String?)
+                ?: rootProject.file("../rust/target/debug").absolutePath
+            test.systemProperty("jna.library.path", hostLibDir)
         }
     }
 }

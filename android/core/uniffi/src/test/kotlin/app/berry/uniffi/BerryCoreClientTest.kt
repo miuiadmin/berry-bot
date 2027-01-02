@@ -251,7 +251,10 @@ class BerryCoreClientTest {
                 val append = patch2.ops.single() as BerryTimelineOp.AppendText
                 assertEquals("stream:st1", append.rowKey)
                 assertEquals(" there", append.delta)
-                assertEquals(2UL, append.offset)
+                // The kernel's StreamDelta offset is the accumulated end offset
+                // ("Hi" 2 scalars + " there" 6 scalars = 8), matching the
+                // presenters golden test.
+                assertEquals(8UL, append.offset)
                 assertEquals(0UL, append.revision)
                 assertEquals(16, append.rowHash.length)
 

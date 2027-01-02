@@ -25,6 +25,7 @@ on:
             - main
         paths:
             - 'android/**'
+            - 'contracts/**'
             - 'shared/fixtures/**'
             # The session-job liveness conformance file. `SessionJobLivenessFixtureTest`
             # (core:protocol) reads it beside the TS module that owns it, so a change to
@@ -40,6 +41,7 @@ on:
     pull_request:
         paths:
             - 'android/**'
+            - 'contracts/**'
             - 'shared/fixtures/**'
             # Every hand-ported wire module lives here, not just the job one: a
             # change to `schemas.ts`, `apiTypes.ts`, `sessionSummary.ts`,
@@ -87,6 +89,18 @@ jobs:
                   path: ~/.m2/repository/org/robolectric
                   key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml', 'android/**/build.gradle.kts', 'android/gradle.properties') }}
                   restore-keys: robolectric-
+            # Berry 2.2 `2.2-W3-03`: the host build of the Rust core lets the
+            # JVM suites (`:core:uniffi`, `:core:data` presenter feed) exercise
+            # the real UniFFI surface instead of skipping the native tests.
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: 1.97.0
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  workspaces: rust
+            - name: Build host berry-client-uniffi for Android JVM FFI tests
+              working-directory: rust
+              run: cargo build -p berry-client-uniffi --lib
             - name: Protocol tests, debug APK and lint (single Gradle invocation)
               # One ./gradlew, not two. The runs of 2026-12-15 show why: the
               # configuration cache entry is keyed by the requested task set, so
@@ -101,7 +115,7 @@ jobs:
               # test still stops the build before lint completes.
               # Same tasks, same Robolectric jars, same lint scope: coverage and
               # toolchain are unchanged.
-              run: ./gradlew :core:protocol:test :core:data:testDebugUnitTest :core:uniffi:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+              run: ./gradlew :core:protocol:test :core:data:testDebugUnitTest :core:uniffi:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug -PberryUniffiHostLibDir="$GITHUB_WORKSPACE/rust/target/debug"
 
     # NOT A DOOR — it reports, it does not gate. The instrumented suite is the only place real window geometry is
     # measured, and on the hosted emulator two of its tests fail intermittently in a way that moves between facets:
