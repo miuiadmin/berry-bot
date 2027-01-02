@@ -40,6 +40,16 @@ function standaloneToolOf(part: unknown): ToolCallBlock | null {
     return null
 }
 
+function isDeliverablePart(part: unknown): boolean {
+    if (!part || typeof part !== 'object') return false
+    const candidate = part as { type?: unknown; artifact?: unknown }
+    if (candidate.type !== 'tool-call') return false
+    const artifact = candidate.artifact
+    if (!artifact || typeof artifact !== 'object') return false
+    const kind = (artifact as { kind?: unknown }).kind
+    return kind === 'generated-image' || kind === 'delivered-file'
+}
+
 /**
  * Reasoning or tool work, excluding deliverables (`generated-image` /
  * `delivered-file`) which are valid parts of a final answer.
@@ -49,12 +59,7 @@ function isWorkMessagePart(part: unknown): boolean {
     const candidate = part as { type?: unknown; artifact?: unknown }
     if (candidate.type === 'reasoning') return true
     if (candidate.type !== 'tool-call') return false
-    const artifact = candidate.artifact
-    if (artifact && typeof artifact === 'object') {
-        const kind = (artifact as { kind?: unknown }).kind
-        if (kind === 'generated-image' || kind === 'delivered-file') return false
-    }
-    return true
+    return !isDeliverablePart(part)
 }
 
 function WorkSummaryIcon({ tool, metadata }: { tool?: ToolCallBlock; metadata: SessionMetadataSummary | null }) {
@@ -207,12 +212,24 @@ export function AssistantMessageContent(props: {
     const workEnd = props.workHeader
         ? (finalTextIndex >= 0 ? finalTextIndex : total)
         : 0
+    // Deliverables (`delivered-file` / `generated-image`) emitted by tools
+    // during a turn (e.g. `berry-bot send demo.mp4`) arrive *before* the
+    // agent's closing text, so their index is `< workEnd`. Never bury them
+    // inside the collapsed "Worked for …" fold — promote them to the visible
+    // answer region right outside the fold.
+    const workDeliverableIndices: number[] = []
+    for (let i = 0; i < workEnd; i += 1) {
+        if (isDeliverablePart(parts[i])) {
+            workDeliverableIndices.push(i)
+        }
+    }
+    const hasFinalOutput = hasFinalText || workDeliverableIndices.length > 0
     const running = props.workHeader?.running === true
     const showClock = props.workHeader?.showClock !== false
     const sessionId = chatContext?.sessionId ?? null
     const workMemoryKey = sessionId ? `${sessionId}:${messageId}:work` : null
     const [workOpen, setWorkOpenState] = useState(
-        () => running || !hasFinalText || (rememberedOpen(workMemoryKey) ?? false)
+        () => running || !hasFinalOutput || (rememberedOpen(workMemoryKey) ?? false)
     )
     const [workMounted, setWorkMounted] = useState(workOpen)
     const userToggledRef = useRef(rememberedOpen(workMemoryKey) !== undefined)
@@ -222,14 +239,14 @@ export function AssistantMessageContent(props: {
         if (!props.workHeader) return
         if (running) {
             setWorkOpenState(true)
-        } else if (!userToggledRef.current && hasFinalText) {
+        } else if (!userToggledRef.current && hasFinalOutput) {
             setWorkOpenState(false)
         }
         // The header identity changes every runtime conversion; only its
         // running transition and the appearance of a final reply should move
         // an untouched panel.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [running, hasFinalText])
+    }, [running, hasFinalOutput])
 
     useEffect(() => {
         if (!running) return
@@ -268,7 +285,7 @@ export function AssistantMessageContent(props: {
     const hasWorkHeader = Boolean(
         props.workHeader
         && workEnd > 0
-        && types.slice(0, workEnd).some((type) => type === 'reasoning' || type === 'tool-call' || type === 'text')
+        && parts.slice(0, workEnd).some((part) => !isDeliverablePart(part) && (part.type === 'reasoning' || part.type === 'tool-call' || part.type === 'text'))
     )
     if (!hasWorkHeader) {
         return <MessagePrimitive.Content components={props.components} />
@@ -337,6 +354,10 @@ export function AssistantMessageContent(props: {
         let cursor = from
         let toolGroupIndex = 0
         while (cursor < to) {
+            if (isDeliverablePart(parts[cursor])) {
+                cursor += 1
+                continue
+            }
             if (standaloneToolAt(cursor)) {
                 const segStart = cursor
                 const segTools: ToolCallBlock[] = []
@@ -351,7 +372,7 @@ export function AssistantMessageContent(props: {
                     ? (toolGroupIndex === 0 ? `${workMemoryKey}:summary` : `${workMemoryKey}:summary:${toolGroupIndex}`)
                     : null
                 const segDefaultOpen = continuationMode
-                    ? (running || !hasFinalText || Boolean(props.expandForTarget))
+                    ? (running || !hasFinalOutput || Boolean(props.expandForTarget))
                     : true
                 rendered.push(
                     <WorkSummaryGroup
@@ -386,6 +407,16 @@ export function AssistantMessageContent(props: {
         return rendered
     }
 
+    const renderPromotedDeliverables = (): ReactNode[] =>
+        workDeliverableIndices.map((partIndex) => (
+            <MessagePrimitive.PartByIndex
+                key={`deliverable-${partIndex}`}
+                index={partIndex}
+                components={props.components}
+            />
+        ))
+    const hasVisibleAnswer = workDeliverableIndices.length > 0 || workEnd < total
+
     const workStartedAt = props.workHeader?.startedAt ?? null
     const runningDuration = formatRunningWorkDuration(
         workStartedAt !== null ? Math.max(0, now - workStartedAt) : 0,
@@ -412,9 +443,10 @@ export function AssistantMessageContent(props: {
                 >
                     {renderWorkRegion(0, workEnd, true)}
                 </div>
-                {workEnd < total ? (
+                {hasVisibleAnswer ? (
                     <div className="flex min-w-0 flex-col gap-1 pt-5">
-                        {renderRange(workEnd, total)}
+                        {renderPromotedDeliverables()}
+                        {workEnd < total ? renderRange(workEnd, total) : null}
                     </div>
                 ) : null}
             </>
@@ -455,9 +487,10 @@ export function AssistantMessageContent(props: {
                     </div>
                 </div>
             ) : null}
-            {workEnd < total ? (
+            {hasVisibleAnswer ? (
                 <div className="flex min-w-0 flex-col gap-1 pt-5">
-                    {renderRange(workEnd, total)}
+                    {renderPromotedDeliverables()}
+                    {workEnd < total ? renderRange(workEnd, total) : null}
                 </div>
             ) : null}
         </>

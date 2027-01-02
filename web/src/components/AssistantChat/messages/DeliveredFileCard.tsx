@@ -119,6 +119,7 @@ export function DeliveredFileCard(props: { block: DeliveredFileBlock }) {
 
     const loadInlineMedia = useCallback(async () => {
         if (!isInlineMedia || expired) return
+        if (typeof apiRef.current?.createFileDownloadTicket !== 'function') return
         setMediaLoading(true)
         setErrorText(null)
         try {
@@ -143,6 +144,7 @@ export function DeliveredFileCard(props: { block: DeliveredFileBlock }) {
 
     useEffect(() => {
         if (!isInlineMedia || expired) return
+        if (typeof apiRef.current?.createFileDownloadTicket !== 'function') return
         mediaRetryRef.current = 0
         setInlineUrl(null)
         setPosterUrl(null)

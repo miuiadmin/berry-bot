@@ -503,4 +503,53 @@ describe('turn file change summary', () => {
         ] as never} />)
         expect(screen.queryByTestId('message-change-summary')).toBeNull()
     })
+
+    it('promotes tool-emitted delivered-file media outside the collapsed work panel when closing text follows', () => {
+        const blocks = [
+            { kind: 'agent-reasoning', id: 'r-send', localId: null, createdAt: 1_050, invokedAt: 1_000, text: 'Sending video via berry-bot send' },
+            {
+                kind: 'tool-call',
+                id: 't-send',
+                localId: null,
+                createdAt: 1_100,
+                invokedAt: 1_000,
+                children: [],
+                tool: {
+                    name: 'Bash',
+                    state: 'completed',
+                    input: { command: 'berry-bot send demo.mp4' },
+                    createdAt: 1_100,
+                    startedAt: 1_100,
+                    completedAt: 1_200,
+                    description: null,
+                    result: { status: 'ok' },
+                },
+            },
+            {
+                kind: 'delivered-file',
+                id: 'file:file_mp4_demo:0',
+                localId: null,
+                createdAt: 1_150,
+                invokedAt: 1_000,
+                fileId: 'file_mp4_demo',
+                fileName: 'berryos-desktop-demo.mp4',
+                mimeType: 'video/mp4',
+                size: 2_663_756,
+                sha256: null,
+                title: 'BerryOS 60fps 录屏',
+                caption: null,
+                expiresAt: Date.now() + 86_400_000,
+                displayMode: 'inline',
+            },
+            { kind: 'agent-text', id: 'a-send', localId: 'L-send', createdAt: 1_300, invokedAt: 1_000, text: '已通过 berry send 发送 demo.mp4' },
+        ]
+        render(<Harness blocks={blocks as never} />)
+        // Work fold is collapsed because closing reply exists.
+        expect(screen.getByTestId('turn-work-header')).toHaveAttribute('aria-expanded', 'false')
+        // Delivered video card MUST be rendered visibly outside the collapsed work panel!
+        const card = screen.getByTestId('delivered-file-card-file_mp4_demo')
+        expect(card).toBeInTheDocument()
+        expect(card.closest('[data-testid="turn-work-collapse"]')).toBeNull()
+        expect(screen.getByText('已通过 berry send 发送 demo.mp4')).toBeInTheDocument()
+    })
 })
