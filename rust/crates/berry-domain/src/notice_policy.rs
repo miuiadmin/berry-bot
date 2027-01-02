@@ -35,12 +35,13 @@ pub fn should_notify(record: &NoticeRecord) -> bool {
         "background.task.attention" | "background.task.failed" | "background.task.lost" => terminal,
         "subagent.failed" | "workflow.failed" => terminal,
         "agent.notify" | "turn.stalled" => terminal,
+        // Permission/question prompts notify once when they open; resolution
+        // rows stay inline.
+        "permission.requested" | "question.requested" => {
+            record.lifecycle == NoticeLifecycle::Started
+        }
         // The legacy pipeline still handles these during the transition.
-        "permission.requested"
-        | "question.requested"
-        | "turn.failed"
-        | "turn.cancelled"
-        | "session.title.changed" => false,
+        "turn.failed" | "turn.cancelled" | "session.title.changed" => false,
         _ => false,
     }
 }
@@ -213,5 +214,35 @@ mod dedupe_key_tests {
             dedupe_key(&missing, Some("s1"), Some("ev2")),
             "perm:perm:req-2"
         );
+    }
+}
+
+#[cfg(test)]
+mod permission_question_policy_tests {
+    use super::*;
+    use berry_protocol::NoticeLifecycle;
+
+    #[test]
+    fn permission_and_question_notify_only_while_started() {
+        for code in ["permission.requested", "question.requested"] {
+            let started = NoticeRecord {
+                code: code.into(),
+                lifecycle: NoticeLifecycle::Started,
+                ..Default::default()
+            };
+            assert!(should_notify(&started), "{code} started");
+            let resolved = NoticeRecord {
+                code: code.into(),
+                lifecycle: NoticeLifecycle::Resolved,
+                ..Default::default()
+            };
+            assert!(!should_notify(&resolved), "{code} resolved");
+        }
+        let title = NoticeRecord {
+            code: "session.title.changed".into(),
+            lifecycle: NoticeLifecycle::Terminal,
+            ..Default::default()
+        };
+        assert!(!should_notify(&title));
     }
 }
