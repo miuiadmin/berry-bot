@@ -185,13 +185,7 @@ pub fn router(state: AppState) -> Router {
                 crate::relay::inflight_middleware,
             )),
         )
-        .route("/ws/v1/runner", get(crate::ws_runner::runner_ws_handler))
-        .route(
-            "/ws/v1/runner-relay",
-            get(crate::relay_ws::runner_relay_ws_handler),
-        )
-        .route("/ws/v1/client", get(crate::ws_client::client_ws_handler))
-        .route("/ws/v1/terminal", get(crate::terminal::terminal_ws_handler))
+        .merge(crate::ws_routes::router())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::http_guard::guard_middleware,

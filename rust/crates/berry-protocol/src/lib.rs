@@ -5,6 +5,7 @@
 pub mod admission;
 pub mod bots;
 pub mod cursor_store;
+pub mod env_compat;
 pub mod event;
 pub mod event_class;
 pub mod event_id;

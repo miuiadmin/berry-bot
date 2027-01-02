@@ -1,5 +1,5 @@
 [Unit]
-Description=Berry Agent (berry-runner) — Rust runner / agent daemon
+Description=Berry Bot Runtime (berry-bot runtime)
 Documentation=file:/opt/berry/docs/quickstart.md
 After=network-online.target
 Wants=network-online.target
@@ -10,17 +10,20 @@ User=berry
 Group=berry
 # 注意：这里 HOME 指向 runner 用户的 home（agent CLI 的登录态/配置在这里）。
 Environment=HOME=/home/berry
-EnvironmentFile=/etc/berry/runner.env
+# Canonical env file is runtime.env; the legacy runner.env is still read
+# during the 2.2 migration window (runtime.env wins when both set a key).
+EnvironmentFile=-/etc/berry/runner.env
+EnvironmentFile=-/etc/berry/runtime.env
 WorkingDirectory=/home/berry
-ExecStart=/opt/berry/bin/berry-runner run
+ExecStart=/opt/berry/bin/berry-bot runtime run
 Restart=always
 RestartSec=3
 # KillMode=control-group: 停止时连同 agent 子进程一起清理（配合启动期孤儿清理）。
 KillMode=control-group
 TimeoutStopSec=15
-StateDirectory=berry-runner
+StateDirectory=berry
 StateDirectoryMode=0750
-ReadWritePaths=/var/lib/berry-runner
+ReadWritePaths=/var/lib/berry
 NoNewPrivileges=true
 PrivateTmp=true
 RestrictSUIDSGID=true

@@ -33,7 +33,7 @@ pub async fn execute(cli: Cli) -> i32 {
                 0
             }
             Err(err) => {
-                eprintln!("berry-runner rollback: {err}");
+                eprintln!("berry-bot runtime rollback: {err}");
                 1
             }
         },
@@ -44,7 +44,7 @@ async fn execute_task(args: TaskArgs) -> i32 {
     match crate::tasks::run(args).await {
         Ok(()) => 0,
         Err(err) => {
-            eprintln!("berry-runner task: {err}");
+            eprintln!("berry-bot runtime task: {err}");
             1
         }
     }
@@ -55,12 +55,12 @@ async fn execute_run(args: RunArgs) -> i32 {
         Ok(config) => match crate::run(config).await {
             Ok(()) => 0,
             Err(err) => {
-                eprintln!("berry-runner: {err}");
+                eprintln!("berry-bot runtime: {err}");
                 1
             }
         },
         Err(err) => {
-            eprintln!("berry-runner: {err}");
+            eprintln!("berry-bot runtime: {err}");
             1
         }
     }
@@ -99,7 +99,7 @@ fn enroll_runner(
         hub.trim().to_string()
     };
     let Ok(mut url) = reqwest::Url::parse(&http_base) else {
-        eprintln!("berry-runner auth enroll: invalid hub URL");
+        eprintln!("berry-bot runtime auth enroll: invalid hub URL");
         return 1;
     };
     url.set_path("/api/v1/runner/auth/enroll");
@@ -114,7 +114,7 @@ fn enroll_runner(
     {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("berry-runner auth enroll: runtime error: {err}");
+            eprintln!("berry-bot runtime auth enroll: runtime error: {err}");
             return 1;
         }
     };
@@ -156,12 +156,12 @@ fn enroll_runner(
                 0
             }
             Err(err) => {
-                eprintln!("berry-runner auth enroll: save failed: {err}");
+                eprintln!("berry-bot runtime auth enroll: save failed: {err}");
                 1
             }
         },
         Err(err) => {
-            eprintln!("berry-runner auth enroll: {err}");
+            eprintln!("berry-bot runtime auth enroll: {err}");
             1
         }
     }
@@ -169,7 +169,9 @@ fn enroll_runner(
 
 fn execute_auth(args: AuthArgs) -> i32 {
     let Some(state_dir) = resolve_state_dir_or_default(args.state_dir.as_deref()) else {
-        eprintln!("berry-runner auth: no state directory (set BERRY_RUNNER_STATE_DIR or HOME)");
+        eprintln!(
+            "berry-bot runtime auth: no state directory (set BERRY_RUNTIME_STATE_DIR or HOME)"
+        );
         return 1;
     };
     match args.command {
@@ -187,7 +189,7 @@ fn execute_auth(args: AuthArgs) -> i32 {
                 0
             }
             Err(err) => {
-                eprintln!("berry-runner auth login: {err}");
+                eprintln!("berry-bot runtime auth login: {err}");
                 1
             }
         },
@@ -264,13 +266,13 @@ fn execute_auth(args: AuthArgs) -> i32 {
 }
 
 fn auth_help() -> &'static str {
-    "berry-runner auth - manage locally stored hub credentials\n\
+    "berry-bot runtime auth - manage locally stored hub credentials\n\
      \n\
      Usage:\n\
-       berry-runner auth login --hub <ws://...> --token <token>\n\
-       berry-runner auth enroll --hub <ws://...> --token <token> --machine-id <id>\n\
-       berry-runner auth status [--json]\n\
-       berry-runner auth logout\n\
+       berry-bot runtime auth login --hub <ws://...> --token <token>\n\
+       berry-bot runtime auth enroll --hub <ws://...> --token <token> --machine-id <id>\n\
+       berry-bot runtime auth status [--json]\n\
+       berry-bot runtime auth logout\n\
      \n\
      Stored in <state-dir>/auth.json (0600). The token is never printed."
 }
@@ -315,7 +317,7 @@ fn execute_usage(args: UsageArgs) -> i32 {
     for agent in &args.agents {
         if !KNOWN.contains(&agent.as_str()) {
             eprintln!(
-                "berry-runner usage: unknown --agent `{agent}` (expected claude, codex or pi)"
+                "berry-bot runtime usage: unknown --agent `{agent}` (expected claude, codex or pi)"
             );
             return 1;
         }
@@ -324,7 +326,7 @@ fn execute_usage(args: UsageArgs) -> i32 {
         Some(raw) => match parse_since(raw, now_ms()) {
             Ok(value) => value,
             Err(err) => {
-                eprintln!("berry-runner usage: {err}");
+                eprintln!("berry-bot runtime usage: {err}");
                 return 1;
             }
         },
@@ -384,7 +386,7 @@ fn execute_import(args: ImportArgs) -> i32 {
             Ok(status) => status.code().unwrap_or(1),
             Err(err) => {
                 eprintln!(
-                    "berry-runner import: failed to run importer {}: {err}",
+                    "berry-bot runtime import: failed to run importer {}: {err}",
                     bin.display()
                 );
                 1
@@ -392,7 +394,7 @@ fn execute_import(args: ImportArgs) -> i32 {
         },
         None => {
             println!(
-                "berry-runner import delegates to `berry-importer`.\n\
+                "berry-bot runtime import delegates to `berry-bot import` (or legacy `berry-importer`).\n\
                  No `berry-importer` binary was found (pass --importer-bin <path>, set\n\
                  BERRY_IMPORTER_BIN, or build it with `cargo build -p berry-importer`).\n\
                  Arguments: {:?}",

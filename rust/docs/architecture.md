@@ -21,16 +21,18 @@
 
 ## 2. Workspace crate 地图与依赖方向
 
-实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 13 个 crate：
+实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 18 个 crate（含 2.2 新增）：
 
 | crate | 角色 | 一句话职责 |
 |---|---|---|
+| `berry-bot` | 统一产品可执行文件 bin | 单一 `berry-bot`：`hub`（Berry Core）/ `runtime`（Berry Bot Runtime，原 runner）/ `import` / CLI 子命令 / 隐藏 `mcp-bridge`；按 argv0 兼容旧 `berry-hub`/`berry-runner`/`berry-importer`/`berry` 别名；一个 BuildStamp、一套固定 macOS 签名身份（`2.2-W0-12`）。 |
+| `berry-shim` | 不可变 A/B 引导壳 | 极薄启动引导器（零业务逻辑）：读 `slot-state.json` 拉起 `slots/slot-a|b/berry-bot`，A/B 候选、确认窗、失败回滚；单元名 `berry-bot-runtime-ab.service` / `com.berry.bot.runtime`。 |
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
 | `berry-domain` | 零 I/O 纯领域核 | 代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffect`（覆盖全部事件类：turn/tool/subagent/workflow/goal/plan/background/error/notice/usage/outbox）、`SessionCheckpoint` 基线、顺序无关 `CommutativeTurnEndReading`。Hub、Store、Runner、Client-Core 共用；由 `check-architecture.sh` A1 守零 I/O 红线。 |
 | `berry-tools` | 统一工具真源 | 单一 `ToolSpec` 注册表 + `tool -> route -> capability` 矩阵 + 审批策略（fail-closed）；Hub MCP 网关 / `/api/v1/tools/*`、Runner `ToolTransport` 与 `berry` CLI 共用同一份注册表。零 SQL / 零 I/O。 |
 | `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0038`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks` / 工具记录 `session_tool_records` 0033 / 轮次计数 0034 / Checkpoint 基线 `session_checkpoints` 0035 / `call_id` 加宽 0036 / `session_events.schema_version` 持久化 0037 / 模型网关治理 `model_usage_daily`+`model_budgets` 0038）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`；迁移编号唯一/只增不改由 `check-migrations.sh` 守门。 |
-| `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
-| `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）——四适配器位于 `src/adapters/{claude,codex,acp,pi}/`，共用基座在 `src/kit/`（A6 守门）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
+| `berry-hub` | 服务端库（入口 `berry-bot hub`，旧 `berry-hub` 别名保留迁移） | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runtime` `/ws/v1/terminal`（旧 `/ws/v1/runner` 迁移别名）、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
+| `berry-runner` | Berry Bot Runtime 库（入口 `berry-bot runtime`，旧 `berry-runner` 别名保留迁移）+ 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）——四适配器位于 `src/adapters/{claude,codex,acp,pi}/`，共用基座在 `src/kit/`（A6 守门）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
 | `berry-client-core` | 客户端核心库 | 平台无关：完整 `BerryClient`（REST / WS 重连心跳 / 订阅游标 / 快照同步与自动 resync / outbox / `ClientStorage`）与事件状态机 `apply_event`、`ClientSnapshot` / `SessionView`；native 用 SQLite 存储，wasm32 用浏览器 fetch/WebSocket + localStorage（K2 已全量运行在 wasm32，见 §3.11）。 |
 | `berry-client-wasm` | wasm-bindgen 封装 | `BerryClientWasm`（约 21 个 web 桥用到的方法：连接/订阅/发送/视图/快照/存储等）→ `pkg/` 供旧 `web/` 壳经 `web/src/core-bridge/` 接入；同时保留旧 `BerryCoreWasm` 兼容导出（后续可删）。pkg ~3.74MB raw / ~644KB gzip。 |
 | `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供旧 `android/`/`ios/` 后续改造（当前暂停）；`ClientNotification` 含 `event/sessions_changed/bots_changed/scope_subscribed` 等变体映射。 |
@@ -76,7 +78,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - **探测**（`hub.probe` / `berry-probe`）：中枢持 key 的网关由中枢自己探；只有机器持 key 的网关由 runner 用本机 key 探（请求不带 key）。结果只在内存里；一台机器何时再探：刚被重读之后**立刻**（它持有的可能变了）、在线每 10 分钟、目录里出现了它够得着却还没问过的网关（例如另一台机器刚给中枢带来一个 key）、页面点「重新探测」时立刻；离开 10 分钟即忘。同一台机器同一时刻只探一次。设置页每个模型×每台机器的 ✓/✗ 即来自这里。
 - **多写者**：导入器 `berry-importer catalog` 在中枢之外写目录表。每次写入（中枢或导入器）的戳都严格大于库里的戳；中枢每 30 秒对一次戳，有更新的就整体重载（持写锁，不丢自己的改动）。revision 以旧目录的 revision 为底线只增不减。
 - **读不出来不致命**：密钥不对时中枢照常启动，目录为 `broken`（页面显示原因），所有目录写操作 503，会话按机器自己的配置运行。
-- **随 Agent Runtime 的内置模型网关**（Track 3-B，`berry-runner/src/model_gateway/`）：每个跑 `berry-runner` 的主机默认在 `127.0.0.1:18790` 起一个小的 Rust 协议转换引擎（Anthropic Messages / OpenAI Responses / Gemini / Chat 互转，同协议字节透传），随 runner 进程启停、不另起服务；路由与上游 key 只在本机（`<state_dir>/model-gateway.json`，也见环境表）。中枢目录把它登记为 `http://127.0.0.1:18790` 的源，会话经 hub 中继 + 机器代发落到该机器自己的引擎。启动/路由/注册步骤与 v1 边界见 [`model-gateway.md`](model-gateway.md)。
+- **随 Agent Runtime 的内置模型网关**（Track 3-B，`berry-runner/src/model_gateway/`）：每个跑 `berry-bot runtime` 的主机默认在 `127.0.0.1:18790` 起一个小的 Rust 协议转换引擎（Anthropic Messages / OpenAI Responses / Gemini / Chat 互转，同协议字节透传），随 runner 进程启停、不另起服务；路由与上游 key 只在本机（`<state_dir>/model-gateway.json`，也见环境表）。中枢目录把它登记为 `http://127.0.0.1:18790` 的源，会话经 hub 中继 + 机器代发落到该机器自己的引擎。启动/路由/注册步骤与 v1 边界见 [`model-gateway.md`](model-gateway.md)。
 
 
 ```text
@@ -149,7 +151,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - 一个任务属于一个会话，按计划给它发 prompt：`repeat` 每 `interval_ms` 一次（或到 `max_runs` 为止），`queue` 把一组 prompt 依次发出、相邻两次隔 `interval_ms`。表 `session_tasks` / `session_task_runs`（迁移 `0013`）的列沿用旧中枢，旧任务原样迁入（`berry-importer legacy-tasks`）。
 - 中枢的调度器（`session_tasks`）每 5 秒看一遍到期和有未结 prompt 的任务，每个任务推进一步：**到期**的 prompt 走普通的 prompt 通道（会话在忙就排在队列里，与人的 prompt 无异）；**未结**的 prompt 在 agent 跑过之后结算为 `taken`（prompt 之后有消息，或它上面起过一个已结束的回合）；runner 一分钟没接的 prompt 再送一次（15 s → 60 s，共三次），然后任务带着 `prompt_not_taken` 等到截止（prompt 发出后 `max(2 × interval, 30 min)`），过了截止就放弃（`skipped / delivery_unresolved`，消息盖 `lost`，发 `prompt.delivery_verified`）。
 - 语义照旧中枢 `hub/src/sync/sessionTaskRunner.ts` 与 12-25 的修复：迟到的那一拍跳过错过的格点；上一条 prompt 还没结时路过的格点记一次 `skipped / previous_prompt_waiting`（同一 prompt 至多每小时一条）；机器离线或会话不可用——任务保持 active、按退避重试、每个新错误码一条历史；会话被归档——未结的 prompt 等满宽限后收回（不计次），任务暂停并写 `session_archived`；发完的任务自删，运行记录每会话留 500 条 / 30 天。
-- 调度的每一步都是对任务行的比较并交换，两个 tick（或 tick 与人的暂停）不会同时动同一条 prompt。REST：`/api/v1/sessions/{id}/tasks`（GET / POST）、`…/tasks/history`、`…/tasks/{taskId}`（PATCH / DELETE）、`…/tasks/{taskId}/run`，按任务 id 的别名 `/api/v1/session-tasks…` 给终端的 `berry-runner task list|pause|resume`；每次变动发 `session.tasks.changed`，旧 Web 桥接成 `session-tasks-changed` 后重取。会话 DTO 带 `activeTaskCount` / `nextTaskRunAt`。`BERRY_SESSION_TASKS_TICK_MS=0` 关掉调度器。
+- 调度的每一步都是对任务行的比较并交换，两个 tick（或 tick 与人的暂停）不会同时动同一条 prompt。REST：`/api/v1/sessions/{id}/tasks`（GET / POST）、`…/tasks/history`、`…/tasks/{taskId}`（PATCH / DELETE）、`…/tasks/{taskId}/run`，按任务 id 的别名 `/api/v1/session-tasks…` 给终端的 `berry-bot runtime task list|pause|resume`；每次变动发 `session.tasks.changed`，旧 Web 桥接成 `session-tasks-changed` 后重取。会话 DTO 带 `activeTaskCount` / `nextTaskRunAt`。`BERRY_SESSION_TASKS_TICK_MS=0` 关掉调度器。
 - 切换时补的两条（12-27）：prompt 的本地 id 是 `berry-task:{taskId}:{n}`，`n` 取任务计数加一——除非会话上已有**另一条消息**占着这个号（旧中枢在快照之后又发过一轮，导入时带的是它自己的消息 id，新 prompt 挤不进去），那就顺延到第一个空号，计数直接写成这个号；任务自己发出又收回的那条不算占号，照旧写回它上面。活动任务若既没有排期也没有未结 prompt（一步被打断留下的），每个 tick 都把它当成现在到期去发；对它 `PATCH {"state":"active"}` 同样补上排期。
 
 ### 3.4 一条 prompt 的下落（C-04，12-27 补）
@@ -280,10 +282,10 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_TITLE_LLM_URL` | 未设置 | 可选：低成本自动标题 OpenAI 兼容网关基址（如 `https://llm.supertoken.lol/v1`），驱动 `POST /api/v1/sessions/{id}/title-suggestion` 与异步标题精修（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_KEY` | 未设置 | 可选：搭配 `BERRY_TITLE_LLM_URL` 使用的 Bearer API Key（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_MODEL` | `glm-5.3-flash` | 可选：自动标题与标题建议使用的模型名（`HB-P5`）。 |
-| `BERRY_CLI_BIN` | 自动探测 | 由 `berry-runner` 在子 Agent 进程中自动注入的同目录 `berry` CLI 绝对路径，搭配 `BERRY_TOOL_SOCK` 实现零明文令牌 CLI-First 调用（`W2-1`）。 |
+| `BERRY_CLI_BIN` | 自动探测 | 由 `berry-bot runtime` 在子 Agent 进程中自动注入的同目录 `berry` CLI 绝对路径，搭配 `BERRY_TOOL_SOCK` 实现零明文令牌 CLI-First 调用（`W2-1`）。 |
 | `BERRY_ADMIN_TOKEN` | 仅宿主私有 | Hub 管理员令牌；由 `tool_transport::attach_env` 从全部子 Agent 环境变量强制剥离（`RC-P5`）。 |
 | `BERRY_AUTH_TOKEN` | 仅宿主私有 | Hub 认证令牌；由 `tool_transport::attach_env` 从全部子 Agent 环境变量强制剥离（`RC-P5`）。 |
-| `BERRY_OTA_REQUIRE_SIGNATURE` | `0` | 可选：设为 `1`/`true` 时，`berry-runner` 强制校验升级响应头 `X-Berry-Ota-Manifest` 的内嵌 Ed25519 签名（缺失或篡改一律拒装，`RC-P4`）。 |
+| `BERRY_OTA_REQUIRE_SIGNATURE` | `0` | 可选：设为 `1`/`true` 时，`berry-bot runtime` 强制校验升级响应头 `X-Berry-Ota-Manifest` 的内嵌 Ed25519 签名（缺失或篡改一律拒装，`RC-P4`）。 |
 | `BERRY_OTA_PUBLIC_KEY_FILES` | 内置发布公钥 | 逗号分隔的 Ed25519 SPKI PEM 文件列表，用于 Hub 上传 `X-Berry-Ota-Manifest` 时即验签（支持双钥过渡）；未设或读空时回退内置 `berry-runner/ota-public.pem`。 |
 | `BERRY_TOKEN` | （空） | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
 | `BERRY_TOOL_SOCK` | （空） | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
@@ -335,7 +337,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_LOG_FORMAT` | `text` | `json` 时 Hub 日志以 NDJSON 输出（带 current span 字段），供日志采集；默认纯文本。 |
 | `BERRY_OTLP_LOGS_URL` | 空 | 设置 `http(s)://…/v1/logs` 后 Hub 额外把 tracing 事件以 OTLP/HTTP JSON 批量导出（有界队列 1024、2s/200 条批）；不设则只写 stdout。 |
 
-### Berry Agent（`berry-runner`）
+### Berry Bot Runtime（`berry-bot runtime`）
 
 CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--heartbeat-ms` / `--permissions` / `--namespace`）优先于同名环境变量。
 
@@ -343,6 +345,8 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 |---|---|---|
 | `BERRY_HUB_URL` | （必填，或 `--hub`） | Berry Core WS URL，如 `ws://127.0.0.1:8787/ws/v1/runner`。 |
 | `BERRY_RUNNER_TOKEN` | （必填，或 `--token`） | runner Bearer token。 |
+| `BERRY_RUNTIME_STATE_DIR` | `~/.berry`（旧 `~/.berry-runner` 兼容读取） | 数据根：会话状态、auth、spool、A/B runtime 根（`<state_dir>/runtime`）。旧名 `BERRY_RUNNER_STATE_DIR` 在 2.2-W0-12 迁移窗内作别名（`berry-protocol::env_compat` 启动时双向映射）。 |
+| `BERRY_RUNTIME_TOKEN` | — | 机器接入 hub 的 runtime token；旧名 `BERRY_RUNNER_TOKEN` 迁移期别名。 |
 | `BERRY_MACHINE_ID` | 旧安装的机器 ID，否则主机名 | `runner.hello` 中的稳定 machine id（或 `--machine-id`）。未配置时依次取本机旧安装的 `~/.berry-bot/settings.json` → `machineId`、`runner.state.json` → `startedWithMachineId`（兼容 `~/.hapi`），都没有才用主机名；这样迁移过来的会话仍属于本机。旧 Runner 还在同一机器 ID 下运行时拒绝启动（`BERRY_RUNNER_ALLOW_LEGACY_RUNNER=1` 可越过）。 |
 | `BERRY_AGENT_SPEC` | `claude` | agent spec：`claude`、`codex[:cmd]`、`pi[:cmd]`、`acp:<cmd> [args…]`、`mock:<path>` 或声明式 flavor（`dsh`/`cursor`/`opencode`/`kimi`/`hermes`/`grok`/`zcode`/`copilot`/`agy`）。一个 Runner 进程按**会话自己的 `agent`** 选适配器，向中枢上报并提供的是：这个 spec 命名的那种、各 `BERRY_AGENT_SPEC_<AGENT>`（如 `BERRY_AGENT_SPEC_DSH=dsh`）命名的、本机装了的内置 CLI（`claude`/`codex`/`pi`）；声明式 flavor 只有被 spec 点名才提供（默认命令装了不等于能跑）。没有说明 agent 的会话用这个 spec 的 agent。中枢下发的 prompt 带 `session`（agent、model、permissionMode、interactionMode、reasoningEffort），Runner 据此在回合前对齐会话配置。 |
 | `BERRY_AGENT_SPEC_<AGENT>` | — | 追加某一种 agent 的启动 spec（agent 名大写，如 `BERRY_AGENT_SPEC_CODEX=codex:/opt/codex`），让一个进程同时会跑多种 agent；与 `BERRY_AGENT_SPEC` 同名时以 `BERRY_AGENT_SPEC` 为准。 |
@@ -433,6 +437,25 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_IMPORTER_OPENCODE_ROOT` | `opencode`：数据根（缺省 `$OPENCODE_HOME` → `$XDG_DATA_HOME/opencode` → `~/.local/share/opencode`）。 |
 | `BERRY_IMPORTER_PI_ROOT` | `pi`：会话根（缺省 `$PI_CODING_AGENT_SESSION_DIR` → `$PI_CODING_AGENT_DIR/sessions` → `~/.pi/agent/sessions`）。 |
 | `BERRY_IMPORTER_CURSOR_ROOT` | `cursor`：Cursor 数据根 / `User` 目录 / `store.db` / `state.vscdb`。 |
+
+### 2.2-W0-12 迁移别名与 macOS 稳定签名
+
+| 变量 | 说明 |
+|---|---|
+| `BERRY_RUNNER_AB` | 旧名别名（映射到 `BERRY_RUNTIME_AB`）：显式开启 A/B 槽位模式。 |
+| `BERRY_RUNNER_GENERATION` | 旧名别名（`BERRY_RUNTIME_GENERATION`）：本代际 generation。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_PORT_FILE` | 旧名别名（`BERRY_RUNTIME_MODEL_GATEWAY_PORT_FILE`）：动态网关端口文件。 |
+| `BERRY_RUNNER_ROLE` | 旧名别名（`BERRY_RUNTIME_ROLE`）：`active` / `candidate` / `draining`。 |
+| `BERRY_RUNNER_RUN_DIR` | 旧名别名（`BERRY_RUNTIME_RUN_DIR`）：本代际运行目录 `run/gen-N`。 |
+| `BERRY_RUNNER_SLOT` | 旧名别名（`BERRY_RUNTIME_SLOT`）：当前槽位 `a` / `b`。 |
+| `BERRY_RUNNER_SPOOL_DIR` | 旧名别名（`BERRY_RUNTIME_SPOOL_DIR`）：离线 spool 目录。 |
+| `BERRY_RUNNER_SPOOL_MAX_BYTES` | 旧名别名（`BERRY_RUNTIME_SPOOL_MAX_BYTES`）：spool 字节上限。 |
+| `BERRY_RUNNER_SPOOL_MAX_EVENTS` | 旧名别名（`BERRY_RUNTIME_SPOOL_MAX_EVENTS`）：spool 事件上限。 |
+| `BERRY_RUNNER_STATE_TTL_MS` | 旧名别名（`BERRY_RUNTIME_STATE_TTL_MS`）：会话状态过期时间。 |
+| `BERRY_RUNNER_TERMINAL_SHELL` | 旧名别名（`BERRY_RUNTIME_TERMINAL_SHELL`）：终端固定 shell。 |
+| `BERRY_RUNNER_REAP_ORPHAN_CHILDREN` | 旧名别名（`BERRY_RUNTIME_REAP_ORPHAN_CHILDREN`）：启动清理孤儿 agent 子进程。 |
+| `BERRY_MACOS_SIGN_IDENTIFIER` | `berry-bot` | macOS 固定签名 identifier；`ota_verify`/`upgrade.rs` 核对 requirement 必须含该 identifier 与 certificate leaf，拒绝 ad-hoc cdhash。 |
+| `BERRY_ALLOW_ADHOC_CODE_SIGNATURE` | 未设 | 仅本地开发逃生门：`1`/`true` 时允许 ad-hoc cdhash 签名通过 `ota_verify`（生产/发布禁用）。 |
 
 ### 测试与检查
 

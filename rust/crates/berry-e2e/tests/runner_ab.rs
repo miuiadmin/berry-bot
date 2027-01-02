@@ -459,15 +459,13 @@ async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
     let archive = b"\x28\xb5\x2f\xfdbad-signature-package".to_vec();
     let archive_sha = hex::encode(Sha256::digest(&archive));
     let runner_sha = "1".repeat(64);
-    let cli_sha = "2".repeat(64);
     let payload = json!({
         "version": "bad-signed-v1",
         "sha256": archive_sha,
         "size": archive.len(),
         "package": "tar.zst",
         "files": {
-            "berry-runner": {"sha256": runner_sha, "size": 10},
-            "berry": {"sha256": cli_sha, "size": 5}
+            "berry-bot": {"sha256": runner_sha, "size": 10}
         }
     });
     let payload_text = payload.to_string();

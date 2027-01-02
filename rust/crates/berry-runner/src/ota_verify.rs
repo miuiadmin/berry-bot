@@ -42,7 +42,7 @@ pub struct VerifiedOtaManifest {
     pub version: String,
     pub sha256: String,
     pub size: u64,
-    /// `tar.zst` for a signed dual-binary package; `None` for a bare exe.
+    /// `tar.zst` for a signed single-binary `berry-bot` package; `None` for a bare exe.
     pub package: Option<String>,
     /// Per-file identities inside a `tar.zst` package.
     pub files: BTreeMap<String, OtaFileSpec>,
@@ -164,14 +164,10 @@ pub fn verify_signed_manifest_with_key(
             );
         }
     }
-    if package.as_deref() == Some(PACKAGE_TAR_ZSTD) {
-        for required in ["berry-runner", "berry"] {
-            if !files.contains_key(required) {
-                return Err(format!(
-                    "tar.zst OTA manifest missing file `{required}` identity"
-                ));
-            }
-        }
+    if package.as_deref() == Some(PACKAGE_TAR_ZSTD) && !files.contains_key("berry-bot") {
+        return Err(
+            "tar.zst OTA manifest missing file `berry-bot` identity (legacy berry-runner+berry packages are no longer accepted)".to_string(),
+        );
     }
     Ok(VerifiedOtaManifest {
         version,
@@ -337,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_signed_tar_zst_package_manifest_and_requires_both_binaries() {
+    fn parses_signed_tar_zst_package_manifest_and_requires_berry_bot() {
         let rng = SystemRandom::new();
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
         let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
@@ -349,8 +345,7 @@ mod tests {
             "size": 4096,
             "package": "tar.zst",
             "files": {
-                "berry-runner": {"sha256": "b".repeat(64), "size": 2048},
-                "berry": {"sha256": "c".repeat(64), "size": 1024}
+                "berry-bot": {"sha256": "b".repeat(64), "size": 2048}
             }
         })
         .to_string();
@@ -363,10 +358,9 @@ mod tests {
         let verified =
             verify_signed_manifest_with_key(envelope.as_bytes(), &pubkey).expect("valid package");
         assert!(verified.is_tar_zstd());
-        assert_eq!(verified.file("berry-runner").unwrap().size, 2048);
-        assert_eq!(verified.file("berry").unwrap().sha256, "c".repeat(64));
+        assert_eq!(verified.file("berry-bot").unwrap().size, 2048);
 
-        let missing_cli = serde_json::json!({
+        let missing_bot = serde_json::json!({
             "version": "20270102-test",
             "sha256": "a".repeat(64),
             "size": 4096,
@@ -374,9 +368,9 @@ mod tests {
             "files": {"berry-runner": {"sha256": "b".repeat(64), "size": 2048}}
         })
         .to_string();
-        let sig = pair.sign(missing_cli.as_bytes());
+        let sig = pair.sign(missing_bot.as_bytes());
         let envelope = serde_json::json!({
-            "payload": missing_cli,
+            "payload": missing_bot,
             "signature": base64::engine::general_purpose::STANDARD.encode(sig.as_ref()),
         })
         .to_string();

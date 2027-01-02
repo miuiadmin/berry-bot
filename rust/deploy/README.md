@@ -26,9 +26,9 @@
 - `scripts/host/nightly-backup.sh` — 每日 03:30 备份 Rust 栈的 MySQL、blobs、hub.env 到 `/root/berry-backups-nightly`（留 7 份；换装时的备份只留 7 份，单独放才不会被挤掉）；`berry-rust-backup.timer`
 - `scripts/host/install-self-heal.sh` — 在主机上装自愈护栏（`host/berry-hub-rescue.sh`、`host/berry-hub-watch.sh`、`systemd/self-heal/`）：中枢连续起不来就换回 last-good
 - `scripts/build-release.sh` — release 构建本机或 Linux musl 交叉产物（→ `rust/dist/`）；其 `rust/dist/web/` 是 web-next 原型打包，**不用于生产**（只发布 Rust 侧可加 `--no-web`）
-- `env/hub.env.example`、`env/runner.env.example` — hub / runner **生产**环境变量模板
-- `systemd/berry-hub.service`、`systemd/berry-runner.service` — 生产 systemd 单元
-- `systemd/berry-runner-ab.service`、`scripts/install-runner-ab.sh` — Agent Runtime A/B 槽位守护：`berry-shim` 常驻、`slot-a` 初始化与把 systemd 监督从 `berry-runner` 切到 `berry-shim`（`--switch-unit`）；macOS launchd 同理把 `ProgramArguments` 指向 `berry-shim run`
+- `env/hub.env.example`、`env/runtime.env.example` — hub / Berry Bot Runtime **生产**环境变量模板（新名 `BERRY_RUNTIME_*`；旧 `BERRY_RUNNER_*` 迁移期别名）
+- `systemd/berry-bot-hub.service`、`systemd/berry-bot-runtime.service` — 生产 systemd 单元（`berry-bot hub` / `berry-bot runtime run`）
+- `systemd/berry-bot-runtime-ab.service`、`scripts/install-runtime-ab.sh` — Berry Bot Runtime A/B 槽位守护：`berry-shim` 常驻、`slot-a`（单二进制 `berry-bot` + `berry` 兼容 symlink）初始化与把 systemd 监督切到 `berry-shim`（`--switch-unit`）；macOS launchd 同理把 `ProgramArguments` 指向 `berry-shim run`
 - `nginx/berry.conf` — **W4 目标模板**（旧 Web 改造完成后）：nginx 托管旧 Web 静态 + 同源反代 `/api/v1`、`/ws/v1`、`/health` 到 `berry-hub`；当前生产/原型都不部署 web-next 到生产路径
 
 最短路径（本地默认只起 hub + runner + MySQL；不启动 web-next 原型）：
@@ -64,7 +64,7 @@ bash rust/deploy/scripts/deploy-hub.sh --build-only    # 只构建
 
 **runner 有金丝雀**（hub 自 `canary` 这次提交起）：中枢的自动升级循环不再把最新构建同时发给每台机器——先只发给一台（`BERRY_RUNNER_CANARY_MACHINES` 指定的；不填就是连接最久的那台），等它在目标构建上跑满 `BERRY_RUNNER_UPGRADE_SOAK_MS`（默认 30 分钟）再发给其余机器。会把 runner 弄坏的构建到不了第二台机器。管理员在页面上点「升级这台」不受此限。发布用 `deploy-runner.sh`。
 
-**Agent Runtime A/B 切换（P12 / `2.2-W2-02` + `2.2-W2-08` 首切片）**：机器侧把监督进程换成不可变 `berry-shim` 后，`runner.upgrade` 把新构建写入非活跃槽（`<runtime_root>/slots/slot-b`）并拉起候选；候选通过 Hub 首轮 `hub.gateway.configure` ACK 与 `hub.cutover` 后接管新会话/新 prompt/模型中继，旧代收到 `hub.drain` 跑完在途长回合再退出；候选确认窗内失败由 shim 回滚 `lastGoodSlot`，Hub 在旧代仍存活时通过 `hub.resume` 回切。落地顺序：先用 `install-runner-ab.sh` 建 `slot-a`（服务可继续由旧单元运行），再在维护窗口 `--switch-unit` 切到 `berry-runner-ab.service`（或 macOS 改 launchd 指向 `berry-shim run`）；随后 Hub 下发的新 runner 构建会自动走 A/B 候选切流。
+**Agent Runtime A/B 切换（P12 / `2.2-W2-02` + `2.2-W2-08` 首切片）**：机器侧把监督进程换成不可变 `berry-shim` 后，`runner.upgrade` 把新构建写入非活跃槽（`<runtime_root>/slots/slot-b`）并拉起候选；候选通过 Hub 首轮 `hub.gateway.configure` ACK 与 `hub.cutover` 后接管新会话/新 prompt/模型中继，旧代收到 `hub.drain` 跑完在途长回合再退出；候选确认窗内失败由 shim 回滚 `lastGoodSlot`，Hub 在旧代仍存活时通过 `hub.resume` 回切。落地顺序：先用 `install-runtime-ab.sh` 建 `slot-a`（服务可继续由旧单元运行），再在维护窗口 `--switch-unit` 切到 `berry-bot-runtime-ab.service`（或 macOS 改 launchd 指向 `berry-shim run`）；随后 Hub 下发的新 runner 构建会自动走 A/B 候选切流。
 
 迁移的规矩（`AGENTS.md`「部署与迁移纪律」）：提交过的迁移不改内容、不换编号、不删除；新变更是新文件、更大的编号；只加表、加可空列，让上一个构建还能跑——中枢启动时容忍库里多出的迁移，回滚才退得回去。
 

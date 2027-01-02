@@ -1,4 +1,4 @@
-//! `berry-shim` — the immutable boot shim for Berry Agent Runtime A/B slots.
+//! `berry-shim` — the immutable boot shim for Berry Bot Runtime A/B slots.
 //!
 //! The OS service (launchd / systemd) supervises this tiny process, never a
 //! runner binary directly. The shim reads `slot-state.json`, starts the active
@@ -28,16 +28,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const ROOT_ENV: &str = "BERRY_RUNTIME_ROOT";
-const STATE_FILE_ENV: &str = "BERRY_RUNNER_STATE_DIR";
+const STATE_FILE_ENV: &str = "BERRY_RUNTIME_STATE_DIR";
+const LEGACY_STATE_FILE_ENV: &str = "BERRY_RUNNER_STATE_DIR";
 const SLOT_STATE_FILE: &str = "slot-state.json";
 const SLOTS_DIR: &str = "slots";
 const RUN_DIR: &str = "run";
 const CURRENT_LINK: &str = "current";
 const SHIM_SOCK_FILE: &str = "shim.sock";
-const RUNNER_BIN: &str = "berry-runner";
+/// The single Berry Bot executable inside each slot (`2.2-W0-12`).
+const BOT_BIN: &str = "berry-bot";
+/// Legacy boolean/run args no longer needed; retained for old slot binaries.
+const LEGACY_RUNNER_BIN: &str = "berry-runner";
+/// Compatibility symlink so agents invoking `berry` reach `berry-bot`.
 const CLI_BIN: &str = "berry";
 const MANIFEST_FILE: &str = "manifest.json";
-const SOCKET_ENV: &str = "BERRY_RUNNER_SHIM_SOCK";
+const SOCKET_ENV: &str = "BERRY_RUNTIME_SHIM_SOCK";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -129,10 +134,22 @@ impl Layout {
         self.slots_dir().join(format!("slot-{}", slot.as_str()))
     }
     fn slot_bin(&self, slot: Slot) -> PathBuf {
-        self.slot_dir(slot).join(RUNNER_BIN)
+        self.slot_dir(slot).join(BOT_BIN)
     }
-    fn slot_cli(&self, slot: Slot) -> PathBuf {
-        self.slot_dir(slot).join(CLI_BIN)
+    fn legacy_slot_bin(&self, slot: Slot) -> PathBuf {
+        self.slot_dir(slot).join(LEGACY_RUNNER_BIN)
+    }
+    /// `(executable, is_unified_berry_bot)` for the slot.
+    fn launch_target(&self, slot: Slot) -> Option<(PathBuf, bool)> {
+        let bot = self.slot_bin(slot);
+        if bot.is_file() {
+            return Some((bot, true));
+        }
+        let legacy = self.legacy_slot_bin(slot);
+        if legacy.is_file() {
+            return Some((legacy, false));
+        }
+        None
     }
     fn state_path(&self) -> PathBuf {
         self.root.join(SLOT_STATE_FILE)
@@ -188,7 +205,7 @@ impl Layout {
             .map_err(|err| format!("rename current link: {err}"))?;
         Ok(())
     }
-    fn install_initial(&self, source: &Path, cli: Option<&Path>) -> Result<SlotState, String> {
+    fn install_initial(&self, source: &Path) -> Result<SlotState, String> {
         let slot_dir = self.slot_dir(Slot::A);
         std::fs::create_dir_all(&slot_dir)
             .map_err(|err| format!("create {}: {err}", slot_dir.display()))?;
@@ -198,11 +215,10 @@ impl Layout {
                 .map_err(|err| format!("copy {} to {}: {err}", source.display(), bin.display()))?;
         }
         chmod_exec(&bin);
-        if let Some(cli) = cli {
-            let dst = self.slot_cli(Slot::A);
-            let _ = std::fs::copy(cli, &dst);
-            chmod_exec(&dst);
-        }
+        let cli_link = slot_dir.join(CLI_BIN);
+        let _ = std::fs::remove_file(&cli_link);
+        std::os::unix::fs::symlink(BOT_BIN, &cli_link)
+            .map_err(|err| format!("symlink {} -> {BOT_BIN}: {err}", cli_link.display()))?;
         let manifest = serde_json::json!({
             "slot": "a",
             "installedAtMs": now_ms(),
@@ -325,14 +341,22 @@ fn find_root(args: &[String]) -> Result<(PathBuf, Vec<String>), String> {
     if root.is_none() {
         root = std::env::var(STATE_FILE_ENV)
             .ok()
+            .or_else(|| std::env::var(LEGACY_STATE_FILE_ENV).ok())
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
             .map(|v| PathBuf::from(v).join("runtime"));
     }
     if root.is_none() {
-        root = std::env::var("HOME")
-            .ok()
-            .map(|h| PathBuf::from(h).join(".berry-runner").join("runtime"));
+        root = std::env::var("HOME").ok().map(|h| {
+            let home = PathBuf::from(h);
+            let canonical = home.join(".berry");
+            let legacy = home.join(".berry-runner");
+            if canonical.exists() || !legacy.exists() {
+                canonical.join("runtime")
+            } else {
+                legacy.join("runtime")
+            }
+        });
     }
     let root = root.ok_or_else(|| "cannot determine runtime root".to_string())?;
     Ok((root, pass))
@@ -345,35 +369,54 @@ fn spawn_slot(
     role: &'static str,
     pass_args: &[String],
 ) -> Result<RunningChild, String> {
-    let bin = layout.slot_bin(slot);
-    if !bin.is_file() {
-        return Err(format!("slot binary missing: {}", bin.display()));
-    }
+    let (bin, is_bot) = layout
+        .launch_target(slot)
+        .ok_or_else(|| format!("slot binary missing in {}", layout.slot_dir(slot).display()))?;
     let run_dir = layout.run_dir(generation);
     std::fs::create_dir_all(&run_dir)
         .map_err(|err| format!("create {}: {err}", run_dir.display()))?;
     let mut command = Command::new(&bin);
-    if pass_args.is_empty() {
-        command.arg("run");
+    let effective_args: Vec<String> = if pass_args.is_empty() {
+        vec!["run".to_string()]
     } else {
-        command.args(pass_args);
+        pass_args.to_vec()
+    };
+    if is_bot {
+        if effective_args.first().map(String::as_str) != Some("runtime") {
+            command.arg("runtime");
+        }
+        command.args(&effective_args);
+    } else {
+        command.args(&effective_args);
     }
-    command
-        .env(ROOT_ENV, &layout.root)
-        .env("BERRY_RUNNER_AB", "1")
-        .env(SOCKET_ENV, layout.socket_path())
-        .env("BERRY_RUNNER_SLOT", slot.as_str())
-        .env("BERRY_RUNNER_GENERATION", generation.to_string())
-        .env("BERRY_RUNNER_ROLE", role)
-        .env("BERRY_RUNNER_RUN_DIR", &run_dir);
+    let mut set_env = |key: &str, value: String| {
+        command.env(key, &value);
+        if let Some(suffix) = key.strip_prefix("BERRY_RUNTIME_") {
+            command.env(format!("BERRY_RUNNER_{suffix}"), &value);
+        } else if let Some(suffix) = key.strip_prefix("BERRY_RUNNER_") {
+            command.env(format!("BERRY_RUNTIME_{suffix}"), &value);
+        }
+    };
+    set_env(ROOT_ENV, layout.root.display().to_string());
+    set_env("BERRY_RUNTIME_AB", "1".to_string());
+    set_env(SOCKET_ENV, layout.socket_path().display().to_string());
+    set_env("BERRY_RUNTIME_SLOT", slot.as_str().to_string());
+    set_env("BERRY_RUNTIME_GENERATION", generation.to_string());
+    set_env("BERRY_RUNTIME_ROLE", role.to_string());
+    set_env("BERRY_RUNTIME_RUN_DIR", run_dir.display().to_string());
     if role == "candidate" || (role == "active" && generation > 1) {
-        command
-            .env("BERRY_RUNNER_SPOOL_DIR", run_dir.join("spool"))
-            .env("BERRY_RUNNER_MODEL_GATEWAY_BIND", "127.0.0.1:0")
-            .env(
-                "BERRY_RUNNER_MODEL_GATEWAY_PORT_FILE",
-                run_dir.join("gateway.port"),
-            );
+        set_env(
+            "BERRY_RUNTIME_SPOOL_DIR",
+            run_dir.join("spool").display().to_string(),
+        );
+        set_env(
+            "BERRY_RUNTIME_MODEL_GATEWAY_BIND",
+            "127.0.0.1:0".to_string(),
+        );
+        set_env(
+            "BERRY_RUNTIME_MODEL_GATEWAY_PORT_FILE",
+            run_dir.join("gateway.port").display().to_string(),
+        );
     }
     command
         .stdin(Stdio::null())
@@ -410,8 +453,8 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "--help" || a == "-h") {
         println!(
-            "berry-shim [--root PATH] [run] [runner args...]\n\
-             berry-shim install <berry-runner> [--cli <berry>] [--root PATH]"
+            "berry-shim [--root PATH] [run] [runtime args...]\n\
+             berry-shim install <berry-bot> [--root PATH]"
         );
         return;
     }
@@ -423,12 +466,15 @@ fn main() {
 
 fn install_command(args: &[String]) -> Result<(), String> {
     let mut source: Option<PathBuf> = None;
-    let mut cli: Option<PathBuf> = None;
     let mut root: Option<PathBuf> = None;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--cli" => cli = iter.next().map(PathBuf::from),
+            // Legacy flag accepted during migration; the CLI is built into
+            // berry-bot (a `berry` symlink is created in the slot).
+            "--cli" => {
+                let _ = iter.next();
+            }
             "--root" | "--runtime-root" => root = iter.next().map(PathBuf::from),
             other if other.starts_with("--root=") => {
                 root = Some(PathBuf::from(&other["--root=".len()..]));
@@ -440,7 +486,7 @@ fn install_command(args: &[String]) -> Result<(), String> {
             }
         }
     }
-    let source = source.ok_or_else(|| "install needs a berry-runner path".to_string())?;
+    let source = source.ok_or_else(|| "install needs a berry-bot path".to_string())?;
     let root = root
         .or_else(|| {
             std::env::var(ROOT_ENV)
@@ -450,7 +496,7 @@ fn install_command(args: &[String]) -> Result<(), String> {
         })
         .unwrap_or_else(|| PathBuf::from(".").join("runtime"));
     let layout = Layout::new(root);
-    let state = layout.install_initial(&source, cli.as_deref())?;
+    let state = layout.install_initial(&source)?;
     println!(
         "installed slot-{} gen {} at {}",
         state.active_slot.as_str(),
@@ -858,16 +904,17 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let source = root.join("berry-runner.bin");
-        std::fs::write(&source, b"runner-v1").unwrap();
+        let source = root.join("berry-bot.bin");
+        std::fs::write(&source, b"bot-v1").unwrap();
         let layout = Layout::new(root.clone());
-        let state = layout.install_initial(&source, None).unwrap();
+        let state = layout.install_initial(&source).unwrap();
         assert_eq!(state.active_slot, Slot::A);
         assert_eq!(state.active_generation, 1);
         assert!(state.confirmed);
+        assert_eq!(std::fs::read(layout.slot_bin(Slot::A)).unwrap(), b"bot-v1");
         assert_eq!(
-            std::fs::read(layout.slot_bin(Slot::A)).unwrap(),
-            b"runner-v1"
+            std::fs::read_link(layout.slot_dir(Slot::A).join(CLI_BIN)).unwrap(),
+            PathBuf::from(BOT_BIN)
         );
         assert_eq!(
             std::fs::read_link(layout.current_link()).unwrap(),

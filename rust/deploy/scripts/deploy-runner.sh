@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把一份 Runner 构建放到中枢——从分支 tip 的干净工作树出构建，多个会话并行开发时用这一条。
+# 把一份 Berry Bot Runtime 构建（单一 berry-bot）放到中枢——从分支 tip 的干净工作树出构建，多个会话并行开发时用这一条。
 #
 # 为什么和 deploy-hub.sh 一样只从 tip 构建：中枢按平台只保留最新一份 runner 构建，而每台机器在
 # 空闲时自动升到它。从落后于 tip 的工作树发布，会把别的会话刚发布的新 runner 顶回去；带未提交
@@ -82,13 +82,13 @@ if ! ( cd "$WT" && BERRY_BUILD_LABEL="$LABEL" bash rust/deploy/scripts/build-rel
   fi
 fi
 grep -E '→|✔' "$OUT/build.log" | sed 's/^/  /' || true
-BIN="$OUT/dist/host-$HOST_TRIPLE/berry-runner"
-[ -x "$BIN" ] || { tail -20 "$OUT/build.log"; die "产物里没有 berry-runner"; }
+BIN="$OUT/dist/host-$HOST_TRIPLE/berry-bot"
+[ -x "$BIN" ] || { tail -20 "$OUT/build.log"; die "产物里没有 berry-bot"; }
 if [ "$(uname -s)" = "Darwin" ]; then
   # Fixed certificate identity keeps the macOS TCC designated requirement
   # stable across updates (ad-hoc cdhash changes every build -> re-prompt).
   bash "$WT/rust/deploy/scripts/sign-macos.sh" "$BIN" \
-    || die "macOS runner signing failed (set BERRY_MACOS_SIGN_IDENTITY; see 2.2-W0-12)"
+    || die "macOS runtime signing failed (set BERRY_MACOS_SIGN_IDENTITY; see 2.2-W0-12)"
 fi
 SHA=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum "$BIN" || shasum -a 256 "$BIN") | awk '{print $1}')
 SIZE=$( (command -v stat >/dev/null 2>&1 && { stat -c%s "$BIN" 2>/dev/null || stat -f%z "$BIN"; }) || wc -c < "$BIN" | tr -d ' ')
@@ -109,23 +109,23 @@ fi
 hub_ssh_setup
 STAGE="/root/berry-stage/runner-$LABEL-$STAMP"
 mkdir -p "$OUT/upload"
-cp "$BIN" "$OUT/upload/berry-runner"
+cp "$BIN" "$OUT/upload/berry-bot"
 cp "$SCRIPT_DIR/publish-runner-build.sh" "$OUT/upload/publish-runner-build.sh"
 printf 'commit=%s\nlabel=%s\nplatform=%s\nsha256=%s\n' "$TIP" "$LABEL" "$PLATFORM" "$SHA" > "$OUT/upload/BUILD_INFO"
 echo "== 上传到 $STAGE"
 hub_tar_to "$OUT/upload" "$STAGE"
 echo "== 放到中枢（platform=$PLATFORM version=$LABEL）"
 set +e
-"${HUB_SSH[@]}" "bash '$STAGE/publish-runner-build.sh' '$STAGE/berry-runner' '$PLATFORM' '$LABEL' http://127.0.0.1:8787 --env-file /etc/berry/hub.env --upgrade-mode '$UPGRADE_MODE'"
+"${HUB_SSH[@]}" "bash '$STAGE/publish-runner-build.sh' '$STAGE/berry-bot' '$PLATFORM' '$LABEL' http://127.0.0.1:8787 --env-file /etc/berry/hub.env --upgrade-mode '$UPGRADE_MODE'"
 rc=$?
 set -e
 "${HUB_SSH[@]}" "rm -rf '$STAGE'" >/dev/null 2>&1 || true
 rm -rf "$OUT"
 if [ "$rc" = 0 ]; then
   if [ "$UPGRADE_MODE" = "none" ]; then
-    echo "✔ runner 构建 $LABEL（$PLATFORM，sha256 $SHA）已放到中枢；各机器在下一次升级循环空闲时自动换上"
+    echo "✔ runtime 构建 $LABEL（$PLATFORM，sha256 $SHA）已放到中枢；各机器在下一次升级循环空闲时自动换上"
   else
-    echo "✔ runner 构建 $LABEL（$PLATFORM，sha256 $SHA）已放到中枢，并已请求同平台在线机器升级（mode=$UPGRADE_MODE）"
+    echo "✔ runtime 构建 $LABEL（$PLATFORM，sha256 $SHA）已放到中枢，并已请求同平台在线机器升级（mode=$UPGRADE_MODE）"
   fi
 else
   echo "✗ 发布或升级请求失败（退出码 $rc）"

@@ -46,9 +46,9 @@ impl std::fmt::Display for PermissionMode {
 
 #[derive(Debug, Clone, Parser)]
 #[command(
-    name = "berry-runner",
+    name = "berry-bot runtime",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Berry runner: executes agent turns for a Berry hub"
+    about = "Berry Bot Runtime: executes agent turns for a Berry hub"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -112,7 +112,7 @@ pub enum TaskCommand {
 
 #[derive(Debug, Clone, Args, Default)]
 pub struct RunArgs {
-    /// Hub WebSocket URL, e.g. ws://127.0.0.1:8787/ws/v1/runner
+    /// Hub WebSocket URL, e.g. ws://127.0.0.1:8787/ws/v1/runtime
     #[arg(long)]
     pub hub: Option<String>,
     /// Runner bearer token (falls back to BERRY_RUNNER_TOKEN, then stored auth).
@@ -204,14 +204,14 @@ pub struct AuthArgs {
     #[command(subcommand)]
     pub command: Option<AuthCommand>,
     /// State directory holding `auth.json` (default `BERRY_RUNNER_STATE_DIR`
-    /// then `~/.berry-runner`).
+    /// then `~/.berry`).
     #[arg(long = "state-dir", global = true)]
     pub state_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum AuthCommand {
-    /// Store hub URL + runner token (0600) for `berry-runner run`.
+    /// Store hub URL + runtime token (0600) for `berry-bot runtime run`.
     Login {
         /// Hub WebSocket URL.
         #[arg(long)]
@@ -229,7 +229,7 @@ pub enum AuthCommand {
     /// Exchange a shared runner token for a per-machine credential bound to
     /// this machine id (2.2-W0-02), then store it in `auth.json`.
     Enroll {
-        /// Hub WebSocket URL (e.g. wss://hub.example/ws/v1/runner).
+        /// Hub WebSocket URL (e.g. wss://hub.example/ws/v1/runtime).
         #[arg(long)]
         hub: String,
         /// Existing shared runner token (or static admin token).

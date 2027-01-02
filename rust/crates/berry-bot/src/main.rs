@@ -88,8 +88,16 @@ fn legacy_alias(argv0: &str) -> Option<&'static str> {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    berry_protocol::env_compat::install_aliases();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime");
+    runtime.block_on(async_main())
+}
+
+async fn async_main() -> ExitCode {
     let raw: Vec<String> = std::env::args().collect();
     let alias = raw.first().and_then(|argv0| legacy_alias(argv0));
     let args: Vec<String> = raw.into_iter().skip(1).collect();

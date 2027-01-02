@@ -2,10 +2,10 @@
 # Berry Rust 本地一键启动 / 管理（可反复使用；数据落在独立目录，不碰旧 TS 数据）
 #
 # 用法：
-#   bash rust/deploy/scripts/quickstart.sh up [选项]      # 启动（默认命令；默认只起 hub+runner+MySQL，不启动 web-next）
-#   bash rust/deploy/scripts/quickstart.sh down|stop      # 停止 hub/runner/web 原型（保留 MySQL 与数据）
+#   bash rust/deploy/scripts/quickstart.sh up [选项]      # 启动（默认命令；默认只起 hub+runtime+MySQL，不启动 web-next）
+#   bash rust/deploy/scripts/quickstart.sh down|stop      # 停止 hub/runtime/web 原型（保留 MySQL 与数据）
 #   bash rust/deploy/scripts/quickstart.sh status
-#   bash rust/deploy/scripts/quickstart.sh logs [hub|runner|web] [--follow]
+#   bash rust/deploy/scripts/quickstart.sh logs [hub|runtime|web] [--follow]
 #   bash rust/deploy/scripts/quickstart.sh restart
 #   bash rust/deploy/scripts/quickstart.sh doctor
 #   bash rust/deploy/scripts/quickstart.sh env               # 打印 quick.env 路径与内容（含密钥）
@@ -16,18 +16,18 @@
 # 仅本地协议调试时用 --prototype-web 显式启用。
 #
 # 选项：
-#   --agent <spec>        mock（默认，内置 mock agent）| claude | codex | pi | acp:<cmd> | 其它 runner spec
+#   --agent <spec>        mock（默认，内置 mock agent）| claude | codex | pi | acp:<cmd> | 其它 runtime spec
 #   --hub-port <port>     hub 端口（默认 8787）
 #   --web-port <port>     原型 web 端口（默认 3000；仅 --prototype-web 时生效）
 #   --prototype-web       显式启动 web-next 协议原型（非产品，仅本地调试；默认不启动）
 #   --no-web              不启动 web-next 原型（默认行为，保留兼容；等价 WEB_ENABLED=0）
 #   --mysql-url <url>     使用外部 MySQL（不启动 docker 容器；需先建好目标库）
 #   --mysql-port <port>   本地 docker MySQL 端口（默认 33308，避开测试容器 33307）
-#   --home <dir>          数据目录（默认 ~/.berry-rust）
+#   --home <dir>          数据目录（默认 ~/.berry）
 #   --release             构建/使用 release 二进制
 #   --no-build            跳过 cargo build（使用已有二进制）
 #   --lan                 监听 0.0.0.0（局域网/手机 App/同网浏览器可直接访问；打印局域网地址）
-#   --machine-id <id>     runner machine id（默认本机短 hostname）
+#   --machine-id <id>     runtime machine id（默认本机短 hostname）
 #   --init-user <u:p>     启动后若系统尚无用户则创建首个用户（写入 default namespace）
 #   -h, --help
 set -euo pipefail
@@ -90,12 +90,13 @@ while [ $# -gt 0 ]; do
     --lan) LAN=1; shift ;;
     --yes) RESET_YES=1; shift ;;
     --follow|-f) FOLLOW=1; shift ;;
-    hub|runner|web) LOG_TARGET="$1"; shift ;;
+    hub|runtime|web) LOG_TARGET="$1"; shift ;;
+    runner) LOG_TARGET="runtime"; shift ;;
     *) echo "未知参数：$1（--help 查看用法）" >&2; exit 2 ;;
   esac
 done
 
-HOME_DIR="${HOME_ARG:-${BERRY_QUICK_HOME:-$HOME/.berry-rust}}"
+HOME_DIR="${HOME_ARG:-${BERRY_QUICK_HOME:-$HOME/.berry}}"
 ENV_FILE="$HOME_DIR/quick.env"
 LOG_DIR="$HOME_DIR/logs"
 PID_DIR="$HOME_DIR/pids"
@@ -136,7 +137,7 @@ gen_token() {
   if command -v openssl >/dev/null 2>&1; then openssl rand -hex 24; else python3 -c 'import secrets;print(secrets.token_hex(24))'; fi
 }
 
-ensure_dirs() { mkdir -p "$HOME_DIR" "$LOG_DIR" "$PID_DIR" "$DATA_DIR/blobs" "$HOME_DIR/runner-state" "$HOME_DIR/runner-spool"; }
+ensure_dirs() { mkdir -p "$HOME_DIR" "$LOG_DIR" "$PID_DIR" "$DATA_DIR/blobs" "$HOME_DIR/runtime-state" "$HOME_DIR/runtime-spool"; }
 
 save_env() {
   ensure_dirs
@@ -199,7 +200,7 @@ build_bins() {
   info "构建二进制（$([ "$RELEASE" = "1" ] && echo release || echo debug)；首次/冷缓存可能需几分钟）…"
   local profile_args=()
   [ "$RELEASE" = "1" ] && profile_args=(--release)
-  (cd "$RUST_DIR" && cargo build "${profile_args[@]}" -p berry-hub -p berry-runner -p berry-importer -p berry-cli --bins)
+  (cd "$RUST_DIR" && cargo build "${profile_args[@]}" -p berry-bot -p berry-shim --bins)
 }
 
 ensure_mysql() {
@@ -292,12 +293,12 @@ start_hub() {
   info "启动 Berry Core (hub) → 127.0.0.1:${HUB_PORT} …"
   BERRY_HUB_BIND="${BIND_HOST}:${HUB_PORT}" \
   BERRY_HUB_MYSQL_URL="$MYSQL_DSN" \
-  BERRY_RUNNER_TOKEN="$RUNNER_TOKEN" \
+  BERRY_RUNTIME_TOKEN="$RUNNER_TOKEN" \
   BERRY_CLIENT_TOKEN="$CLIENT_TOKEN" \
   BERRY_BLOB_DIR="$DATA_DIR/blobs" \
   BERRY_PUBLIC_URL="http://$(lan_ip):${HUB_PORT}" \
   RUST_LOG="${RUST_LOG:-info}" \
-    nohup "$bdir/berry-hub" >> "$LOG_DIR/hub.log" 2>&1 &
+    nohup "$bdir/berry-bot" hub >> "$LOG_DIR/hub.log" 2>&1 &
   echo $! > "$PID_DIR/hub.pid"
   for _ in $(seq 1 60); do
     if port_health "http://127.0.0.1:${HUB_PORT}/health"; then return 0; fi
@@ -311,17 +312,17 @@ start_hub() {
   die "hub 30s 内未健康（$LOG_DIR/hub.log）"
 }
 
-start_runner() {
+start_runtime() {
   local bdir="$1"
-  if pid_alive runner; then
-    info "runner 已在运行"
+  if pid_alive runtime; then
+    info "runtime 已在运行"
     return 0
   fi
   local spec; spec="$(resolve_agent_spec "$bdir")"
   # 若 quickstart 自身是从 Claude Code 会话里启动的（CLAUDECODE 存在），环境里会带
   # 会话注入的 ANTHROPIC_*/CLAUDE* 变量（例如 ANTHROPIC_MODEL=当前会话模型），
-  # runner 再 spawn agent CLI 时会继承并把用户自己的模型/登录配置覆盖掉。
-  # 此时只对 runner 进程剥离这些注入变量（agent CLI 使用自身 settings/登录）。
+  # runtime 再 spawn agent CLI 时会继承并把用户自己的模型/登录配置覆盖掉。
+  # 此时只对 runtime 进程剥离这些注入变量（agent CLI 使用自身 settings/登录）。
   local clean_env=() eprefix=()
   if [ -n "${CLAUDECODE:-}" ]; then
     local v
@@ -329,25 +330,25 @@ start_runner() {
       clean_env+=(-u "$v")
     done
     if [ "${#clean_env[@]}" -gt 0 ]; then eprefix=(env "${clean_env[@]}"); fi
-    info "检测到在 Claude Code 会话内启动：已为 runner 剥离会话注入的 ANTHROPIC_*/CLAUDE* 环境变量"
+    info "检测到在 Claude Code 会话内启动：已为 runtime 剥离会话注入的 ANTHROPIC_*/CLAUDE* 环境变量"
   fi
-  info "启动 Berry Agent (runner) machine=$MACHINE_ID agent=$spec …"
-  nohup ${eprefix[@]+"${eprefix[@]}"} "$bdir/berry-runner" run \
-    --hub "ws://127.0.0.1:${HUB_PORT}/ws/v1/runner" \
+  info "启动 Berry Bot Runtime (berry-bot runtime) machine=$MACHINE_ID agent=$spec …"
+  nohup ${eprefix[@]+"${eprefix[@]}"} "$bdir/berry-bot" runtime run \
+    --hub "ws://127.0.0.1:${HUB_PORT}/ws/v1/runtime" \
     --token "$RUNNER_TOKEN" \
     --machine-id "$MACHINE_ID" \
     --namespace default \
     --agent "$spec" \
     --permissions defer \
     --heartbeat-ms 5000 \
-    --state-dir "$HOME_DIR/runner-state" \
-    --spool-dir "$HOME_DIR/runner-spool" \
-    >> "$LOG_DIR/runner.log" 2>&1 &
-  echo $! > "$PID_DIR/runner.pid"
+    --state-dir "$HOME_DIR/runtime-state" \
+    --spool-dir "$HOME_DIR/runtime-spool" \
+    >> "$LOG_DIR/runtime.log" 2>&1 &
+  echo $! > "$PID_DIR/runtime.pid"
   for _ in $(seq 1 50); do
-    if ! pid_alive runner; then
-      echo "--- runner.log（末尾）---" >&2; tail -n 30 "$LOG_DIR/runner.log" >&2 || true
-      die "runner 启动失败"
+    if ! pid_alive runtime; then
+      echo "--- runtime.log（末尾）---" >&2; tail -n 30 "$LOG_DIR/runtime.log" >&2 || true
+      die "runtime 启动失败"
     fi
     if curl -fsS --max-time 2 -H "Authorization: Bearer ${CLIENT_TOKEN}" \
         "http://127.0.0.1:${HUB_PORT}/api/v1/machines/${MACHINE_ID}" 2>/dev/null \
@@ -356,8 +357,8 @@ start_runner() {
     fi
     sleep 0.4
   done
-  echo "--- runner.log（末尾）---" >&2; tail -n 30 "$LOG_DIR/runner.log" >&2 || true
-  die "runner 未在 hub 上线（$LOG_DIR/runner.log）"
+  echo "--- runtime.log（末尾）---" >&2; tail -n 30 "$LOG_DIR/runtime.log" >&2 || true
+  die "runtime 未在 hub 上线（$LOG_DIR/runtime.log）"
 }
 
 start_web() {
@@ -392,14 +393,13 @@ cmd_up() {
   save_env
   build_bins
   local bdir; bdir="$(bin_dir)"
-  [ -x "$bdir/berry-hub" ] || die "找不到 $bdir/berry-hub（去掉 --no-build 或先 cargo build -p berry-hub）"
-  [ -x "$bdir/berry-runner" ] || die "找不到 $bdir/berry-runner"
+  [ -x "$bdir/berry-bot" ] || die "找不到 $bdir/berry-bot（去掉 --no-build 或先 cargo build -p berry-bot）"
   if [ "$AGENT_SPEC" = "mock" ] && [ ! -x "$bdir/berry-test-mock-agent" ]; then
-    info "缺少 berry-test-mock-agent，构建 runner mock bins…"
-    (cd "$RUST_DIR" && cargo build $([ "$RELEASE" = "1" ] && echo --release) -p berry-runner --bins)
+    info "缺少 berry-test-mock-agent，构建 mock agent bin…"
+    (cd "$RUST_DIR" && cargo build $([ "$RELEASE" = "1" ] && echo --release) -p berry-runner --bin berry-test-mock-agent)
   fi
   start_hub "$bdir"
-  start_runner "$bdir"
+  start_runtime "$bdir"
   start_web
   maybe_init_user
   echo
@@ -418,7 +418,7 @@ cmd_up() {
     fi
     echo "  (仅局域网/防火墙允许时可用；静态 token 见 quick.env，或 App 内登录账号)"
   fi
-  echo "  Runner:       machine=${MACHINE_ID} · agent=${AGENT_SPEC}"
+  echo "  Runtime:      machine=${MACHINE_ID} · agent=${AGENT_SPEC}"
   echo "  配置/密钥:    ${ENV_FILE}  (chmod 600; 静态 admin token = CLIENT_TOKEN)"
   echo "  日志:         ${LOG_DIR}/"
   if [ "$WEB_ENABLED" = "1" ]; then
@@ -450,7 +450,7 @@ stop_pid() {
 
 cmd_stop() {
   stop_pid web
-  stop_pid runner
+  stop_pid runtime
   stop_pid hub
   echo "✔ 已停止（MySQL 容器与数据保留；重新启动用 up）"
 }
@@ -459,7 +459,7 @@ cmd_status() {
   echo "HOME_DIR=$HOME_DIR"
   echo "ENV_FILE=$ENV_FILE"
   echo "  web-next 原型: WEB_ENABLED=${WEB_ENABLED:-0}（默认 0=不启动；--prototype-web 才启动，非产品）"
-  for n in hub runner web; do
+  for n in hub runtime web; do
     if pid_alive "$n"; then echo "  $n: running (pid $(cat "$PID_DIR/$n.pid"))"; else echo "  $n: stopped"; fi
   done
   if port_health "http://127.0.0.1:${HUB_PORT}/health"; then
@@ -473,7 +473,7 @@ cmd_status() {
 
 cmd_logs() {
   local files=()
-  if [ -n "$LOG_TARGET" ]; then files=("$LOG_DIR/$LOG_TARGET.log"); else files=("$LOG_DIR/hub.log" "$LOG_DIR/runner.log" "$LOG_DIR/web.log"); fi
+  if [ -n "$LOG_TARGET" ]; then files=("$LOG_DIR/$LOG_TARGET.log"); else files=("$LOG_DIR/hub.log" "$LOG_DIR/runtime.log" "$LOG_DIR/web.log"); fi
   local existing=()
   for f in "${files[@]}"; do [ -f "$f" ] && existing+=("$f"); done
   [ "${#existing[@]}" -gt 0 ] || die "暂无日志（$LOG_DIR）"
@@ -493,7 +493,7 @@ cmd_doctor() {
   done
   local bdir; bdir="$(bin_dir 2>/dev/null || true)"
   if [ -n "$bdir" ]; then
-    for b in berry-hub berry-runner berry-importer berry-test-mock-agent; do
+    for b in berry-bot berry-shim berry-test-mock-agent; do
       if [ -x "$bdir/$b" ]; then echo "  ok  $bdir/$b"; else echo "  --  $bdir/$b 未构建"; fi
     done
   fi

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 构建带 Ed25519 清单签名的 `tar.zst` 双二进制 Runner 升级包（berry-runner + berry CLI）。
+# 构建带 Ed25519 清单签名的 `tar.zst` 单二进制 Runtime 升级包（berry-bot）。
 #
 # 用法：
-#   bash rust/scripts/build-ota-package.sh <berry-runner> <berry> <platform> <version> [out-dir]
+#   bash rust/scripts/build-ota-package.sh <berry-bot> <platform> <version> [out-dir]
 # 环境变量：
 #   BERRY_OTA_PRIVATE_KEY_PEM   Ed25519 私钥 PEM 路径（PKCS#8；openssl 3 可读）
 #   BERRY_OTA_KEY_FILE          同上（兼容别名）
@@ -10,14 +10,14 @@
 #   <out-dir>/<platform>-<version>.tar.zst            （对外交付的 archive）
 #   <out-dir>/<platform>-<version>.ota-manifest.json  （{payload, signature} 信封，上传时放入 X-Berry-Ota-Manifest）
 #
-# 清单 payload 的 sha256/size 绑定 archive；files.berry-runner / files.berry
-# 分别绑定两个二进制的 sha256/size。Runner 解包前会用内置 ota-public.pem 验签，
-# 并逐一核对包内文件，两者任一不匹配都会拒绝安装。
+# 清单 payload 的 sha256/size 绑定 archive；files.berry-bot 绑定单二进制的
+# sha256/size。Runtime 解包前会用内置 ota-public.pem 验签，并核对包内文件，
+# 任一不匹配都会拒绝安装（旧的双二进制 berry-runner+berry 包不再接受）。
 set -euo pipefail
 
-[ $# -ge 4 ] || { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
-RUNNER="$1"; CLI="$2"; PLATFORM="$3"; VERSION="$4"; OUT_DIR="${5:-rust/dist/ota}"
-[ -f "$RUNNER" ] && [ -f "$CLI" ] || { echo "✗ 缺少 berry-runner 或 berry 可执行文件" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+BOT="$1"; PLATFORM="$2"; VERSION="$3"; OUT_DIR="${4:-rust/dist/ota}"
+[ -f "$BOT" ] || { echo "✗ 缺少 berry-bot 可执行文件" >&2; exit 2; }
 [ -n "$PLATFORM" ] && [ -n "$VERSION" ] || { echo "✗ platform / version 不能为空" >&2; exit 2; }
 KEY_FILE="${BERRY_OTA_PRIVATE_KEY_PEM:-${BERRY_OTA_KEY_FILE:-}}"
 [ -n "$KEY_FILE" ] || { echo "✗ 未设置 BERRY_OTA_PRIVATE_KEY_PEM（Ed25519 签名私钥 PEM）" >&2; exit 2; }
@@ -32,36 +32,32 @@ size_cmd() { wc -c < "$1" | tr -d ' '; }
 mkdir -p "$OUT_DIR"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/berry-ota-pack.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-cp "$RUNNER" "$WORK/berry-runner"
-cp "$CLI" "$WORK/berry"
-chmod 0755 "$WORK/berry-runner" "$WORK/berry"
+cp "$BOT" "$WORK/berry-bot"
+chmod 0755 "$WORK/berry-bot"
 
 ARCHIVE="$OUT_DIR/$PLATFORM-$VERSION.tar.zst"
 rm -f "$ARCHIVE"
 # macOS bsdtar 的扩展属性头会让包体在不同机器上不可复现；COPYFILE_DISABLE 关掉它。
-( cd "$WORK" && COPYFILE_DISABLE=1 tar --format ustar -cf - berry-runner berry ) \
+( cd "$WORK" && COPYFILE_DISABLE=1 tar --format ustar -cf - berry-bot ) \
   | zstd -q -19 -T0 -o "$ARCHIVE"
 [ -s "$ARCHIVE" ] || { echo "✗ 生成的包为空：$ARCHIVE" >&2; exit 1; }
 
-RUNNER_SHA="$(sha_cmd "$RUNNER")"
-RUNNER_SIZE="$(size_cmd "$RUNNER")"
-CLI_SHA="$(sha_cmd "$CLI")"
-CLI_SIZE="$(size_cmd "$CLI")"
+BOT_SHA="$(sha_cmd "$BOT")"
+BOT_SIZE="$(size_cmd "$BOT")"
 ARCHIVE_SHA="$(sha_cmd "$ARCHIVE")"
 ARCHIVE_SIZE="$(size_cmd "$ARCHIVE")"
 
 python3 - "$WORK/payload.json" "$VERSION" "$ARCHIVE_SHA" "$ARCHIVE_SIZE" \
-  "$RUNNER_SHA" "$RUNNER_SIZE" "$CLI_SHA" "$CLI_SIZE" <<'PY'
+  "$BOT_SHA" "$BOT_SIZE" <<'PY'
 import json, sys
-out, version, sha, size, rsha, rsize, csha, csize = sys.argv[1:]
+out, version, sha, size, bsha, bsize = sys.argv[1:]
 payload = {
     "version": version,
     "sha256": sha,
     "size": int(size),
     "package": "tar.zst",
     "files": {
-        "berry-runner": {"sha256": rsha, "size": int(rsize)},
-        "berry": {"sha256": csha, "size": int(csize)},
+        "berry-bot": {"sha256": bsha, "size": int(bsize)},
     },
 }
 open(out, "w").write(json.dumps(payload, separators=(",", ":"), sort_keys=True))
@@ -87,6 +83,5 @@ echo "  archive : $ARCHIVE"
 echo "  manifest: $MANIFEST"
 echo "  platform: $PLATFORM  version: $VERSION"
 echo "  archive sha256 : $ARCHIVE_SHA ($ARCHIVE_SIZE bytes)"
-echo "  runner  sha256 : $RUNNER_SHA ($RUNNER_SIZE bytes)"
-echo "  cli     sha256 : $CLI_SHA ($CLI_SIZE bytes)"
+echo "  bot     sha256 : $BOT_SHA ($BOT_SIZE bytes)"
 echo "下一步：bash rust/deploy/scripts/publish-runner-build.sh \"$ARCHIVE\" \"$PLATFORM\" \"$VERSION\" <hub-api-url> --manifest \"$MANIFEST\""

@@ -1,4 +1,4 @@
-//! H-18 `berry-runner doctor`: environment / configuration diagnostics.
+//! H-18 `berry-bot runtime doctor`: environment / configuration diagnostics.
 //!
 //! Checks (never printing the token value):
 //! - `agent`: the configured agent spec parses and its executable exists
@@ -8,7 +8,7 @@
 //! - `token`: runner token configured (CLI `--token`, `BERRY_RUNNER_TOKEN`,
 //!   `BERRY_HUB_TOKEN`, or stored auth) — value is never shown;
 //! - `state_dir`: state directory (CLI `--state-dir`, `BERRY_RUNNER_STATE_DIR`,
-//!   else `$HOME/.berry-runner`) exists or can be created and is writable;
+//!   else `$HOME/.berry`) exists or can be created and is writable;
 //! - `spool`: spool directory writable when configured;
 //! - `terminal_shell`: resolved shell exists and is executable;
 //! - `adapters`: agent spec parse check (`adapters_from_spec`).
@@ -306,7 +306,8 @@ pub async fn run_doctor_with(options: &DoctorOptions, env: Env<'_>) -> DoctorRep
         None => checks.push(DoctorCheck {
             name: "token".into(),
             status: "warn".into(),
-            detail: "no runner token configured (--token / BERRY_RUNNER_TOKEN / auth login)".into(),
+            detail: "no runtime token configured (--token / BERRY_RUNTIME_TOKEN / auth login)"
+                .into(),
         }),
     }
 
@@ -438,7 +439,7 @@ pub async fn run_doctor_with(options: &DoctorOptions, env: Env<'_>) -> DoctorRep
 /// Render a human-readable report (never contains token values).
 pub fn render_report(report: &DoctorReport) -> String {
     let mut out = String::new();
-    out.push_str(&format!("berry-runner {} doctor\n", report.version));
+    out.push_str(&format!("berry-bot runtime {} doctor\n", report.version));
     for check in &report.checks {
         let tag = match check.status.as_str() {
             "ok" => "OK  ",

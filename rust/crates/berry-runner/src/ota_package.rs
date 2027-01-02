@@ -1,11 +1,13 @@
-//! Signed `tar.zst` dual-binary runtime package extraction (`P12` / `2.2-W2-02`).
+//! Signed `tar.zst` runtime package extraction (`P12` / `2.2-W2-02`, unified
+//! in `2.2-W0-12`).
 //!
 //! The signed manifest (`X-Berry-Ota-Manifest`) binds the archive's hash and
-//! the hash/size of every file inside it. Extraction is strict: only regular
-//! files named `berry-runner` and `berry` are accepted, written into a fresh
-//! directory, verified against the signed manifest and made executable before
-//! `ab::SlotStore::install_candidate_bundle` atomically moves them into the
-//! inactive slot.
+//! the hash/size of every file inside it. Extraction is strict: only the single
+//! regular file `berry-bot` is accepted (legacy `berry-runner`+`berry` dual
+//! packages are rejected), written into a fresh directory, verified against
+//! the signed manifest and made executable before
+//! `ab::SlotStore::install_candidate` atomically moves it into the inactive
+//! slot.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -15,14 +17,12 @@ use sha2::{Digest, Sha256};
 
 use crate::ota_verify::VerifiedOtaManifest;
 
-pub const RUNNER_ENTRY: &str = "berry-runner";
-pub const CLI_ENTRY: &str = "berry";
+pub const BOT_ENTRY: &str = "berry-bot";
 const MAX_UNPACK_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct UnpackedPackage {
-    pub runner: PathBuf,
-    pub cli: PathBuf,
+    pub bot: PathBuf,
     pub root: PathBuf,
 }
 
@@ -41,7 +41,7 @@ fn entry_name(path: &Path) -> Option<String> {
     }
 }
 
-/// Extract and verify a signed `tar.zst` dual-binary package into `dest`.
+/// Extract and verify a signed `tar.zst` single-binary package into `dest`.
 pub fn unpack_tar_zstd(
     archive: &Path,
     dest: &Path,
@@ -62,12 +62,9 @@ fn unpack_inner(
     if !manifest.is_tar_zstd() {
         return Err("OTA manifest is not a tar.zst package".to_string());
     }
-    let runner_spec = manifest
-        .file(RUNNER_ENTRY)
-        .ok_or_else(|| "manifest missing berry-runner identity".to_string())?;
-    let cli_spec = manifest
-        .file(CLI_ENTRY)
-        .ok_or_else(|| "manifest missing berry identity".to_string())?;
+    let bot_spec = manifest
+        .file(BOT_ENTRY)
+        .ok_or_else(|| "manifest missing berry-bot identity".to_string())?;
     if dest.exists() {
         let _ = std::fs::remove_dir_all(dest);
     }
@@ -100,8 +97,7 @@ fn unpack_inner(
             ));
         };
         let (spec, out_name) = match name.as_str() {
-            RUNNER_ENTRY => (runner_spec, RUNNER_ENTRY),
-            CLI_ENTRY => (cli_spec, CLI_ENTRY),
+            BOT_ENTRY => (bot_spec, BOT_ENTRY),
             other => return Err(format!("package contains unexpected entry `{other}`")),
         };
         if !seen.insert(name.clone()) {
@@ -143,16 +139,12 @@ fn unpack_inner(
                 .map_err(|err| format!("chmod {name}: {err}"))?;
         }
     }
-    for required in [RUNNER_ENTRY, CLI_ENTRY] {
-        if !seen.contains(required) {
-            return Err(format!("package missing required entry `{required}`"));
-        }
+    if !seen.contains(BOT_ENTRY) {
+        return Err(format!("package missing required entry `{BOT_ENTRY}`"));
     }
-    crate::ota_verify::verify_darwin_codesign(&dest.join(RUNNER_ENTRY))?;
-    crate::ota_verify::verify_darwin_codesign(&dest.join(CLI_ENTRY))?;
+    crate::ota_verify::verify_darwin_codesign(&dest.join(BOT_ENTRY))?;
     Ok(UnpackedPackage {
-        runner: dest.join(RUNNER_ENTRY),
-        cli: dest.join(CLI_ENTRY),
+        bot: dest.join(BOT_ENTRY),
         root: dest.to_path_buf(),
     })
 }
@@ -167,20 +159,13 @@ mod tests {
         hex::encode(Sha256::digest(bytes))
     }
 
-    fn manifest_for(runner: &[u8], cli: &[u8]) -> VerifiedOtaManifest {
+    fn manifest_for(bot: &[u8]) -> VerifiedOtaManifest {
         let mut files = std::collections::BTreeMap::new();
         files.insert(
-            RUNNER_ENTRY.to_string(),
+            BOT_ENTRY.to_string(),
             OtaFileSpec {
-                sha256: sha(runner),
-                size: runner.len() as u64,
-            },
-        );
-        files.insert(
-            CLI_ENTRY.to_string(),
-            OtaFileSpec {
-                sha256: sha(cli),
-                size: cli.len() as u64,
+                sha256: sha(bot),
+                size: bot.len() as u64,
             },
         );
         VerifiedOtaManifest {
@@ -226,24 +211,22 @@ mod tests {
     }
 
     #[test]
-    fn unpacks_signed_dual_binary_package_and_rejects_tampering() {
+    fn unpacks_signed_single_binary_package_and_rejects_tampering() {
         let dir = std::env::temp_dir().join(format!("berry-ota-pkg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let runner = b"runner-bin";
-        let cli = b"cli-bin";
-        let archive = make_archive(&dir, &[(RUNNER_ENTRY, runner), (CLI_ENTRY, cli)]);
-        let manifest = manifest_for(runner, cli);
+        let bot = b"bot-bin";
+        let archive = make_archive(&dir, &[(BOT_ENTRY, bot)]);
+        let manifest = manifest_for(bot);
         let unpacked = unpack_tar_zstd(&archive, &dir.join("out"), &manifest).expect("unpack");
-        assert_eq!(std::fs::read(&unpacked.runner).unwrap(), runner);
-        assert_eq!(std::fs::read(&unpacked.cli).unwrap(), cli);
+        assert_eq!(std::fs::read(&unpacked.bot).unwrap(), bot);
 
-        let bad_archive = make_archive(&dir, &[(RUNNER_ENTRY, runner), (CLI_ENTRY, b"evil")]);
+        let bad_archive = make_archive(&dir, &[(BOT_ENTRY, b"evil")]);
         let bad_dir = dir.join("bad");
         assert!(unpack_tar_zstd(&bad_archive, &bad_dir, &manifest).is_err());
         assert!(!bad_dir.exists());
 
-        let missing = make_archive(&dir, &[(RUNNER_ENTRY, runner)]);
+        let missing = make_archive(&dir, &[("berry-runner", bot)]);
         assert!(unpack_tar_zstd(&missing, &dir.join("missing"), &manifest).is_err());
 
         let unsafe_archive = make_unsafe_archive(&dir);

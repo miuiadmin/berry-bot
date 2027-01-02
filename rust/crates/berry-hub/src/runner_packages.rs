@@ -172,40 +172,22 @@ pub fn plan_upload(
             require_payload_identity(payload, version, &digest, bytes.len() as u64)?;
             let runner = payload
                 .get("files")
-                .and_then(|files| files.get("berry-runner"))
+                .and_then(|files| files.get("berry-bot"))
                 .ok_or_else(|| {
                     ApiError::bad_request(
                         "invalid_ota_manifest",
-                        "manifest missing berry-runner file identity",
+                        "manifest missing berry-bot file identity",
                     )
                 })?;
             let runner_sha = file_sha(runner).ok_or_else(|| {
                 ApiError::bad_request(
                     "invalid_ota_manifest",
-                    "manifest berry-runner sha256 is invalid",
+                    "manifest berry-bot sha256 is invalid",
                 )
             })?;
             let runner_size = file_size(runner).ok_or_else(|| {
-                ApiError::bad_request(
-                    "invalid_ota_manifest",
-                    "manifest berry-runner size is invalid",
-                )
+                ApiError::bad_request("invalid_ota_manifest", "manifest berry-bot size is invalid")
             })?;
-            let cli = payload
-                .get("files")
-                .and_then(|files| files.get("berry"))
-                .ok_or_else(|| {
-                    ApiError::bad_request(
-                        "invalid_ota_manifest",
-                        "manifest missing berry CLI file identity",
-                    )
-                })?;
-            if file_sha(cli).is_none() || file_size(cli).is_none() {
-                return Err(ApiError::bad_request(
-                    "invalid_ota_manifest",
-                    "manifest berry CLI sha256/size is invalid",
-                ));
-            }
             Ok(PlannedBuildUpload {
                 package_format: Some("tar.zst".to_string()),
                 runner_sha256: runner_sha,
@@ -529,8 +511,7 @@ mod tests {
                 "size": package_body.len(),
                 "package": "tar.zst",
                 "files": {
-                    "berry-runner": {"sha256": "a".repeat(64), "size": 10},
-                    "berry": {"sha256": "b".repeat(64), "size": 5}
+                    "berry-bot": {"sha256": "a".repeat(64), "size": 10}
                 }
             }),
             64,

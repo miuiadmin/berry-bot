@@ -79,7 +79,7 @@ import json, sys
 try:
     env = json.load(open(sys.argv[1], encoding="utf-8"))
     payload = json.loads(env["payload"])
-    sha = payload["files"]["berry-runner"]["sha256"]
+    sha = payload["files"]["berry-bot"]["sha256"]
     assert len(sha) == 64
     print(sha)
 except Exception as e:

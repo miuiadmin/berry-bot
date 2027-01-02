@@ -1,5 +1,5 @@
 [Unit]
-Description=Berry Core (berry-hub) — Rust hub
+Description=Berry Bot hub (berry-bot hub)
 Documentation=file:/opt/berry/docs/quickstart.md
 After=network-online.target
 Wants=network-online.target
@@ -12,7 +12,7 @@ User=berry
 Group=berry
 EnvironmentFile=/etc/berry/hub.env
 WorkingDirectory=/var/lib/berry
-ExecStart=/opt/berry/bin/berry-hub
+ExecStart=/opt/berry/bin/berry-bot hub
 Restart=always
 RestartSec=2
 TimeoutStopSec=20

@@ -59,17 +59,14 @@ async fn signed_tar_zst_build_uploads_serves_range_and_requires_ab_runner() {
     let archive = b"\x28\xb5\x2f\xfd-signed-tar-zst-archive-bytes".to_vec();
     let archive_sha = hex::encode(Sha256::digest(&archive));
     let runner_sha = "1".repeat(64);
-    let cli_sha = "2".repeat(64);
     let runner_size = 12_345i64;
-    let cli_size = 678i64;
     let header = manifest_header(json!({
         "version": "ota-v1",
         "sha256": archive_sha,
         "size": archive.len(),
         "package": "tar.zst",
         "files": {
-            "berry-runner": {"sha256": runner_sha, "size": runner_size},
-            "berry": {"sha256": cli_sha, "size": cli_size}
+            "berry-bot": {"sha256": runner_sha, "size": runner_size}
         }
     }));
 

@@ -14,9 +14,10 @@
 //! Persistence is **opt-in**: the state store is only created when
 //! `BERRY_RUNNER_STATE_DIR` (or `--state-dir`) is set, so default runner
 //! behaviour and existing tests never touch the user's home directory. The
-//! CLI `auth`/`doctor` commands fall back to `~/.berry-runner` for their own
-//! files, and production deployments are expected to set
-//! `BERRY_RUNNER_STATE_DIR=$HOME/.berry-runner`.
+//! CLI `auth`/`doctor` commands fall back to the data root `~/.berry` for
+//! their own files (`BERRY_RUNTIME_STATE_DIR=$HOME/.berry`). The legacy
+//! `~/.berry-runner` directory is still accepted when it is the only one that
+//! exists so existing installations keep their auth and session state.
 //!
 //! Writes are atomic (`tmp` + `rename`) and tolerant of corruption: a file
 //! that cannot be parsed is logged and ignored (removed by `cleanup`), and a
@@ -36,7 +37,9 @@ pub const STATE_TTL_ENV: &str = "BERRY_RUNNER_STATE_TTL_MS";
 pub const DEFAULT_STATE_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Directory name under `$HOME` used by `auth`/`doctor` when no state dir is
 /// configured.
-pub const DEFAULT_STATE_DIR_NAME: &str = ".berry-runner";
+pub const DEFAULT_STATE_DIR_NAME: &str = ".berry";
+/// Legacy default before the 2.2-W0-12 rename (`runner` -> runtime).
+pub const LEGACY_STATE_DIR_NAME: &str = ".berry-runner";
 
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -45,17 +48,27 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// `$HOME/.berry-runner` (used by `auth` and `doctor` defaults).
+/// `$HOME/.berry` (used by `auth` and `doctor` defaults). Falls back to the
+/// legacy `$HOME/.berry-runner` when only that directory exists.
 pub fn home_default_state_dir() -> Option<PathBuf> {
     home_default_state_dir_in(&process_env)
 }
 
 /// [`home_default_state_dir`] as `env` says.
 fn home_default_state_dir_in(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    env("HOME")
+    let home = env("HOME")
         .map(|home| home.trim().to_string())
-        .filter(|home| !home.is_empty())
-        .map(|home| PathBuf::from(home).join(DEFAULT_STATE_DIR_NAME))
+        .filter(|home| !home.is_empty())?;
+    let home = PathBuf::from(home);
+    let canonical = home.join(DEFAULT_STATE_DIR_NAME);
+    if canonical.exists() {
+        return Some(canonical);
+    }
+    let legacy = home.join(LEGACY_STATE_DIR_NAME);
+    if legacy.exists() {
+        return Some(legacy);
+    }
+    Some(canonical)
 }
 
 /// Resolve the state directory: explicit CLI value > `BERRY_RUNNER_STATE_DIR`
@@ -81,7 +94,7 @@ pub fn resolve_state_dir_with(
         .map(PathBuf::from)
 }
 
-/// Resolve the state directory, falling back to `$HOME/.berry-runner` (for
+/// Resolve the state directory, falling back to `$HOME/.berry` (for
 /// `auth` / `doctor` which need a concrete location even when unset).
 pub fn resolve_state_dir_or_default(cli: Option<&Path>) -> Option<PathBuf> {
     resolve_state_dir_or_default_with(cli, &process_env)

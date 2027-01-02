@@ -35,9 +35,9 @@ jobs:
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
               with:
                   workspaces: rust
-            - name: Build release binaries (berry-hub, berry-runner, berry-cli)
+            - name: Build release binaries (unified berry-bot + immutable berry-shim)
               working-directory: rust
-              run: cargo build --locked --release -p berry-hub -p berry-runner -p berry-cli
+              run: cargo build --locked --release -p berry-bot -p berry-shim
             - name: Package binaries, SHA256SUMS & SBOM provenance
               env:
                   PLATFORM: ${{ matrix.platform }}
@@ -47,9 +47,8 @@ jobs:
                   set -euo pipefail
                   OUT="dist-${PLATFORM}"
                   mkdir -p "$OUT"
-                  cp rust/target/release/berry-hub "$OUT/berry-hub-${PLATFORM}"
-                  cp rust/target/release/berry-runner "$OUT/berry-runner-${PLATFORM}"
-                  cp rust/target/release/berry "$OUT/berry-${PLATFORM}"
+                  cp rust/target/release/berry-bot "$OUT/berry-bot-${PLATFORM}"
+                  cp rust/target/release/berry-shim "$OUT/berry-shim-${PLATFORM}"
                   chmod 0755 "$OUT"/berry-*
                   (
                     cd "$OUT"

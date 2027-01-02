@@ -13,6 +13,7 @@
 | `BERRY_AGENT_SPEC` | `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/doctor.rs` | agent spec：`claude`、`codex[:cmd]`、`pi[:cmd]`、`acp:<cmd> [args…]`、`mock:<path>` 或声明式 flavor（`dsh`/`cursor`/`opencode`/`kimi`/`hermes`/`grok`/`zcode`/`copilot`/`agy`）。一个 Runner 进程按**会话自己的 `agent`** 选适配器，向中枢上报并提供的是：这个 spec 命名的那种、各 `BERRY_AGENT_SPEC_<AGENT>`（如 `BERRY_AGENT_SPEC_DSH=dsh`）命名的、本机装了的内置 CLI（`claude`/`codex`/`pi`）；声明式 flavor 只有被 spec 点名才提供（默认命令装了不等于能跑）。没有说明 agent 的会话用这个 spec 的 agent。中枢下发的 prompt 带 `session`（agent、model、permissionMode、interactionMode、reasoningEffort），Runner 据此在回合前对齐会话配置。 |
 | `BERRY_ALERTS_DISABLED` | `rust/crates/berry-hub/src/alerts.rs` | 设为 `1`/`true` 时 hub 不启动告警循环（告警扫描整体关闭）。 |
 | `BERRY_ALLOWED_ORIGINS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_ALLOW_ADHOC_CODE_SIGNATURE` | `rust/crates/berry-runner/src/ota_verify.rs` | 仅本地开发逃生门：`1`/`true` 时允许 ad-hoc cdhash 签名通过 `ota_verify`（生产/发布禁用）。 |
 | `BERRY_ALLOW_QUERY_TOKEN` | `rust/crates/berry-hub/src/http_guard.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_ANDROID_PUSH` | `rust/crates/berry-hub/src/config.rs` | 原生推送（Android）传输：`auto`（配了 FCM 服务账号走 FCM，否则配了中继地址走中继，否则关）/ `fcm` / `relay` / `off`。载荷始终 `berry-push-v1` 端到端加密（见 §3.6b）。 |
 | `BERRY_API_URL` | `rust/crates/berry-runner/src/tasks.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
@@ -27,8 +28,8 @@
 | `BERRY_BLOB_MAX_TOTAL_BYTES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_CLAUDE_PATH` | `rust/crates/berry-runner/src/adapters/claude/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | Claude CLI 二进制路径。 |
 | `BERRY_CLAUDE_RESULT_SILENCE_MS` | `rust/crates/berry-runner/src/adapters/claude/mod.rs` | Claude `result` 之后的静默等待窗口（测试可用短值；`0`/非法回退默认）。 |
-| `BERRY_CLIENT_TOKEN` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs` 等 6 处 | 静态管理员（Admin）token。 |
-| `BERRY_CLI_BIN` | `rust/crates/berry-runner/src/tool_transport.rs` | 由 `berry-runner` 在子 Agent 进程中自动注入的同目录 `berry` CLI 绝对路径，搭配 `BERRY_TOOL_SOCK` 实现零明文令牌 CLI-First 调用（`W2-1`）。 |
+| `BERRY_CLIENT_TOKEN` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs` 等 6 处 | 静态管理员（Admin）token。 |
+| `BERRY_CLI_BIN` | `rust/crates/berry-runner/src/tool_transport.rs` | 由 `berry-bot runtime` 在子 Agent 进程中自动注入的同目录 `berry` CLI 绝对路径，搭配 `BERRY_TOOL_SOCK` 实现零明文令牌 CLI-First 调用（`W2-1`）。 |
 | `BERRY_CLI_TOKEN` | `rust/crates/berry-runner/src/tasks.rs` | runner 任务/CLI 客户端 token：`BERRY_CLIENT_TOKEN` 未设时的回落（旧 CLI 同名）。 |
 | `BERRY_CODEX_APP_SERVER_BIN` | `rust/crates/berry-runner/src/adapters/codex/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | Codex app-server 二进制。 |
 | `BERRY_DB_MAX_CONNECTIONS` | `rust/crates/berry-store/src/store.rs` | `berry-store` MySQL 连接池最大连接数（范围 `4..=128`；同时开启 `>200ms` 慢查询 WARN 日志）。 |
@@ -60,26 +61,27 @@
 | `BERRY_HUB_TOKEN` | `rust/crates/berry-hub/src/config.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/cli.rs` 等 6 处 | 共用回退 token；下列具体 token 未设时使用。 |
 | `BERRY_HUB_TURN_STALL_MS` | `rust/crates/berry-hub/src/config.rs` | 中枢单一沉默权威（D7）：仅统计可见进展（非 thinking-only / usage），超时发提示并走 `NoServerChan` 告警；`0` 关掉（`protocol-v1.md` §25）。 |
 | `BERRY_HUB_UPGRADE_CUT_QUIET_MS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_HUB_URL` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/doctor.rs` 等 4 处 | Berry Core WS URL，如 `ws://127.0.0.1:8787/ws/v1/runner`。 |
+| `BERRY_HUB_URL` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/doctor.rs` 等 4 处 | Berry Core WS URL，如 `ws://127.0.0.1:8787/ws/v1/runner`。 |
 | `BERRY_HUB_URLS` | `rust/crates/berry-runner/src/ws.rs` | 逗号分隔的 Runner 多 Hub 备选入口列表（如 `https://berry.ucyy.cn,https://agent.supertoken.lol:8443`）；主入口建连失败时自动轮转故障切换（`2.1-W3-05`/`RC-M10`）。 |
 | `BERRY_HUB_VERSION` | `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs` | `/health` 返回的 `version`。 |
 | `BERRY_IMPORTER_BIN` | `rust/crates/berry-runner/src/cli.rs` | `berry-runner import` 委托的导入器二进制路径（`--importer-bin` 优先）。 |
-| `BERRY_IMPORTER_CLAUDE_ROOT` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_CODEX_ROOT` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_CURSOR_ROOT` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_DRY_RUN` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_EXISTING_ONLY` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_MACHINE_ALIASES` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_MYSQL` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_OPENCODE_ROOT` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_PI_ROOT` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_IMPORTER_SETTINGS` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
-| `BERRY_IMPORTER_SQLITE` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_CLAUDE_ROOT` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_CODEX_ROOT` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_CURSOR_ROOT` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_DRY_RUN` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_EXISTING_ONLY` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_MACHINE_ALIASES` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_MYSQL` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_OPENCODE_ROOT` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_PI_ROOT` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_IMPORTER_SETTINGS` | `rust/crates/berry-importer/src/cli.rs` | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
+| `BERRY_IMPORTER_SQLITE` | `rust/crates/berry-importer/src/cli.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_IOS_PUSH` | `rust/crates/berry-hub/src/config.rs` | 原生推送（iOS）传输：`relay` / `apns` / `off`。 |
 | `BERRY_KEYRING_WRITE_V1` | `rust/crates/berry-hub/src/state.rs` | 密钥环扩展/收缩开关：`1/true/on/yes` 时新封存记录写 `v1\\|\\|kid\\|\\|nonce\\|\\|ciphertext`，否则写 legacy `nonce\\|\\|ciphertext`；无论取值，打开均兼容两种格式。全网 Runner 升级完成后再切 `1` 并轮换。 |
 | `BERRY_LEGACY_JWT_SECRET_FILE` | `rust/crates/berry-hub/src/auth.rs` | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 \| 2.2-W0-02 起旧 HS256 JWT 只映射为普通 `User`（`scopes=user`、按 `ns` 限定 namespace），不再获得 Admin 权限。 |
-| `BERRY_LOG_FORMAT` | `rust/crates/berry-hub/src/main.rs` | `json` 时 Hub 日志以 NDJSON 输出（带 current span 字段），供日志采集；默认纯文本。 |
+| `BERRY_LOG_FORMAT` | `rust/crates/berry-hub/src/server.rs` | `json` 时 Hub 日志以 NDJSON 输出（带 current span 字段），供日志采集；默认纯文本。 |
 | `BERRY_MACHINE_ID` | `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/machine_id.rs` | `runner.hello` 中的稳定 machine id（或 `--machine-id`）。未配置时依次取本机旧安装的 `~/.berry-bot/settings.json` → `machineId`、`runner.state.json` → `startedWithMachineId`（兼容 `~/.hapi`），都没有才用主机名；这样迁移过来的会话仍属于本机。旧 Runner 还在同一机器 ID 下运行时拒绝启动（`BERRY_RUNNER_ALLOW_LEGACY_RUNNER=1` 可越过）。 |
+| `BERRY_MACOS_SIGN_IDENTIFIER` | `rust/crates/berry-runner/src/ota_verify.rs` | macOS 固定签名 identifier；`ota_verify`/`upgrade.rs` 核对 requirement 必须含该 identifier 与 certificate leaf，拒绝 ad-hoc cdhash。 |
 | `BERRY_MAINTENANCE_DEFAULT_DAYS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_MAX_ATTACHMENTS_PER_PROMPT` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_MAX_ATTACHMENT_BYTES_PER_PROMPT` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
@@ -91,7 +93,7 @@
 | `BERRY_NOTIFY_TURN_END` | `rust/crates/berry-hub/src/notify.rs` | `turn.ended` 通知策略：`failed` \\| `all` \\| `off`。 |
 | `BERRY_NOTIFY_WEBHOOK_URL` | `rust/crates/berry-hub/src/notify.rs` | 出站通知 webhook（POST JSON）。 |
 | `BERRY_OTA_PUBLIC_KEY_FILES` | `rust/crates/berry-hub/src/config.rs` | 逗号分隔的 Ed25519 SPKI PEM 文件列表，用于 Hub 上传 `X-Berry-Ota-Manifest` 时即验签（支持双钥过渡）；未设或读空时回退内置 `berry-runner/ota-public.pem`。 |
-| `BERRY_OTA_REQUIRE_SIGNATURE` | `rust/crates/berry-runner/src/upgrade.rs` | 可选：设为 `1`/`true` 时，`berry-runner` 强制校验升级响应头 `X-Berry-Ota-Manifest` 的内嵌 Ed25519 签名（缺失或篡改一律拒装，`RC-P4`）。 |
+| `BERRY_OTA_REQUIRE_SIGNATURE` | `rust/crates/berry-runner/src/upgrade.rs` | 可选：设为 `1`/`true` 时，`berry-bot runtime` 强制校验升级响应头 `X-Berry-Ota-Manifest` 的内嵌 Ed25519 签名（缺失或篡改一律拒装，`RC-P4`）。 |
 | `BERRY_OTLP_LOGS_URL` | `rust/crates/berry-hub/src/otlp_logs.rs` | 设置 `http(s)://…/v1/logs` 后 Hub 额外把 tracing 事件以 OTLP/HTTP JSON 批量导出（有界队列 1024、2s/200 条批）；不设则只写 stdout。 |
 | `BERRY_PERMISSION_RULES` | `rust/crates/berry-runner/src/permission_rules.rs` | always-allow 规则 kill switch：`off`/`0`/`false`/`no` 时不读也不记规则（每次请求都问），磁盘上已有规则文件保持不动；其他值/未设照常。 |
 | `BERRY_PI_COMMAND` | `rust/crates/berry-runner/src/adapters/pi/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
@@ -110,16 +112,16 @@
 | `BERRY_RELAY_TOKEN_IDLE_MS` | `rust/crates/berry-hub/src/config.rs` | 会话 relay token 的空闲有效期（默认 12h；1min–24h 夹取）。 |
 | `BERRY_RETENTION_DAYS` | `rust/crates/berry-hub/src/config.rs` | 事件/消息保留天数（maintenance prune 用）；`BERRY_TELEMETRY_WEB_RETENTION_DAYS` 默认 14。 |
 | `BERRY_RETENTION_SWEEP_MS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_AB` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_AB` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_ALLOW_LEGACY_RUNNER` | `rust/crates/berry-runner/src/machine_id.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_AUTH_MODE` | `rust/crates/berry-hub/src/config.rs` | Runner WS 凭据模式：`dual` 同时接受共享 `BERRY_RUNNER_TOKEN` 与机器绑定的 per-machine token（`X-Berry-Machine-Id` + `machine_tokens` 哈希）；`per_machine` 只接受合法 per-machine token。切换前先用 `POST /api/v1/runner/auth/enroll` 为每台机器换取凭据。 |
 | `BERRY_RUNNER_CANARY_MACHINES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_GENERATION` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_GENERATION` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_HEARTBEAT_MS` | `rust/crates/berry-runner/src/config.rs` | 心跳间隔。 |
 | `BERRY_RUNNER_MAX_CONCURRENT_TURNS` | `rust/crates/berry-runner/src/config.rs` | 单 runner 并发回合上限；随 `runner.hello.capabilities.maxConcurrentTurns` 上报，hub 以此做机器级准入（满槽时 prompt 留在 hub 持久队列、`prompt.wait_changed` 报 `machine_capacity`），runner 内仍以信号量兜底。 |
 | `BERRY_RUNNER_MODEL` | `rust/crates/berry-runner/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_MODEL_GATEWAY_BIND` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/model_gateway/mod.rs`, `rust/crates/berry-runner/src/model_launch.rs` 等 4 处 | Agent Runtime 内置模型网关监听地址（随 `berry-runner run` 自启；`off`/`0` 关闭；非回环绑定必须配 token）。 |
-| `BERRY_RUNNER_MODEL_GATEWAY_PORT_FILE` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_MODEL_GATEWAY_BIND` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/model_gateway/mod.rs`, `rust/crates/berry-runner/src/model_launch.rs` | Agent Runtime 内置模型网关监听地址（随 `berry-runner run` 自启；`off`/`0` 关闭；非回环绑定必须配 token）。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_PORT_FILE` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_MODEL_GATEWAY_ROUTES` | `rust/crates/berry-runner/src/model_gateway/mod.rs` | 内置模型网关路由文件（JSON：`routes:[{model,upstreamProtocol\|upstream_protocol,baseUrl\|base_url,upstreamModel?,apiKeyEnv?,apiKeyFile?}]`；上游 key 只从 env/0600 文件读）。 |
 | `BERRY_RUNNER_MODEL_GATEWAY_TOKEN` | `rust/crates/berry-runner/src/model_gateway/mod.rs` | 内置模型网关要求的调用方令牌（缺省只允许回环；hub source key 用它）。 |
 | `BERRY_RUNNER_MODEL_GATEWAY_URL` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
@@ -129,12 +131,12 @@
 | `BERRY_RUNNER_PERMISSION_TIMEOUT_MS` | `rust/crates/berry-runner/src/adapters/codex/mod.rs` | 权限/审批等待客户端决定的超时（独立于提问超时；`0`/非法回退默认）。 |
 | `BERRY_RUNNER_QUESTION_TIMEOUT_MS` | `rust/crates/berry-runner/src/adapters/acp/mod.rs` | ACP 提问等待客户端回答的超时。 |
 | `BERRY_RUNNER_REAP_ORPHAN_CHILDREN` | `rust/crates/berry-runner/src/process.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_ROLE` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_RUN_DIR` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_SHIM_SOCK` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/tool_transport.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_ROLE` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_RUN_DIR` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_SHIM_SOCK` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_SILENCE_LIMIT_SECS` | `rust/crates/berry-hub/src/relay_ws.rs`, `rust/crates/berry-hub/src/ws_runner.rs` | 中枢判定 runner WS 静默断开的超时秒数（范围 `15..=300`；默认 45s = 3 次心跳）。 |
-| `BERRY_RUNNER_SLOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNNER_SPOOL_DIR` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/spool.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_SLOT` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNNER_SPOOL_DIR` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-runner/src/spool.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_SPOOL_MAX_BYTES` | `rust/crates/berry-runner/src/spool.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_SPOOL_MAX_EVENTS` | `rust/crates/berry-runner/src/spool.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNNER_STATE_DIR` | `rust/crates/berry-runner/src/state.rs`, `rust/crates/berry-shim/src/main.rs` | runner 状态目录（session 绑定/native session id 等以文件保存；设置后跨进程恢复，rewind/clear 必须清对应缓存，见 §3.17）。 |
@@ -147,9 +149,18 @@
 | `BERRY_RUNNER_TURN_TIMEOUT_MS` | `rust/crates/berry-runner/src/config.rs` | 单回合硬超时（非 0 时生效）；不要用短超时掩盖生命周期状态机缺失。 |
 | `BERRY_RUNNER_UPGRADE_SOAK_MS` | `rust/crates/berry-hub/src/config.rs` | canary 机器升级后的浸泡观察时长。 |
 | `BERRY_RUNNER_UPGRADE_TICK_MS` | `rust/crates/berry-hub/src/config.rs` | hub 驱动 runner 升级检查周期。 |
+| `BERRY_RUNTIME_AB` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_GEN` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_GENERATION` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_MODEL_GATEWAY_BIND` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_MODEL_GATEWAY_PORT_FILE` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_ROLE` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_ROOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNTIME_SLOT` | `rust/crates/berry-runner/src/ab.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_RUN_DIR` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_SHIM_SOCK` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_SLOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_SPOOL_DIR` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_STATE_DIR` | `rust/crates/berry-shim/src/main.rs` | 数据根：会话状态、auth、spool、A/B runtime 根（`<state_dir>/runtime`）。旧名 `BERRY_RUNNER_STATE_DIR` 在 2.2-W0-12 迁移窗内作别名（`berry-protocol::env_compat` 启动时双向映射）。 |
 | `BERRY_SECRET_KEY` | `rust/crates/berry-hub/src/config.rs` | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
 | `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/state.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。开启 `BERRY_KEYRING_WRITE_V1=1` 后新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
 | `BERRY_SERVERCHAN_API_BASE` | `rust/crates/berry-hub/src/notify.rs` | ServerChan API 基址。 |
@@ -175,8 +186,8 @@
 | `BERRY_TITLE_LLM_KEY` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：搭配 `BERRY_TITLE_LLM_URL` 使用的 Bearer API Key（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_MODEL` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：自动标题与标题建议使用的模型名（`HB-P5`）。 |
 | `BERRY_TITLE_LLM_URL` | `rust/crates/berry-hub/src/sessions_http.rs` | 可选：低成本自动标题 OpenAI 兼容网关基址（如 `https://llm.supertoken.lol/v1`），驱动 `POST /api/v1/sessions/{id}/title-suggestion` 与异步标题精修（`HB-P5`）。 |
-| `BERRY_TOKEN` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
-| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/main.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
+| `BERRY_TOKEN` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
+| `BERRY_TOOL_SOCK` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-runner/src/child_env.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
 | `BERRY_UPLOAD_CHUNK_BYTES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_UPLOAD_MIME_ALLOWLIST` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_USER_TERMINAL` | `rust/crates/berry-runner/src/terminal.rs` | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |

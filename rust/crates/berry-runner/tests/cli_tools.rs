@@ -225,12 +225,12 @@ async fn auth_cli_login_status_logout_never_prints_token() {
 async fn version_cli_human_and_json() {
     let (code, stdout, _) = run(&["version"]).await;
     assert_eq!(code, 0);
-    assert!(stdout.starts_with("berry-runner "), "{stdout}");
+    assert!(stdout.starts_with("berry-bot runtime "), "{stdout}");
     assert!(stdout.contains(env!("CARGO_PKG_VERSION")));
     let (code, stdout, _) = run(&["version", "--json"]).await;
     assert_eq!(code, 0);
     let v: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(v["name"], "berry-runner");
+    assert_eq!(v["name"], "berry-bot-runtime");
     assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
     // clap --version still works.
     let (code, stdout, _) = run(&["--version"]).await;

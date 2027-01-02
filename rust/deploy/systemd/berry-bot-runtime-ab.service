@@ -1,5 +1,5 @@
 [Unit]
-Description=Berry Agent (berry-runner) — A/B slots supervised by berry-shim
+Description=Berry Bot Runtime A/B (berry-bot runtime slots supervised by berry-shim)
 Documentation=file:/opt/berry/docs/quickstart.md
 After=network-online.target
 Wants=network-online.target
@@ -8,10 +8,11 @@ Wants=network-online.target
 Type=simple
 User=berry
 Group=berry
-# HOME points at the runner user's home (agent CLI login/config lives here).
+# HOME points at the runtime user's home (agent CLI login/config lives here).
 Environment=HOME=/home/berry
-EnvironmentFile=/etc/berry/runner.env
-Environment=BERRY_RUNNER_AB=1
+EnvironmentFile=-/etc/berry/runner.env
+EnvironmentFile=-/etc/berry/runtime.env
+Environment=BERRY_RUNTIME_AB=1
 WorkingDirectory=/home/berry
 ExecStart=/opt/berry/bin/berry-shim run
 Restart=always
@@ -20,9 +21,9 @@ RestartSec=3
 # control group, while normal A/B retirement is a graceful process exit.
 KillMode=control-group
 TimeoutStopSec=20
-StateDirectory=berry-runner
+StateDirectory=berry
 StateDirectoryMode=0750
-ReadWritePaths=/var/lib/berry-runner
+ReadWritePaths=/var/lib/berry
 NoNewPrivileges=true
 PrivateTmp=true
 RestrictSUIDSGID=true

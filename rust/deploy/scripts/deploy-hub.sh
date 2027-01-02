@@ -152,16 +152,18 @@ if ! build > "$OUT/build.log" 2>&1; then
 fi
 grep -E '→|✔' "$OUT/build.log" | sed 's/^/  /' || true
 D="$OUT/dist/linux-x64"
-[ -x "$D/berry-hub" ] && [ -f "$D/SHA256SUMS" ] || { tail -20 "$OUT/build.log"; die "产物里没有 berry-hub / SHA256SUMS"; }
+[ -x "$D/berry-bot" ] && [ -f "$D/SHA256SUMS" ] || { tail -20 "$OUT/build.log"; die "产物里没有 berry-bot / SHA256SUMS"; }
 # 迁移文件与二进制出自同一个提交：主机上的预检就是拿它们逐条对生产库的
 mkdir -p "$D/migrations"
 cp "$WT"/rust/crates/berry-store/migrations/*.sql "$D/migrations/"
 printf 'commit=%s\nlabel=%s\nbuilt=%s\n' "$TIP" "$LABEL" "$(date '+%F %T')" > "$D/BUILD_INFO"
-# 只上传要换的：runner 走 deploy-runner.sh，它的 16 MB 不必每次跟着走这条慢链接
-rm -f "$D/berry-runner" "$D/berry"
-grep -vE '  (berry-runner|berry)$' "$D/SHA256SUMS" > "$D/SHA256SUMS.new" && mv -f "$D/SHA256SUMS.new" "$D/SHA256SUMS"
+# 中枢主机的现有 unit/脚本仍按 berry-hub 路径与 argv0 调用；同一个
+# berry-bot 二进制以相对符号链接暴露为 berry-hub（argv0 alias 进入 hub），
+# 不再构建独立 berry-hub 产物。远端 hub-swap.sh 按 SHA256SUMS 校验该别名。
+ln -sf berry-bot "$D/berry-hub"
+printf '%s  berry-hub\n' "$( (command -v sha256sum >/dev/null 2>&1 && sha256sum "$D/berry-bot" || shasum -a 256 "$D/berry-bot") | awk '{print $1}')" >> "$D/SHA256SUMS"
 if [ "$BUILD_ONLY" = 1 ]; then
-  echo "✔ 只构建：$D（berry-hub、migrations/、BUILD_INFO）"; trap - EXIT; cleanup; exit 0
+  echo "✔ 只构建：$D（berry-bot、migrations/、BUILD_INFO）"; trap - EXIT; cleanup; exit 0
 fi
 
 # ---------- tip 动了？（构建之后、上传之后各看一次：上传要一分钟，还断过） ----------

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 Berry Rust 发布产物（release 二进制 + web-next 静态包）
+# 构建 Berry Bot 发布产物（单一 `berry-bot` + 不可变 `berry-shim`）
 #
 # 用法：
 #   bash rust/deploy/scripts/build-release.sh [选项]
@@ -20,7 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
-# 构建标签（提交的短哈希）编进 runner：hub 和页面据此认出机器上跑的是哪一次构建；
+# 构建标签（提交的短哈希）编进 berry-bot：hub 和页面据此认出机器上跑的是哪一次构建；
 # 可用环境变量 BERRY_BUILD_LABEL 覆盖。
 export BERRY_BUILD_LABEL="${BERRY_BUILD_LABEL:-$(cd "$RUST_DIR" && git rev-parse --short HEAD 2>/dev/null || true)}"
 [ -n "$BERRY_BUILD_LABEL" ] || export BERRY_BUILD_LABEL=unknown
@@ -71,7 +71,7 @@ copy_bins() {
   local src_dir="$1" dest_dir="$2" label="$3"
   mkdir -p "$dest_dir"
   local found=0
-  for b in berry-bot berry-hub berry-runner berry-importer berry berry-shim; do
+  for b in berry-bot berry-shim; do
     if [ -x "$src_dir/$b" ]; then
       cp "$src_dir/$b" "$dest_dir/$b"
       chmod +x "$dest_dir/$b"
@@ -81,7 +81,7 @@ copy_bins() {
     fi
   done
   [ "$found" -gt 0 ] || return 1
-  ( cd "$dest_dir" && for b in berry-bot berry-hub berry-runner berry-importer berry berry-shim; do
+  ( cd "$dest_dir" && for b in berry-bot berry-shim; do
       [ -f "$b" ] && sha_cmd "$b"
     done > SHA256SUMS )
   echo "  → $dest_dir ($(du -sh "$dest_dir" | awk '{print $1}'))"
@@ -91,10 +91,10 @@ build_host() {
   local dest="$OUT_DIR/host-$HOST_TARGET"
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 构建本机 release ($HOST_TARGET) =="
-    (cd "$RUST_DIR" && cargo build --locked --release -p berry-bot -p berry-hub -p berry-runner -p berry-importer -p berry-cli -p berry-shim --bins)
+    (cd "$RUST_DIR" && cargo build --locked --release -p berry-bot -p berry-shim --bins)
   fi
   if [ "$(uname -s)" = "Darwin" ] && [ -n "${BERRY_MACOS_SIGN_IDENTITY:-}" ] && [ -x "$RUST_DIR/deploy/scripts/sign-macos.sh" ]; then
-    for b in berry-bot berry-runner berry berry-shim; do
+    for b in berry-bot berry-shim; do
       [ -f "$TARGET_DIR/release/$b" ] && bash "$RUST_DIR/deploy/scripts/sign-macos.sh" "$TARGET_DIR/release/$b"
     done
   fi
@@ -110,7 +110,7 @@ build_cross() {
   fi
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 交叉构建 release ($triple) =="
-    (cd "$RUST_DIR" && cargo zigbuild --locked --release --target "$triple" -p berry-bot -p berry-hub -p berry-runner -p berry-importer -p berry-cli -p berry-shim --bins)
+    (cd "$RUST_DIR" && cargo zigbuild --locked --release --target "$triple" -p berry-bot -p berry-shim --bins)
   fi
   copy_bins "$TARGET_DIR/$triple/release" "$dest" "$name"
 }

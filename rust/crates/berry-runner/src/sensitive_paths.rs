@@ -35,6 +35,7 @@ const SENSITIVE_SEGMENT_PATTERNS: &[&[&str]] = &[
     &[".berry-bot"],
     &[".berry-runner"],
     &[".berry-rust"],
+    &[".berry"],
     &[".config", "gcloud"],
     &[".config", "gh"],
     &["Library", "Keychains"],

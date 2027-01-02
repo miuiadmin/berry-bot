@@ -35,19 +35,24 @@ use crate::ws::Shared;
 
 const RELAY_HELLO_ID: &str = "relay-hello-1";
 
-/// The relay WebSocket address for a hub URL (`ws://host/ws/v1/runner` ->
-/// `ws://host/ws/v1/runner-relay`); query parameters are preserved.
+/// The relay WebSocket address for a hub URL (`ws://host/ws/v1/runtime` ->
+/// `ws://host/ws/v1/runtime-relay`, and the legacy `/ws/v1/runner*` pair);
+/// query parameters are preserved.
 pub fn relay_url(hub_url: &str) -> String {
     let (base, query) = match hub_url.split_once('?') {
         Some((base, query)) => (base, Some(query)),
         None => (hub_url, None),
     };
-    let replaced = if let Some(prefix) = base.strip_suffix("/ws/v1/runner") {
+    let replaced = if let Some(prefix) = base.strip_suffix("/ws/v1/runtime") {
+        format!("{prefix}/ws/v1/runtime-relay")
+    } else if let Some(prefix) = base.strip_suffix("/ws/v1/runtime/") {
+        format!("{prefix}/ws/v1/runtime-relay")
+    } else if let Some(prefix) = base.strip_suffix("/ws/v1/runner") {
         format!("{prefix}/ws/v1/runner-relay")
     } else if let Some(prefix) = base.strip_suffix("/ws/v1/runner/") {
         format!("{prefix}/ws/v1/runner-relay")
     } else {
-        format!("{}/ws/v1/runner-relay", base.trim_end_matches('/'))
+        format!("{}/ws/v1/runtime-relay", base.trim_end_matches('/'))
     };
     match query {
         Some(query) => format!("{replaced}?{query}"),
@@ -360,20 +365,28 @@ mod tests {
     #[test]
     fn relay_url_replaces_the_runner_path_and_keeps_the_query() {
         assert_eq!(
+            relay_url("ws://127.0.0.1:8787/ws/v1/runtime"),
+            "ws://127.0.0.1:8787/ws/v1/runtime-relay"
+        );
+        assert_eq!(
+            relay_url("wss://hub.example/ws/v1/runtime?x=1"),
+            "wss://hub.example/ws/v1/runtime-relay?x=1"
+        );
+        assert_eq!(
             relay_url("ws://127.0.0.1:8787/ws/v1/runner"),
             "ws://127.0.0.1:8787/ws/v1/runner-relay"
         );
         assert_eq!(
-            relay_url("wss://hub.example/ws/v1/runner?x=1"),
-            "wss://hub.example/ws/v1/runner-relay?x=1"
-        );
-        assert_eq!(
             relay_url("ws://hub.example:9000/"),
-            "ws://hub.example:9000/ws/v1/runner-relay"
+            "ws://hub.example:9000/ws/v1/runtime-relay"
         );
         assert_eq!(
             relay_url("ws://hub.example"),
-            "ws://hub.example/ws/v1/runner-relay"
+            "ws://hub.example/ws/v1/runtime-relay"
+        );
+        assert_eq!(
+            relay_url("wss://hub.example/ws/v1/runner?x=1"),
+            "wss://hub.example/ws/v1/runner-relay?x=1"
         );
     }
 

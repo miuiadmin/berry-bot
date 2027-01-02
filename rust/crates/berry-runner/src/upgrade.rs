@@ -224,30 +224,30 @@ fn verify_ota_manifest_header(
                 ),
             ));
         }
-        let runner = verified
-            .file(crate::ota_package::RUNNER_ENTRY)
+        let bot = verified
+            .file(crate::ota_package::BOT_ENTRY)
             .ok_or_else(|| {
                 RpcError::new(
                     "upgrade_signature_invalid",
-                    "signed tar.zst manifest is missing berry-runner identity",
+                    "signed tar.zst manifest is missing berry-bot identity",
                 )
             })?;
-        if !runner.sha256.eq_ignore_ascii_case(params.sha256.trim()) {
+        if !bot.sha256.eq_ignore_ascii_case(params.sha256.trim()) {
             return Err(RpcError::new(
                 "upgrade_signature_mismatch",
                 format!(
-                    "verified berry-runner sha256 ({}) does not match build sha256 ({})",
-                    runner.sha256,
+                    "verified berry-bot sha256 ({}) does not match build sha256 ({})",
+                    bot.sha256,
                     params.sha256.trim()
                 ),
             ));
         }
-        if params.size > 0 && runner.size != params.size as u64 {
+        if params.size > 0 && bot.size != params.size as u64 {
             return Err(RpcError::new(
                 "upgrade_signature_mismatch",
                 format!(
-                    "verified berry-runner size ({}) does not match build size ({})",
-                    runner.size, params.size
+                    "verified berry-bot size ({}) does not match build size ({})",
+                    bot.size, params.size
                 ),
             ));
         }
@@ -875,7 +875,7 @@ async fn upgrade_ab(
             .ok()
             .and_then(|manifest| manifest.sha256)
             .is_some_and(|sha| sha.eq_ignore_ascii_case(wanted))
-            && (!expects_package || store.slot_has_cli(*slot))
+            && (!expects_package || store.slot_bin(*slot).is_file())
     });
     let generation;
     if let Some(existing) = slot {
@@ -933,24 +933,8 @@ async fn upgrade_ab(
                         return Err(RpcError::new("upgrade_package_invalid", err));
                     }
                 };
-            let cli_sha = match manifest.file(crate::ota_package::CLI_ENTRY) {
-                Some(spec) => spec.sha256.clone(),
-                None => {
-                    let _ = std::fs::remove_file(&incoming);
-                    let _ = std::fs::remove_dir_all(&unpack_dir);
-                    return Err(RpcError::new(
-                        "upgrade_package_invalid",
-                        "signed package manifest is missing the berry CLI identity",
-                    ));
-                }
-            };
-            let installed = store.install_candidate_bundle(
-                &unpacked.runner,
-                &unpacked.cli,
-                wanted,
-                &cli_sha,
-                params.version.as_deref(),
-            );
+            let installed =
+                store.install_candidate(&unpacked.bot, wanted, params.version.as_deref());
             let _ = std::fs::remove_file(&incoming);
             let _ = std::fs::remove_dir_all(&unpack_dir);
             installed
