@@ -152,6 +152,7 @@ mod tests {
             steers: false,
             awaits_prompt_receipt: false,
             max_concurrent_turns: None,
+            host_health: None,
             relay_zstd: false,
             build_sha256: None,
             steering_agents: None,

@@ -327,11 +327,19 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         _ => String::new(),
     };
     let (queued_for_capacity, active_for_capacity) = {
+        let now = now_ms();
         let runners = state.runners.read().await;
         let capacity: i64 = runners
             .values()
-            .filter_map(|handle| handle.max_concurrent_turns)
-            .map(i64::from)
+            .filter_map(|handle| {
+                handle.max_concurrent_turns.map(|base| {
+                    i64::from(crate::host_pressure::effective_capacity(
+                        base,
+                        handle.host_health.as_ref(),
+                        now,
+                    ))
+                })
+            })
             .sum();
         (capacity, active_turns as i64)
     };

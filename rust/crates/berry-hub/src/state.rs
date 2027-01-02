@@ -85,6 +85,8 @@ pub struct RunnerHandle {
     /// limit (`capabilities.maxConcurrentTurns`). `None` means the runner
     /// predates hub-owned admission or runs without a limit.
     pub max_concurrent_turns: Option<u32>,
+    /// Last runner-reported host health; trims turn slots under pressure.
+    pub host_health: Option<crate::host_pressure::HostHealthSnapshot>,
     /// Whether the runner sends an `accepted` receipt when it takes a prompt
     /// (`capabilities.acceptedReceipt`): until it arrives the prompt's message
     /// stays `sent`, not `dispatched`.

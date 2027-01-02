@@ -5,7 +5,8 @@ use berry_store::NewMachine;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::state::AppState;
+use crate::host_pressure::{HostHealthSnapshot, effective_capacity};
+use crate::state::{AppState, now_ms};
 use crate::ws_util::{rpc_error, rpc_result, send_value};
 
 /// Merge capabilities reported by a heartbeat into the machine's stored ones.
@@ -62,6 +63,11 @@ pub(crate) async fn handle_heartbeat(
         .as_ref()
         .and_then(|h| h.capabilities.as_ref())
         .and_then(|capabilities| serde_json::to_value(capabilities).ok());
+    let observed_at = now_ms();
+    let incoming_host_health = incoming_capabilities
+        .as_ref()
+        .and_then(|capabilities| capabilities.get("hostHealth"))
+        .and_then(|value| HostHealthSnapshot::from_json(value, observed_at));
     let capabilities_updated = incoming_capabilities.is_some();
     let capabilities = merge_machine_capabilities(
         existing.as_ref().and_then(|m| m.capabilities.clone()),
@@ -94,20 +100,42 @@ pub(crate) async fn handle_heartbeat(
         .await;
     }
     // A heartbeat may repeat the capabilities: keep what the routing handle
-    // believes the runner can run in step with them.
-    if let Some(agents) =
-        crate::availability::advertised_agents(hb.as_ref().and_then(|h| h.capabilities.as_ref()))
+    // believes the runner can run, and its host-health snapshot, in step with
+    // them. A change in effective capacity re-runs admission so waiting
+    // prompts can use slots the host just freed (or stop being promised
+    // slots it no longer has).
+    let agents =
+        crate::availability::advertised_agents(hb.as_ref().and_then(|h| h.capabilities.as_ref()));
+    let mut capacity_changed = false;
     {
         let mut guard = state.runners.write().await;
         if let Some(handle) = guard.get_mut(&mid) {
-            handle.agents = Some(agents);
+            if let Some(agents) = agents {
+                handle.agents = Some(agents);
+            }
+            if let Some(health) = incoming_host_health {
+                let old_effective = handle
+                    .max_concurrent_turns
+                    .map(|base| effective_capacity(base, handle.host_health.as_ref(), observed_at));
+                let new_effective = handle
+                    .max_concurrent_turns
+                    .map(|base| effective_capacity(base, Some(&health), observed_at));
+                handle.host_health = Some(health);
+                capacity_changed = old_effective != new_effective;
+            }
         }
     }
-
-    match id {
+    // Acknowledge liveness before rescheduling: the response enters the
+    // connection's FIFO queue first, so a prompt handed out by the resulting
+    // admission pass arrives after the heartbeat's own reply.
+    let ok = match id {
         Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
         None => true,
+    };
+    if ok && capacity_changed {
+        crate::machine_admission::reschedule_after_host_health_change(state, &mid).await;
     }
+    ok
 }
 
 #[cfg(test)]

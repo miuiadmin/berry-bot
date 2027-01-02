@@ -21,8 +21,9 @@
 
 use std::collections::HashSet;
 
+use crate::host_pressure::effective_capacity;
 use crate::queue_reconcile::TASK_PROMPT_PREFIX;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 /// Number of active or dispatched-pending turns the hub holds on `machine_id`.
 pub(crate) async fn active_turns_for_machine(state: &AppState, machine_id: &str) -> u32 {
@@ -35,17 +36,34 @@ pub(crate) async fn active_turns_for_machine(state: &AppState, machine_id: &str)
         .count() as u32
 }
 
+/// The runner's advertised slot count and its latest host-health snapshot,
+/// when the online runner advertises a turn limit.
+async fn advertised_capacity(
+    state: &AppState,
+    machine_id: &str,
+) -> Option<(u32, Option<crate::host_pressure::HostHealthSnapshot>)> {
+    let runners = state.runners.read().await;
+    let handle = runners.get(machine_id)?;
+    Some((handle.max_concurrent_turns?, handle.host_health))
+}
+
+/// Whether host pressure is currently trimming the machine's capacity.
+pub(crate) async fn capacity_under_pressure(state: &AppState, machine_id: &str) -> bool {
+    match advertised_capacity(state, machine_id).await {
+        Some((base, Some(health))) => effective_capacity(base, Some(&health), now_ms()) < base,
+        _ => false,
+    }
+}
+
 /// `(busy, capacity)` when the online runner on `machine_id` advertises a
 /// turn limit; `None` for an offline runner or an older unlimited runner.
+/// `capacity` is the pressure-aware effective capacity shown to waiters, and
+/// `busy` is clamped to it so a waiter never reads "16 of 15".
 pub(crate) async fn capacity_snapshot(state: &AppState, machine_id: &str) -> Option<(u32, u32)> {
-    let capacity = {
-        let runners = state.runners.read().await;
-        runners
-            .get(machine_id)
-            .and_then(|handle| handle.max_concurrent_turns)?
-    };
+    let (base, health) = advertised_capacity(state, machine_id).await?;
+    let capacity = effective_capacity(base, health.as_ref(), now_ms());
     let busy = active_turns_for_machine(state, machine_id).await;
-    Some((busy, capacity))
+    Some((busy.min(capacity), capacity))
 }
 
 /// Whether the machine has a free turn slot right now. True when no capacity
@@ -55,6 +73,18 @@ pub(crate) async fn machine_can_admit(state: &AppState, machine_id: &str) -> boo
         Some((busy, capacity)) => busy < capacity,
         None => true,
     }
+}
+
+/// A host-health change can free slots (pressure eased) or take them away
+/// (pressure rose): re-run admission and refresh the wait states the machine's
+/// queued sessions show. Called on `runner.heartbeat` after the handle's
+/// snapshot was updated.
+pub(crate) async fn reschedule_after_host_health_change(state: &AppState, machine_id: &str) {
+    {
+        let _gate = state.queue_gate.lock().await;
+        schedule_machine_locked(state, machine_id).await;
+    }
+    crate::queue_wait::spawn_prompt_wait_sync_for_machine(state, machine_id.to_string());
 }
 
 fn is_background(row: &berry_store::QueuedPromptRow) -> bool {
@@ -78,14 +108,16 @@ pub(crate) async fn schedule_machine_locked(state: &AppState, machine_id: &str) 
     // `dispatch_session_head_locked` after its already-invoked cleanup, so a
     // queue row for a prompt the agent did take is still tidied here while
     // the connection is settling; no new prompt is sent before it is ready.
-    let capacity = handle.max_concurrent_turns;
+    let base_capacity = handle.max_concurrent_turns;
+    let host_health = handle.host_health;
     let mut attempted: HashSet<String> = HashSet::new();
     let mut touched = false;
 
     loop {
-        if let Some(capacity) = capacity {
+        if let Some(capacity) = base_capacity {
+            let effective = effective_capacity(capacity, host_health.as_ref(), now_ms());
             let busy = active_turns_for_machine(state, machine_id).await;
-            if busy >= capacity {
+            if busy >= effective {
                 break;
             }
         }

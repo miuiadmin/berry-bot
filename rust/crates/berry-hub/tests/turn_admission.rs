@@ -7,7 +7,9 @@ mod common;
 
 use std::time::Duration;
 
-use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch};
+use berry_protocol::{
+    BerryEvent, BerryEventPayload, BlockedBy, Channel, RunnerEventBatch, TurnJobState,
+};
 use common::*;
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -95,11 +97,21 @@ async fn create_session(client: &Client, hub: &Hub, body: Value) -> Value {
     body["session"].clone()
 }
 
-/// Connect a runner whose hello advertises a turn capacity.
-async fn connect_runner_with_capacity(hub: &Hub, machine_id: &str, capacity: u32) -> Ws {
+/// Connect a runner whose hello advertises a turn capacity and optional
+/// host-health snapshot.
+async fn connect_runner_with_capacity_and_health(
+    hub: &Hub,
+    machine_id: &str,
+    capacity: u32,
+    host_health: Option<Value>,
+) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
         .expect("connect runner ws");
+    let mut capabilities = json!({"test": true, "maxConcurrentTurns": capacity});
+    if let Some(health) = host_health {
+        capabilities["hostHealth"] = health;
+    }
     send_json(
         &mut ws,
         &json!({
@@ -108,7 +120,7 @@ async fn connect_runner_with_capacity(hub: &Hub, machine_id: &str, capacity: u32
             "params": {
                 "machineId": machine_id,
                 "runnerVersion": "test-runner-0.1.0",
-                "capabilities": {"test": true, "maxConcurrentTurns": capacity}
+                "capabilities": capabilities
             }
         }),
     )
@@ -118,6 +130,29 @@ async fn connect_runner_with_capacity(hub: &Hub, machine_id: &str, capacity: u32
         .expect("runner.hello response");
     assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
     ws
+}
+
+async fn connect_runner_with_capacity(hub: &Hub, machine_id: &str, capacity: u32) -> Ws {
+    connect_runner_with_capacity_and_health(hub, machine_id, capacity, None).await
+}
+
+async fn send_heartbeat(runner: &mut Ws, id: &str, machine_id: &str, health: Value) {
+    send_json(
+        runner,
+        &json!({
+            "id": id,
+            "method": "runner.heartbeat",
+            "params": {
+                "machineId": machine_id,
+                "capabilities": {"hostHealth": health}
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(runner, id, WAIT)
+        .await
+        .expect("runner.heartbeat response");
+    assert_eq!(resp["result"]["ok"], true, "{resp}");
 }
 
 async fn runner_send_event(runner: &mut Ws, id: &str, events: Vec<BerryEvent>) {
@@ -381,6 +416,108 @@ async fn free_slot_prefers_an_interactive_prompt_to_a_queued_task_prompt() {
         next["clientMessageId"], "cm-user",
         "interactive prompt must go before the older scheduled task: {next}"
     );
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn host_pressure_trims_capacity_and_heartbeat_restores_it() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping host_pressure_trims_capacity_and_heartbeat_restores_it: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let a = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let b = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let a_id = a["id"].as_str().unwrap().to_string();
+    let b_id = b["id"].as_str().unwrap().to_string();
+
+    // Capacity 2, but the host reports 96% CPU: effective capacity is 1.
+    let mut runner = connect_runner_with_capacity_and_health(
+        &hub,
+        "m1",
+        2,
+        Some(json!({
+            "capturedAt": 1_700_000_000_000i64,
+            "cpuPercent": 96.0,
+            "memoryPercent": 40.0,
+            "load1": 1.0,
+            "cpuCores": 8
+        })),
+    )
+    .await;
+    let mut b_ws = connect_subscribed_client(&hub, &b_id).await;
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{a_id}/prompt"),
+        json!({"prompt": "first", "commandId": "cmd-pa", "clientMessageId": "cm-pa"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "dispatched", "{body}");
+    let prompt_a = recv_prompt_command(&mut runner).await;
+    assert_eq!(prompt_a["clientMessageId"], "cm-pa");
+
+    // The second prompt queues: the pressure-trimmed single slot is busy.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{b_id}/prompt"),
+        json!({"prompt": "second", "commandId": "cmd-pb", "clientMessageId": "cm-pb"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "queued", "{body}");
+    let _queued = recv_event(&mut b_ws, "prompt.queued").await;
+    let wait = recv_event(&mut b_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["reason"], "machine_capacity", "{wait}");
+    assert_eq!(wait["payload"]["machineBusy"], 1, "{wait}");
+    assert_eq!(wait["payload"]["machineCapacity"], 1, "{wait}");
+    let job = db
+        .store
+        .find_turn_job_by_prompt(&b_id, "cm-pb")
+        .await
+        .expect("ledger lookup")
+        .expect("ledger job");
+    assert_eq!(
+        job.state,
+        TurnJobState::Queued {
+            blocked_by: BlockedBy::MachinePressure
+        }
+    );
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(250))
+            .await
+            .is_none(),
+        "host pressure must keep the second prompt with the hub"
+    );
+
+    // The host cools down; the heartbeat restores both slots and admission
+    // hands the waiting prompt over without any turn ending.
+    send_heartbeat(
+        &mut runner,
+        "hb-cool",
+        "m1",
+        json!({
+            "capturedAt": 1_700_000_000_015i64,
+            "cpuPercent": 12.0,
+            "memoryPercent": 35.0,
+            "load1": 0.6,
+            "cpuCores": 8
+        }),
+    )
+    .await;
+    let prompt_b = recv_prompt_command(&mut runner).await;
+    assert_eq!(prompt_b["clientMessageId"], "cm-pb");
+    let wait = recv_event(&mut b_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["waiting"], false, "{wait}");
 
     db.cleanup().await;
 }

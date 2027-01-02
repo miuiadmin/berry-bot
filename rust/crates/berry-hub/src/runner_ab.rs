@@ -51,6 +51,13 @@ pub(crate) fn runner_handle_from_hello(
             .as_ref()
             .and_then(|capabilities| capabilities.max_concurrent_turns)
             .filter(|limit| *limit > 0),
+        host_health: hello
+            .capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.extra.get("hostHealth"))
+            .and_then(|value| {
+                crate::host_pressure::HostHealthSnapshot::from_json(value, crate::state::now_ms())
+            }),
         steering_agents: crate::availability::advertised_steering_agents(
             hello.capabilities.as_ref(),
         ),

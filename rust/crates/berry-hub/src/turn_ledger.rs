@@ -246,6 +246,8 @@ pub(crate) async fn enqueue_for_session(
         if state.runners.read().await.contains_key(machine_id) {
             if crate::machine_admission::machine_can_admit(state, machine_id).await {
                 BlockedBy::PriorityWait
+            } else if crate::machine_admission::capacity_under_pressure(state, machine_id).await {
+                BlockedBy::MachinePressure
             } else {
                 BlockedBy::MachineCapacity
             }

@@ -22,6 +22,7 @@ pub(crate) mod extract;
 pub mod files;
 pub mod fork_http;
 pub mod gateway_dispatch;
+pub mod host_pressure;
 pub mod http;
 pub mod http_guard;
 pub mod list_changes;
