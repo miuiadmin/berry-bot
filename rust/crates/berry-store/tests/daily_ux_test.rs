@@ -730,6 +730,7 @@ async fn archived_sessions_purge_cascades_and_skips_busy() {
             scratchlists: 1,
             drafts: 0,
             queue_items: 0,
+            turn_jobs: 0,
             read_states: 1,
             deleted_messages: 0,
             turns: 0,

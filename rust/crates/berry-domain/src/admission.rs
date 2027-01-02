@@ -293,6 +293,9 @@ pub fn apply_turn_job(job: &TurnJob, command: &TurnJobCommand, now_ms: i64) -> T
             error_code,
         } => {
             let (lease_required, started_at_ms) = match &job.state {
+                // A queued job closed by the hub itself (for example a prompt
+                // steered into the running turn instead of starting its own).
+                TurnJobState::Queued { .. } => (false, None),
                 TurnJobState::Leased { .. } | TurnJobState::Accepted { .. } => (true, None),
                 TurnJobState::Running { .. } => (true, job.state.starts_at_ms()),
                 TurnJobState::Cancelling {
@@ -781,6 +784,34 @@ mod tests {
             queued_renew.rejection,
             Some(TurnJobRejection::InvalidTransition)
         );
+    }
+
+    #[test]
+    fn end_may_close_a_queued_job_without_a_start_clock() {
+        let job = queued_job();
+        let d = apply_turn_job(
+            &job,
+            &cmd(
+                &job,
+                None,
+                TurnJobAction::End {
+                    outcome: TurnJobOutcome::Completed,
+                    error_code: Some("steered_into_active_turn".into()),
+                },
+            ),
+            1_100,
+        );
+        assert!(d.accepted);
+        assert_eq!(
+            d.job.state,
+            TurnJobState::Ended {
+                outcome: TurnJobOutcome::Completed,
+                ended_at_ms: 1_100,
+                started_at_ms: None,
+                error_code: Some("steered_into_active_turn".into()),
+            }
+        );
+        assert_eq!(d.effects, vec![TurnJobEffect::WakeScheduler]);
     }
 
     #[test]

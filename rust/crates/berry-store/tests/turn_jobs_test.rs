@@ -546,3 +546,36 @@ async fn same_timestamp_queue_heads_follow_insertion_sequence() {
     assert_eq!(ids, vec!["job_z_first", "job_a_second"]);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn session_delete_cascade_removes_turn_jobs() {
+    use berry_store::{NewMachine, NewSession};
+
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    store
+        .upsert_machine(NewMachine {
+            id: "m_purge".into(),
+            online: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    store
+        .create_session(NewSession {
+            id: Some("sess_purge".to_string()),
+            machine_id: Some("m_purge".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let job = queued_job("job_purge", "sess_purge", "msg_purge");
+    store.insert_turn_job(&job, 1_000).await.unwrap();
+    let purged = store.delete_session_cascade("sess_purge").await.unwrap();
+    assert_eq!(purged.turn_jobs, 1);
+    assert!(store.get_turn_job("job_purge").await.unwrap().is_none());
+    db.cleanup().await;
+}

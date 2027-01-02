@@ -711,3 +711,70 @@ async fn reserved_last_slot_admits_interactive_before_queued_background() {
 
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn machine_capacity_is_isolated_per_machine() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping machine_capacity_is_isolated_per_machine: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let first = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let other = create_session(&client, &hub, json!({"machineId": "m2"})).await;
+    let blocked = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let first_id = first["id"].as_str().unwrap().to_string();
+    let other_id = other["id"].as_str().unwrap().to_string();
+    let blocked_id = blocked["id"].as_str().unwrap().to_string();
+
+    let mut runner_m1 = connect_runner_with_capacity(&hub, "m1", 1).await;
+    let mut runner_m2 = connect_runner_with_capacity(&hub, "m2", 1).await;
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{first_id}/prompt"),
+        json!({"prompt": "m1 busy", "commandId": "cmd-iso-1", "clientMessageId": "cm-iso-1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!((status, body["state"].as_str()), (202, Some("dispatched")));
+    assert_eq!(
+        recv_prompt_command(&mut runner_m1).await["clientMessageId"],
+        "cm-iso-1"
+    );
+
+    // m1 is full, but m2's free slot still admits its own prompt.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{other_id}/prompt"),
+        json!({"prompt": "m2 free", "commandId": "cmd-iso-2", "clientMessageId": "cm-iso-2"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!((status, body["state"].as_str()), (202, Some("dispatched")));
+    assert_eq!(
+        recv_prompt_command(&mut runner_m2).await["clientMessageId"],
+        "cm-iso-2"
+    );
+
+    // A second prompt for m1 queues even though m2 has its own slot occupied.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{blocked_id}/prompt"),
+        json!({"prompt": "m1 wait", "commandId": "cmd-iso-3", "clientMessageId": "cm-iso-3"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!((status, body["state"].as_str()), (202, Some("queued")));
+    assert!(
+        recv_json(&mut runner_m1, Duration::from_millis(200))
+            .await
+            .is_none()
+    );
+    db.cleanup().await;
+}

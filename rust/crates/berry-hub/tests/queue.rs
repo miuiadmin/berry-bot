@@ -7,7 +7,10 @@ mod common;
 
 use std::time::Duration;
 
-use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch, StreamRef};
+use berry_protocol::{
+    BerryEvent, BerryEventPayload, Channel, RunnerEventBatch, StreamRef, TurnJobOutcome,
+    TurnJobState,
+};
 use berry_store::NewMessage;
 use common::*;
 use futures_util::SinkExt;
@@ -97,6 +100,31 @@ async fn create_session(client: &Client, hub: &Hub, body: Value) -> Value {
         "create session: {status} {body}"
     );
     body["session"].clone()
+}
+
+async fn connect_runner_with_caps(hub: &Hub, machine_id: &str, capabilities: Value) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": capabilities,
+                "namespace": "default"
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", WAIT)
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    ws
 }
 
 /// Send a `runner.event` batch from the fake runner and wait for its response
@@ -1779,5 +1807,123 @@ async fn steer_skips_hub_steer_for_a_flavor_the_runner_cannot_steer() {
     assert_eq!(seen, vec!["hub.command.cancel", "hub.command.prompt"]);
     let _ = recv_event(&mut client_ws, "prompt.steered").await;
 
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn live_steer_closes_its_queued_ledger_job_and_next_prompt_still_dispatches() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping live_steer_closes_its_queued_ledger_job_and_next_prompt_still_dispatches: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1", "agent": "codex"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner_with_caps(
+        &hub,
+        "m1",
+        json!({"test": true, "steer": true, "steeringAgents": ["codex"]}),
+    )
+    .await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "steer me", "commandId": "cmd-live", "clientMessageId": "cm-live"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "queued", "{body}");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+
+    // Steer into the running turn: the hub asks the runner via `hub.steer`
+    // and waits for its reply, so answer the request from the runner side.
+    let steer_url = hub.url(&format!(
+        "/api/v1/sessions/{session_id}/queue/cm-live/steer"
+    ));
+    let steer_task = tokio::spawn(async move {
+        let resp = Client::new()
+            .post(steer_url)
+            .bearer_auth(CLIENT_TOKEN)
+            .json(&json!({}))
+            .send()
+            .await
+            .expect("steer request");
+        let status = resp.status().as_u16();
+        let body: Value = resp.json().await.expect("steer response");
+        (status, body)
+    });
+    let steer_req = recv_until_method(&mut runner, "hub.steer", WAIT)
+        .await
+        .expect("hub.steer request");
+    let request_id = steer_req["id"].as_str().expect("hub.steer id").to_string();
+    send_json(
+        &mut runner,
+        &json!({"id": request_id, "result": {"ok": true}}),
+    )
+    .await;
+    let (status, body) = steer_task.await.expect("steer task");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["state"], "steered", "{body}");
+
+    let job = db
+        .store
+        .find_turn_job_by_prompt(&session_id, "cm-live")
+        .await
+        .expect("ledger lookup")
+        .expect("ledger job");
+    match job.state {
+        TurnJobState::Ended {
+            outcome,
+            started_at_ms,
+            error_code,
+            ..
+        } => {
+            assert_eq!(outcome, TurnJobOutcome::Completed);
+            assert_eq!(started_at_ms, None);
+            assert_eq!(error_code.as_deref(), Some("steered_into_active_turn"));
+        }
+        other => panic!("steered prompt job should be closed, got {other:?}"),
+    }
+
+    // A later prompt behind the same turn queues, and after the turn ends it
+    // must dispatch: the steered prompt's closed job cannot block the head.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "next", "commandId": "cmd-next", "clientMessageId": "cm-next"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "queued", "{body}");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+    runner_send_event(
+        &mut runner,
+        "e-end-1",
+        vec![turn_ended("evt-end-1", &session_id, "turn_1", "completed")],
+    )
+    .await;
+    let next = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("next prompt dispatched after the live-steered turn ends");
+    assert_eq!(next["params"]["clientMessageId"], "cm-next");
+
+    hub.abort();
     db.cleanup().await;
 }

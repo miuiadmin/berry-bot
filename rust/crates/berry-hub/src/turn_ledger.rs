@@ -623,6 +623,87 @@ pub async fn renew_online_machine_leases(state: &AppState) {
     }
 }
 
+/// A steer cancel was sent to the running turn: retire that turn's in-flight
+/// ledger job as superseded before the steered prompt is offered for a fresh
+/// turn (the session's single-flight key must be free).
+pub(crate) async fn retire_steered_turn_job(state: &AppState, session_id: &str) {
+    let job = match state
+        .store
+        .find_in_flight_turn_job_for_session(session_id)
+        .await
+    {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, "turn ledger in-flight lookup on steer failed");
+            return;
+        }
+    };
+    let lease_id = job.state.lease_id().map(str::to_string);
+    apply_command(
+        state,
+        "steer:retire-old",
+        &job,
+        lease_id.as_deref(),
+        TurnJobAction::End {
+            outcome: TurnJobOutcome::Cancelled,
+            error_code: Some("superseded".to_string()),
+        },
+        crate::state::now_ms(),
+    )
+    .await;
+}
+
+/// Offer a queued prompt that a fallback steer is dispatching directly for a
+/// fresh turn.
+pub(crate) async fn offer_steered_prompt(
+    state: &AppState,
+    session_id: &str,
+    item: &berry_store::QueuedPromptRow,
+    turn_id: &str,
+    conn_id: u64,
+) {
+    offer_queued(state, session_id, item, turn_id, conn_id).await;
+}
+
+/// A live `hub.steer` injected a queued prompt into the running turn: it
+/// never starts a turn of its own, so its queued ledger job closes as
+/// completed (no own start clock) instead of lingering as a head that could
+/// block the session's next dispatch.
+pub(crate) async fn on_prompt_steered_into_turn(
+    state: &AppState,
+    session_id: &str,
+    prompt_message_id: &str,
+) {
+    let job = match state
+        .store
+        .find_turn_job_by_prompt(session_id, prompt_message_id)
+        .await
+    {
+        Ok(Some(job)) => job,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, prompt_message_id, "turn ledger lookup on steer failed");
+            return;
+        }
+    };
+    if !job.state.is_queued() {
+        return;
+    }
+    apply_command(
+        state,
+        "steer:absorbed",
+        &job,
+        None,
+        TurnJobAction::End {
+            outcome: TurnJobOutcome::Completed,
+            error_code: Some("steered_into_active_turn".to_string()),
+        },
+        crate::state::now_ms(),
+    )
+    .await;
+}
+
 /// A matching `turn.started` was observed. If the offer hook was skipped
 /// (for example a steered prompt or a replayed turn), queue+offer is created
 /// first so the ledger still converges on `Running`.

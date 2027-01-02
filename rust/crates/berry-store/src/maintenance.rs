@@ -212,6 +212,7 @@ impl ArchivedSessionPurge {
         self.scratchlists += other.scratchlists;
         self.drafts += other.drafts;
         self.queue_items += other.queue_items;
+        self.turn_jobs += other.turn_jobs;
         self.read_states += other.read_states;
         self.deleted_messages += other.deleted_messages;
         self.turns += other.turns;
@@ -345,6 +346,8 @@ async fn delete_session_in_tx(
         session_id,
     )
     .await?;
+    let turn_jobs =
+        delete_where_in_tx(tx, "DELETE FROM turn_jobs WHERE session_id = ?", session_id).await?;
     let read_states = delete_where_in_tx(
         tx,
         "DELETE FROM session_read_state WHERE session_id = ?",
@@ -430,6 +433,7 @@ async fn delete_session_in_tx(
         scratchlists,
         drafts,
         queue_items,
+        turn_jobs,
         read_states,
         deleted_messages,
         turns,

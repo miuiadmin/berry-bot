@@ -528,6 +528,8 @@ pub async fn steer_queued_prompt(
                         "failed to mark steered message state"
                     );
                 }
+                ledger::on_prompt_steered_into_turn(state, session_id, &item.client_message_id)
+                    .await;
                 return Ok(QueuedPromptActionResponse {
                     client_message_id: item.client_message_id,
                     state: "steered".to_string(),
@@ -624,19 +626,20 @@ pub async fn steer_queued_prompt(
     state.note_handed_out(session_id, &turn_id, &item.client_message_id);
 
     // 1. Cancel the currently running turn (reason `steer`).
-    if let Some(frame) = &cancel_frame
-        && let Err(err) = send_command_frame(&runner.tx, frame).await
-    {
-        forget_client_stopped_turn(state, session_id);
-        restore_active(
-            state,
-            session_id,
-            active_before.clone(),
-            old_turn_id.as_deref(),
-        )
-        .await;
-        restore_queue_row(state, &item, session_id).await;
-        return Err(err);
+    if let Some(frame) = &cancel_frame {
+        if let Err(err) = send_command_frame(&runner.tx, frame).await {
+            forget_client_stopped_turn(state, session_id);
+            restore_active(
+                state,
+                session_id,
+                active_before.clone(),
+                old_turn_id.as_deref(),
+            )
+            .await;
+            restore_queue_row(state, &item, session_id).await;
+            return Err(err);
+        }
+        ledger::retire_steered_turn_job(state, session_id).await;
     }
 
     // 2. Append `prompt.steered` + broadcast BEFORE sending the prompt so its
@@ -687,7 +690,7 @@ pub async fn steer_queued_prompt(
             }
         },
         turn_number: Some(turn_number),
-        turn_id: Some(turn_id),
+        turn_id: Some(turn_id.clone()),
     };
     let frame = match serde_json::to_value(&params) {
         Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
@@ -697,11 +700,13 @@ pub async fn steer_queued_prompt(
             return Err(ApiError::internal("failed to serialize command params"));
         }
     };
+    ledger::offer_steered_prompt(state, session_id, &item, &turn_id, runner.conn_id).await;
     if let Err(err) = send_command_frame(&runner.tx, &frame).await {
         // Roll back the durable queue row (original queue_id => still the head),
         // the active bookkeeping, and tell clients the prompt is queued again.
         restore_queue_row(state, &item, session_id).await;
         restore_active(state, session_id, active_before, old_turn_id.as_deref()).await;
+        ledger::on_prompt_requeued(state, session_id, &item.client_message_id).await;
         if let Err(state_err) = state
             .store
             .set_message_delivery_state(session_id, &item.client_message_id, "queued")
