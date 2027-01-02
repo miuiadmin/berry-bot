@@ -894,7 +894,11 @@ class HubGraph(
 
     /** Absolute URL of a generated image, for [imageLoader]. */
     fun generatedImageUrl(sessionId: String, imageId: String): String =
-        "${session.hubUrl}/api/sessions/$sessionId/generated-images/$imageId"
+        if (imageId.startsWith("file_")) {
+            "${session.hubUrl}/api/v1/files/$imageId/content?inline=1"
+        } else {
+            "${session.hubUrl}/api/sessions/$sessionId/generated-images/$imageId"
+        }
 
     /** Absolute URL of a scratchlist attachment's raw bytes, for [imageLoader]. */
     fun scratchlistAttachmentUrl(sessionId: String, attachmentId: String): String =

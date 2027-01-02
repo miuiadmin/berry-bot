@@ -11,9 +11,11 @@ path = "src/main.rs"
 
 [dependencies]
 berry-plugin = { path = "../berry-plugin" }
+berry-protocol = { path = "../berry-protocol" }
 berry-tools = { path = "../berry-tools" }
 clap.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { version = "1", features = ["macros", "rt", "net", "io-util"] }
+sha2.workspace = true
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "io-std", "fs", "process", "time"] }

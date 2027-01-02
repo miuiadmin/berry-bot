@@ -17,6 +17,8 @@ mod validation;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use axum::Router;
+use axum::routing::{delete, get, post, put};
 use serde_json::json;
 
 use crate::error::ApiError;
@@ -109,10 +111,49 @@ pub use attachments::{
 };
 pub use download::{DownloadTicket, create_download_ticket, download_file};
 pub use relay::{
-    delete_file, deliver_file, get_file, grant_file, list_files, list_session_files, patch_file,
+    delete_file, deliver_file, deliver_session_file, get_file, grant_file, list_files,
+    list_session_files, patch_file,
 };
 pub use upload::{abort_upload, complete_upload, init_upload, upload_chunk, upload_file};
 pub use validation::{
     check_mime_allowed, is_valid_file_id, normalize_mime, percent_decode, read_limited_body,
     validate_filename,
 };
+
+/// File / attachment / scratchlist / delivery routes (F-01..F-05, P11).
+/// Registered without an axum `DefaultBodyLimit` because upload/chunk handlers
+/// enforce `BERRY_MAX_UPLOAD_BYTES` / `BERRY_UPLOAD_CHUNK_BYTES` directly.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            berry_tools::routes::FILES,
+            post(upload_file).get(list_files),
+        )
+        .route(
+            "/api/v1/files/{id}",
+            get(get_file).patch(patch_file).delete(delete_file),
+        )
+        .route("/api/v1/files/{id}/content", get(download_file))
+        .route(
+            "/api/v1/files/{id}/download-ticket",
+            post(create_download_ticket),
+        )
+        .route(berry_tools::routes::FILES_UPLOADS, post(init_upload))
+        .route(berry_tools::routes::FILES_UPLOAD_CHUNK, put(upload_chunk))
+        .route(
+            berry_tools::routes::FILES_UPLOAD_COMPLETE,
+            post(complete_upload),
+        )
+        .route(
+            berry_tools::routes::FILES_UPLOAD_ABORT,
+            delete(abort_upload),
+        )
+        .route(
+            "/api/v1/sessions/{id}/scratchlist",
+            get(get_scratchlist).put(put_scratchlist),
+        )
+        .route(
+            "/api/v1/sessions/{id}/files/deliver",
+            post(deliver_session_file),
+        )
+}

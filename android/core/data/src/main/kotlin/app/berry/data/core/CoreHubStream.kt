@@ -450,6 +450,30 @@ class CoreHubStream(
             -> handlePromptEvent(sub, sessionId, type, payload, timestamp ?: nowMs)
             "prompt.wait_changed" -> handlePromptWaitEvent(sub, sessionId, payload, timestamp ?: nowMs)
             "turn.ended" -> settleOpenStreams(sub, sessionId, eventSeq, timestamp ?: nowMs)
+            "artifact.file", "artifact.image" -> {
+                val at = timestamp ?: nowMs
+                val row = app.berry.data.compat.CompatProjection.projectArtifactFile(payload, at, seq)
+                if (row != null) {
+                    val id = row.nonEmpty("id")
+                    val content = row["content"]
+                    if (id != null && content != null) {
+                        emitSync(
+                            sub,
+                            SyncEvent.MessageReceived(
+                                namespace = null,
+                                sessionId = sessionId,
+                                message = DecryptedMessage(
+                                    id = id,
+                                    seq = seq,
+                                    localId = null,
+                                    content = content,
+                                    createdAt = at,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
             else -> Unit
         }
         if (changes != null) {

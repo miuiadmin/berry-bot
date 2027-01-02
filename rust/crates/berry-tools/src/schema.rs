@@ -233,7 +233,9 @@ pub fn send_file() -> Value {
             "title": { "type": "string", "description": "Optional display title shown on the file card" },
             "caption": { "type": "string", "description": "Optional short note shown under the file card" },
             "filename": { "type": "string", "description": "Optional override filename for download" },
-            "ttlSeconds": { "type": "integer", "minimum": 0, "description": "Optional retention TTL in seconds (default 30 days)" }
+            "ttlSeconds": { "type": "integer", "minimum": 0, "description": "Optional retention TTL in seconds (default 30 days)" },
+            "displayMode": { "type": "string", "enum": ["auto", "inline", "card"], "description": "Optional presentation mode: auto (inline for video/image/audio, card for other files), inline, or card" },
+            "noPoster": { "type": "boolean", "description": "Skip best-effort video poster frame extraction" }
         }),
         &["path"],
     )

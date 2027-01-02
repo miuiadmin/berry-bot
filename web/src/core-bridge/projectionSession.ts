@@ -1005,6 +1005,18 @@ export function projectArtifactFile(
     const expiresAt = typeof rawFile.expiresAt === 'number'
         ? rawFile.expiresAt
         : (typeof rawFile.expires_at === 'number' ? rawFile.expires_at : null)
+    const displayMode = nonEmptyString(rawFile.displayMode) ?? nonEmptyString(rawFile.display_mode)
+    const width = typeof rawFile.width === 'number' && Number.isFinite(rawFile.width) && rawFile.width > 0
+        ? Math.trunc(rawFile.width)
+        : null
+    const height = typeof rawFile.height === 'number' && Number.isFinite(rawFile.height) && rawFile.height > 0
+        ? Math.trunc(rawFile.height)
+        : null
+    const rawDuration = rawFile.durationMs ?? rawFile.duration_ms
+    const durationMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration > 0
+        ? Math.trunc(rawDuration)
+        : null
+    const posterFileId = nonEmptyString(rawFile.posterFileId) ?? nonEmptyString(rawFile.poster_file_id)
     const data: Record<string, unknown> = {
         type: 'delivered-file',
         fileId,
@@ -1017,6 +1029,11 @@ export function projectArtifactFile(
     if (caption) data.caption = caption
     if (sha256) data.sha256 = sha256
     if (expiresAt !== null) data.expiresAt = expiresAt
+    if (displayMode) data.displayMode = displayMode
+    if (width !== null) data.width = width
+    if (height !== null) data.height = height
+    if (durationMs !== null) data.durationMs = durationMs
+    if (posterFileId) data.posterFileId = posterFileId
     return {
         id: `file:${fileId}`,
         content: {

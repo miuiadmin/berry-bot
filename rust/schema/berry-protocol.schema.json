@@ -3065,6 +3065,20 @@
                     "null"
                   ]
                 },
+                "displayMode": {
+                  "description": "`\"inline\"` (chat inline image/video/audio player) or `\"card\"` (file card).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "durationMs": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "expiresAt": {
                   "format": "int64",
                   "type": [
@@ -3078,8 +3092,22 @@
                 "filename": {
                   "type": "string"
                 },
+                "height": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "mimeType": {
                   "type": "string"
+                },
+                "posterFileId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "sha256": {
                   "type": [
@@ -3100,6 +3128,14 @@
                 "type": {
                   "const": "artifact.file",
                   "type": "string"
+                },
+                "width": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -11329,6 +11365,20 @@
                 "null"
               ]
             },
+            "displayMode": {
+              "description": "`\"inline\"` (chat inline image/video/audio player) or `\"card\"` (file card).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "durationMs": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "expiresAt": {
               "format": "int64",
               "type": [
@@ -11342,8 +11392,22 @@
             "filename": {
               "type": "string"
             },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "mimeType": {
               "type": "string"
+            },
+            "posterFileId": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "sha256": {
               "type": [
@@ -11364,6 +11428,14 @@
             "type": {
               "const": "artifact.file",
               "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -17702,6 +17774,20 @@
                     "null"
                   ]
                 },
+                "displayMode": {
+                  "description": "`\"inline\"` (chat inline image/video/audio player) or `\"card\"` (file card).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "durationMs": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "expiresAt": {
                   "format": "int64",
                   "type": [
@@ -17715,8 +17801,22 @@
                 "filename": {
                   "type": "string"
                 },
+                "height": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "mimeType": {
                   "type": "string"
+                },
+                "posterFileId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "sha256": {
                   "type": [
@@ -17737,6 +17837,14 @@
                 "type": {
                   "const": "artifact.file",
                   "type": "string"
+                },
+                "width": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -24978,6 +25086,20 @@
                     "null"
                   ]
                 },
+                "displayMode": {
+                  "description": "`\"inline\"` (chat inline image/video/audio player) or `\"card\"` (file card).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "durationMs": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "expiresAt": {
                   "format": "int64",
                   "type": [
@@ -24991,8 +25113,22 @@
                 "filename": {
                   "type": "string"
                 },
+                "height": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "mimeType": {
                   "type": "string"
+                },
+                "posterFileId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "sha256": {
                   "type": [
@@ -25013,6 +25149,14 @@
                 "type": {
                   "const": "artifact.file",
                   "type": "string"
+                },
+                "width": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -37879,6 +38023,20 @@
                     "null"
                   ]
                 },
+                "displayMode": {
+                  "description": "`\"inline\"` (chat inline image/video/audio player) or `\"card\"` (file card).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "durationMs": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "expiresAt": {
                   "format": "int64",
                   "type": [
@@ -37892,8 +38050,22 @@
                 "filename": {
                   "type": "string"
                 },
+                "height": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "mimeType": {
                   "type": "string"
+                },
+                "posterFileId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "sha256": {
                   "type": [
@@ -37914,6 +38086,14 @@
                 "type": {
                   "const": "artifact.file",
                   "type": "string"
+                },
+                "width": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               },
               "required": [

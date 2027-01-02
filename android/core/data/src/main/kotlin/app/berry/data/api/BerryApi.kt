@@ -3344,7 +3344,13 @@ class BerryApi internal constructor(
      * CLI round-trip and repeat views are served from disk.
      */
     suspend fun getGeneratedImage(sessionId: String, imageId: String): GeneratedImage {
-        val target = url("api", "sessions", sessionId, "generated-images", imageId).build()
+        val target = if (imageId.startsWith("file_")) {
+            url("api", "v1", "files", imageId, "content")
+                .addQueryParameter("inline", "1")
+                .build()
+        } else {
+            url("api", "sessions", sessionId, "generated-images", imageId).build()
+        }
         return imageClient.newCall(Request.Builder().url(target).build()).await().use { response ->
             if (!response.isSuccessful) {
                 throw ApiError.from(response.code, response.body?.string().orEmpty())

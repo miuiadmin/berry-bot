@@ -89,10 +89,12 @@ pub async fn handler(
                 && before.is_none()
                 && after.is_none()
                 && page.next_before.is_some()
-                && !page
-                    .rows
-                    .iter()
-                    .any(|row| matches!(row, TimelineRow::Message { .. }))
+                && !page.rows.iter().any(|row| {
+                    matches!(
+                        row,
+                        TimelineRow::Message { .. } | TimelineRow::ArtifactFile { .. }
+                    )
+                })
             {
                 let expanded = (limit.saturating_mul(3)).min(200);
                 if expanded > limit {
@@ -200,6 +202,41 @@ pub enum TimelineRow {
         title: Option<String>,
         message: String,
     },
+    /// A media or file artifact delivered to the session (`artifact.file` /
+    /// legacy `artifact.image`), persisted in the timeline so Web / Android /
+    /// iOS render the exact same inline video/image/audio or file card across
+    /// refreshes and pagination (P11 / `2.2-W2-07`).
+    #[serde(rename_all = "camelCase")]
+    ArtifactFile {
+        seq: i64,
+        /// `file:<file_id>` — matches the id live `artifact.file` projection assigns.
+        id: String,
+        at: i64,
+        file_id: String,
+        filename: String,
+        mime_type: String,
+        size: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expires_at: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        display_mode: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        width: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        height: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        poster_file_id: Option<String>,
+    },
 }
 
 impl TimelineRow {
@@ -209,7 +246,8 @@ impl TimelineRow {
             | TimelineRow::ToolCall { seq, .. }
             | TimelineRow::ToolResult { seq, .. }
             | TimelineRow::Reasoning { seq, .. }
-            | TimelineRow::Notice { seq, .. } => *seq,
+            | TimelineRow::Notice { seq, .. }
+            | TimelineRow::ArtifactFile { seq, .. } => *seq,
         }
     }
 
@@ -223,6 +261,7 @@ impl TimelineRow {
             TimelineRow::ToolResult { .. } => 2,
             TimelineRow::Reasoning { .. } => 3,
             TimelineRow::Notice { .. } => 4,
+            TimelineRow::ArtifactFile { .. } => 5,
         }
     }
 
@@ -232,7 +271,9 @@ impl TimelineRow {
             TimelineRow::ToolCall { call_id, .. } | TimelineRow::ToolResult { call_id, .. } => {
                 call_id
             }
-            TimelineRow::Reasoning { id, .. } | TimelineRow::Notice { id, .. } => id,
+            TimelineRow::Reasoning { id, .. }
+            | TimelineRow::Notice { id, .. }
+            | TimelineRow::ArtifactFile { id, .. } => id,
         }
     }
 
@@ -242,7 +283,7 @@ impl TimelineRow {
             TimelineRow::ToolCall { started_at, .. } => *started_at,
             TimelineRow::ToolResult { completed_at, .. } => *completed_at,
             TimelineRow::Reasoning { started_at, .. } => *started_at,
-            TimelineRow::Notice { at, .. } => *at,
+            TimelineRow::Notice { at, .. } | TimelineRow::ArtifactFile { at, .. } => *at,
         }
     }
 
@@ -371,9 +412,18 @@ pub async fn read(
     // Run the independent reads in two bounded `tokio::join!` waves (<=3
     // concurrent connections per timeline request) and NEVER `try_join!`, so
     // one slow/failed branch never cancels sibling `sqlx-mysql` futures mid-packet.
-    let (head_res, message_rows_res) = tokio::join!(
+    let (head_res, message_rows_res, artifact_res) = tokio::join!(
         store.newest_message_position(&session.id),
         store.list_messages_by_event_seq(&session.id, after_seq, before_seq, !forward, row_fetch),
+        store.list_transcript_events_by_seq(
+            &session.id,
+            epoch,
+            TranscriptKinds::Artifacts,
+            after_seq,
+            before_seq,
+            !forward,
+            row_fetch,
+        ),
     );
     let (reasoning_res, notice_res, tool_res) = tokio::join!(
         store.list_transcript_events_by_seq(
@@ -406,11 +456,13 @@ pub async fn read(
     );
     let head = head_res?;
     let message_rows = message_rows_res?;
+    let artifact_events = artifact_res?;
     let reasoning_events = reasoning_res?;
     let notice_events = notice_res?;
     let (tool_events, tools_truncated) = tool_res?;
     let mut head = head.map(|(at, seq)| TimelineHead { seq, at });
     let message_truncated = message_rows.len() as i64 >= row_fetch;
+    let artifacts_truncated = artifact_events.len() as i64 >= row_fetch;
     let reasoning_truncated = reasoning_events.len() as i64 >= row_fetch;
     let notices_truncated = notice_events.len() as i64 >= row_fetch;
 
@@ -460,6 +512,7 @@ pub async fn read(
     }
     candidates.extend(reasoning_rows(state, &reasoning_events, &session.id, epoch).await?);
     candidates.extend(notice_rows(&notice_events, epoch));
+    candidates.extend(artifact_rows(&artifact_events));
     candidates.extend(
         tool_rows(
             state,
@@ -476,8 +529,11 @@ pub async fn read(
     candidates.retain(|row| in_bounds(row.seq(), after_seq, before_seq));
     candidates.sort_by_key(|row| row.order_key());
 
-    let may_truncate =
-        message_truncated || reasoning_truncated || tools_truncated || notices_truncated;
+    let may_truncate = message_truncated
+        || reasoning_truncated
+        || tools_truncated
+        || notices_truncated
+        || artifacts_truncated;
     let (rows, has_more_before, has_more_after, next_before, next_after) = if forward {
         let (taken, more) = take_forward(candidates, limit as usize);
         let next_after = taken.last().map(|row| cursor_string(epoch, row.seq()));
@@ -755,6 +811,131 @@ fn notice_rows(events: &[TranscriptEventRow], epoch: i64) -> Vec<TimelineRow> {
                     .map(str::to_string),
                 message,
             })
+        })
+        .collect()
+}
+
+fn artifact_rows(events: &[TranscriptEventRow]) -> Vec<TimelineRow> {
+    events
+        .iter()
+        .filter_map(|row| {
+            if row.event_type == "artifact.file" {
+                let file_id = row
+                    .payload
+                    .get("fileId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?
+                    .to_string();
+                let filename = row
+                    .payload
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&file_id)
+                    .to_string();
+                let mime_type = row
+                    .payload
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("application/octet-stream")
+                    .to_string();
+                let size = row
+                    .payload
+                    .get("size")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .max(0);
+                let opt_str = |k: &str| {
+                    row.payload
+                        .get(k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                };
+                return Some(TimelineRow::ArtifactFile {
+                    seq: row.seq,
+                    id: format!("file:{file_id}"),
+                    at: row.timestamp,
+                    file_id,
+                    filename,
+                    mime_type,
+                    size,
+                    sha256: opt_str("sha256"),
+                    title: opt_str("title"),
+                    caption: opt_str("caption"),
+                    expires_at: row.payload.get("expiresAt").and_then(Value::as_i64),
+                    call_id: opt_str("callId"),
+                    display_mode: opt_str("displayMode"),
+                    width: row
+                        .payload
+                        .get("width")
+                        .and_then(Value::as_u64)
+                        .and_then(|v| u32::try_from(v).ok()),
+                    height: row
+                        .payload
+                        .get("height")
+                        .and_then(Value::as_u64)
+                        .and_then(|v| u32::try_from(v).ok()),
+                    duration_ms: row.payload.get("durationMs").and_then(Value::as_i64),
+                    poster_file_id: opt_str("posterFileId"),
+                });
+            }
+            if row.event_type == "artifact.image" {
+                let file_id = row
+                    .payload
+                    .get("imageId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?
+                    .to_string();
+                let filename = row
+                    .payload
+                    .get("fileName")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&file_id)
+                    .to_string();
+                let mime_type = row
+                    .payload
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("image/png")
+                    .to_string();
+                return Some(TimelineRow::ArtifactFile {
+                    seq: row.seq,
+                    id: format!("file:{file_id}"),
+                    at: row.timestamp,
+                    file_id,
+                    filename,
+                    mime_type,
+                    size: 0,
+                    sha256: None,
+                    title: row
+                        .payload
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                    caption: None,
+                    expires_at: None,
+                    call_id: None,
+                    display_mode: Some("inline".to_string()),
+                    width: None,
+                    height: None,
+                    duration_ms: None,
+                    poster_file_id: None,
+                });
+            }
+            None
         })
         .collect()
 }

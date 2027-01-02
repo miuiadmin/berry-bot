@@ -13,6 +13,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod send;
+
 use berry_plugin::{
     OverlayDocument, PluginRuntime, compose_overlays, refuse_secrets, validate_webhook_plugin,
 };
@@ -26,11 +28,11 @@ pub const EXIT_PERMISSION_DENIED: u8 = 3;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "berry",
+    name = "berry-bot",
     version,
-    about = "Berry 2.1 thin CLI-First control plane"
+    about = "Berry Bot unified CLI control plane"
 )]
-struct Cli {
+pub(crate) struct Cli {
     /// Hub base URL (defaults to `BERRY_HUB_URL`).
     #[arg(long, global = true)]
     hub: Option<String>,
@@ -119,12 +121,50 @@ enum Commands {
         #[arg(long)]
         multi_select: bool,
     },
+    /// Send any local file or media (video, image, GIF, audio, PDF, APK, ZIP,
+    /// or `-` stdin) directly to this Berry Bot chat (`P11` / `2.2-W2-07`).
+    ///
+    /// Works both inside an Agent turn (via `BERRY_TOOL_SOCK`, zero token
+    /// exposure) and standalone from any terminal/script (`--hub`, `--token`,
+    /// `--session`, or `~/.berry-rust/cli.json`).
+    Send {
+        /// One or more local file paths (pass `-` to read from stdin).
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// Presentation mode: auto (inline for video/image/audio, card for other files),
+        /// inline, card, or relay (upload relay blob only, no chat card).
+        #[arg(long = "as", default_value = "auto")]
+        mode: String,
+        /// Optional display title shown on the media/file card.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional caption / description shown under the media/file card.
+        #[arg(long)]
+        caption: Option<String>,
+        /// Optional override filename (single file or `-` stdin).
+        #[arg(long)]
+        filename: Option<String>,
+        /// Retention TTL (e.g. `30d`, `7d`, `24h`, `3600`, or `0` for no expiry).
+        #[arg(long)]
+        ttl: Option<String>,
+        /// Retention TTL in seconds (legacy alias for `--ttl`).
+        #[arg(long)]
+        ttl_seconds: Option<i64>,
+        /// Target session id (defaults to `BERRY_SESSION_ID`; required standalone unless `--as relay`).
+        #[arg(long)]
+        session: Option<String>,
+        /// Skip automatic ffmpeg video poster frame extraction.
+        #[arg(long)]
+        no_poster: bool,
+    },
     /// Display a local image file to the human user (`display_image`, `RC-L1`).
     DisplayImage {
         /// Path to the local image file.
         path: String,
         #[arg(long)]
         title: Option<String>,
+        #[arg(long)]
+        session: Option<String>,
     },
     /// Upload and deliver a local file to the human user as a chat download card (`send_file`).
     SendFile {
@@ -138,6 +178,10 @@ enum Commands {
         filename: Option<String>,
         #[arg(long)]
         ttl_seconds: Option<i64>,
+        #[arg(long = "as", default_value = "auto")]
+        mode: String,
+        #[arg(long)]
+        session: Option<String>,
     },
     /// Cross-runtime / cross-machine file relay commands (`file_put`, `file_get`, `file_ls`).
     File {
@@ -247,7 +291,7 @@ enum PluginCommands {
     },
 }
 
-fn emit_json(value: &Value, pretty: bool) {
+pub(crate) fn emit_json(value: &Value, pretty: bool) {
     let text = if pretty {
         serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string())
     } else {
@@ -256,22 +300,50 @@ fn emit_json(value: &Value, pretty: bool) {
     println!("{text}");
 }
 
-fn resolve_hub_and_token(cli: &Cli) -> Result<(String, String), String> {
+fn read_cli_config_file() -> Option<(Option<String>, Option<String>)> {
+    let home = std::env::var_os("HOME")?;
+    let path = PathBuf::from(home).join(".berry-rust").join("cli.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let hub = parsed
+        .get("hub")
+        .or_else(|| parsed.get("hubUrl"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty());
+    let token = parsed
+        .get("token")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Some((hub, token))
+}
+
+pub(crate) fn resolve_hub_and_token(cli: &Cli) -> Result<(String, String), String> {
+    let cfg = read_cli_config_file();
     let hub = cli
         .hub
         .clone()
         .or_else(|| std::env::var("BERRY_HUB_URL").ok())
+        .or_else(|| cfg.as_ref().and_then(|(h, _)| h.clone()))
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "missing Hub URL: pass --hub or set BERRY_HUB_URL".to_string())?;
+        .ok_or_else(|| {
+            "missing Hub URL: pass --hub, set BERRY_HUB_URL, or configure ~/.berry-rust/cli.json"
+                .to_string()
+        })?;
     let token = cli
         .token
         .clone()
         .or_else(|| std::env::var("BERRY_TOKEN").ok())
         .or_else(|| std::env::var("BERRY_CLIENT_TOKEN").ok())
+        .or_else(|| cfg.as_ref().and_then(|(_, t)| t.clone()))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "missing token: pass --token or set BERRY_TOKEN".to_string())?;
+        .ok_or_else(|| {
+            "missing token: pass --token, set BERRY_TOKEN, or configure ~/.berry-rust/cli.json"
+                .to_string()
+        })?;
     Ok((hub, token))
 }
 
@@ -289,7 +361,12 @@ fn map_tool_status_to_exit(http_status: u16, body: &Value) -> u8 {
     EXIT_ERR
 }
 
-async fn invoke_tool(cli: &Cli, tool: &str, args: Value, session_id: Option<String>) -> u8 {
+pub(crate) async fn invoke_tool(
+    cli: &Cli,
+    tool: &str,
+    args: Value,
+    session_id: Option<String>,
+) -> u8 {
     #[cfg(unix)]
     if let Ok(sock) = std::env::var("BERRY_TOOL_SOCK")
         && !sock.trim().is_empty()
@@ -753,12 +830,64 @@ pub async fn run_args(args: Vec<String>) -> ExitCode {
             }
             invoke_tool(&cli, berry_tools::names::ASK_USER_QUESTION, args, None).await
         }
-        Commands::DisplayImage { path, title } => {
-            let mut args = json!({ "path": path });
-            if let Some(t) = title {
-                args["title"] = json!(t);
-            }
-            invoke_tool(&cli, berry_tools::names::DISPLAY_IMAGE, args, None).await
+        Commands::Send {
+            paths,
+            mode,
+            title,
+            caption,
+            filename,
+            ttl,
+            ttl_seconds,
+            session,
+            no_poster,
+        } => {
+            let resolved_ttl = match ttl {
+                Some(raw) => match send::parse_ttl_spec(raw) {
+                    Ok(secs) => Some(secs),
+                    Err(msg) => {
+                        emit_json(
+                            &json!({"status": "error", "code": "invalid_args", "message": msg}),
+                            cli.pretty,
+                        );
+                        return ExitCode::from(EXIT_ERR);
+                    }
+                },
+                None => *ttl_seconds,
+            };
+            send::run_send(
+                &cli,
+                send::SendOptions {
+                    paths: paths.clone(),
+                    mode: mode.clone(),
+                    title: title.clone(),
+                    caption: caption.clone(),
+                    filename: filename.clone(),
+                    ttl_seconds: resolved_ttl,
+                    session_id: session.clone(),
+                    no_poster: *no_poster,
+                },
+            )
+            .await
+        }
+        Commands::DisplayImage {
+            path,
+            title,
+            session,
+        } => {
+            send::run_send(
+                &cli,
+                send::SendOptions {
+                    paths: vec![path.clone()],
+                    mode: "inline".to_string(),
+                    title: title.clone(),
+                    caption: None,
+                    filename: None,
+                    ttl_seconds: None,
+                    session_id: session.clone(),
+                    no_poster: false,
+                },
+            )
+            .await
         }
         Commands::SendFile {
             path,
@@ -766,21 +895,23 @@ pub async fn run_args(args: Vec<String>) -> ExitCode {
             caption,
             filename,
             ttl_seconds,
+            mode,
+            session,
         } => {
-            let mut args = json!({ "path": path });
-            if let Some(t) = title {
-                args["title"] = json!(t);
-            }
-            if let Some(c) = caption {
-                args["caption"] = json!(c);
-            }
-            if let Some(f) = filename {
-                args["filename"] = json!(f);
-            }
-            if let Some(ttl) = ttl_seconds {
-                args["ttlSeconds"] = json!(ttl);
-            }
-            invoke_tool(&cli, berry_tools::names::SEND_FILE, args, None).await
+            send::run_send(
+                &cli,
+                send::SendOptions {
+                    paths: vec![path.clone()],
+                    mode: mode.clone(),
+                    title: title.clone(),
+                    caption: caption.clone(),
+                    filename: filename.clone(),
+                    ttl_seconds: *ttl_seconds,
+                    session_id: session.clone(),
+                    no_poster: false,
+                },
+            )
+            .await
         }
         Commands::File { action } => match action {
             FileCommands::Put {
@@ -1001,5 +1132,57 @@ mod tests {
                 "CLI shortcut references unregistered tool {name}"
             );
         }
+    }
+
+    #[test]
+    fn cli_parses_send_multi_file_and_aliases() {
+        let parsed = Cli::try_parse_from([
+            "berry-bot",
+            "send",
+            "a.mp4",
+            "b.png",
+            "--as",
+            "inline",
+            "--title",
+            "Demo",
+            "--caption",
+            "60fps",
+            "--ttl",
+            "7d",
+            "--session",
+            "sess_1",
+            "--no-poster",
+        ])
+        .expect("parse berry-bot send");
+        match parsed.command {
+            Commands::Send {
+                paths,
+                mode,
+                title,
+                caption,
+                ttl,
+                session,
+                no_poster,
+                ..
+            } => {
+                assert_eq!(paths, vec!["a.mp4", "b.png"]);
+                assert_eq!(mode, "inline");
+                assert_eq!(title.as_deref(), Some("Demo"));
+                assert_eq!(caption.as_deref(), Some("60fps"));
+                assert_eq!(ttl.as_deref(), Some("7d"));
+                assert_eq!(session.as_deref(), Some("sess_1"));
+                assert!(no_poster);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let stdin_cmd = Cli::try_parse_from(["berry-bot", "send", "-", "--filename", "report.md"])
+            .expect("parse stdin send");
+        assert!(matches!(stdin_cmd.command, Commands::Send { .. }));
+
+        let img_cmd =
+            Cli::try_parse_from(["berry-bot", "display-image", "shot.png", "--session", "s1"])
+                .expect("parse display-image");
+        assert!(matches!(img_cmd.command, Commands::DisplayImage { .. }));
     }
 }

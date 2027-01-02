@@ -346,6 +346,49 @@ pub struct ImageEntry {
     pub turn_id: Option<String>,
 }
 
+impl FileEntry {
+    /// Extract a [`FileEntry`] from an `artifact.file` [`berry_protocol::BerryEvent`].
+    pub fn from_event(event: &berry_protocol::BerryEvent) -> Option<Self> {
+        let berry_protocol::BerryEventPayload::ArtifactFile {
+            file_id,
+            filename,
+            mime_type,
+            size,
+            sha256,
+            title,
+            caption,
+            expires_at,
+            call_id,
+            display_mode,
+            width,
+            height,
+            duration_ms,
+            poster_file_id,
+        } = &event.payload
+        else {
+            return None;
+        };
+        Some(Self {
+            file_id: file_id.clone(),
+            filename: filename.clone(),
+            mime_type: mime_type.clone(),
+            size: *size,
+            sha256: sha256.clone(),
+            title: title.clone(),
+            caption: caption.clone(),
+            expires_at: *expires_at,
+            call_id: call_id.clone(),
+            display_mode: display_mode.clone(),
+            width: *width,
+            height: *height,
+            duration_ms: *duration_ms,
+            poster_file_id: poster_file_id.clone(),
+            timestamp: (event.timestamp > 0).then_some(event.timestamp),
+            turn_id: event.turn_id.clone(),
+        })
+    }
+}
+
 /// One diff artifact (`artifact.diff`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -380,6 +423,16 @@ pub struct FileEntry {
     pub expires_at: Option<i64>,
     #[serde(default)]
     pub call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster_file_id: Option<String>,
     #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]

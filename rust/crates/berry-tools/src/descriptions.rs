@@ -108,8 +108,10 @@ pub const DISPLAY_IMAGE: &str = "Display a local image file to the human user in
      to the user, not returned to the model for inspection. Use an absolute path (or a path relative to the \
      session working directory).";
 
-pub const SEND_FILE: &str = "Upload a local file (PDF, Excel, CSV, ZIP, APK/IPA, logs, etc.) and deliver it \
-     to the human user as a downloadable file card in this Berry Bot chat. Prefer this over temporary links.";
+pub const SEND_FILE: &str = "Upload any local file or media (MP4/WebM/MOV video, PNG/JPG/GIF/WebP image, \
+     MP3/WAV audio, PDF, Excel, CSV, ZIP, APK/IPA, logs, etc.) and deliver it directly to this Berry Bot chat \
+     (Web / Android / iOS). Images, videos, and audio render inline with native playback; other files render \
+     as downloadable cards. Also available in shell via `berry-bot send <path...>` (alias `berry send`).";
 
 pub const FILE_PUT: &str = "Upload a local file to Berry Hub as a cross-runtime / cross-machine relay blob \
      (no chat card) and return its fileId + sha256 so another agent runtime or machine can fetch it with \

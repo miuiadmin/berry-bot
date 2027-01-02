@@ -390,11 +390,13 @@ name = "berry-cli"
 version = "0.2.87"
 dependencies = [
  "berry-plugin",
+ "berry-protocol",
  "berry-tools",
  "clap",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
 ]
 

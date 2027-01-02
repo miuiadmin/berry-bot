@@ -19,7 +19,7 @@ The `berry` CLI is on `PATH` and authenticated for this session through the runn
 - Peers: `berry peer list`, `berry peer inspect <id-prefix>`, `berry peer ping <id-prefix> \"<message>\"`, `berry peer spawn \"<message>\" [--name ...] [--agent ...] [--cwd ...]`
 - Notify the owner: `berry notify \"<message>\" [--title \"<title>\"]`; ask the user: `berry ask \"<prompt>\" [--option ...]`
 - Skills and workspace search: `berry skill list`, `berry skill lookup <name>`, `berry find <query>`, `berry grep <query>`
-- Files and media: `berry send-file <path>`, `berry display-image <path>`, `berry file put <path>`, `berry file get <id>`, `berry file ls`
+- Files and media (videos, images, GIFs, audio, PDF/ZIP/APK): `berry-bot send <path...>` (aliases: `berry send <path...>`, `berry send-file <path>`, `berry display-image <path>`), `berry file put <path>`, `berry file get <id>`, `berry file ls`
 - Other self tools: `berry session jobs`, `berry tasks --action list`, `berry goal --action show`, `berry search <query>`, `berry machines`
 
 Tools that need human approval exit with code 2 and report `pending_approval`; do not retry them in a loop — the owner must approve the call first.";
@@ -39,7 +39,7 @@ The `berry` CLI is on `PATH` and authenticated for this bot home chat through th
 - Answer a worker request: `berry call answer_peer --args '{\"sessionIdPrefix\":\"<id-prefix>\",\"requestId\":\"<requestId>\",\"decision\":\"allow_once\"}'` (or `approve`/`deny`/`answers`)
 - Notify the owner: `berry notify \"<message>\" [--title \"<title>\"]`
 - Skills and workspace search: `berry skill list`, `berry skill lookup <name>`, `berry find <query>`, `berry grep <query>`
-- Files and media: `berry send-file <path>`, `berry display-image <path>`, `berry file put <path>`, `berry file get <id>`, `berry file ls`
+- Files and media (videos, images, GIFs, audio, PDF/ZIP/APK): `berry-bot send <path...>` (aliases: `berry send <path...>`, `berry send-file <path>`, `berry display-image <path>`), `berry file put <path>`, `berry file get <id>`, `berry file ls`
 
 Tools that need human approval exit with code 2 and report `pending_approval`; do not retry them in a loop — the owner must approve the call first.";
 

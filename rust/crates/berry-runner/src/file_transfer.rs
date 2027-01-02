@@ -83,7 +83,11 @@ pub fn guess_mime(path: &Path) -> &'static str {
         Some("svg") => "image/svg+xml",
         Some("mp4") => "video/mp4",
         Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
+        Some("mkv") => "video/x-matroska",
         Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
+        Some("ogg" | "opus") => "audio/ogg",
         Some("wav") => "audio/wav",
         Some("apk") => "application/vnd.android.package-archive",
         Some("ipa" | "dmg" | "deb" | "wasm") => "application/octet-stream",
@@ -182,7 +186,7 @@ pub async fn upload_local_file(
         .unwrap_or_else(|| {
             sanitize_filename(path.file_name().and_then(|n| n.to_str()).unwrap_or("file"))
         });
-    let mime = guess_mime(path);
+    let mime = crate::media_probe::sniff_mime(path, guess_mime(path));
     let client = crate::relay_calls::http();
 
     if size <= DIRECT_UPLOAD_THRESHOLD {
@@ -485,6 +489,15 @@ pub async fn tool_send_file(hub: &str, token: &str, cwd: &Path, args: &Value) ->
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let ttl_seconds = args.get("ttlSeconds").and_then(Value::as_i64);
+    let display_mode = args
+        .get("displayMode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let no_poster = args
+        .get("noPoster")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     let uploaded = match upload_local_file(
         hub,
@@ -502,6 +515,42 @@ pub async fn tool_send_file(hub: &str, token: &str, cwd: &Path, args: &Value) ->
         Err(msg) => return fail(format!("Failed to send file: {msg}")),
     };
 
+    // Best-effort media metadata + video poster extraction so chat renders
+    // inline players with crisp dimensions and instant cover frames.
+    let mime_lower = uploaded.mime.to_ascii_lowercase();
+    let mut media = crate::media_probe::MediaMetadata::default();
+    let mut poster_file_id: Option<String> = None;
+    if mime_lower.starts_with("image/") {
+        if let Some((w, h)) = crate::media_probe::probe_image_dimensions(&path) {
+            media.width = Some(w);
+            media.height = Some(h);
+        }
+    } else if mime_lower.starts_with("video/") || mime_lower.starts_with("audio/") {
+        media = crate::media_probe::probe_av_metadata(&path).await;
+        if mime_lower.starts_with("video/")
+            && !no_poster
+            && let Some(poster_path) = crate::media_probe::extract_video_poster(&path).await
+        {
+            if let Ok(poster_meta) = std::fs::metadata(&poster_path)
+                && poster_meta.len() > 0
+                && let Ok(poster_dto) = upload_local_file(
+                    hub,
+                    token,
+                    &poster_path,
+                    poster_meta.len(),
+                    Some("poster.jpg"),
+                    "inline_media",
+                    None,
+                    ttl_seconds,
+                )
+                .await
+            {
+                poster_file_id = Some(poster_dto.file_id);
+            }
+            let _ = std::fs::remove_file(&poster_path);
+        }
+    }
+
     let mut deliver_body = json!({ "fileId": uploaded.file_id });
     if let Some(t) = title {
         deliver_body["title"] = json!(t);
@@ -511,6 +560,21 @@ pub async fn tool_send_file(hub: &str, token: &str, cwd: &Path, args: &Value) ->
     }
     if let Some(ttl) = ttl_seconds {
         deliver_body["ttlSeconds"] = json!(ttl);
+    }
+    if let Some(dm) = display_mode {
+        deliver_body["displayMode"] = json!(dm);
+    }
+    if let Some(w) = media.width {
+        deliver_body["width"] = json!(w);
+    }
+    if let Some(h) = media.height {
+        deliver_body["height"] = json!(h);
+    }
+    if let Some(dur) = media.duration_ms {
+        deliver_body["durationMs"] = json!(dur);
+    }
+    if let Some(ref pid) = poster_file_id {
+        deliver_body["posterFileId"] = json!(pid);
     }
     let client = crate::relay_calls::http();
     let deliver_url = format!(
@@ -530,9 +594,18 @@ pub async fn tool_send_file(hub: &str, token: &str, cwd: &Path, args: &Value) ->
                 .get("file")
                 .cloned()
                 .unwrap_or_else(|| serde_json::to_value(&uploaded).unwrap_or_else(|_| json!({})));
+            let resolved_mode = payload
+                .get("displayMode")
+                .and_then(Value::as_str)
+                .unwrap_or("card");
             ok(json!({
                 "delivered": true,
+                "displayMode": resolved_mode,
                 "file": file_val,
+                "width": media.width,
+                "height": media.height,
+                "durationMs": media.duration_ms,
+                "posterFileId": poster_file_id,
             })
             .to_string())
         }

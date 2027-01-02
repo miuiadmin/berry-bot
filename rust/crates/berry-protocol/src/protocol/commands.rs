@@ -98,6 +98,17 @@ pub struct DeliverFileRequest {
     pub call_id: Option<String>,
     #[serde(default)]
     pub ttl_seconds: Option<i64>,
+    /// `"inline"` | `"card"` (omitted/auto inferred from MIME type).
+    #[serde(default)]
+    pub display_mode: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    #[serde(default)]
+    pub poster_file_id: Option<String>,
 }
 
 /// `POST /api/v1/session-tools/files/{id}/grant` response.

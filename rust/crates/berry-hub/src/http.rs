@@ -6,7 +6,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use berry_protocol::{
     API_VERSION, AttachmentRef, CancelCommandParams, CommandResponse, HealthResponse,
@@ -175,7 +175,7 @@ pub fn router(state: AppState) -> Router {
             post(crate::telemetry::ingest_events).get(crate::telemetry::list_events),
         )
         .route("/api/v1/telemetry/summary", get(crate::telemetry::summary))
-        .merge(files_router())
+        .merge(crate::files::router())
         // --- model catalog, pickers and relay (E-07, E-08, H-12) -----------
         .merge(crate::model_catalog_http::router())
         .route(
@@ -197,52 +197,6 @@ pub fn router(state: AppState) -> Router {
             crate::http_guard::guard_middleware,
         ))
         .with_state(state)
-}
-
-/// File / attachment / scratchlist routes (F-01..F-05). Registered without an
-/// axum `DefaultBodyLimit` because upload/chunk handlers read the raw `Body`
-/// themselves with the configured `BERRY_MAX_UPLOAD_BYTES` /
-/// `BERRY_UPLOAD_CHUNK_BYTES` limits (mapping overflow to 413).
-fn files_router() -> Router<AppState> {
-    Router::new()
-        .route(
-            berry_tools::routes::FILES,
-            post(crate::files::upload_file).get(crate::files::list_files),
-        )
-        .route(
-            "/api/v1/files/{id}",
-            get(crate::files::get_file)
-                .patch(crate::files::patch_file)
-                .delete(crate::files::delete_file),
-        )
-        .route(
-            "/api/v1/files/{id}/content",
-            get(crate::files::download_file),
-        )
-        .route(
-            "/api/v1/files/{id}/download-ticket",
-            post(crate::files::create_download_ticket),
-        )
-        .route(
-            berry_tools::routes::FILES_UPLOADS,
-            post(crate::files::init_upload),
-        )
-        .route(
-            berry_tools::routes::FILES_UPLOAD_CHUNK,
-            put(crate::files::upload_chunk),
-        )
-        .route(
-            berry_tools::routes::FILES_UPLOAD_COMPLETE,
-            post(crate::files::complete_upload),
-        )
-        .route(
-            berry_tools::routes::FILES_UPLOAD_ABORT,
-            delete(crate::files::abort_upload),
-        )
-        .route(
-            "/api/v1/sessions/{id}/scratchlist",
-            get(crate::files::get_scratchlist).put(crate::files::put_scratchlist),
-        )
 }
 
 /// Resolve the request's client credentials to a [`Caller`]. Accepts the

@@ -160,26 +160,61 @@ pub async fn delete_file(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /api/v1/session-tools/files/deliver` -> 200 `{"file": FileDto}`.
-///
-/// Called by the runner after uploading a local file for `send_file`: binds the
-/// file as `agent_deliver` on the calling session and appends/broadcasts an
-/// `artifact.file` event so Web / iOS / Android render a native FileCard.
-pub async fn deliver_file(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Result<Json<DeliverFileRequest>, JsonRejection>,
+fn resolve_display_mode(requested: Option<&str>, mime: &str) -> Result<String, ApiError> {
+    match requested.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("auto") => {
+            let lower = mime.to_ascii_lowercase();
+            if lower.starts_with("image/")
+                || lower.starts_with("video/")
+                || lower.starts_with("audio/")
+            {
+                Ok("inline".to_string())
+            } else {
+                Ok("card".to_string())
+            }
+        }
+        Some("inline") => Ok("inline".to_string()),
+        Some("card") => Ok("card".to_string()),
+        Some(other) => Err(ApiError::bad_request(
+            "invalid_display_mode",
+            format!("displayMode must be auto, inline, or card (got {other})"),
+        )),
+    }
+}
+
+async fn deliver_file_for_session(
+    state: &AppState,
+    caller: &crate::auth::Caller,
+    session_id: &str,
+    req: DeliverFileRequest,
 ) -> Result<Json<Value>, ApiError> {
-    let (caller, session_id) = require_session_tools_caller(&state, &headers).await?;
-    let req = parse_json(body)?;
-    let session = fetch_session_for_caller(&state, &caller, &session_id).await?;
-    let file = fetch_file_for_caller(&state, &caller, req.file_id.trim()).await?;
+    let session = fetch_session_for_caller(state, caller, session_id).await?;
+    let file = fetch_file_for_caller(state, caller, req.file_id.trim()).await?;
     if file.namespace != session.namespace {
         return Err(ApiError::not_found(
             "file_not_found",
             format!("file {} not found", req.file_id),
         ));
     }
+    let poster_file_id = match req
+        .poster_file_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(pid) => {
+            let poster = fetch_file_for_caller(state, caller, pid).await?;
+            if poster.namespace != session.namespace {
+                return Err(ApiError::not_found(
+                    "file_not_found",
+                    format!("poster file {pid} not found"),
+                ));
+            }
+            Some(poster.id)
+        }
+        None => None,
+    };
+    let display_mode = resolve_display_mode(req.display_mode.as_deref(), &file.mime)?;
     let title = req
         .title
         .as_deref()
@@ -229,13 +264,52 @@ pub async fn deliver_file(
             caption,
             expires_at: updated.expires_at,
             call_id: req.call_id,
+            display_mode: Some(display_mode.clone()),
+            width: req.width,
+            height: req.height,
+            duration_ms: req.duration_ms,
+            poster_file_id,
         },
     );
-    crate::mode_goal_http::append_and_broadcast_event(&state, &session.id, event).await?;
-    crate::list_changes::note(&state, &session.namespace, &session.id, "session").await;
+    crate::mode_goal_http::append_and_broadcast_event(state, &session.id, event).await?;
+    crate::list_changes::note(state, &session.namespace, &session.id, "session").await;
     super::record_file_transfer("deliver");
 
-    Ok(Json(json!({ "file": updated.to_dto() })))
+    Ok(Json(json!({
+        "file": updated.to_dto(),
+        "displayMode": display_mode,
+    })))
+}
+
+/// `POST /api/v1/session-tools/files/deliver` -> 200 `{"file": FileDto}`.
+///
+/// Called by the runner after uploading a local file for `send_file`: binds the
+/// file as `agent_deliver` on the calling session and appends/broadcasts an
+/// `artifact.file` event so Web / iOS / Android render a native FileCard.
+pub async fn deliver_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<DeliverFileRequest>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let (caller, session_id) = require_session_tools_caller(&state, &headers).await?;
+    let req = parse_json(body)?;
+    deliver_file_for_session(&state, &caller, &session_id, req).await
+}
+
+/// `POST /api/v1/sessions/{id}/files/deliver` -> 200 `{"file": FileDto, "displayMode": "..."}`.
+///
+/// Called by standalone `berry send --session <id>` or authenticated clients
+/// outside a runner turn to deliver an uploaded file directly into a session's
+/// timeline as an `artifact.file` event.
+pub async fn deliver_session_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<DeliverFileRequest>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let req = parse_json(body)?;
+    deliver_file_for_session(&state, &caller, &id, req).await
 }
 
 /// `POST /api/v1/session-tools/files/{id}/grant` -> 200 `FileGrantResponse`.

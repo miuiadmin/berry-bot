@@ -49,6 +49,16 @@ fn cli_and_importer_commands_dispatch_through_berry_bot() {
 }
 
 #[test]
+fn send_subcommand_dispatches_through_berry_bot() {
+    let (code, stdout, stderr) = run(&["send", "--help"]);
+    assert_eq!(code, 0, "send help stderr: {stderr}");
+    assert!(stdout.contains("--as"), "{stdout}");
+    assert!(stdout.contains("--session"), "{stdout}");
+    assert!(stdout.contains("--ttl"), "{stdout}");
+    assert!(stdout.contains("--no-poster"), "{stdout}");
+}
+
+#[test]
 fn runtime_version_reports_berry_bot_runtime_name() {
     let (code, stdout, stderr) = run(&["runtime", "version"]);
     assert_eq!(code, 0, "{stderr}");

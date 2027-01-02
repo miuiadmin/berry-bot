@@ -142,6 +142,11 @@ export type DeliveredFileContent = {
     title: string | null
     caption: string | null
     expiresAt: number | null
+    displayMode?: 'inline' | 'card' | null
+    width?: number | null
+    height?: number | null
+    durationMs?: number | null
+    posterFileId?: string | null
     uuid: string
     parentUUID: string | null
 }
@@ -390,6 +395,11 @@ export type DeliveredFileBlock = {
     title: string | null
     caption: string | null
     expiresAt: number | null
+    displayMode?: 'inline' | 'card' | null
+    width?: number | null
+    height?: number | null
+    durationMs?: number | null
+    posterFileId?: string | null
     roundSummary?: RoundSummary
     meta?: unknown
 }

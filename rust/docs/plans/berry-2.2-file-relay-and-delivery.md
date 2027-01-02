@@ -112,21 +112,34 @@ ArtifactFile {
     expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     call_id: Option<String>,
+    /// `"inline"` (chat inline image/video/audio player) or `"card"` (file card).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    poster_file_id: Option<String>,
 }
 ```
 
 - `event_class.rs` 注册 `"artifact.file"`（`affects_transcript = true`）。
-- `berry-domain` 与 `berry-client-kernel` 将 `artifact.file` 归约为标准 `RenderItem::FileCard`，保证 Web / Android / iOS 渲染同一数据结构。
+- **时间线持久同构（强制契约）**：`berry-hub/src/timeline.rs` 的 `TimelineRow` 必须包含 `ArtifactFile` 变体（由 `TranscriptKinds::Artifacts` 从 `session_events` 检索 `artifact.file` 与兼容 `artifact.image`），按 `seq` 归并进 `/api/v1/sessions/{id}/timeline`，确保刷新页面、切换设备、分页回溯均与实时 WS 推送 100% 一致，绝不丢失已交付的视频/图片/文件。
+- `berry-domain` 与 `berry-client-kernel` 将 `artifact.file` 归约为统一媒体与文件块，保证 Web / Android / iOS 渲染同一数据结构。
 
 ### 4.2 Hub REST 端点变更与新增
 
 | 端点 | 鉴权 | 语义与行为 |
 |---|---|---|
-| `GET /api/v1/files/{id}/content` | `Bearer` / `FileGrant` / `?ticket=` | **升级为真流式响应 + `Accept-Ranges: bytes` + `Range` 206 Partial Content**（单区间 `bytes=start-end` / `bytes=start-` / `bytes=-suffix`）；支持 `?inline=1`（浏览器预览 PDF/图片）与 `?download=1`（强制 `attachment` 下载）。 |
-| `POST /api/v1/files/{id}/download-ticket` | `Caller`（User/Admin，校验同 namespace） | 签发 **120 秒短效下载票据**（内存有界 LRU Map，key = `sha256(ticket)`，绑定 `file_id` + `namespace` + `expires_at`，不落库），返回 `{ticket, expiresAt, downloadUrl, inlineUrl}`。 |
+| `GET /api/v1/files/{id}/content` | `Bearer` / `FileGrant` / `?ticket=` | **升级为真流式响应 + `Accept-Ranges: bytes` + `Range` 206 Partial Content**（单区间 `bytes=start-end` / `bytes=start-` / `bytes=-suffix`）；支持 `?inline=1`（浏览器预览 PDF/图片/视频/音频）与 `?download=1`（强制 `attachment` 下载）。 |
+| `POST /api/v1/files/{id}/download-ticket` | `Caller`（User/Admin，校验同 namespace） | 签发单文件作用域下载票据（下载默认 **120 秒**；当 `?stream=1` 或文件 MIME 为 `video/*`/`audio/*` 时签发 **30 分钟**流媒体播放票据，支撑长视频 HTTP 206 Range 拖拽播放），内存有界 LRU Map 存储 `sha256(ticket)`，返回 `{ticket, expiresAt, downloadUrl, inlineUrl}`。 |
 | `PATCH /api/v1/files/{id}` | `Caller`（同 namespace） | 允许切换 `pinned: bool` 或调整 `title` / `expiresAt`（用于 UI 上「永久保留」交付文件）。 |
 | `POST /api/v1/files/uploads` / `POST /api/v1/files` | `Caller` / `SessionTools`（新增允许 Runner 代表会话上传） | 扩展可选字段：`purpose`（`user_upload`\|`agent_deliver`\|`peer_relay`）、`title`、`ttlSeconds`。当调用方为 `session-tools` token 时，强制钉死在当前会话的 `namespace` 与 `sessionId`（`peer_relay` 时可设 `sessionId = null` 供同 namespace 其它会话拉取）。 |
-| `POST /api/v1/session-tools/files/deliver`（或走 `/api/v1/tools/call`） | `SessionTools` | 原子完成：校验 `fileId` 属本 namespace → 更新 `purpose='agent_deliver'` 与 `session_id` → 向当前会话写入 `artifact.file` 事件并广播给在线客户端。 |
+| `POST /api/v1/session-tools/files/deliver` | `SessionTools` | 原子完成：校验 `fileId` 属本 namespace → 更新 `purpose='agent_deliver'` 与 `session_id` → 向当前会话写入 `artifact.file` 事件（含 `displayMode`/媒体元字段）并广播给在线客户端。 |
+| `POST /api/v1/sessions/{id}/files/deliver` | `Caller`（User/Admin/独立 CLI） | 独立 `berry send --session <id>` 脱离 `BERRY_TOOL_SOCK` 运行时的交付入口：校验调用方对目标会话与 `fileId` 的同 namespace 权限 → 更新文件元数据并向目标会话写入/广播 `artifact.file`。 |
 | `POST /api/v1/session-tools/files/{id}/grant` | `SessionTools` | Runner 执行 `file_get` 时，向 Hub 申请一个 15 分钟短效 `FileGrant`，返回 `{fileId, filename, mime, size, sha256, downloadUrl, downloadToken}`；校验同 namespace。 |
 | `POST /api/v1/peer/sessions/{id}/message` & `POST /api/v1/peer/sessions` | `SessionTools` | Body 增可选 `attachments: Vec<AttachmentRef>`（仅需 `{fileId}`）；复用 `files::resolve_attachments` 校验同 namespace、文件完整、不超数量/总大小上限，经现有 `hub.command.prompt.attachments` + `with_download_grants` 自动投递至目标 Runner。 |
 | `POST /api/v1/files/{id}/share` & `DELETE /api/v1/files/{id}/share/{shareId}` & `GET /s/{token}` | 创建/撤销需 `Caller`；下载公开校验 `token_hash` | **Phase 3**：限时可撤销公开分享链接（默认 24h，可限次），绝不复用裸 nginx 目录。 |
@@ -149,7 +162,8 @@ ArtifactFile {
 
 | 工具名 | `berry` CLI 命令 | 执行位置 | 参数 | 返回值与副作用 |
 |---|---|---|---|---|
-| `send_file` | `berry send-file <path> [--title T] [--caption C] [--ttl 30d]` | Runner `local/send_file` | `path`（必填）、`title?`、`caption?`、`filename?`、`ttl_seconds?` | ① 路径存在性 + `sensitive_paths` 阻断校验；② 流式分块上传至 Hub（SHA-256 校验）；③ 调 Hub 发射 `artifact.file` 事件；④ 返回 `{fileId, filename, size, mime, sha256, expiresAt}`。**不把文件字节塞进模型上下文**。 |
+| `send_file`（主入口） | `berry-bot send <path...> [--as auto\|inline\|card\|relay] [--title T] [--caption C] [--filename F] [--ttl 30d] [--session ID]`（对齐 `W0-12` 单二进制；兼容别名 `berry send` / `berry send-file` / `berry display-image`） | 回合内走 Runtime `local/send_file`（`BERRY_TOOL_SOCK`）；脱离回合由 `berry-bot send` 直传 Hub（支持 `--hub`/`--token`/env/`~/.berry-rust/cli.json`）+ `POST /api/v1/sessions/{id}/files/deliver` | `path`（支持多文件与 `-` stdin）、`displayMode?`、`title?`、`caption?`、`filename?`、`ttlSeconds?`、`sessionId?` | ① 敏感路径黑名单校验；② 真实 MIME 魔数嗅探 + 图片/视频宽高与时长提取 + 有 `ffmpeg` 时自动截封面图上传 `posterFileId`；③ ≤4MiB 直传 / >4MiB 分块上传 + SHA-256；④ 调 Hub 发射 `artifact.file`；⑤ 返回确定性 JSON。`display_image` 底层统一收口至此，不再仅返 base64。 |
+| `send_file`（兼容别名） | `berry send-file <path> [--title T] [--caption C] [--ttl 30d]` | 同上 | 同上 | 等价于 `berry send`，保证既有脚本与提示词零破坏。 |
 | `file_put` | `berry file put <path> [--scope session\|namespace] [--ttl 7d]` | Runner `local/file_put` | `path`（必填）、`scope?`（默认 `namespace`）、`filename?`、`ttl_seconds?` | 上传中转文件（`purpose="peer_relay"`），**不发聊天卡片**，仅返回 `{fileId, filename, size, mime, sha256, expiresAt}`，供传给其他 Runtime/会话或后续取回。 |
 | `file_get` | `berry file get <file_id> [--out <path_or_dir>]` | Runner `local/file_get` | `file_id`（必填）、`out?`（默认 `<cwd>/.berry-received/<filename>` 或临时目录） | ① 向 Hub 申请 `FileGrant`；② 流式下载到临时文件并校验 `sha256`；③ 原子 rename 到目标路径（防目录穿越、不覆盖敏感路径）；④ 返回 `{path, filename, size, mime, sha256}`。 |
 | `file_ls` | `berry file ls [--session <id>] [--purpose <p>] [--limit N]` | Hub `hub/file_ls` | `session_id?`、`purpose?`、`limit?` | 列出当前 namespace（或指定会话）内可用的 `fileId`、文件名、大小、来源机器、过期时间。 |
@@ -165,16 +179,19 @@ ArtifactFile {
 
 ## 6. 客户端展示与交互设计（Web / iOS / Android）
 
-### 6.1 聊天内「文件交付卡片」（`RenderItem::FileCard`）
-- **视觉元素**：
-  - 按 MIME/扩展名映射清晰图标（PDF / Excel / Word / 压缩包 / 安装包 APK·IPA / 代码 / 通用文件）；
-  - 文件名（支持中英文长文件名优雅截断）、精确大小（如 `2.2 MB`）、过期提示（如 `30 天后自动清理` / `已永久保留`）；
-  - **主操作按钮「下载」**：点击后调用 `POST /api/v1/files/{id}/download-ticket` 获取 120s 直链，通过原生 `<a href download>` / `location.assign`（Web）或系统下载器（iOS/Android）流式落盘；
-  - **辅操作**：
-    - PDF / 图片 / 文本：提供「预览」按钮（打开 `?ticket=...&inline=1` 或原生 QuickLook）；
-    - 移动端（iOS/Android）：提供「系统分享」按钮（接入 UIActivityViewController / Android ShareSheet，一步发微信/钉钉/打印）；
-    - 右上角小图标：「永久保留（钉住）」切换 +（Phase 3）「复制限时外链」。
-- **失效态**：文件被过期清理或手动删除后，卡片平滑降级为灰色「文件已过期或已清理」态，不报错不崩溃。
+### 6.1 聊天内统一「媒体与文件交付视图」（Web / Android / iOS）
+按 `displayMode`（缺省依 `mimeType` 自动推导）分 4 种原生展示形态，并附带一致的底部元信息与操作栏（文件名、大小、时长/分辨率、过期提示、「下载」「永久保留」）：
+- **视频内联（`video/*` + `displayMode="inline"`）**：
+  - Web：聊天区直接内嵌 `<video controls playsInline preload="metadata" poster={posterUrl} src={inlineUrl} />`，凭 30 分钟单文件流媒体票据支持 HTTP 206 Range 边播边拖，失效自动续签；
+  - Android：接入 `GeneratedVideoPlayer` 原生播放 + 全屏 + 保存到相册 / 分享；
+  - iOS：接入原生 `AVPlayer`（天然支持 Range 206）+ ShareSheet。
+- **图片/动图内联（`image/*` + `displayMode="inline"`）**：
+  - Web / Android / iOS 均在聊天区直接展示图片/GIF，支持点击灯箱全屏缩放、下载原图与永久保留。
+- **音频内联（`audio/*` + `displayMode="inline"`）**：
+  - 聊天区直接内嵌原生音频播放条（Web `<audio controls>` / 移动端播放器）+ 下载。
+- **通用文件卡片（`displayMode="card"` 或非媒体 MIME：PDF / Excel / ZIP / APK / IPA / 日志）**：
+  - 按 MIME/扩展名映射清晰图标，主按钮一键流式下载，PDF/文本支持在线预览，移动端支持系统打开（`Intent.ACTION_VIEW` / QuickLook）与系统分享；
+  - 文件过期或清理后平滑降级为「文件已过期或已清理」态，不报错不崩溃。
 
 ### 6.2 会话内「文件抽屉 / 传输列表」（可选轻量入口）
 - 复用现有 `GET /api/v1/files?sessionId=<id>`，在会话详情或侧栏增加「本会话文件」tab（区分「我上传的」与「Agent 发给我的」），方便回头集中找之前生成过的 PDF/表格。

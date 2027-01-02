@@ -1031,6 +1031,13 @@ export function normalizeAgentRecord(
             const size = typeof rawSize === 'number' && Number.isFinite(rawSize) ? Math.max(0, Math.trunc(rawSize)) : 0
             const rawExpires = data.expiresAt ?? data.expires_at
             const expiresAt = typeof rawExpires === 'number' && Number.isFinite(rawExpires) ? rawExpires : null
+            const rawMode = asString(data.displayMode ?? data.display_mode)
+            const displayMode: 'inline' | 'card' | null = rawMode === 'inline' || rawMode === 'card' ? rawMode : null
+            const width = typeof data.width === 'number' && Number.isFinite(data.width) && data.width > 0 ? Math.trunc(data.width) : null
+            const height = typeof data.height === 'number' && Number.isFinite(data.height) && data.height > 0 ? Math.trunc(data.height) : null
+            const rawDur = data.durationMs ?? data.duration_ms
+            const durationMs = typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0 ? Math.trunc(rawDur) : null
+            const posterFileId = asString(data.posterFileId ?? data.poster_file_id)
             return {
                 id: messageId,
                 localId,
@@ -1047,6 +1054,11 @@ export function normalizeAgentRecord(
                     title: asString(data.title),
                     caption: asString(data.caption),
                     expiresAt,
+                    displayMode,
+                    width,
+                    height,
+                    durationMs,
+                    posterFileId,
                     uuid,
                     parentUUID: null,
                 }],

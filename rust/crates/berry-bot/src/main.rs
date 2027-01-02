@@ -44,7 +44,7 @@ fn build_stamp() -> BuildStamp {
 
 fn print_help() {
     println!(
-        "berry-bot {}\n\nUsage:\n  berry-bot hub                 run Berry Core (hub server)\n  berry-bot runtime [command]   run Berry Bot Runtime (default: run)\n  berry-bot import <command>    import legacy data / transcripts\n  berry-bot <command>           CLI commands (e.g. version, catalog, call, tasks)\n  berry-bot version             print the unified build stamp as JSON\n  berry-bot help                this help",
+        "berry-bot {}\n\nUsage:\n  berry-bot hub                 run Berry Core (hub server)\n  berry-bot runtime [command]   run Berry Bot Runtime (default: run)\n  berry-bot import <command>    import legacy data / transcripts\n  berry-bot send <path...>      deliver media (video/image/audio) or any file to chat\n  berry-bot <command>           CLI commands (e.g. send, file, peer, catalog, call, tasks)\n  berry-bot version             print the unified build stamp as JSON\n  berry-bot help                this help",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -94,13 +94,26 @@ async fn main() -> ExitCode {
     let alias = raw.first().and_then(|argv0| legacy_alias(argv0));
     let args: Vec<String> = raw.into_iter().skip(1).collect();
     if let Some(role) = alias {
-        return dispatch(role, args).await;
+        return dispatch_alias(role, args).await;
     }
     let Some(command) = args.first().cloned() else {
         print_help();
         return ExitCode::SUCCESS;
     };
     dispatch(command.as_str(), args).await
+}
+
+async fn dispatch_alias(role: &str, args: Vec<String>) -> ExitCode {
+    match role {
+        "hub" => berry_hub::server::run_server().await,
+        "runtime" => {
+            let code = berry_runner::run_entry(runtime_args(&args)).await;
+            ExitCode::from(u8::try_from(code).unwrap_or(1))
+        }
+        "import" => berry_importer::cli::run_args(argv_with_program("berry-bot", &args)),
+        "cli" => berry_cli::run_args(argv_with_program("berry-bot", &args)).await,
+        _ => ExitCode::from(1),
+    }
 }
 
 async fn dispatch(command: &str, args: Vec<String>) -> ExitCode {

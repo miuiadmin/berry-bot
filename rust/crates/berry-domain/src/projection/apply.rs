@@ -901,6 +901,11 @@ impl SessionProjection {
                 caption,
                 expires_at,
                 call_id,
+                display_mode,
+                width,
+                height,
+                duration_ms,
+                poster_file_id,
             } => {
                 self.files.push(FileEntry {
                     file_id: file_id.clone(),
@@ -912,6 +917,11 @@ impl SessionProjection {
                     caption: caption.clone(),
                     expires_at: *expires_at,
                     call_id: call_id.clone(),
+                    display_mode: display_mode.clone(),
+                    width: *width,
+                    height: *height,
+                    duration_ms: *duration_ms,
+                    poster_file_id: poster_file_id.clone(),
                     timestamp: ts_opt(event.timestamp),
                     turn_id: event.turn_id.clone(),
                 });

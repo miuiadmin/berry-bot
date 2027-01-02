@@ -1300,6 +1300,7 @@ pub enum TranscriptKinds {
     Tools,
     ReasoningSettled,
     Notices,
+    Artifacts,
 }
 
 impl TranscriptKinds {
@@ -1315,6 +1316,7 @@ impl TranscriptKinds {
                 "('notice')",
                 " AND JSON_EXTRACT(payload, '$.inTranscript') = true",
             ),
+            Self::Artifacts => ("('artifact.file', 'artifact.image')", ""),
         }
     }
 }

@@ -552,6 +552,11 @@ struct ArtifactFileFields {
     caption: Option<String>,
     expires_at: Option<i64>,
     call_id: Option<String>,
+    display_mode: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<i64>,
+    poster_file_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1243,6 +1248,11 @@ fn dispatch<'de, A: MapAccess<'de>>(tag: &str, mut map: A) -> Result<BerryEventP
                 caption: v.caption,
                 expires_at: v.expires_at,
                 call_id: v.call_id,
+                display_mode: v.display_mode,
+                width: v.width,
+                height: v.height,
+                duration_ms: v.duration_ms,
+                poster_file_id: v.poster_file_id,
             })
         }
         "prompt.queued" => {

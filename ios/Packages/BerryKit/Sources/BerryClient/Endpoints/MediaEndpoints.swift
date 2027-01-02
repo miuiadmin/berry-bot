@@ -17,9 +17,10 @@ extension APIClient {
         sessionId: String,
         imageId: String
     ) async throws -> (data: Data, mimeType: String?) {
-        let (data, response) = try await requestBytes(
-            "/api/sessions/\(encodePathComponent(sessionId))/generated-images/\(encodePathComponent(imageId))"
-        )
+        let path = imageId.hasPrefix("file_")
+            ? "/api/v1/files/\(encodePathComponent(imageId))/content?inline=1"
+            : "/api/sessions/\(encodePathComponent(sessionId))/generated-images/\(encodePathComponent(imageId))"
+        let (data, response) = try await requestBytes(path)
         return (data, response.value(forHTTPHeaderField: "Content-Type"))
     }
 

@@ -728,6 +728,17 @@ pub enum BerryEventPayload {
         expires_at: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call_id: Option<String>,
+        /// `"inline"` (chat inline image/video/audio player) or `"card"` (file card).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_mode: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        poster_file_id: Option<String>,
     },
 
     // ---- prompt delivery / queue ----------------------------------------

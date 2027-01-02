@@ -362,9 +362,81 @@ object CompatProjection {
                     extraRows.add(row)
                     rowHashes[id] = hashString(row.toString())
                 }
+                "artifactFile" -> {
+                    val at = item.long("at") ?: continue
+                    val seq = item.long("seq")
+                    val row = projectArtifactFile(item, at, seq) ?: continue
+                    val id = row.text("id") ?: continue
+                    extraRows.add(row)
+                    rowHashes[id] = hashString(row.toString())
+                }
             }
         }
         return LegacyTimelineRows(messageRows, extraRows, rowHashes)
+    }
+
+    /**
+     * Project a Hub `artifact.file` / timeline `artifactFile` payload onto the
+     * native `generated-image` media block so Android renders inline images,
+     * animated GIFs, native MP4/WebM videos (`GeneratedVideoPlayer`), and
+     * downloadable/shareable arbitrary files (`GeneratedFileActions`) directly
+     * from `/api/v1/files/{fileId}/content?inline=1` (P11 / `2.2-W2-07`).
+     */
+    fun projectArtifactFile(item: JsonObject, createdAt: Long, seq: Long? = null): JsonObject? {
+        val fileId = item.nonEmpty("fileId")
+            ?: item.nonEmpty("file_id")
+            ?: item.nonEmpty("imageId")
+            ?: return null
+        val fileName = item.nonEmpty("filename")
+            ?: item.nonEmpty("fileName")
+            ?: item.nonEmpty("file_name")
+            ?: fileId
+        val mimeType = item.nonEmpty("mimeType")
+            ?: item.nonEmpty("mime_type")
+            ?: "application/octet-stream"
+        val title = item.nonEmpty("title")
+        val caption = item.nonEmpty("caption")
+        val displayName = title ?: fileName
+        return buildJsonObject {
+            put("id", "file:$fileId")
+            if (seq != null) put("seq", seq) else put("seq", kotlinx.serialization.json.JsonNull)
+            put("localId", kotlinx.serialization.json.JsonNull)
+            put(
+                "content",
+                buildJsonObject {
+                    put("role", "agent")
+                    put(
+                        "content",
+                        buildJsonObject {
+                            put("type", AGENT_MESSAGE_PAYLOAD_TYPE)
+                            put(
+                                "data",
+                                buildJsonObject {
+                                    put("type", "generated-image")
+                                    put("imageId", fileId)
+                                    put("id", fileId)
+                                    put("fileName", displayName)
+                                    put("mimeType", mimeType)
+                                    if (caption != null) put("caption", caption)
+                                    put(
+                                        "source",
+                                        buildJsonObject {
+                                            put("ingress", "artifact_file")
+                                            put("fileName", fileName)
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                    put("meta", buildJsonObject { put("sentFrom", "cli") })
+                },
+            )
+            put("createdAt", createdAt)
+            put("invokedAt", kotlinx.serialization.json.JsonNull)
+            put("role", "assistant")
+            put("text", kotlinx.serialization.json.JsonNull)
+        }
     }
 
     private fun legacyToolName(tool: JsonObject): String =

@@ -26,6 +26,9 @@ use super::validation::{content_disposition, fetch_file_for_caller, parse_single
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 /// Lifetime of a short-lived browser download ticket (120 seconds).
 const DOWNLOAD_TICKET_TTL_MS: i64 = 120 * 1000;
+/// Lifetime of a single-file inline media streaming ticket (30 minutes) so
+/// `<video>` / `<audio>` Range scrubbing does not break mid-playback.
+const STREAM_TICKET_TTL_MS: i64 = 30 * 60 * 1000;
 /// Bounded capacity of in-memory download tickets.
 const DOWNLOAD_TICKETS_KEPT: usize = 10_000;
 
@@ -64,11 +67,22 @@ pub async fn create_download_ticket(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<DownloadTicketResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let file = fetch_file_for_caller(&state, &caller, &id).await?;
     let now = now_ms();
-    let expires_at = now + DOWNLOAD_TICKET_TTL_MS;
+    let wants_stream = query
+        .get("stream")
+        .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let is_media = file.mime.starts_with("video/") || file.mime.starts_with("audio/");
+    let ttl_ms = if wants_stream || is_media {
+        STREAM_TICKET_TTL_MS
+    } else {
+        DOWNLOAD_TICKET_TTL_MS
+    };
+    let expires_at = now + ttl_ms;
     let ticket = format!("dlk_{}", crate::auth::generate_token());
     let hash = crate::auth::sha256_hex(&ticket);
     {
@@ -126,6 +140,24 @@ fn stream_file_range(file: tokio::fs::File, remaining: u64) -> Body {
         },
     );
     Body::from_stream(stream)
+}
+
+/// MIME types that may execute active scripts when opened inline on the Hub
+/// origin (`berry.ucyy.cn`): always force `attachment` so `?inline=1` cannot
+/// trigger same-origin stored XSS.
+fn is_inline_unsafe_mime(mime: &str) -> bool {
+    let lower = mime.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "text/html"
+            | "application/xhtml+xml"
+            | "image/svg+xml"
+            | "text/javascript"
+            | "application/javascript"
+            | "application/ecmascript"
+            | "text/xml"
+            | "application/xml"
+    )
 }
 
 /// `GET /api/v1/files/{id}/content`: streaming bytes with HTTP 206 `Range`
@@ -236,6 +268,7 @@ pub async fn download_file(
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(false);
     let inline = !force_download
+        && !is_inline_unsafe_mime(&file.mime)
         && query
             .get("inline")
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
@@ -260,6 +293,12 @@ pub async fn download_file(
         .header("x-content-type-options", "nosniff")
         .header("etag", etag)
         .header("cache-control", "private, max-age=0");
+    if inline {
+        builder = builder.header(
+            "content-security-policy",
+            "default-src 'none'; media-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'self'",
+        );
+    }
     if let Some(cr) = content_range
         && let Ok(hv) = HeaderValue::from_str(&cr)
     {
@@ -269,4 +308,21 @@ pub async fn download_file(
         .body(stream_file_range(reader, send_len))
         .map_err(|_| ApiError::internal("failed to build download response"))?;
     Ok(resp.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_inline_unsafe_mime;
+
+    #[test]
+    fn blocks_active_script_mimes_from_inline_serving() {
+        assert!(is_inline_unsafe_mime("text/html"));
+        assert!(is_inline_unsafe_mime("image/svg+xml"));
+        assert!(is_inline_unsafe_mime("application/javascript"));
+        assert!(!is_inline_unsafe_mime("video/mp4"));
+        assert!(!is_inline_unsafe_mime("image/png"));
+        assert!(!is_inline_unsafe_mime("image/gif"));
+        assert!(!is_inline_unsafe_mime("audio/mpeg"));
+        assert!(!is_inline_unsafe_mime("application/pdf"));
+    }
 }

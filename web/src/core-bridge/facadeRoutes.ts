@@ -4,6 +4,7 @@ import type { MessagesResponse, SessionSummary, SyncEvent } from '@/types/api'
 import { CoreAuth, parseLegacyAccessToken } from './auth'
 import { publishBridgeEvent } from './events'
 import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
+import { projectArtifactFile } from './projectionSession'
 import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
 import { catalogRoutes } from './routes-catalog'
@@ -913,6 +914,25 @@ function legacyRowsFromTimeline(rows: unknown[]): {
             const message = asString(item.message)
             if (!id || at === null || !message) continue
             const row = projectNoticeLine(id, at, message) as unknown as PageRow
+            extraRows.push(row)
+            rowHashes.set(row.id, hashString(JSON.stringify(row)))
+            continue
+        }
+        if (kind === 'artifactFile') {
+            const at = asFiniteNumber(item.at) ?? Date.now()
+            const seq = asFiniteNumber(item.seq)
+            const projected = projectArtifactFile(item, AGENT_MESSAGE_PAYLOAD_TYPE)
+            if (!projected) continue
+            const row: PageRow = {
+                id: projected.id,
+                seq: seq ?? null,
+                localId: null,
+                createdAt: at,
+                content: projected.content,
+                invokedAt: null,
+                role: 'assistant',
+                text: null,
+            } as unknown as PageRow
             extraRows.push(row)
             rowHashes.set(row.id, hashString(JSON.stringify(row)))
         }

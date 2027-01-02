@@ -171,6 +171,7 @@ const ROUTES: &[RouteSpec] = routes![
     ("DELETE", "/api/v1/files/uploads/{id}", AnyCaller),
     ("GET", "/api/v1/sessions/{id}/scratchlist", Human),
     ("PUT", "/api/v1/sessions/{id}/scratchlist", Human),
+    ("POST", "/api/v1/sessions/{id}/files/deliver", Human),
     // metrics
     ("GET", "/metrics", Human),
     // auth_http

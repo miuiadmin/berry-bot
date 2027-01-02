@@ -51,4 +51,39 @@ describe('artifact.file end-to-end web projection (P10 / 2.2-W2-07)', () => {
         expect(projectArtifactFile({ filename: 'x.pdf' }, 'codex')).toBeNull()
         expect(projectArtifactFile(null, 'codex')).toBeNull()
     })
+
+    it('preserves inline video metadata (displayMode, dimensions, durationMs, posterFileId)', () => {
+        const projected = projectArtifactFile({
+            fileId: 'file_vid_60fps',
+            filename: 'berryos-desktop-demo.mp4',
+            mimeType: 'video/mp4',
+            size: 603646,
+            title: 'BerryOS 60fps 录屏',
+            displayMode: 'inline',
+            width: 1080,
+            height: 1920,
+            durationMs: 14500,
+            posterFileId: 'file_poster_1',
+        }, 'codex')
+        expect(projected).not.toBeNull()
+        const normalized = normalizeDecryptedMessage({
+            id: projected!.id,
+            seq: 42,
+            localId: null,
+            createdAt: 1700000000000,
+            content: projected!.content,
+        })
+        expect(normalized?.role).toBe('agent')
+        if (normalized?.role === 'agent') {
+            const part = normalized.content[0]!
+            expect(part.type).toBe('delivered-file')
+            if (part.type === 'delivered-file') {
+                expect(part.displayMode).toBe('inline')
+                expect(part.width).toBe(1080)
+                expect(part.height).toBe(1920)
+                expect(part.durationMs).toBe(14500)
+                expect(part.posterFileId).toBe('file_poster_1')
+            }
+        }
+    })
 })

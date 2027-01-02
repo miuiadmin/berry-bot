@@ -208,9 +208,16 @@ pub fn attach_env(cmd: &mut tokio::process::Command, handle: &Option<ToolTranspo
         } else {
             cmd.env("PATH", dir);
         }
-        let sibling = dir.join(if cfg!(windows) { "berry.exe" } else { "berry" });
-        if sibling.is_file() {
-            cmd.env("BERRY_CLI_BIN", sibling);
+        let unified = dir.join(if cfg!(windows) {
+            "berry-bot.exe"
+        } else {
+            "berry-bot"
+        });
+        let legacy = dir.join(if cfg!(windows) { "berry.exe" } else { "berry" });
+        if unified.is_file() {
+            cmd.env("BERRY_CLI_BIN", unified);
+        } else if legacy.is_file() {
+            cmd.env("BERRY_CLI_BIN", legacy);
         }
     }
     if let Some((slot, generation)) = crate::ab::child_identity() {

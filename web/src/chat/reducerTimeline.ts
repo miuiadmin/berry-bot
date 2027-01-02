@@ -980,6 +980,11 @@ export function reduceTimeline(
                         title: c.title,
                         caption: c.caption,
                         expiresAt: c.expiresAt,
+                        displayMode: c.displayMode ?? null,
+                        width: c.width ?? null,
+                        height: c.height ?? null,
+                        durationMs: c.durationMs ?? null,
+                        posterFileId: c.posterFileId ?? null,
                         meta: msg.meta
                     })
                     continue

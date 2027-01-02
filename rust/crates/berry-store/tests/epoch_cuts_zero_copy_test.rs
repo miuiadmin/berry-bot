@@ -157,6 +157,11 @@ fn artifact_file(sid: &str, id: &str, at: i64) -> BerryEvent {
             caption: Some("see file".into()),
             expires_at: None,
             call_id: Some("a".into()),
+            display_mode: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+            poster_file_id: None,
         },
     )
 }

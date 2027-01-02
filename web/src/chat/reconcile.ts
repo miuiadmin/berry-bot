@@ -219,6 +219,11 @@ function areDeliveredFileBlocksEqual(left: DeliveredFileBlock, right: DeliveredF
         && left.title === right.title
         && left.caption === right.caption
         && left.expiresAt === right.expiresAt
+        && left.displayMode === right.displayMode
+        && left.width === right.width
+        && left.height === right.height
+        && left.durationMs === right.durationMs
+        && left.posterFileId === right.posterFileId
         && left.localId === right.localId
         && left.createdAt === right.createdAt
         && left.meta === right.meta

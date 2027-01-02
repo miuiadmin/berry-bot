@@ -45,6 +45,7 @@ pub mod kit;
 pub mod local;
 mod local_fs;
 pub mod machine_id;
+pub mod media_probe;
 pub mod model_launch;
 pub mod ota_package;
 pub mod ota_verify;
