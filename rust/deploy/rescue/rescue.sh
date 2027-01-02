@@ -143,15 +143,19 @@ case "$cmd" in
   restart-runner)
     # Berry 2.1 (`HB-L1`): restart Rust `berry-runner` via launchd / systemd
     # when supervised, falling back to a clean restart of `berry-runner run`.
-    log "action=restart-runner: restarting Rust berry-runner"
-    if [ "$(uname -s)" = "Darwin" ] && launchctl list "${RESCUE_LAUNCHD_LABEL:-com.berry.runner}" >/dev/null 2>&1; then
+    log "action=restart-runner: restarting Rust berry-runner/berry-shim"
+    if [ "$(uname -s)" = "Darwin" ] && launchctl list "${RESCUE_SHIM_LAUNCHD_LABEL:-${RESCUE_LAUNCHD_LABEL:-com.berry.runner}}" >/dev/null 2>&1; then
+      launchctl kickstart -k "gui/$(id -u)/${RESCUE_SHIM_LAUNCHD_LABEL:-${RESCUE_LAUNCHD_LABEL:-com.berry.runner}}" || true
+    elif [ "$(uname -s)" = "Darwin" ] && launchctl list "${RESCUE_LAUNCHD_LABEL:-com.berry.runner}" >/dev/null 2>&1; then
       launchctl kickstart -k "gui/$(id -u)/${RESCUE_LAUNCHD_LABEL:-com.berry.runner}" || true
+    elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet berry-runner-ab.service 2>/dev/null; then
+      systemctl restart berry-runner-ab.service || true
     elif command -v systemctl >/dev/null 2>&1 && systemctl is-enabled berry-runner.service >/dev/null 2>&1; then
       systemctl restart berry-runner.service || true
     else
       pkill -9 -f 'berry-runne[r]' || true
+      pkill -9 -f 'berry-shi[m] run' || true
       sleep 2
-      RUNNER_BIN="${BERRY_RUNNER_BIN:-berry-runner}"
       RUNNER_ENV="${BERRY_RUNNER_ENV:-$HOME/.berry-rust/runner.env}"
       if [ -f "$RUNNER_ENV" ]; then
         set -a
@@ -159,10 +163,25 @@ case "$cmd" in
         . "$RUNNER_ENV"
         set +a
       fi
-      # 2.2-W0-09: no directory whitelist; start without --cwd.
-      nohup "$RUNNER_BIN" run \
-        >> "$LOG_DIR/runner-start.log" 2>&1 &
-      log "action=restart-runner: started pid $! via $RUNNER_BIN run"
+      RUNTIME_ROOT="${BERRY_RUNTIME_ROOT:-$HOME/.berry-rust/runtime}"
+      SHIM_BIN="${BERRY_SHIM_BIN:-}"
+      if [ -z "$SHIM_BIN" ]; then
+        for candidate in /opt/berry/bin/berry-shim "$HOME/.local/bin/berry-shim"; do
+          if [ -x "$candidate" ]; then SHIM_BIN="$candidate"; break; fi
+        done
+      fi
+      if [ -n "$SHIM_BIN" ] && [ -x "$SHIM_BIN" ] && [ -f "$RUNTIME_ROOT/slot-state.json" ]; then
+        # 2.2-W2-02/W3-05: A/B layout initialized — supervise through the immutable shim.
+        nohup "$SHIM_BIN" run \
+          >> "$LOG_DIR/runner-start.log" 2>&1 &
+        log "action=restart-runner: started pid $! via $SHIM_BIN run (A/B shim)"
+      else
+        RUNNER_BIN="${BERRY_RUNNER_BIN:-berry-runner}"
+        # 2.2-W0-09: no directory whitelist; start without --cwd.
+        nohup "$RUNNER_BIN" run \
+          >> "$LOG_DIR/runner-start.log" 2>&1 &
+        log "action=restart-runner: started pid $! via $RUNNER_BIN run"
+      fi
     fi
     ;;
   kill-agents)
@@ -180,6 +199,9 @@ case "$cmd" in
       echo "runner processes (pgrep -fl 'berry-runne[r]'):"
       pgrep -fl 'berry-runne[r]' || echo "(none)"
       echo "runner binary: ${BERRY_RUNNER_BIN:-berry-runner}  workspace: ${RUNNER_WORKSPACE_ROOT:-(unrestricted)}"
+      echo "shim socket: ${BERRY_RUNNER_SHIM_SOCK:-${BERRY_RUNTIME_ROOT:-$HOME/.berry-rust/runtime}/shim.sock}"
+      slot_state="${BERRY_RUNTIME_ROOT:-$HOME/.berry-rust/runtime}/slot-state.json"
+      if [ -f "$slot_state" ]; then echo "slot-state: $(tr -d '\n' < "$slot_state" | cut -c1-400)"; else echo "slot-state: (not initialized)"; fi
       echo "claude processes: $(pgrep -f 'claude --output-forma[t]' | wc -l | tr -d ' ')"
       echo "dsh acp processes: $(pgrep -f 'dsh ac[p]' | wc -l | tr -d ' ')"
       echo "codex processes: $(pgrep -f 'codex app-serve[r]' | wc -l | tr -d ' ')"

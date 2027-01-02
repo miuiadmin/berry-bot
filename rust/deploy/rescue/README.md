@@ -1,6 +1,6 @@
 # Berry Runner 带外救援通道（Out-of-Band Rescue Channel）
 
-> **2.1-W3-05 / HB-L1 已接线（2026-12-31 起）**：W0-06 打捞的通道（源 `archive/legacy-ts-2026-12:rust/deploy/rescue/`）已迁到 Rust 栈——hub 侧是标准 nginx（`/etc/nginx/conf.d/berry.conf` 等站点配置）托管的静态文件 `/opt/berry/rescue/rescue.cmd`，机器侧轮询器调用 Rust `berry-runner run`（launchd `com.berry.runner` / systemd `berry-runner.service` 优先，起不来才 nohup 兜底），日志在 `~/.berry-rust/logs/rescue.log`。HMAC 规范串 `cmd|nonce|ts` 与白名单（`restart-runner|kill-agents|runner-status`）不变；本目录不含真实密钥或 URL。
+> **2.1-W3-05 / HB-L1 已接线（2026-12-31 起）**：W0-06 打捞的通道（源 `archive/legacy-ts-2026-12:rust/deploy/rescue/`）已迁到 Rust 栈——hub 侧是标准 nginx（`/etc/nginx/conf.d/berry.conf` 等站点配置）托管的静态文件 `/opt/berry/rescue/rescue.cmd`，机器侧轮询器按 `slot-state.json` 选 `berry-shim run`（A/B 槽位）或 `berry-runner run`（launchd / systemd `berry-runner-ab.service` 优先，起不来才 nohup 兜底），日志在 `~/.berry-rust/logs/rescue.log`。HMAC 规范串 `cmd|nonce|ts` 与白名单（`restart-runner|kill-agents|runner-status`）不变；本目录不含真实密钥或 URL。
 
 ## 背景
 
@@ -134,7 +134,7 @@ cat ~/.berry-rescue/executed.nonces     # 应有 1 条 nonce
 
 | cmd | 动作 | 适用场景 |
 |-----|------|----------|
-| `restart-runner` | 优先 `launchctl kickstart -k gui/$(id -u)/${RESCUE_LAUNCHD_LABEL:-com.berry.runner}`（macOS）或 `systemctl restart berry-runner.service`；都没有时 `pkill -9 -f berry-runne[r]` → sleep 2 → 载入 `BERRY_RUNNER_ENV`（默认 `~/.berry-rust/runner.env`）后从 `RUNNER_WORKSPACE_ROOT` 以 nohup 启动 `berry-runner run --cwd "$RUNNER_WORKSPACE_ROOT"`（输出追加 `~/.berry-rust/logs/runner-start.log`） | 事件循环饿死/心跳停止但进程还在；`berry-runner` 卡死时的强制重启 |
+| `restart-runner` | 优先 `launchctl kickstart -k gui/$(id -u)/${RESCUE_SHIM_LAUNCHD_LABEL:-${RESCUE_LAUNCHD_LABEL:-com.berry.runner}}`（macOS）或 `systemctl restart berry-runner-ab.service`（berry-shim A/B 守护）/ `berry-runner.service`；都没有时 `pkill` → sleep 2 → 载入 `BERRY_RUNNER_ENV`（默认 `~/.berry-rust/runner.env`），若存在可执行 `berry-shim` 且已初始化 `slot-state.json` 则以 `berry-shim run` 启动，否则 `berry-runner run`（无 `--cwd`；输出追加 `~/.berry-rust/logs/runner-start.log`） | 事件循环饿死/心跳停止但进程还在；A/B shim 异常重启 |
 | `kill-agents` | `pkill -9` 失控 agent 进程：`claude --res[u]me`、`claude --output-forma[t]`、`dsh ac[p]`、`codex app-serve[r]`（方括号写法防 pkill 匹配到自杀/误伤） | 负载风暴源头是失控 agent（11-11 案件：6-7 个 claude + 5 个 resume + 10 个 dsh 吃满 CPU）。杀掉后 runner 通常自行恢复 |
 | `runner-status` | 只读诊断：把 pgrep（runner/各 agent 计数）、runner 二进制/工作区与 uptime/负载快照追加进 `~/.berry-rust/logs/rescue.log` | 远程确认机器真实状态、事后取证 |
 | `clear`（仅 hub 侧脚本） | 删除 `/opt/berry/rescue/rescue.cmd`，机器拉到 204 即 no-op | 收尾清理 |
@@ -189,5 +189,5 @@ rm ~/Library/LaunchAgents/com.berry.rescue.plist ~/.berry-rescue/rescue.sh ~/.be
 | `README.md` | — | 本 SOP |
 | `nginx-rescue.conf.snippet` | hub | Rust hub nginx 站点 location 片段（含 `<RANDOM_PATH>` 替换规则与安装说明） |
 | `enqueue-rescue-cmd.sh` | hub | 操作员投递工具（签名+原子写入 `/opt/berry/rescue/rescue.cmd`+clear） |
-| `rescue.sh` | 机器 | 60s 轮询器（验签/防重放/白名单执行，`restart-runner` 调用 Rust `berry-runner run`） |
+| `rescue.sh` | 机器 | 60s 轮询器（验签/防重放/白名单执行，`restart-runner` 适配 `berry-shim` / `berry-runner`） |
 | `com.berry.rescue.plist` | 机器 | LaunchAgent 定义（`<HOME>` 占位符安装时替换） |
