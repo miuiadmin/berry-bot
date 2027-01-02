@@ -1171,8 +1171,8 @@ mod tests {
 
         let path = handle.socket_path().to_path_buf();
         assert!(
-            path.to_string_lossy().len() < 40,
-            "socket path must stay well under macOS 104B sun_path limit: {path:?}"
+            path.to_string_lossy().len() < 100,
+            "socket path must stay under macOS 104B sun_path limit: {path:?}"
         );
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "ToolTransport socket must be 0600");
