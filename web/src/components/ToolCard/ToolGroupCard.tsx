@@ -238,7 +238,14 @@ function CodexExplorationRows(props: {
 export function ToolGroupCard(props: {
     block: ToolGroupBlock
     metadata: SessionMetadataSummary | null
+    /**
+     * Render just the guide-less row list for an enclosing WorkSummaryGroup
+     * (ZCode ConsecutiveSummaryGroup): the outer group owns the summary row,
+     * collapse and left guide, so the card's own header/frame is omitted.
+     */
+    embedded?: boolean
 }) {
+    const embedded = props.embedded === true
     const { t } = useTranslation()
     const ctx = useHappyChatContext()
     // Sync/paging status comes from its own context: this card re-renders when it
@@ -248,7 +255,7 @@ export function ToolGroupCard(props: {
     const openMemoryKey = memoryBase ? `${memoryBase}:open` : null
     const expandedMemoryKey = memoryBase ? `${memoryBase}:expanded-tool` : null
     const selectedMemoryKey = memoryBase ? `${memoryBase}:selected-tool` : null
-    const [open, setOpenState] = useState(() => rememberedOpen(openMemoryKey) ?? props.block.defaultOpen)
+    const [open, setOpenState] = useState(() => embedded || (rememberedOpen(openMemoryKey) ?? props.block.defaultOpen))
     const [expandedToolId, setExpandedToolIdState] = useState<string | null>(() => rememberedSelection(expandedMemoryKey) ?? null)
     const [selectedToolId, setSelectedToolIdState] = useState<string | null>(() => rememberedSelection(selectedMemoryKey) ?? null)
     const setOpen = (next: boolean | ((value: boolean) => boolean)) => {
@@ -299,7 +306,7 @@ export function ToolGroupCard(props: {
     }, [props.block.id, props.block.defaultOpen, openMemoryKey, expandedMemoryKey, selectedMemoryKey])
 
     useEffect(() => {
-        if (!open) {
+        if (!open && !embedded) {
             hydrationRunRef.current += 1
             setIsHydratingHistory(false)
             setHistoryExhausted(false)
@@ -371,6 +378,63 @@ export function ToolGroupCard(props: {
     const primaryTitle = formatGroupedHeaderTitle(props.block, t)
     const summaryText = formatZCodeGroupSummary(props.block, !groupRunning, t)
     const headerLabel = isCodexExploration ? primaryTitle : summaryText
+    const rows = (
+        <>
+            {isCodexExploration ? (
+                <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />
+            ) : props.block.tools.map((tool) => (
+                <ToolRow
+                    key={tool.id}
+                    tool={tool}
+                    metadata={props.metadata}
+                    expanded={expandedToolId === tool.id}
+                    onToggle={() => setExpandedToolId((current) => current === tool.id ? null : tool.id)}
+                    loadingFullContent={expandedToolId === tool.id && isLoadingDetail}
+                />
+            ))}
+
+            {isHydratingHistory ? (
+                <div className="mt-1 text-ui-sm text-[var(--app-fg-subtle)]">
+                    {t('toolGroup.loadingOlderHistory')}
+                </div>
+            ) : null}
+            {!isHydratingHistory && historyExhausted && props.block.needsOlderHistory ? (
+                <div className="mt-1 text-ui-sm text-[var(--app-fg-subtle)]">
+                    {t('toolGroup.historyUnavailable')}
+                </div>
+            ) : null}
+        </>
+    )
+    const codexDetail = isCodexExploration && selectedTool ? (
+        <div className="relative mt-2 ml-2 flex min-w-0 flex-col pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
+            <div
+                data-testid="tool-inline-detail"
+                data-zcode-stream-animate="true"
+                className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3"
+            >
+                <ToolDetailDialogContent
+                    block={selectedTool}
+                    metadata={props.metadata}
+                    loadingFullContent={isLoadingDetail}
+                    inline
+                    scrollable
+                />
+            </div>
+        </div>
+    ) : null
+
+    if (embedded) {
+        return (
+            <div
+                data-testid="tool-group-embedded"
+                data-berry-source-message-id={props.block.id}
+                className="min-w-0 w-full max-w-full flex flex-col gap-2"
+            >
+                {rows}
+                {codexDetail}
+            </div>
+        )
+    }
 
     return (
         <div
@@ -420,48 +484,10 @@ export function ToolGroupCard(props: {
                     <div className="zcode-collapse-inner">
                         <div className="mt-2 text-ui-base">
                             <div className="zcode-work-rows zcode-work-list relative ml-2 flex flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
-                                {isCodexExploration ? (
-                                    <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />
-                                ) : props.block.tools.map((tool) => (
-                                    <ToolRow
-                                        key={tool.id}
-                                        tool={tool}
-                                        metadata={props.metadata}
-                                        expanded={expandedToolId === tool.id}
-                                        onToggle={() => setExpandedToolId((current) => current === tool.id ? null : tool.id)}
-                                        loadingFullContent={expandedToolId === tool.id && isLoadingDetail}
-                                    />
-                                ))}
-
-                                {isHydratingHistory ? (
-                                    <div className="mt-1 text-ui-sm text-[var(--app-fg-subtle)]">
-                                        {t('toolGroup.loadingOlderHistory')}
-                                    </div>
-                                ) : null}
-                                {!isHydratingHistory && historyExhausted && props.block.needsOlderHistory ? (
-                                    <div className="mt-1 text-ui-sm text-[var(--app-fg-subtle)]">
-                                        {t('toolGroup.historyUnavailable')}
-                                    </div>
-                                ) : null}
+                                {rows}
                             </div>
                         </div>
-                        {isCodexExploration && selectedTool ? (
-                            <div className="relative mt-2 ml-2 flex min-w-0 flex-col pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--app-border)]">
-                                <div
-                                    data-testid="tool-inline-detail"
-                                    data-zcode-stream-animate="true"
-                                    className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-4 py-3"
-                                >
-                                    <ToolDetailDialogContent
-                                        block={selectedTool}
-                                        metadata={props.metadata}
-                                        loadingFullContent={isLoadingDetail}
-                                        inline
-                                        scrollable
-                                    />
-                                </div>
-                            </div>
-                        ) : null}
+                        {codexDetail}
                     </div>
                 </div>
             ) : null}

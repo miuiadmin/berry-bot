@@ -114,6 +114,16 @@ describe('AssistantMessageContent part window', () => {
                 },
                 children: [],
             },
+            {
+                kind: 'tool-call', id: 'read-1', localId: 'L1', createdAt: 1_220, invokedAt: 1_000,
+                tool: {
+                    id: 'read-1', name: 'Read', state: 'completed',
+                    input: { file_path: 'src/a.ts' },
+                    createdAt: 1_220, startedAt: 1_220, completedAt: 1_250,
+                    execStartedAt: null, execCompletedAt: null, description: null, result: 'ok',
+                },
+                children: [],
+            },
             { kind: 'agent-text', id: 'a1', localId: 'L1', createdAt: 1_300, invokedAt: 1_000, text: 'done' },
         ]
         const first = render(<Harness blocks={blocks as never} />)
@@ -181,17 +191,20 @@ describe('AssistantMessageContent part window', () => {
         ]
 
         // While the turn is running (no final answer yet): only ONE turn clock
-        // header renders; each standalone tool run folds into its own summary
-        // group while every thinking row stays a direct work-list row.
+        // header renders; each contiguous reasoning+tools run (one in the first
+        // run, one in the continuation after the system event) folds into ONE
+        // summary group whose body holds both the thinking rows and tool rows.
         const view = render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
         expect(screen.getAllByTestId('turn-work-header')).toHaveLength(1)
         expect(screen.getByTestId('turn-work-continuation')).toBeTruthy()
         const toggles = screen.getAllByTestId('work-summary-toggle')
-        expect(toggles).toHaveLength(3)
+        expect(toggles).toHaveLength(2)
         expect(toggles[1]).toHaveAttribute('aria-expanded', 'true')
         for (const trigger of screen.getAllByTestId('reasoning-trigger')) {
-            expect(trigger.closest('[data-testid="work-summary-group"]')).toBeNull()
+            expect(trigger.closest('[data-testid="work-summary-group"]')).toBeTruthy()
         }
+        expect(screen.getByTestId('turn-work-continuation').querySelector('[data-testid="reasoning-trigger"]')
+            ?.closest('[data-testid="work-summary-group"]')).toBeTruthy()
         // Reader can collapse the continuation work group at any time.
         fireEvent.click(toggles[1]!)
         expect(toggles[1]).toHaveAttribute('aria-expanded', 'false')
@@ -210,7 +223,7 @@ describe('AssistantMessageContent part window', () => {
         expect(screen.getByText('all finished')).toBeTruthy()
     })
 
-    it('renders thinking rows in one form regardless of neighbouring tools, text or grouped tool blocks', () => {
+    it('groups consecutive thinking and tool items into one ZCode summary group, leaving only a lone item direct', () => {
         const makeBash = (id: string, createdAt: number, command: string) => ({
             kind: 'tool-call',
             id,
@@ -240,63 +253,52 @@ describe('AssistantMessageContent part window', () => {
             invokedAt: 1_000,
             text,
         })
-        const groupTool = makeBash('g1', 2_100, 'echo hi')
         const blocks = [
             { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
-            // Thinking alone before text.
+            // A single thinking item bounded by text: rendered directly, no group.
             makeReasoning('r-alone', 1_100, 'alone thought'),
             { kind: 'agent-text', id: 'mid', localId: null, createdAt: 1_150, invokedAt: 1_000, text: 'Let me check.' },
-            // Thinking next to one standalone tool.
+            // Everything after the text is one contiguous run of thinking and
+            // tools: it becomes ONE summary group, with all thinking rows inside
+            // its guide-lined body alongside the tool rows.
             makeReasoning('r-single', 1_200, 'single-tool thought'),
             makeBash('b1', 1_250, 'ls'),
-            // Thinking next to several standalone tools.
             makeReasoning('r-many', 1_300, 'many-tools thought'),
             makeBash('b2', 1_350, 'pwd'),
             makeBash('b3', 1_400, 'whoami'),
-            // Thinking next to an already grouped tool block.
             makeReasoning('r-grouped', 1_500, 'grouped-tools thought'),
-            {
-                kind: 'tool-group',
-                id: 'tg-1',
-                createdAt: 1_600,
-                invokedAt: 1_000,
-                firstToolId: 'g1',
-                lastToolId: 'g1',
-                tools: [groupTool],
-                defaultOpen: false,
-                historyState: 'complete',
-                needsOlderHistory: false,
-                summary: {
-                    totalTools: 1,
-                    countsByKind: { read: 0, search: 0, command: 1, mutation: 0, web: 0, other: 0 },
-                    fileTargets: [],
-                    commandTargets: ['echo hi'],
-                    searchTargets: [],
-                    urlTargets: [],
-                    otherTargets: [],
-                    errorCount: 0,
-                    runningCount: 0,
-                    pendingCount: 0,
-                },
-            },
         ]
         render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
         const triggers = screen.getAllByTestId('reasoning-trigger')
         expect(triggers).toHaveLength(4)
-        for (const trigger of triggers) {
-            // Never nested under a tool summary group / its indented guide body.
-            expect(trigger.closest('[data-testid="work-summary-group"]')).toBeNull()
-            // Every thinking row sits directly in the work list, at the same level.
-            const group = trigger.closest('.aui-reasoning-group')
-            expect(group?.parentElement?.className).toContain('zcode-work-list')
-            expect(group?.parentElement?.className).not.toContain('before:border-l')
+        // The lone thought before the text stands alone in the work list.
+        expect(triggers[0]!.closest('[data-testid="work-summary-group"]')).toBeNull()
+        expect(triggers[0]!.closest('.aui-reasoning-group')?.parentElement?.className).toContain('zcode-work-list')
+        // The other three are children of the single group, same form as tool rows.
+        const groups = screen.getAllByTestId('work-summary-group')
+        expect(groups).toHaveLength(1)
+        for (const trigger of triggers.slice(1)) {
+            expect(trigger.closest('[data-testid="work-summary-group"]')).toBe(groups[0])
         }
-        // The tool summary groups still wrap only their tool rows.
-        const summaryGroups = screen.getAllByTestId('work-summary-group')
-        expect(summaryGroups.length).toBeGreaterThan(0)
-        for (const group of summaryGroups) {
-            expect(group.querySelector('[data-testid="reasoning-trigger"]')).toBeNull()
-        }
+        expect(screen.getByTestId('work-summary-toggle')).toHaveTextContent('Ran 3 commands')
+    })
+
+    it('renders a lone tool item directly without a redundant summary header', () => {
+        const blocks = [
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            {
+                kind: 'tool-call', id: 'solo', localId: 'L1', createdAt: 1_100, invokedAt: 1_000,
+                tool: {
+                    id: 'solo', name: 'Bash', state: 'completed', input: { command: 'pwd' },
+                    createdAt: 1_100, startedAt: 1_100, completedAt: 1_150,
+                    execStartedAt: null, execCompletedAt: null, description: null, result: 'ok',
+                },
+                children: [],
+            },
+        ]
+        render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
+        expect(screen.queryByTestId('work-summary-group')).toBeNull()
+        expect(screen.getByTestId('tool-card-header-solo')).toBeTruthy()
     })
 
     it('wraps standalone interleaved tool rows even when the same run also contains a ToolGroupBlock', () => {
@@ -352,8 +354,16 @@ describe('AssistantMessageContent part window', () => {
             makeBash('b-mixed', 1_300, 'git diff'),
         ]
         render(<Harness thinking activeTurnStartedAt={1_000} blocks={blocks as never} />)
-        expect(screen.getByTestId('work-summary-group')).toBeTruthy()
-        expect(screen.getByTestId('work-summary-toggle')).toHaveTextContent('Ran 1 command')
+        const group = screen.getByTestId('work-summary-group')
+        expect(group.querySelectorAll('[data-testid="work-summary-group"]')).toHaveLength(0)
+        // The grouped tool block and the interleaved standalone tool count together,
+        // and their rows render flat inside the single outer guide (no nested card).
+        expect(screen.getByTestId('work-summary-toggle')).toHaveTextContent('Ran 2 commands')
+        expect(group.querySelector('[data-testid="reasoning-trigger"]')).toBeTruthy()
+        expect(group.querySelector('[data-testid="tool-group-embedded"]')).toBeTruthy()
+        expect(group.querySelector('[data-testid="tool-group-card"]')).toBeNull()
+        expect(group.querySelector('[data-testid="zcode-tool-row-g1"]')).toBeTruthy()
+        expect(group.querySelector('[data-testid="tool-card-header-b-mixed"]')).toBeTruthy()
     })
     it('keeps intermediate text and the tool/reasoning work after it inside the fold', () => {
         const makeBash = (id: string, createdAt: number, command: string) => ({
@@ -469,6 +479,16 @@ describe('turn file change summary', () => {
                     id: 'edit-1', name: 'Edit', state: 'completed',
                     input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' },
                     createdAt: 1_100, startedAt: 1_100, completedAt: 1_200,
+                    execStartedAt: null, execCompletedAt: null, description: null, result: 'ok',
+                },
+                children: [],
+            },
+            {
+                kind: 'tool-call', id: 'read-1', localId: 'L1', createdAt: 1_220, invokedAt: 1_000,
+                tool: {
+                    id: 'read-1', name: 'Read', state: 'completed',
+                    input: { file_path: 'src/a.ts' },
+                    createdAt: 1_220, startedAt: 1_220, completedAt: 1_250,
                     execStartedAt: null, execCompletedAt: null, description: null, result: 'ok',
                 },
                 children: [],

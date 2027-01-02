@@ -5,10 +5,12 @@ import { cn } from '@/lib/utils'
 import { formatRunningWorkDuration, formatWorkDuration } from '@/lib/workDuration'
 import type { TurnWorkHeader } from '@/lib/assistant-runtime'
 import type { ToolCallBlock } from '@/chat/types'
+import type { ToolGroupBlock } from '@/chat/toolGroups'
 import type { SessionMetadataSummary } from '@/types/api'
 import { ChevronRightIcon, WrenchIcon } from '@/components/ToolCard/icons'
 import { ScheduleIcon } from '@/components/icons'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
+import { ToolGroupCard } from '@/components/ToolCard/ToolGroupCard'
 import { useToolSemantic } from '@/components/ToolCard/ToolSemanticsProvider'
 import { formatZCodeToolsSummary } from '@/components/ToolCard/zcodeToolPresentation'
 import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
@@ -36,6 +38,17 @@ function standaloneToolOf(part: unknown): ToolCallBlock | null {
     const artifact = candidate.artifact
     if (artifact && typeof artifact === 'object' && (artifact as { kind?: unknown }).kind === 'tool-call') {
         return artifact as ToolCallBlock
+    }
+    return null
+}
+
+function toolGroupOf(part: unknown): ToolGroupBlock | null {
+    if (!part || typeof part !== 'object') return null
+    const candidate = part as { type?: unknown; artifact?: unknown }
+    if (candidate.type !== 'tool-call') return null
+    const artifact = candidate.artifact
+    if (artifact && typeof artifact === 'object' && (artifact as { kind?: unknown }).kind === 'tool-group') {
+        return artifact as ToolGroupBlock
     }
     return null
 }
@@ -87,9 +100,10 @@ function WorkSummaryIcon({ tool, metadata }: { tool?: ToolCallBlock; metadata: S
  * workspace's earlier behaviour) and remembers a reader's toggle in
  * session-scoped memory across remounts/session switches.
  *
- * Thinking rows are never children here: `ReasoningGroup` is always a direct
- * row of the work list, so the same thought has one visual form regardless of
- * whether a tool happens to sit next to it (2027-01-02 two-forms defect).
+ * A consecutive reasoning/tool run of two or more items lives here together,
+ * as ZCode's ConsecutiveSummaryGroup does: thinking rows are items of the same
+ * fold and share its guide-lined body, never alternating between bare rows and
+ * grouped rows within one run (2027-01-02 two-forms defect).
  */
 function WorkSummaryGroup({
     tools,
@@ -333,76 +347,123 @@ export function AssistantMessageContent(props: {
     }
 
     /**
-     * Render `[0, workEnd)` as an ordered work list with one visual grammar:
-     * - contiguous standalone `tool-call` rows fold into a `WorkSummaryGroup`
-     *   (tool rows only);
-     * - `reasoning` rows always render directly in the work list as
-     *   `ReasoningGroup`, never inside a tool summary group;
-     * - everything else (`text`, grouped `ToolGroupBlock`s, deliverables)
-     *   renders as its own part.
+     * Render `[0, workEnd)` as one ZCode work grammar:
+     * - consecutive work items (`reasoning` runs, standalone `tool-call` rows,
+     *   and `ToolGroupBlock`s unpacked to their tool rows) merge into one
+     *   `WorkSummaryGroup` whenever the run holds at least two items, and every
+     *   row in it — thinking rows included — is rendered inside the group's
+     *   guide-lined body;
+     * - a run of a single item (one lone reasoning row, or one lone tool row)
+     *   renders directly in the work list without a summary header, matching
+     *   ZCode's `< 2` items no-group rule;
+     * - non-work parts (`text`, deliverables) stay their own parts;
+     *   deliverables are promoted outside the fold.
      *
-     * The old implementation wrapped `reasoning + standalone tools` together
-     * and only created the wrapper when the segment held at least one tool,
-     * so the same thinking row appeared either bare or indented under a tool
-     * summary depending on its neighbours. Keeping the two kinds independent
-     * gives thinking one form in every run (including continuation runs,
-     * `showClock === false`, after a system/workflow card).
+     * Grouping on rendered items (a contiguous reasoning span counts as one
+     * item, the way `renderRange` draws it) keeps one thought from appearing
+     * bare on one side of a tool and grouped on the other, and removes the
+     * redundant "工具 1" summary over a single tool call.
      */
     const renderWorkRegion = (from: number, to: number, continuationMode: boolean): ReactNode[] => {
         const standaloneToolAt = (partIndex: number): ToolCallBlock | null => standaloneToolOf(parts[partIndex])
+        type WorkUnit =
+            | { kind: 'reasoning'; start: number; end: number }
+            | { kind: 'tool'; start: number; end: number; tool: ToolCallBlock }
+            | { kind: 'tool-group'; start: number; end: number; group: ToolGroupBlock }
+        const workUnitAt = (index: number): WorkUnit | null => {
+            if (parts[index]?.type === 'reasoning') {
+                let end = index + 1
+                while (end < to && parts[end]?.type === 'reasoning') end += 1
+                return { kind: 'reasoning', start: index, end }
+            }
+            const tool = standaloneToolAt(index)
+            if (tool) return { kind: 'tool', start: index, end: index + 1, tool }
+            const group = toolGroupOf(parts[index])
+            return group ? { kind: 'tool-group', start: index, end: index + 1, group } : null
+        }
+        const renderWorkUnits = (units: readonly WorkUnit[]): ReactNode[] => {
+            const nodes: ReactNode[] = []
+            for (const unit of units) {
+                if (unit.kind === 'reasoning') {
+                    nodes.push(...renderRange(unit.start, unit.end))
+                } else if (unit.kind === 'tool') {
+                    nodes.push(
+                        <MessagePrimitive.PartByIndex
+                            key={`part-${unit.start}`}
+                            index={unit.start}
+                            components={props.components}
+                        />,
+                    )
+                } else {
+                    nodes.push(
+                        <ToolGroupCard
+                            key={`tool-group-${unit.start}`}
+                            block={unit.group}
+                            metadata={chatContext?.metadata ?? null}
+                            embedded
+                        />,
+                    )
+                }
+            }
+            return nodes
+        }
         const rendered: ReactNode[] = []
         let cursor = from
-        let toolGroupIndex = 0
+        let groupIndex = 0
         while (cursor < to) {
             if (isDeliverablePart(parts[cursor])) {
                 cursor += 1
                 continue
             }
-            if (standaloneToolAt(cursor)) {
-                const segStart = cursor
-                const segTools: ToolCallBlock[] = []
-                while (cursor < to) {
-                    const tool = standaloneToolAt(cursor)
-                    if (!tool) break
-                    segTools.push(tool)
-                    cursor += 1
-                }
-                const segEnd = cursor
+            const first = workUnitAt(cursor)
+            if (!first) {
+                rendered.push(
+                    <MessagePrimitive.PartByIndex
+                        key={`part-${cursor}`}
+                        index={cursor}
+                        components={props.components}
+                    />,
+                )
+                cursor += 1
+                continue
+            }
+            const units: WorkUnit[] = [first]
+            const tools: ToolCallBlock[] = first.kind === 'tool'
+                ? [first.tool]
+                : first.kind === 'tool-group' ? [...first.group.tools] : []
+            let segEnd = first.end
+            while (segEnd < to && !isDeliverablePart(parts[segEnd])) {
+                const next = workUnitAt(segEnd)
+                if (!next) break
+                units.push(next)
+                if (next.kind === 'tool') tools.push(next.tool)
+                else if (next.kind === 'tool-group') tools.push(...next.group.tools)
+                segEnd = next.end
+            }
+            if (units.length >= 2) {
                 const segMemoryKey = workMemoryKey
-                    ? (toolGroupIndex === 0 ? `${workMemoryKey}:summary` : `${workMemoryKey}:summary:${toolGroupIndex}`)
+                    ? (groupIndex === 0 ? `${workMemoryKey}:summary` : `${workMemoryKey}:summary:${groupIndex}`)
                     : null
                 const segDefaultOpen = continuationMode
                     ? (running || !hasFinalOutput || Boolean(props.expandForTarget))
                     : true
                 rendered.push(
                     <WorkSummaryGroup
-                        key={`work-seg-${segStart}`}
-                        tools={segTools}
+                        key={`work-seg-${cursor}`}
+                        tools={tools}
                         metadata={chatContext?.metadata ?? null}
                         memoryKey={segMemoryKey}
                         defaultOpen={segDefaultOpen}
                         autoCollapse={continuationMode}
                     >
-                        {renderRange(segStart, segEnd)}
+                        {renderWorkUnits(units)}
                     </WorkSummaryGroup>,
                 )
-                toolGroupIndex += 1
-                continue
+                groupIndex += 1
+            } else {
+                rendered.push(...renderRange(cursor, segEnd))
             }
-            if (parts[cursor]?.type === 'reasoning') {
-                const segStart = cursor
-                while (cursor < to && parts[cursor]?.type === 'reasoning') cursor += 1
-                rendered.push(...renderRange(segStart, cursor))
-                continue
-            }
-            rendered.push(
-                <MessagePrimitive.PartByIndex
-                    key={`part-${cursor}`}
-                    index={cursor}
-                    components={props.components}
-                />,
-            )
-            cursor += 1
+            cursor = segEnd
         }
         return rendered
     }
