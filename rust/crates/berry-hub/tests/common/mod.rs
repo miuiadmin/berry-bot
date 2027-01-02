@@ -217,6 +217,7 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         mysql_url: "unused-in-tests".to_string(),
         runner_token: Some(RUNNER_TOKEN.to_string()),
         runner_auth_mode: Default::default(),
+        ota_public_keys: Vec::new(),
         client_token: Some(CLIENT_TOKEN.to_string()),
         hub_version: "test-0.1.0".to_string(),
         auth_token_ttl_days: 30,

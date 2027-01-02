@@ -22,6 +22,7 @@ sqlx.workspace = true
 thiserror.workspace = true
 bytes.workspace = true
 base64 = "0.22"
+ring = "=0.17.14"
 argon2 = "0.5"
 rand = "0.8"
 sha2.workspace = true

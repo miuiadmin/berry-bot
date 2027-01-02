@@ -11,6 +11,97 @@ use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
 
+/// Embedded release Ed25519 public key (SPKI PEM), same anchor the runner ships.
+pub const DEFAULT_OTA_PUBLIC_KEY_PEM: &str = include_str!("../../berry-runner/ota-public.pem");
+
+const ED25519_SPKI_PREFIX: &[u8] = &[
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+
+/// Parse an Ed25519 SubjectPublicKeyInfo PEM into its 32 raw bytes.
+pub fn parse_ota_public_key_pem(pem: &str) -> Result<[u8; 32], String> {
+    let body: String = pem
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("-----"))
+        .collect();
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(body.as_bytes())
+        .map_err(|err| format!("invalid PEM base64: {err}"))?;
+    if der.len() != ED25519_SPKI_PREFIX.len() + 32 || !der.starts_with(ED25519_SPKI_PREFIX) {
+        return Err("unexpected Ed25519 SPKI DER layout".to_string());
+    }
+    let mut raw = [0u8; 32];
+    raw.copy_from_slice(&der[ED25519_SPKI_PREFIX.len()..]);
+    Ok(raw)
+}
+
+/// Verify an uploaded manifest envelope against any configured Ed25519 key.
+/// Empty key list preserves explicit test/opt-out behavior; production configs
+/// default to the embedded release key.
+pub fn verify_manifest_signature(raw: &str, public_keys: &[String]) -> Result<(), ApiError> {
+    if public_keys.is_empty() {
+        return Ok(());
+    }
+    let envelope: Value = serde_json::from_str(raw).map_err(|err| {
+        ApiError::bad_request(
+            "invalid_ota_manifest",
+            format!("manifest JSON envelope is invalid: {err}"),
+        )
+    })?;
+    let payload = envelope
+        .get("payload")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::bad_request("invalid_ota_manifest", "manifest envelope missing payload")
+        })?;
+    let signature = envelope
+        .get("signature")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::bad_request(
+                "invalid_ota_manifest",
+                "manifest envelope missing signature",
+            )
+        })?;
+    let signature = base64::engine::general_purpose::STANDARD
+        .decode(signature.trim().as_bytes())
+        .map_err(|err| {
+            ApiError::bad_request(
+                "invalid_ota_manifest",
+                format!("manifest signature base64 decode failed: {err}"),
+            )
+        })?;
+    if signature.len() != 64 {
+        return Err(ApiError::bad_request(
+            "invalid_ota_manifest",
+            "manifest Ed25519 signature must be 64 bytes",
+        ));
+    }
+    let mut any_parsed = false;
+    for pem in public_keys {
+        let Ok(key) = parse_ota_public_key_pem(pem) else {
+            continue;
+        };
+        any_parsed = true;
+        let verifier =
+            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key.as_slice());
+        if verifier.verify(payload.as_bytes(), &signature).is_ok() {
+            return Ok(());
+        }
+    }
+    if !any_parsed {
+        return Err(ApiError::bad_request(
+            "invalid_ota_manifest",
+            "no valid OTA Ed25519 public key is configured",
+        ));
+    }
+    Err(ApiError::bad_request(
+        "invalid_ota_manifest",
+        "manifest Ed25519 signature verification failed",
+    ))
+}
+
 /// A parsed upload, before it is stored as a `runner_builds` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedBuildUpload {
@@ -367,6 +458,50 @@ mod tests {
         })
         .to_string();
         base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+    }
+
+    #[test]
+    fn verifies_ed25519_manifest_signature_and_rejects_tamper() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keypair");
+        let keypair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("pkcs8");
+        let payload = "{\"version\":\"v1\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1}";
+        let signature = keypair.sign(payload.as_bytes());
+        let raw = serde_json::json!({
+            "payload": payload,
+            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        })
+        .to_string();
+        let spki = [
+            &[
+                0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+            ][..],
+            keypair.public_key().as_ref(),
+        ]
+        .concat();
+        let pem = format!(
+            "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(spki)
+        );
+        assert!(verify_manifest_signature(&raw, std::slice::from_ref(&pem)).is_ok());
+        let tampered = raw.replace("v1", "v2");
+        assert!(verify_manifest_signature(&tampered, std::slice::from_ref(&pem)).is_err());
+        let other = [0x24u8; 32];
+        let other_pem = format!(
+            "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(
+                [
+                    &[
+                        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+                    ][..],
+                    other.as_slice()
+                ]
+                .concat()
+            )
+        );
+        assert!(verify_manifest_signature(&raw, &[other_pem]).is_err());
     }
 
     #[test]

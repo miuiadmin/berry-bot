@@ -11,8 +11,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use berry_e2e::{
     CLIENT_TOKEN, RUNNER_TOKEN, TempDb, free_port, locate_binaries, recv_json, send_json,
-    spawn_hub, wait_health, ws_connect,
+    spawn_hub, spawn_hub_with_env, wait_health, ws_connect,
 };
+use ring::rand::SystemRandom;
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
@@ -373,13 +375,40 @@ async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
         return;
     }
     let port = free_port();
-    let _hub = spawn_hub(&bins, port, &db.url);
+    let work = scratch_dir("badsig");
+    std::fs::create_dir_all(&work).expect("work dir");
+    let keypair = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).expect("pkcs8");
+    let keypair = Ed25519KeyPair::from_pkcs8(keypair.as_ref()).expect("keypair");
+    let spki = [
+        &[
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+        ][..],
+        keypair.public_key().as_ref(),
+    ]
+    .concat();
+    let public_key_path = work.join("ota-test-public.pem");
+    std::fs::write(
+        &public_key_path,
+        format!(
+            "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(spki)
+        ),
+    )
+    .expect("write ota public key");
+    let _hub = spawn_hub_with_env(
+        &bins,
+        port,
+        &db.url,
+        &[(
+            "BERRY_OTA_PUBLIC_KEY_FILES",
+            public_key_path.to_str().expect("utf8 path"),
+        )],
+    );
     let base_http = format!("http://127.0.0.1:{port}");
     wait_health(&base_http, Duration::from_secs(90))
         .await
         .expect("hub healthy");
 
-    let work = scratch_dir("badsig");
     let root = work.join("runtime");
     let state_dir = work.join("state");
     std::fs::create_dir_all(&state_dir).expect("state dir");
@@ -441,9 +470,11 @@ async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
             "berry": {"sha256": cli_sha, "size": 5}
         }
     });
+    let payload_text = payload.to_string();
+    let signature = keypair.sign(payload_text.as_bytes());
     let envelope = json!({
-        "payload": payload.to_string(),
-        "signature": base64::engine::general_purpose::STANDARD.encode(vec![7u8; 64])
+        "payload": payload_text,
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref())
     })
     .to_string();
     let manifest_header = base64::engine::general_purpose::STANDARD.encode(envelope.as_bytes());

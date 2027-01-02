@@ -400,6 +400,10 @@ pub struct Config {
     pub runner_token: Option<String>,
     /// `BERRY_RUNNER_AUTH_MODE` (`dual` default, `per_machine`).
     pub runner_auth_mode: RunnerAuthMode,
+    /// PEM public keys accepted for `X-Berry-Ota-Manifest` Ed25519 signatures
+    /// (`2.2-W2-02`). Production defaults to the embedded release key; tests
+    /// may set an empty vec to exercise unsigned fixture manifests.
+    pub ota_public_keys: Vec<String>,
     /// `BERRY_CLIENT_TOKEN` (falls back to `BERRY_HUB_TOKEN`). Static admin
     /// token: when absent, no static admin credential exists (user tokens from
     /// `auth_tokens` still authenticate; anonymous requests still get 401).
@@ -716,6 +720,28 @@ impl Config {
         let runner_token = env_non_empty("BERRY_RUNNER_TOKEN").or_else(|| hub_token.clone());
         let runner_auth_mode =
             RunnerAuthMode::parse(env_non_empty("BERRY_RUNNER_AUTH_MODE").as_deref());
+        let ota_public_keys = match env_non_empty("BERRY_OTA_PUBLIC_KEY_FILES") {
+            Some(files) => {
+                let loaded: Vec<String> = files
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                    .filter_map(|path| match std::fs::read_to_string(path) {
+                        Ok(pem) => Some(pem),
+                        Err(err) => {
+                            tracing::warn!(path, error = %err, "could not read OTA public key file");
+                            None
+                        }
+                    })
+                    .collect();
+                if loaded.is_empty() {
+                    vec![crate::runner_packages::DEFAULT_OTA_PUBLIC_KEY_PEM.to_string()]
+                } else {
+                    loaded
+                }
+            }
+            None => vec![crate::runner_packages::DEFAULT_OTA_PUBLIC_KEY_PEM.to_string()],
+        };
         let client_token = env_non_empty("BERRY_CLIENT_TOKEN").or(hub_token);
         let hub_version = env_non_empty("BERRY_HUB_VERSION")
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
@@ -919,6 +945,7 @@ impl Config {
             mysql_url,
             runner_token,
             runner_auth_mode,
+            ota_public_keys,
             client_token,
             hub_version,
             auth_token_ttl_days,
@@ -1181,6 +1208,7 @@ mod tests {
             mysql_url: "mysql://user:db-password@127.0.0.1/db".to_string(),
             runner_token: Some("runner-secret-ivory".to_string()),
             runner_auth_mode: RunnerAuthMode::Dual,
+            ota_public_keys: Vec::new(),
             client_token: Some("client-secret-ivory".to_string()),
             hub_version: "test".to_string(),
             auth_token_ttl_days: 30,

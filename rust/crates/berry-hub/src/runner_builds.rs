@@ -186,6 +186,9 @@ async fn upload_runner_build(
         headers.get("x-berry-ota-manifest"),
         &version,
     )?;
+    if let Some(manifest) = planned.ota_manifest.as_deref() {
+        crate::runner_packages::verify_manifest_signature(manifest, &state.config.ota_public_keys)?;
+    }
     let put = state.blobs.put_bytes(&bytes).await.map_err(|err| {
         tracing::error!(error = %err, "blob write failed");
         ApiError::internal("failed to store the build")
