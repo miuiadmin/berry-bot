@@ -842,7 +842,11 @@ pub async fn dispatch_machine_queues_locked(state: &AppState, machine_id: &str) 
 /// The machine admission scheduler calls this once per chosen session after
 /// reserving capacity; it does not itself look at the machine's other
 /// sessions or at their free slots.
-pub(crate) async fn dispatch_session_head_locked(state: &AppState, session_id: &str) {
+pub(crate) async fn dispatch_session_head_locked(
+    state: &AppState,
+    session_id: &str,
+    expected_prompt_message_id: Option<&str>,
+) {
     loop {
         // Never dispatch while a turn is active.
         if active_turn(state, session_id).await.is_some() {
@@ -856,6 +860,13 @@ pub(crate) async fn dispatch_session_head_locked(state: &AppState, session_id: &
                 return;
             }
         };
+        if expected_prompt_message_id.is_some_and(|expected| item.client_message_id != expected) {
+            tracing::debug!(
+                session_id,
+                "ledger-selected queue head differs from the durable queue head"
+            );
+            return;
+        }
         // An agent took this prompt already, and a row is left all the same:
         // one put back when its connection went, which the runner had in fact
         // accepted — the receipt was lost with the connection — and whose

@@ -977,6 +977,10 @@ async fn handle_hello(
         conn_id,
     )
     .await;
+    if hello.active_turns.is_none() {
+        crate::turn_ledger::reconcile_hello_without_reported_turns(state, &machine_id, conn_id)
+            .await;
+    }
     crate::queue_wait::spawn_prompt_wait_sync_for_machine(state, machine_id.clone());
     // A `resume` upgrade: this hello on the new build is the moment the turns
     // the upgrade cut go in again.

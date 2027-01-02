@@ -326,6 +326,20 @@ async fn schedulable_heads_are_machine_scoped_fifo_and_interactive_first() {
         .unwrap();
     let ids: Vec<&str> = heads.iter().map(|job| job.job_id.as_str()).collect();
     assert_eq!(ids, vec!["job_a1"]);
+    assert_eq!(
+        store
+            .count_in_flight_turn_jobs_for_machine("m1")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store
+            .count_in_flight_turn_jobs_for_machine("m2")
+            .await
+            .unwrap(),
+        0
+    );
     db.cleanup().await;
 }
 
@@ -391,5 +405,52 @@ async fn command_id_is_stored_and_lookupable() {
             .as_deref(),
         Some("cmd_late")
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn same_timestamp_queue_heads_follow_insertion_sequence() {
+    use berry_protocol::TurnJobClass;
+    use berry_store::{NewMachine, NewSession};
+
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    store
+        .upsert_machine(NewMachine {
+            id: "m1".into(),
+            online: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for id in ["tie_a", "tie_b"] {
+        store
+            .create_session(NewSession {
+                id: Some(id.to_string()),
+                machine_id: Some("m1".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    let mut first = queued_job("job_z_first", "tie_a", "msg_first");
+    first.class = TurnJobClass::Interactive;
+    first.queued_at_ms = 2_000;
+    let mut second = queued_job("job_a_second", "tie_b", "msg_second");
+    second.class = TurnJobClass::Interactive;
+    second.queued_at_ms = 2_000;
+    // Random ids sort the opposite way of insertion: only job_seq keeps the
+    // true FIFO order for prompts enqueued in the same millisecond.
+    store.insert_turn_job(&first, 2_000).await.unwrap();
+    store.insert_turn_job(&second, 2_000).await.unwrap();
+    let heads = store
+        .list_schedulable_turn_jobs_for_machine("m1")
+        .await
+        .unwrap();
+    let ids: Vec<&str> = heads.iter().map(|job| job.job_id.as_str()).collect();
+    assert_eq!(ids, vec!["job_z_first", "job_a_second"]);
     db.cleanup().await;
 }

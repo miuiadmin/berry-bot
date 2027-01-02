@@ -431,12 +431,48 @@ impl Store {
         &self,
         machine_id: &str,
     ) -> Result<Vec<TurnJob>> {
-        let sql = "SELECT tj2.job_id, tj2.session_id, tj2.prompt_message_id, tj2.command_id, tj2.job_class,                    tj2.turn_id, tj2.attempt, tj2.revision, tj2.phase, tj2.blocked_by,                    tj2.lease_id, tj2.conn_id, tj2.leased_at_ms, tj2.lease_expires_at_ms,                    tj2.accepted_at_ms, tj2.started_at_ms, tj2.last_progress_at_ms,                    tj2.cancel_requested_at_ms, tj2.ended_at_ms, tj2.outcome, tj2.error_code,                    tj2.queued_at_ms, tj2.first_leased_at_ms, tj2.created_at_ms, tj2.updated_at_ms             FROM turn_jobs tj2             JOIN sessions s ON s.id = tj2.session_id             WHERE s.machine_id = ?               AND tj2.phase = 'queued'               AND tj2.job_id = (                   SELECT head.job_id FROM turn_jobs head                   WHERE head.session_id = tj2.session_id AND head.phase = 'queued'                   ORDER BY head.queued_at_ms ASC, head.job_id ASC LIMIT 1               )               AND NOT EXISTS (                   SELECT 1 FROM turn_jobs in_flight                   WHERE in_flight.session_id = tj2.session_id                     AND in_flight.phase IN ('leased', 'accepted', 'running', 'cancelling')               )             ORDER BY (CASE WHEN tj2.job_class = 'background' THEN 1 ELSE 0 END),                      tj2.queued_at_ms ASC, tj2.job_id ASC";
+        let sql = "SELECT tj2.job_id, tj2.session_id, tj2.prompt_message_id, tj2.command_id, tj2.job_class,                    tj2.turn_id, tj2.attempt, tj2.revision, tj2.phase, tj2.blocked_by,                    tj2.lease_id, tj2.conn_id, tj2.leased_at_ms, tj2.lease_expires_at_ms,                    tj2.accepted_at_ms, tj2.started_at_ms, tj2.last_progress_at_ms,                    tj2.cancel_requested_at_ms, tj2.ended_at_ms, tj2.outcome, tj2.error_code,                    tj2.queued_at_ms, tj2.first_leased_at_ms, tj2.created_at_ms, tj2.updated_at_ms             FROM turn_jobs tj2             JOIN sessions s ON s.id = tj2.session_id             WHERE s.machine_id = ?               AND tj2.phase = 'queued'               AND tj2.job_id = (                   SELECT head.job_id FROM turn_jobs head                   WHERE head.session_id = tj2.session_id AND head.phase = 'queued'                   ORDER BY head.job_seq ASC LIMIT 1               )               AND NOT EXISTS (                   SELECT 1 FROM turn_jobs in_flight                   WHERE in_flight.session_id = tj2.session_id                     AND in_flight.phase IN ('leased', 'accepted', 'running', 'cancelling')               )             ORDER BY (CASE WHEN tj2.job_class = 'background' THEN 1 ELSE 0 END),                      tj2.job_seq ASC";
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(machine_id)
             .fetch_all(&self.pool)
             .await?;
         rows.iter().map(row_to_job).collect()
+    }
+
+    /// Every in-flight job (`leased`, `accepted`, `running`, `cancelling`)
+    /// the ledger holds on `machine_id`, ordered by ledger sequence.
+    pub async fn list_in_flight_turn_jobs_for_machine(
+        &self,
+        machine_id: &str,
+    ) -> Result<Vec<TurnJob>> {
+        let sql = format!(
+            "SELECT {TURN_JOB_COLUMNS} FROM turn_jobs tj \
+             JOIN sessions s ON s.id = tj.session_id \
+             WHERE s.machine_id = ? \
+               AND tj.phase IN ('leased', 'accepted', 'running', 'cancelling') \
+             ORDER BY tj.job_seq ASC"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(machine_id)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter().map(row_to_job).collect()
+    }
+
+    /// Number of in-flight jobs (`leased`, `accepted`, `running`,
+    /// `cancelling`) the ledger holds on `machine_id`: the authoritative
+    /// machine slot occupancy used by admission and wait reporting.
+    pub async fn count_in_flight_turn_jobs_for_machine(&self, machine_id: &str) -> Result<i64> {
+        let row = sqlx::query(
+            "SELECT CAST(COUNT(*) AS SIGNED) AS n FROM turn_jobs tj \
+             JOIN sessions s ON s.id = tj.session_id \
+             WHERE s.machine_id = ? \
+               AND tj.phase IN ('leased', 'accepted', 'running', 'cancelling')",
+        )
+        .bind(machine_id)
+        .fetch_one(&self.pool)
+        .await?;
+        row.try_get("n").map_err(Into::into)
     }
 
     /// Apply one fenced command through `berry-domain::apply_turn_job` and

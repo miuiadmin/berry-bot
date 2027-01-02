@@ -268,6 +268,141 @@ pub(crate) async fn enqueue_for_session(
     .await;
 }
 
+/// Make sure every durable queue head on `machine_id` has a queued ledger
+/// job (backfilling rows created before the ledger existed or if a mirror
+/// write was lost), and drop heads whose prompt an agent already took. The
+/// scheduler then reads the ledger as its queue. Returns whether any queue
+/// row was tidied.
+pub(crate) async fn ensure_queued_for_machine_heads(state: &AppState, machine_id: &str) -> bool {
+    let mut tidied = false;
+    loop {
+        let heads = match state
+            .store
+            .queued_prompt_heads_for_machine(machine_id)
+            .await
+        {
+            Ok(heads) => heads,
+            Err(err) => {
+                tracing::warn!(error = %err, machine_id, "turn ledger queue head lookup failed");
+                return tidied;
+            }
+        };
+        let mut deleted_head = false;
+        let now = crate::state::now_ms();
+        for head in heads {
+            match state
+                .store
+                .message_invoked(&head.session_id, &head.client_message_id)
+                .await
+            {
+                Ok(true) => {
+                    match state
+                        .store
+                        .delete_queued_prompt(&head.session_id, &head.client_message_id)
+                        .await
+                    {
+                        Ok(true) => {
+                            tracing::info!(
+                                session_id = %head.session_id,
+                                client_message_id = %head.client_message_id,
+                                "a queued prompt an agent took already is not handed out again"
+                            );
+                            deleted_head = true;
+                            tidied = true;
+                        }
+                        Ok(false) => {}
+                        Err(err) => tracing::warn!(
+                            error = %err,
+                            session_id = %head.session_id,
+                            client_message_id = %head.client_message_id,
+                            "a queued prompt an agent took already could not be taken off the queue"
+                        ),
+                    }
+                    continue;
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        session_id = %head.session_id,
+                        client_message_id = %head.client_message_id,
+                        "could not tell whether a queued prompt was taken already; nothing is handed out"
+                    );
+                    continue;
+                }
+            }
+            enqueue_for_session(
+                state,
+                &head.session_id,
+                Some(machine_id),
+                &head.client_message_id,
+                &head.command_id,
+                now,
+            )
+            .await;
+        }
+        if !deleted_head {
+            break;
+        }
+    }
+    tidied
+}
+
+/// A runner's hello reported no turns at all (`activeTurns` absent): whatever
+/// the ledger still held in flight for other connections on this machine is
+/// gone with the runner. Close those jobs (the new connection's own freshly
+/// dispatched jobs are kept) and run admission so the queue can move on.
+pub(crate) async fn reconcile_hello_without_reported_turns(
+    state: &AppState,
+    machine_id: &str,
+    conn_id: u64,
+) {
+    let _gate = state.queue_gate.lock().await;
+    let keep: std::collections::HashSet<String> = state
+        .active_turns
+        .read()
+        .await
+        .iter()
+        .filter(|(_, turn)| turn.conn_id == Some(conn_id))
+        .map(|(session_id, _)| session_id.clone())
+        .collect();
+    let jobs = match state
+        .store
+        .list_in_flight_turn_jobs_for_machine(machine_id)
+        .await
+    {
+        Ok(jobs) => jobs,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                machine_id,
+                "turn ledger in-flight lookup after hello failed"
+            );
+            return;
+        }
+    };
+    let now = crate::state::now_ms();
+    for job in jobs {
+        if keep.contains(&job.session_id) {
+            continue;
+        }
+        let lease_id = job.state.lease_id().map(str::to_string);
+        apply_command(
+            state,
+            "hello:no-reported-turns",
+            &job,
+            lease_id.as_deref(),
+            TurnJobAction::End {
+                outcome: TurnJobOutcome::Interrupted,
+                error_code: Some("runner_reconnect_unreported".to_string()),
+            },
+            now,
+        )
+        .await;
+    }
+    crate::machine_admission::schedule_machine_locked(state, machine_id).await;
+}
+
 /// Offer a directly dispatched prompt (generating a lease + using the hub
 /// clock) without spreading ledger plumbing through the HTTP dispatch path.
 pub(crate) async fn offer_direct(

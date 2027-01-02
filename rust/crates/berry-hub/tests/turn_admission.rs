@@ -8,7 +8,8 @@ mod common;
 use std::time::Duration;
 
 use berry_protocol::{
-    BerryEvent, BerryEventPayload, BlockedBy, Channel, RunnerEventBatch, TurnJobState,
+    BerryEvent, BerryEventPayload, BlockedBy, Channel, RunnerEventBatch, TurnJob, TurnJobAction,
+    TurnJobClass, TurnJobCommand, TurnJobState,
 };
 use common::*;
 use reqwest::Client;
@@ -519,5 +520,88 @@ async fn host_pressure_trims_capacity_and_heartbeat_restores_it() {
     let wait = recv_event(&mut b_ws, "prompt.wait_changed").await;
     assert_eq!(wait["payload"]["waiting"], false, "{wait}");
 
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn ledger_in_flight_job_occupies_the_slot_without_an_active_turn_mirror() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping ledger_in_flight_job_occupies_the_slot_without_an_active_turn_mirror: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let holder = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let waiter = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let holder_id = holder["id"].as_str().unwrap().to_string();
+    let waiter_id = waiter["id"].as_str().unwrap().to_string();
+    // The runner connects before the durable lease is created: a hello with
+    // no reported turns intentionally reconciles stale in-flight jobs, and
+    // this test is about the admission slot count afterwards.
+    let mut runner = connect_runner_with_capacity(&hub, "m1", 1).await;
+
+    // A durable lease exists for the holder session (as after a hub restart
+    // or before its mirror is rebuilt), with no entry in active_turns.
+    let fake = TurnJob::queued(
+        "job_fake_slot",
+        &holder_id,
+        Some("msg-fake".to_string()),
+        TurnJobClass::Interactive,
+        1_700_000_000_000,
+        BlockedBy::PriorityWait,
+    );
+    db.store
+        .insert_turn_job(&fake, 1_700_000_000_000)
+        .await
+        .unwrap();
+    let offer = db
+        .store
+        .apply_turn_job_command(
+            &fake.job_id,
+            &TurnJobCommand {
+                job_id: fake.job_id.clone(),
+                expected_revision: 0,
+                expected_attempt: 0,
+                lease_id: None,
+                action: TurnJobAction::Offer {
+                    lease_id: "lease_fake".into(),
+                    turn_id: "turn_fake".into(),
+                    lease_ttl_ms: 30_000,
+                },
+            },
+            1_700_000_000_001,
+        )
+        .await
+        .unwrap();
+    assert!(offer.accepted);
+    assert!(
+        hub.state.active_turns.read().await.is_empty(),
+        "the test needs no in-memory active turn"
+    );
+
+    let mut waiter_ws = connect_subscribed_client(&hub, &waiter_id).await;
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{waiter_id}/prompt"),
+        json!({"prompt": "slot check", "commandId": "cmd-slot", "clientMessageId": "cm-slot"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["state"], "queued", "{body}");
+    let _queued = recv_event(&mut waiter_ws, "prompt.queued").await;
+    let wait = recv_event(&mut waiter_ws, "prompt.wait_changed").await;
+    assert_eq!(wait["payload"]["reason"], "machine_capacity", "{wait}");
+    assert_eq!(wait["payload"]["machineBusy"], 1, "{wait}");
+    assert_eq!(wait["payload"]["machineCapacity"], 1, "{wait}");
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(250))
+            .await
+            .is_none(),
+        "the ledger lease must keep the prompt with the hub"
+    );
     db.cleanup().await;
 }
