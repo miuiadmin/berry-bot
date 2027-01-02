@@ -284,6 +284,70 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
         Ok(Ok(row)) => row.try_get::<i64, _>("cnt").unwrap_or(-1),
         _ => -1,
     };
+    // W1-06: turn admission gauges (best-effort, bounded timeout; -1 when DB unavailable).
+    let admission_snapshot = match tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        sqlx::query(
+            "SELECT                CAST(COALESCE(SUM(CASE WHEN phase = 'queued' THEN 1 ELSE 0 END), 0) AS SIGNED) AS queued,                CAST(COALESCE(SUM(CASE WHEN phase = 'accepted' THEN 1 ELSE 0 END), 0) AS SIGNED) AS accepted_not_started,                CAST(COALESCE(SUM(CASE WHEN phase IN ('leased','accepted','running') AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms < ? THEN 1 ELSE 0 END), 0) AS SIGNED) AS lease_expired,                CAST(COALESCE(SUM(CASE WHEN first_leased_at_ms IS NOT NULL THEN GREATEST(first_leased_at_ms - queued_at_ms, 0) ELSE 0 END), 0) AS SIGNED) AS wait_ms_sum,                CAST(COALESCE(SUM(CASE WHEN first_leased_at_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS SIGNED) AS wait_ms_count              FROM turn_jobs",
+        )
+        .bind(now_ms())
+        .fetch_one(state.store.read_pool()),
+    )
+    .await
+    {
+        Ok(Ok(row)) => (
+            row.try_get::<i64, _>("queued").unwrap_or(-1),
+            row.try_get::<i64, _>("accepted_not_started").unwrap_or(-1),
+            row.try_get::<i64, _>("lease_expired").unwrap_or(-1),
+            row.try_get::<i64, _>("wait_ms_sum").unwrap_or(0),
+            row.try_get::<i64, _>("wait_ms_count").unwrap_or(0),
+        ),
+        _ => (-1, -1, -1, 0, 0),
+    };
+    let turn_job_phase_lines: String = match tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        sqlx::query(
+            "SELECT phase, CAST(COUNT(*) AS SIGNED) AS cnt FROM turn_jobs GROUP BY phase ORDER BY phase ASC",
+        )
+        .fetch_all(state.store.read_pool()),
+    )
+    .await
+    {
+        Ok(Ok(rows)) => rows
+            .into_iter()
+            .map(|row| {
+                let phase = row.try_get::<String, _>("phase").unwrap_or_default();
+                let count = row.try_get::<i64, _>("cnt").unwrap_or(0);
+                format!(
+                    "berry_hub_turn_jobs{{phase=\"{}\"}} {count}\n",
+                    prom_escape(&phase)
+                )
+            })
+            .collect(),
+        _ => String::new(),
+    };
+    let (queued_for_capacity, active_for_capacity) = {
+        let runners = state.runners.read().await;
+        let capacity: i64 = runners
+            .values()
+            .filter_map(|handle| handle.max_concurrent_turns)
+            .map(i64::from)
+            .sum();
+        (capacity, active_turns as i64)
+    };
+    let (
+        admission_queued,
+        admission_accepted_not_started,
+        admission_lease_expired,
+        admission_wait_ms_sum,
+        admission_wait_ms_count,
+    ) = admission_snapshot;
+    let turn_wait_avg_ms = if admission_wait_ms_count > 0 {
+        admission_wait_ms_sum as f64 / admission_wait_ms_count as f64
+    } else {
+        0.0
+    };
+
     let terminals_open = state
         .terminals
         .lock()
@@ -428,6 +492,30 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          # HELP berry_hub_notice_outbox_pending Number of pending or held rows in notice_outbox.\n\
          # TYPE berry_hub_notice_outbox_pending gauge\n\
          berry_hub_notice_outbox_pending {notice_outbox_pending}\n\
+         # HELP berry_hub_turn_jobs Turn admission jobs by phase.\n\
+         # TYPE berry_hub_turn_jobs gauge\n\
+         {turn_job_phase_lines}\
+         # HELP berry_hub_turn_queue_depth Number of queued prompts waiting for a machine slot.\n\
+         # TYPE berry_hub_turn_queue_depth gauge\n\
+         berry_hub_turn_queue_depth {admission_queued}\n\
+         # HELP berry_hub_turn_accepted_not_started Jobs accepted but not yet started.\n\
+         # TYPE berry_hub_turn_accepted_not_started gauge\n\
+         berry_hub_turn_accepted_not_started {admission_accepted_not_started}\n\
+         # HELP berry_hub_turn_lease_expired Active jobs whose lease has expired.\n\
+         # TYPE berry_hub_turn_lease_expired gauge\n\
+         berry_hub_turn_lease_expired {admission_lease_expired}\n\
+         # HELP berry_hub_turn_wait_ms Average queue-to-first-lease wait in milliseconds.\n\
+         # TYPE berry_hub_turn_wait_ms gauge\n\
+         berry_hub_turn_wait_ms {turn_wait_avg_ms:.3}\n\
+         # HELP berry_hub_turn_wait_ms_count Number of jobs that have been leased.\n\
+         # TYPE berry_hub_turn_wait_ms_count gauge\n\
+         berry_hub_turn_wait_ms_count {admission_wait_ms_count}\n\
+         # HELP berry_hub_turn_slots_capacity Sum of advertised machine turn slots.\n\
+         # TYPE berry_hub_turn_slots_capacity gauge\n\
+         berry_hub_turn_slots_capacity {queued_for_capacity}\n\
+         # HELP berry_hub_turn_slots_occupied Currently active turns across machines.\n\
+         # TYPE berry_hub_turn_slots_occupied gauge\n\
+         berry_hub_turn_slots_occupied {active_for_capacity}\n\
          # HELP berry_hub_otlp_dropped_total OTLP log records dropped because the export queue was full or closed.\n\
          # TYPE berry_hub_otlp_dropped_total counter\n\
          berry_hub_otlp_dropped_total {otlp_dropped}\n\
