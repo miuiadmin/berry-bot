@@ -359,21 +359,32 @@ pub async fn connect_ws_with_origin(
     token: Option<&str>,
     origin: Option<&str>,
 ) -> Result<Ws, WsConnectError> {
+    let mut headers = Vec::new();
+    let auth = token.map(|token| format!("Bearer {token}"));
+    if let Some(auth) = auth.as_deref() {
+        headers.push(("Authorization", auth));
+    }
+    if let Some(origin) = origin {
+        headers.push(("Origin", origin));
+    }
+    connect_ws_with_headers(url, &headers).await
+}
+
+/// Connect a WS client with arbitrary request headers (for example a bearer
+/// credential plus `X-Berry-Machine-Id`, or no credentials at all).
+pub async fn connect_ws_with_headers(
+    url: &str,
+    headers: &[(&str, &str)],
+) -> Result<Ws, WsConnectError> {
     let mut request = url
         .into_client_request()
         .map_err(|_| WsConnectError::Other)?;
-    if let Some(token) = token {
-        request.headers_mut().insert(
-            "Authorization",
-            format!("Bearer {token}")
-                .parse()
-                .map_err(|_| WsConnectError::Other)?,
-        );
-    }
-    if let Some(origin) = origin {
-        request
-            .headers_mut()
-            .insert("Origin", origin.parse().map_err(|_| WsConnectError::Other)?);
+    for (name, value) in headers {
+        let name: tokio_tungstenite::tungstenite::http::HeaderName =
+            name.parse().map_err(|_| WsConnectError::Other)?;
+        let value: tokio_tungstenite::tungstenite::http::HeaderValue =
+            value.parse().map_err(|_| WsConnectError::Other)?;
+        request.headers_mut().insert(name, value);
     }
     match connect_async(request).await {
         Ok((ws, _resp)) => Ok(ws),
@@ -382,6 +393,30 @@ pub async fn connect_ws_with_origin(
         }
         Err(_) => Err(WsConnectError::Other),
     }
+}
+
+/// Send one HTTP request, optionally with a bearer token and a JSON body, and
+/// return `(status, parsed JSON or Null)`.
+pub async fn http_json(
+    client: &reqwest::Client,
+    method: &str,
+    url: &str,
+    bearer: Option<&str>,
+    body: Option<&Value>,
+) -> (u16, Value) {
+    let method = reqwest::Method::from_bytes(method.as_bytes()).expect("HTTP method");
+    let mut request = client.request(method, url);
+    if let Some(token) = bearer {
+        request = request.bearer_auth(token);
+    }
+    if let Some(body) = body {
+        request = request.json(body);
+    }
+    let response = request.send().await.expect("HTTP request");
+    let status = response.status().as_u16();
+    let text = response.text().await.unwrap_or_default();
+    let value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    (status, value)
 }
 
 #[derive(Debug)]

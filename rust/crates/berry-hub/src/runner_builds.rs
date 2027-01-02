@@ -309,16 +309,19 @@ async fn download_runner_build(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
+    // Authenticate before looking the build up: an unauthenticated caller
+    // must not be able to probe which build ids exist (401/403 first, 404
+    // only for a caller that may read builds).
+    if build_by_grant(&state, &headers, &id).is_none() {
+        let caller = require_client(&state, &headers).await?;
+        crate::auth::require_admin(&caller)?;
+    }
     let build = state
         .store
         .get_runner_build(&id)
         .await
         .map_err(ApiError::from_store)?
         .ok_or_else(|| ApiError::not_found("build_not_found", format!("build {id} not found")))?;
-    if build_by_grant(&state, &headers, &id).is_none() {
-        let caller = require_client(&state, &headers).await?;
-        crate::auth::require_admin(&caller)?;
-    }
     let content_sha = build
         .package_sha256
         .as_deref()
