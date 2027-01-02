@@ -1,6 +1,6 @@
 //! Tests for the pure SSE decoder (`SseDecoder` / `decode_sse`).
 
-use berry_client_core::{SseDecoder, SseEvent, decode_sse};
+use berry_client_kernel::{SseDecoder, SseEvent, decode_sse};
 
 #[test]
 fn decodes_multiple_events_in_one_chunk() {

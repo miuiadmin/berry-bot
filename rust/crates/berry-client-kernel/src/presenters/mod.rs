@@ -14,7 +14,7 @@
 //! | `ComposerCapabilityModel` | [`composer`] | agent/model/effort/mode linkage + context-window budget (code + params) |
 //! | `InteractionPresenter` | [`interaction`] | permission/question/plan card summaries, ACP `optionId` matching, allow-always derivation |
 //! | `DraftsOutboxPresenter` | [`drafts`] | drafts, queued-prompt reconciliation, attachments, backoff retry, plus `TurnView`/`PromptWaitView` (`machineCapacity`) |
-//! | `PushDecoder` | [`push`] | `berry-push-v1` E2E envelope + DeepLink routing |
+//! | `PushDecoder`（native） | `berry-client-native::push` | `berry-push-v1` E2E envelope；内核仅保留 [`push`] DeepLink 路由 |
 //!
 //! Protocol red lines kept out of Rust: scrolling/IME, heavy renderers,
 //! OS services, i18n dictionaries (Rust emits `code + params` only) and

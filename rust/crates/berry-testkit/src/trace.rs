@@ -6,7 +6,7 @@
 //!
 //! * `berry-domain` (`fold_delta` / [`SessionCheckpoint`]);
 //! * `berry-store` (`SessionStateProjection::rebuild_from_events`);
-//! * `berry-client-core` (`apply_event` → `SessionView`);
+//! * `berry-client-kernel` (`apply_event` → `SessionView`);
 //! * `berry-client-wasm` (`BerryCore::apply_event_json` → `session_view_json`).
 //!
 //! All four must converge to the same [`GoldenSummary`].

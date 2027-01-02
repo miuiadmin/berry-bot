@@ -3,7 +3,7 @@
 //! Notice/Error/Config rules) instead of keeping an unbounded parallel state
 //! machine, and derives status from that single projection.
 
-use berry_client_core::{ClientState, StateChange, apply_event};
+use berry_client_kernel::{ClientState, StateChange, apply_event};
 use berry_domain::SessionStatusState;
 use berry_protocol::BerryEvent;
 use serde_json::{Value, json};

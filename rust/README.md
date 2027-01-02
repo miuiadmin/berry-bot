@@ -2,7 +2,7 @@
 
 > **⚠ v0.4 纠偏（2026-12-26 晚）**：前端**不新建**——**正式前端 = 旧 `web/` 壳改造接 Rust Berry Core（进行中）**，旧 `android/`、`ios/` 同样保留为壳（后续接 UniFFI Core）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。本套件当前只提供 Rust 底层与迁移/部署（`quickstart` 默认只起 hub+runner+MySQL，不启动 web-next；仅本地调试可显式 `--prototype-web`）。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`。
 
-Berry 全面改造为 Rust：**Berry Core**（服务端，crate `berry-hub`）+ **Berry Agent**（runner / agent 宿主，crate `berry-runner`）+ **Berry Core client core**（三端共享的客户端核心，crate `berry-client-core`）。
+Berry 全面改造为 Rust：**Berry Core**（服务端，crate `berry-hub`）+ **Berry Agent**（runner / agent 宿主，crate `berry-runner`）+ **Berry Core client core**（三端共享的客户端核心，crate `berry-client-kernel`）。
 总方案见 `~/code/test/文档/技术调研/Berry-Rust全面改造总方案-2026-12-26.md`（v0.3，其中前端/交付物口径已被上条 v0.4 纠偏取代）。
 
 > **快速上手 / 迁移 / 部署**：见 [`docs/quickstart.md`](docs/quickstart.md)（本地 `bash rust/deploy/scripts/quickstart.sh up`，默认不起 web-next、原型加 `--prototype-web`；旧数据迁移 `migrate.sh`；备份 `backup.sh`；发布构建 `build-release.sh --no-web` 只要 Rust 侧；生产 systemd/nginx 模板在 `rust/deploy/`，其中 `berry-web.service`/`web.env.example` 仅 prototype-only）。
@@ -24,7 +24,8 @@ Berry 全面改造为 Rust：**Berry Core**（服务端，crate `berry-hub`）+ 
 | `crates/berry-hub` | ✅ M1/M2/M3 | axum：REST `/api/v1/*`（auth、sessions、events、snapshot（含 `state` 投影）、messages、search、prompt、cancel、queue、permissions、questions、mode、goal、plan approve、models、devices、machines、files（上传/下载/分块/附件/scratchlist）、辅助路由（bootstrap/features/hub settings+audit/agent directory/bind codes/maintenance prune+status/activity observations/telemetry））+ `/health`、WS runner/client/terminal、SSE、Bearer 鉴权 + 多用户/namespace 隔离、模型目录、持久队列、出站通知（webhook/Telegram/ServerChan）、会话模式能力校验、goal/plan 命令路由与 `workflow` 纯函数解析/归一化（`berry_hub::workflow`） |
 | `crates/berry-runner` | ✅ M1/M3 | Berry Agent daemon（WS 客户端 + 重连 + 心跳）、`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）、权限审批/提问 broker、终端 PTY；测试 mock bins `berry-test-mock-agent`/`-codex`/`-pi` |
 | `crates/berry-e2e` | ✅ M1/M3 | 真实进程 e2e：hub + runner(mock ACP) + WS/REST 客户端（含权限/提问/终端/队列）；`cargo build --workspace` 后跑，需 `BERRY_TEST_MYSQL_URL` |
-| `crates/berry-client-core` | ✅ M2/M3 | 客户端共享核心（状态机 apply_event、Snapshot 视图、RestClient/WsClient/SSE 客户端、WS 自动重连、BerryClient、MemoryStorage/SqliteStorage、内存 outbox） |
+| `crates/berry-client-kernel` | ✅ M2/M3/W1-07 | 客户端内核（Wasm+UniFFI 共用）：状态机 apply_event、Snapshot 视图、RestClient/WsClient/SSE 客户端、WS 自动重连、BerryClient、MemoryStorage、内存 outbox、6 大 Presenter + 增量 TimelinePatch |
+| `crates/berry-client-native` | ✅ W1-07 | 客户端原生层（不进 Wasm）：SqliteStorage（rusqlite）、PushDecoder（berry-push-v1 E2E）、TerminalClient（PTY） |
 | `crates/berry-client-wasm` | ✅ M2 | wasm-bindgen 0.2.131 → `pkg/`（BerryCoreWasm：applyEventJson/ingestHubFrameJson/snapshotJson/listener 等；wasm 网络由 JS host 喂帧）。**旧 `web/` 壳改造的接入层**（`web/src/core-bridge/`）；`web-next/` 仅作原型用法参考，非产品 |
 | `crates/berry-client-uniffi` | ✅ M2/M3 | UniFFI 0.33 → `generated/{kotlin,swift}`（BerryClientFfi async + ClientListener 回调；Swift typecheck 通过；Kotlin 无 kotlinc 仅生成）。供旧 `android/`、`ios/` 壳后续改造；`android-next/`、`ios-next/` 仅原型，非产品 |
 | `crates/berry-importer` | ✅ M3 | 旧 Berry SQLite→MySQL 迁移（三家族解码→BerryEvent replay）+ 第三方本地会话导入器（Claude / Codex / OpenCode / Pi / Cursor）；`--dry-run` |

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use berry_client_core::HubFrame;
+use berry_client_kernel::HubFrame;
 use berry_client_wasm::{BerryCore, CoreError};
 use serde_json::{Value, json};
 
@@ -161,7 +161,7 @@ fn reset_for_resync_clears_cursor_and_notifier_fires() {
 
     // hub gap parser sanity through public re-export.
     assert!(matches!(
-        berry_client_core::parse_hub_frame(&json!({"method": "hub.event-gap", "params": {}})),
+        berry_client_kernel::parse_hub_frame(&json!({"method": "hub.event-gap", "params": {}})),
         HubFrame::EventGap {
             session_id: None,
             ..

@@ -1,8 +1,8 @@
 # berry-client-uniffi
 
-> 术语：本文 `hub` / `runner` 指 Berry Core / Berry Agent；本 crate 是 Berry Core client core（`berry-client-core`）的 Kotlin / Swift 绑定。术语与总览见 [`../../docs/architecture.md`](../../docs/architecture.md)。
+> 术语：本文 `hub` / `runner` 指 Berry Core / Berry Agent；本 crate 是 Berry Core client core（`berry-client-kernel`）的 Kotlin / Swift 绑定。术语与总览见 [`../../docs/architecture.md`](../../docs/architecture.md)。
 
-UniFFI 0.33 绑定（proc-macro 模式）：把 `berry-client-core::BerryClient` 暴露给
+UniFFI 0.33 绑定（proc-macro 模式）：把 `berry-client-kernel::BerryClient` 暴露给
 Kotlin（Android）与 Swift（iOS）。
 
 - `#[derive(uniffi::Object)] BerryClientFfi`：不透明客户端句柄
@@ -128,7 +128,7 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
   并已同步到 `android-next/app/src/main/java/uniffi/berry_client_uniffi/berry_client_uniffi.kt`
   （套用 Kotlin 2.x `ClientFfiException.Client` 修补）与 `ios-next/Sources/BerryCore/Generated/`
   （`ios-next/Sources/berry_client_uniffiFFI/include/module.modulemap` 保留 Darwin 版不覆盖）。
-  `berry-client-core` 新增 `MachineDto` / `MachineListResponse`、`RestClient::list_machines`、
+  `berry-client-kernel` 新增 `MachineDto` / `MachineListResponse`、`RestClient::list_machines`、
   `RestClient::create_session_for_machine`（`POST /api/v1/sessions`，复用 protocol 的
   `CreateSessionRequest`），`BerryClient` 同名包装；`transport_fake.rs` 的
   `rest_client_machines_and_create_session_round_trip` 断言路径/query/body/解析与 403/400/409 错误透传，
@@ -154,7 +154,7 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
   `syncFromSnapshotWithLimitJson`、`fetchSnapshotJson`、`connectWsPersistent`、`wsSubscribe`、
   `wsUnsubscribe`、`wsPing`、`wsSendNotification`、`subscribeNamespace`、`unsubscribeNamespace`、
   `setVisibility`、`handleSnapshotRequiredJson`、`applySnapshotJson`。
-- **同步状态机（零 `block_on`/`thread::park`）**：`berry-client-core` 的 `ClientState` 锁改为
+- **同步状态机（零 `block_on`/`thread::park`）**：`berry-client-kernel` 的 `ClientState` 锁改为
   `std::sync::RwLock`（临界区短且不含 `.await`）；新增同步方法 `snapshot_sync` / `session_view_sync` /
   `apply_event_sync` / `handle_snapshot_required_sync` / `apply_snapshot_sync` / `apply_snapshot_state_sync`，
   原 async API 全部保留并委托给同步实现（async 调用方兼容）。UniFFI 同步方法
@@ -168,7 +168,7 @@ cargo run -p berry-client-uniffi --bin uniffi-bindgen -- generate \
   `groupSessionMachinesJson`、`bucketRunningSessionsJson`、`mergeReadStateJson`、`readStateEffectiveJson`、
   `rebaseQueuedReadIntentJson`、`readIntentAfterConflictJson`、`ackReadStateJson`，以及
   `protocolVersion()` / `apiVersion()` / `coreVersion()`。实现与 `berry-client-wasm` 共用
-  `berry-client-core::{semantics, read_state}`（单一真源）。
+  `berry-client-kernel::{semantics, read_state}`（单一真源）。
 - **PTY**：`TerminalClientFfi(TerminalConfigFfi{httpUrl, wsUrl, clientToken, sessionId})`——`connect(cols, rows)`
   （每次连接/重连 mint 30s stream-ticket，`terminal.open{reattach:true}` 断线重连回原 PTY）、`write(data)`、
   `resize(cols, rows)`、`closeTerminal()`（注意 UniFFI 对象自带 `AutoCloseable.close()` 只释放句柄）、

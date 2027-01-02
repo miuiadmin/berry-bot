@@ -14,7 +14,8 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
-berry-client-core = { path = "../berry-client-core" }
+berry-client-kernel = { path = "../berry-client-kernel" }
+berry-client-native = { path = "../berry-client-native" }
 berry-protocol = { path = "../berry-protocol" }
 serde.workspace = true
 serde_json.workspace = true

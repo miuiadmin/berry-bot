@@ -401,19 +401,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "berry-client-core"
+name = "berry-client-kernel"
 version = "0.2.87"
 dependencies = [
- "aes-gcm",
  "axum",
- "base64 0.22.1",
  "berry-domain",
  "berry-protocol",
  "berry-testkit",
  "futures-util",
  "js-sys",
  "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.27",
@@ -426,10 +423,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "berry-client-native"
+version = "0.2.87"
+dependencies = [
+ "aes-gcm",
+ "axum",
+ "base64 0.22.1",
+ "berry-client-kernel",
+ "berry-protocol",
+ "berry-testkit",
+ "futures-util",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "berry-client-uniffi"
 version = "0.2.87"
 dependencies = [
- "berry-client-core",
+ "berry-client-kernel",
+ "berry-client-native",
  "berry-protocol",
  "serde",
  "serde_json",
@@ -442,7 +460,7 @@ dependencies = [
 name = "berry-client-wasm"
 version = "0.2.87"
 dependencies = [
- "berry-client-core",
+ "berry-client-kernel",
  "berry-domain",
  "berry-protocol",
  "berry-store",
@@ -577,7 +595,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
- "berry-client-core",
+ "berry-client-kernel",
  "berry-domain",
  "berry-probe",
  "berry-protocol",

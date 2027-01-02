@@ -14,8 +14,8 @@
 
 use std::sync::Mutex;
 
-use berry_client_core::presenters::api;
-use berry_client_core::{BerryClient, TimelineRenderModel};
+use berry_client_kernel::presenters::api;
+use berry_client_kernel::{BerryClient, TimelineRenderModel};
 use wasm_bindgen::prelude::*;
 
 use crate::client::BerryClientWasm;
@@ -89,7 +89,7 @@ impl TimelinePresenterWasm {
 /// Presenter contract version shared by Web/Android/iOS.
 #[wasm_bindgen(js_name = presenterContractVersion)]
 pub fn presenter_contract_version() -> u32 {
-    berry_client_core::presenters::PRESENTER_CONTRACT_VERSION
+    berry_client_kernel::presenters::PRESENTER_CONTRACT_VERSION
 }
 
 /// `SidebarViewModel` JSON from `SidebarSessionRow[]` + optional `SidebarParams`.

@@ -1,7 +1,7 @@
 //! Shared session projection data types (`2.2-W1-01`).
 //!
 //! These records are the single set of DTOs consumed by `berry-store`
-//! (persisted `session_state` rows / snapshot `state`) and `berry-client-core`
+//! (persisted `session_state` rows / snapshot `state`) and `berry-client-kernel`
 //! (live client projection mirrors + `SessionView`). Keeping one definition
 //! here removes the duplicated store/client record families.
 
@@ -594,7 +594,7 @@ pub enum ProjectionChange {
 
 /// The canonical session state projection folded from a session's
 /// current-epoch event log (`2.2-W1-01`). Shared by `berry-store` (SQL
-/// persistence) and `berry-client-core` (client mirror / status derivation).
+/// persistence) and `berry-client-kernel` (client mirror / status derivation).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionProjection {

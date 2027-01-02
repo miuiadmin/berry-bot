@@ -2052,7 +2052,7 @@ mod tests {
 
     // ---- the same stream, read by the page core ----
 
-    /// What the page core (`berry-client-core`) makes of a turn: each place
+    /// What the page core (`berry-client-kernel`) makes of a turn: each place
     /// it lost its way, what it handed the page per stream, what settled.
     struct PageReads {
         lost: Vec<String>,
@@ -2063,7 +2063,7 @@ mod tests {
     /// A turn as the page core reads it: the hub gives each event its place
     /// in the session's log, and the core hands the page its changes.
     fn read_on_the_page(events: Vec<AdapterEvent>) -> PageReads {
-        use berry_client_core::{ClientState, StateChange, apply_event};
+        use berry_client_kernel::{ClientState, StateChange, apply_event};
         let mut state = ClientState::default();
         let mut reads = PageReads {
             lost: Vec::new(),

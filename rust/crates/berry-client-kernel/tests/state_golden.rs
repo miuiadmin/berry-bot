@@ -3,7 +3,7 @@
 //! Events are built as raw JSON (camelCase wire shape) and decoded into
 //! `BerryEvent` via serde, so these tests also guard the wire contract.
 
-use berry_client_core::*;
+use berry_client_kernel::*;
 use berry_protocol::{BerryEvent, EventCursor, GoalStatus, StreamKind, ToolStatus};
 use serde_json::{Value, json};
 

@@ -82,9 +82,9 @@ jobs:
             # --no-fail-fast. The only #[ignore] is the manual live Web Push test.
             - name: check.sh (secrets + migrations + architecture + fmt + schema + clippy + workspace tests with MySQL)
               run: bash rust/scripts/check.sh
-            - name: wasm32 compile & D10 size budget gate (berry-client-core + berry-client-wasm)
+            - name: wasm32 compile & D10 size budget gate (berry-client-kernel + berry-client-wasm)
               run: |
-                  cd rust && cargo check --locked --target wasm32-unknown-unknown -p berry-domain -p berry-client-core -p berry-client-wasm
+                  cd rust && cargo check --locked --target wasm32-unknown-unknown -p berry-domain -p berry-client-kernel -p berry-client-wasm
                   cd ..
                   bash rust/scripts/build-wasm-pkg.sh --ensure
                   bash rust/scripts/check-wasm-fresh.sh

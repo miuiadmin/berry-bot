@@ -3,7 +3,8 @@ resolver = "3"
 members = [
     "crates/berry-bot",
     "crates/berry-cli",
-    "crates/berry-client-core",
+    "crates/berry-client-kernel",
+    "crates/berry-client-native",
     "crates/berry-client-uniffi",
     "crates/berry-client-wasm",
     "crates/berry-domain",
@@ -22,7 +23,8 @@ members = [
 default-members = [
     "crates/berry-bot",
     "crates/berry-cli",
-    "crates/berry-client-core",
+    "crates/berry-client-kernel",
+    "crates/berry-client-native",
     "crates/berry-client-uniffi",
     "crates/berry-client-wasm",
     "crates/berry-domain",

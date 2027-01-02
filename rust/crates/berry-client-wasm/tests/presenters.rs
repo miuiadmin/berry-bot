@@ -280,14 +280,14 @@ fn wasm_shared_presenter_json_entrypoints_validate_inputs() {
     // Sidebar view JSON.
     let rows = json!([{"id": "a", "title": "Alpha", "active": true}]).to_string();
     let sidebar: Value = serde_json::from_str(
-        &berry_client_core::presenters::api::sidebar_view_json(&rows, None).unwrap(),
+        &berry_client_kernel::presenters::api::sidebar_view_json(&rows, None).unwrap(),
     )
     .unwrap();
     assert_eq!(sidebar["rows"][0]["id"], "a");
 
     // DeepLink routing JSON.
     let route: Value = serde_json::from_str(
-        &berry_client_core::presenters::api::push_route_json(
+        &berry_client_kernel::presenters::api::push_route_json(
             "/sessions/s9?requestId=r1",
             None,
             None,
@@ -300,6 +300,6 @@ fn wasm_shared_presenter_json_entrypoints_validate_inputs() {
     assert_eq!(route["requestId"], "r1");
 
     // Invalid input produces an error string, never a panic.
-    assert!(berry_client_core::presenters::api::timeline_model_json("not json", None).is_err());
-    assert!(berry_client_core::presenters::api::sidebar_view_json("{}", None).is_err());
+    assert!(berry_client_kernel::presenters::api::timeline_model_json("not json", None).is_err());
+    assert!(berry_client_kernel::presenters::api::sidebar_view_json("{}", None).is_err());
 }

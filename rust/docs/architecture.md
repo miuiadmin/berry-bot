@@ -12,10 +12,10 @@
 | **Berry Bot**（统一产品/二进制） | `berry-bot`（单一可执行文件；`2.2-W0-12` 迁移中） | 整个产品的唯一安装入口：子命令 `hub`（Berry Core 服务端）、`runtime`（本机运行时）、CLI 子命令、`import`、`shim`、`upgrade`/`doctor`；一个 BuildStamp、一套安装/升级/签名身份。 |
 | **Berry Bot Runtime**（原 Runner） | `berry-bot runtime`（crate 计划名 `berry-bot-runtime`） | 每台机器一个的机器级常驻运行时（Owner 2027-01-02 定名，不再使用 “runner”）：一次启动，无运行目录限制；连接 Berry Core、托管 AI Agent 子进程、把原生事件归一为 `BerryEvent`、内置模型网关、工具 socket/终端 PTY、文件访问、本机心跳与升级。旧 `berry-runner` / `BERRY_RUNNER_*` / `runner.*` / `/ws/v1/runner` 仅作 `2.2-W0-12` 迁移期兼容别名，收尾清零。 |
 | **Berry Core**（服务端） | `berry-bot hub`（原 `berry-hub` crate） | 中心服务端：REST `/api/v1/*`、WS（client / runtime / terminal）、SSE、鉴权与 namespace 隔离、事件日志与投影、命令路由、模型目录、出站通知等。 |
-| **Berry Core client core**（客户端核心） | `berry-client-core`（crate） | 三端共享客户端核心：事件状态机、`ClientSnapshot` / `SessionView`、REST / WS / SSE 连接、重连与游标恢复、outbox、存储抽象（native `SqliteStorage`）。经 wasm（旧 `web/` 壳改造接入）或 UniFFI（旧 `android/`、`ios/` 壳后续改造）暴露给前端壳；`web-next/`、`android-next/`、`ios-next/` 仅原型验证用 |
+| **Berry Core client core**（客户端核心） | `berry-client-kernel`（crate） | 三端共享客户端核心：事件状态机、`ClientSnapshot` / `SessionView`、REST / WS / SSE 连接、重连与游标恢复、outbox、存储抽象（native `SqliteStorage`）。经 wasm（旧 `web/` 壳改造接入）或 UniFFI（旧 `android/`、`ios/` 壳后续改造）暴露给前端壳；`web-next/`、`android-next/`、`ios-next/` 仅原型验证用 |
 | **AI Agent** | 被 `berry-bot runtime` 拉起的 agent CLI | Claude Code、Codex、Pi 以及 DSH / Cursor / OpenCode / Kimi / Hermes / Grok / ZCode / Copilot / agy 等 ACP flavor。**一个 Berry Agent 可管理多个 AI Agent**。 |
 | **Device / Machine** | `machineId` / MySQL `machines` 表 | 注册到 Berry Core 的一台运行 Berry Agent 的机器；代码与协议名固定为 `machine`，产品语义可称设备。 |
-| **客户端（client）** | 协议 client 端点 | **旧前端壳（保留 UI，数据层改造）**：旧 `web/`（React）+ `berry-client-core` via wasm；旧 `android/`、`ios/` 后续接 UniFFI。`web-next/`、`android-next/`、`ios-next/` 仅原型，非产品不部署。走 REST + WS `/ws/v1/client` + SSE。 |
+| **客户端（client）** | 协议 client 端点 | **旧前端壳（保留 UI，数据层改造）**：旧 `web/`（React）+ `berry-client-kernel` via wasm；旧 `android/`、`ios/` 后续接 UniFFI。`web-next/`、`android-next/`、`ios-next/` 仅原型，非产品不部署。走 REST + WS `/ws/v1/client` + SSE。 |
 
 > **命名约定（Owner 2027-01-02 定名，取代 2026-12-29「内部不改名」旧约定）**：产品与唯一可执行文件统一为 **Berry Bot / `berry-bot`**；原 runner 角色正式改名 **Berry Bot Runtime**（命令 `berry-bot runtime`），**不再使用 “runner” 作为产品/二进制/进程/服务名**。更深层的概念/模块用 `runtime` 描述（`runtime.*`、`/ws/v1/runtime`、`BERRY_RUNTIME_*`、crate `berry-bot-runtime`）；`runner.*`、`BERRY_RUNNER_*`、`/ws/v1/runner`、`berry-runner` / `berry-hub` 独立产物只允许在 `2.2-W0-12` 迁移窗内作双名兼容，收尾物理清零。Hub 服务端为 `berry-bot hub`（crate `berry-hub` 可保留内部名），MySQL 表名 `machine` 不改。
 
@@ -33,12 +33,13 @@
 | `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0038`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks` / 工具记录 `session_tool_records` 0033 / 轮次计数 0034 / Checkpoint 基线 `session_checkpoints` 0035 / `call_id` 加宽 0036 / `session_events.schema_version` 持久化 0037 / 模型网关治理 `model_usage_daily`+`model_budgets` 0038）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`；迁移编号唯一/只增不改由 `check-migrations.sh` 守门。 |
 | `berry-hub` | 服务端库（入口 `berry-bot hub`，旧 `berry-hub` 别名保留迁移） | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runtime` `/ws/v1/terminal`（旧 `/ws/v1/runner` 迁移别名）、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
 | `berry-runner` | Berry Bot Runtime 库（入口 `berry-bot runtime`，旧 `berry-runner` 别名保留迁移）+ 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）——四适配器位于 `src/adapters/{claude,codex,acp,pi}/`，共用基座在 `src/kit/`（A6 守门）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
-| `berry-client-core` | 客户端核心库 | 平台无关：完整 `BerryClient`（REST / WS 重连心跳 / 订阅游标 / 快照同步与自动 resync / outbox / `ClientStorage`）与事件状态机 `apply_event`、`ClientSnapshot` / `SessionView`；native 用 SQLite 存储，wasm32 用浏览器 fetch/WebSocket + localStorage（K2 已全量运行在 wasm32，见 §3.11）。 |
-| `berry-client-wasm` | wasm-bindgen 封装 | `BerryClientWasm`（约 21 个 web 桥用到的方法：连接/订阅/发送/视图/快照/存储等）→ `pkg/` 供旧 `web/` 壳经 `web/src/core-bridge/` 接入；同时保留旧 `BerryCoreWasm` 兼容导出（后续可删）。pkg ~3.74MB raw / ~644KB gzip。 |
-| `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供旧 `android/`/`ios/` 后续改造（当前暂停）；`ClientNotification` 含 `event/sessions_changed/bots_changed/scope_subscribed` 等变体映射。 |
+| `berry-client-kernel` | 客户端内核库（双层上层，Wasm+UniFFI 共用） | 平台无关：完整 `BerryClient`（REST / WS 重连心跳 / 订阅游标 / 快照同步与自动 resync / outbox / `ClientStorage`）、事件状态机 `apply_event`、`ClientSnapshot` / `SessionView`，以及 W1-07 六大 Presenter 的内核侧（`TimelineRenderModel` + 强类型 `TimelinePatch`、`SidebarViewModel`、`ComposerCapabilityModel`、`InteractionPresenter`、`DraftsOutboxPresenter`/`TurnView`/`PromptWaitView`、`DeepLinkRoute` 路由）；wasm32 用浏览器 fetch/WebSocket + localStorage（K2 已全量运行在 wasm32，见 §3.11）。A1 禁止依赖 native/rusqlite/服务器 crate。 |
+| `berry-client-native` | 客户端原生层（仅原生，不进 Wasm） | 承接 `SqliteStorage`（rusqlite bundled）、`PushDecoder`（`berry-push-v1` E2E 解密）、`TerminalClient`（PTY `/ws/v1/terminal`）与原生 HTTP SSE 客户端等仅在原生编译的能力；依赖 `berry-client-kernel`，`berry-client-wasm` 不得依赖本 crate（W1-07 双层门禁）。 |
+| `berry-client-wasm` | wasm-bindgen 封装 | `BerryClientWasm`（连接/订阅/发送/视图/快照/存储 + W1-07 `timelineModelJson`/`interactionJson`/`composerJson`/`draftsOutboxJson`/`turnViewJson`）、`TimelinePresenterWasm`（增量 `TimelinePatch` 流）、`sidebarViewJson`/`pushRouteJson` → `pkg/` 供旧 `web/` 壳经 `web/src/core-bridge/` 接入；W1-07 终态 pkg ~1.73MB raw / gzip-9 ≤ 520 KiB（`check-wasm-size.sh` + `check-wasm-symbols.sh` 门禁）。 |
+| `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）、强类型 `TimelinePresenterFfi`/`TimelinePatchFfi` 与原生层 `SqliteStorage`/`TerminalClient`/`PushDecoder` → `generated/{kotlin,swift}` 供旧 `android/`/`ios/` 后续改造（当前暂停）；`ClientNotification` 含 `event/sessions_changed/bots_changed/scope_subscribed` 等变体映射。 |
 | `berry-importer` | 迁移 / 导入 bin | 旧 Berry SQLite（三家族消息解码成 `BerryEvent` `origin:replay`，未知 raw 兜底）与 Claude / Codex / OpenCode / Pi / Cursor 本地会话导入；`--dry-run` 只读统计；幂等重跑。 |
 | `berry-probe` | 网关探测库 | 问一个网关「这把 key 通不通、有哪些模型」：模型列表（各协议、兼容后缀回退）与单 token 请求；hub（持 key）与 runner（持本机 key）共用。只返回结论，不返回 key 与响应体。 |
-| `berry-testkit` | 开发期测试基座（dev-only） | 确定性 `FakeClock`、事件流故障注入 `FaultControl`（drop/duplicate/swap/move/seq-gap/strip-cursor）、以及唯一 golden trace 夹具与 `GoldenSummary`——`berry-domain` / `berry-store` / `berry-client-core` / `berry-client-wasm` 必须收敛到同一终态。仅允许 `[dev-dependencies]` 引用（A5 守门）。 |
+| `berry-testkit` | 开发期测试基座（dev-only） | 确定性 `FakeClock`、事件流故障注入 `FaultControl`（drop/duplicate/swap/move/seq-gap/strip-cursor）、以及唯一 golden trace 夹具与 `GoldenSummary`——`berry-domain` / `berry-store` / `berry-client-kernel` / `berry-client-wasm` 必须收敛到同一终态。仅允许 `[dev-dependencies]` 引用（A5 守门）。 |
 | `berry-e2e` | 进程级 e2e 测试 | 拉起真实 `berry-hub` + 真实 `berry-runner`（驱动 mock ACP agent）+ 真实 WS/REST 客户端；临时 MySQL 库（`BERRY_TEST_MYSQL_URL` 未设则 skip）。 |
 
 依赖方向（无环）：
@@ -48,10 +49,10 @@ berry-protocol（含 tool_semantics：tool_reading / merge_tool_record / close_t
   ├─► berry-store ──► berry-hub ◄──┐
   │       └───────► berry-importer │
   ├─► berry-runner ────────────────┤
-  └─► berry-client-core            │
+  └─► berry-client-kernel            │
           │                 berry-probe（依赖 berry-protocol）
           ├─► berry-client-wasm
-          └─► berry-client-uniffi
+          └─► berry-client-native ──► berry-client-uniffi（同时依赖 kernel）
 
 berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / runner / mock 二进制）
 ```
@@ -87,7 +88,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
                    │  旧 web/ (wasm) · 旧 android/ · 旧 ios/       │
                    │  （web-next/android-next/ios-next 仅原型）     │
                    └───────────────┬──────────────────────────────┘
-                                   │ 调用 berry-client-core
+                                   │ 调用 berry-client-kernel
                                    │ REST /api/v1/*  +  WS /ws/v1/client  +  SSE 降级
                                    │ (终端另有 WS /ws/v1/terminal)
                  ┌─────────────────▼─────────────────────────────┐
@@ -212,7 +213,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 ### 3.11 客户端内核 K2：BerryClient 进 wasm（12-29）
 
-- **结构**：`berry-client-core` 的完整 `BerryClient`（REST/Ws/SSE、重连+心跳、订阅游标、快照同步与自动 resync、outbox、storage trait）已能跑在 wasm32（`runtime.rs`、`ws_browser.rs`、`rest.rs` 浏览器 fetch、`BrowserLocalStorage`）；`berry-client-wasm` 导出 `BerryClientWasm`（web 实际使用的约 21 个方法，`pkg` ~3.74MB raw / ~644KB gzip）；`web/src/core-bridge/` 退为薄适配（I/O 垫片 + 旧组件视图适配）；`berry-client-uniffi` 映射同一 `ClientNotification`（`event`/`sessions_changed`/`bots_changed`/`scope_subscribed`）。
+- **结构**：`berry-client-kernel` 的完整 `BerryClient`（REST/Ws/SSE、重连+心跳、订阅游标、快照同步与自动 resync、outbox、storage trait）已能跑在 wasm32（`runtime.rs`、`ws_browser.rs`、`rest.rs` 浏览器 fetch、`BrowserLocalStorage`）；`berry-client-wasm` 导出 `BerryClientWasm`（web 实际使用的方法 + 六个 Presenter 视图，`pkg` ~1.73MB raw / ~521KB gzip，W1-07 终态 ≤520 KiB）；`web/src/core-bridge/` 退为薄适配（I/O 垫片 + 旧组件视图适配）；`berry-client-uniffi` 映射同一 `ClientNotification`（`event`/`sessions_changed`/`bots_changed`/`scope_subscribed`）。
 - **持久化现状**：wasm localStorage 只写不读（session 存了但 `load` 未接线；outbox 真实路径仍是壳 `web/src/lib/sendOutbox.ts`），750ms 合并写 + `pagehide` 同步 flush + 单会话 >2MB 不落盘。K2-3 去留见 2.0 架构计划 D9。
 - **已知待修（P1/P2）**：每事件整会话深克隆 + 持久化再克隆；wasm fetch 无超时/AbortSignal/`cache:'no-store'`；自动 resync 在单条 WS 读循环内 await 快照；每帧 `HubFrame` 序列化；心跳 select 泄漏 JS timer + 非单调 `Date.now`；订阅跟踪泄漏；`inSnapshotCall` 全局抑制与 `needs_resync` 过滤；缺 wasm32 门禁。详见 2.0 架构计划 W5-5 / `k2k3-1..15`。
 - `?core=old` 旧桥保留；`web-next/` 等仍非产品。

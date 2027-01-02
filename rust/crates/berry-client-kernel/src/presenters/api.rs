@@ -21,8 +21,8 @@ use crate::view::SessionView;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::{
-    ComposerCapabilityModel, DraftsOutboxPresenter, InteractionPresenter, PushDecoder,
-    TimelinePatch, TimelineRenderModel, TurnView,
+    ComposerCapabilityModel, DraftsOutboxPresenter, InteractionPresenter, TimelinePatch,
+    TimelineRenderModel, TurnView,
 };
 use super::{SidebarParams, SidebarSessionRow, SidebarViewModel, TimelineChange, route_deep_link};
 
@@ -132,17 +132,6 @@ pub fn drafts_outbox_json(
 pub fn turn_view_json(session_view_json: &str, now: Option<i64>) -> Result<String, String> {
     let view: SessionView = parse_json(session_view_json, "SessionView")?;
     encode(&TurnView::from_view(&view, now))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-/// Decode a `berry-push-v1` envelope (Base64 key + Base64 envelope) and
-/// resolve its DeepLink route: `{payload, route}`.
-pub fn push_decode_json(key_base64: &str, envelope_base64: &str) -> Result<String, String> {
-    let decoder = PushDecoder::from_base64(key_base64).map_err(|err| err.to_string())?;
-    let decoded = decoder
-        .decode(envelope_base64)
-        .map_err(|err| err.to_string())?;
-    encode(&decoded)
 }
 
 /// Route a DeepLink URL (with optional session/request fallbacks).

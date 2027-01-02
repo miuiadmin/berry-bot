@@ -54,4 +54,4 @@ serde_yaml = "0.9"
 [dev-dependencies]
 axum.workspace = true
 # The reader of what the adapters say of a stream's place (tests/stream_contract.rs).
-berry-client-core = { path = "../berry-client-core" }
+berry-client-kernel = { path = "../berry-client-kernel" }

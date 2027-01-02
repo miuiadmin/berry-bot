@@ -1,5 +1,5 @@
 //! Wave 1 golden trace: the zero-I/O domain kernel is the reference fold that
-//! berry-store, berry-client-core and berry-client-wasm must converge to.
+//! berry-store, berry-client-kernel and berry-client-wasm must converge to.
 
 use berry_domain::SessionCheckpoint;
 use berry_testkit::{

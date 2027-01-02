@@ -28,11 +28,11 @@ use berry_protocol::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::ClientError;
-use crate::frame::{HubFrame, reconnect_delay, ws_url_with_ticket};
-use crate::rest::RestClient;
-use crate::runtime::{self, MaybeSendSync, TaskHandle};
-use crate::ws::{WsSender, connect_split_with_token};
+use berry_client_kernel::error::ClientError;
+use berry_client_kernel::frame::{HubFrame, reconnect_delay, ws_url_with_ticket};
+use berry_client_kernel::rest::RestClient;
+use berry_client_kernel::runtime::{self, MaybeSendSync, TaskHandle};
+use berry_client_kernel::{WsSender, connect_split_with_token};
 
 /// Clear scrollback (`3J`), the screen (`2J`) and home the cursor (`H`); sent
 /// as an output event right after a reattached `ready` so the hub's replay

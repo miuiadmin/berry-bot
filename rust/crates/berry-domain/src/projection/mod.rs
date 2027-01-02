@@ -2,7 +2,7 @@
 //!
 //! `SessionProjection::apply_event` folds all 78 [`BerryEventPayload`]
 //! variants (unknown/future payloads are safe no-ops) into one canonical
-//! state. `berry-store` persists this projection, `berry-client-core` embeds
+//! state. `berry-store` persists this projection, `berry-client-kernel` embeds
 //! it as the shared state source plus client-only timeline/resolution fields,
 //! and `berry-client-wasm` exposes the same state through the client core.
 

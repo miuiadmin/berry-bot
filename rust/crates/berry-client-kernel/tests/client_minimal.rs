@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use berry_client_core::*;
+use berry_client_kernel::*;
 use berry_protocol::{BerryEvent, EventCursor};
 use serde_json::json;
 

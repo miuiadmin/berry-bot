@@ -9,7 +9,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-berry-client-core = { path = "../berry-client-core" }
+berry-client-kernel = { path = "../berry-client-kernel" }
 berry-protocol = { path = "../berry-protocol" }
 serde = { workspace = true }
 serde_json = { workspace = true }

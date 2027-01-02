@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use berry_client_core::presenters::TimelinePatchOp;
+use berry_client_kernel::presenters::TimelinePatchOp;
 
 use crate::{ClientFfiError, parse_json, semantic_error};
 
@@ -16,7 +16,7 @@ use crate::{ClientFfiError, parse_json, semantic_error};
 /// Presenter contract version shared by Web/Android/iOS.
 #[uniffi::export]
 pub fn presenter_contract_version() -> u32 {
-    berry_client_core::presenters::PRESENTER_CONTRACT_VERSION
+    berry_client_kernel::presenters::PRESENTER_CONTRACT_VERSION
 }
 
 /// Full `TimelineRenderModel` JSON for a `SessionView` JSON.
@@ -25,7 +25,7 @@ pub fn presenter_timeline_model_json(
     session_view_json: String,
     max_rows: Option<u32>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::timeline_model_json(
+    berry_client_kernel::presenters::api::timeline_model_json(
         &session_view_json,
         max_rows.map(|rows| rows as usize),
     )
@@ -38,7 +38,7 @@ pub fn presenter_sidebar_json(
     rows_json: String,
     params_json: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::sidebar_view_json(&rows_json, params_json.as_deref())
+    berry_client_kernel::presenters::api::sidebar_view_json(&rows_json, params_json.as_deref())
         .map_err(semantic_error)
 }
 
@@ -50,7 +50,7 @@ pub fn presenter_composer_json(
     models_json: Option<String>,
     capabilities_json: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::composer_view_json(
+    berry_client_kernel::presenters::api::composer_view_json(
         &session_view_json,
         models_json.as_deref(),
         capabilities_json.as_deref(),
@@ -61,7 +61,7 @@ pub fn presenter_composer_json(
 /// `InteractionPresenter` JSON from a `SessionView`.
 #[uniffi::export]
 pub fn presenter_interaction_json(session_view_json: String) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::interaction_view_json(&session_view_json)
+    berry_client_kernel::presenters::api::interaction_view_json(&session_view_json)
         .map_err(semantic_error)
 }
 
@@ -73,7 +73,7 @@ pub fn presenter_drafts_outbox_json(
     outbox_json: Option<String>,
     now: Option<i64>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::drafts_outbox_json(
+    berry_client_kernel::presenters::api::drafts_outbox_json(
         &session_view_json,
         drafts_json.as_deref(),
         outbox_json.as_deref(),
@@ -88,7 +88,7 @@ pub fn presenter_turn_view_json(
     session_view_json: String,
     now: Option<i64>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::turn_view_json(&session_view_json, now)
+    berry_client_kernel::presenters::api::turn_view_json(&session_view_json, now)
         .map_err(semantic_error)
 }
 
@@ -98,8 +98,7 @@ pub fn presenter_push_decode_json(
     key_base64: String,
     envelope_base64: String,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::push_decode_json(&key_base64, &envelope_base64)
-        .map_err(semantic_error)
+    berry_client_native::push_decode_json(&key_base64, &envelope_base64).map_err(semantic_error)
 }
 
 /// Route a DeepLink URL (optional session/request fallbacks).
@@ -109,7 +108,7 @@ pub fn presenter_push_route_json(
     session_id: Option<String>,
     request_id: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::presenters::api::push_route_json(
+    berry_client_kernel::presenters::api::push_route_json(
         &url,
         session_id.as_deref(),
         request_id.as_deref(),
@@ -177,7 +176,7 @@ fn optional_json(value: &impl serde::Serialize) -> Result<Option<String>, Client
 }
 
 fn timeline_patch_to_ffi(
-    patch: berry_client_core::presenters::TimelinePatch,
+    patch: berry_client_kernel::presenters::TimelinePatch,
 ) -> Result<TimelinePatchFfi, ClientFfiError> {
     let mut ops = Vec::with_capacity(patch.ops.len());
     for op in patch.ops {
@@ -252,7 +251,7 @@ fn timeline_patch_to_ffi(
 /// reducer step to receive a strongly-typed [`TimelinePatchFfi`].
 #[derive(uniffi::Object)]
 pub struct TimelinePresenterFfi {
-    inner: std::sync::Mutex<berry_client_core::TimelineRenderModel>,
+    inner: std::sync::Mutex<berry_client_kernel::TimelineRenderModel>,
 }
 
 #[uniffi::export]
@@ -262,9 +261,9 @@ impl TimelinePresenterFfi {
         session_view_json: String,
         max_rows: Option<u32>,
     ) -> Result<Arc<Self>, ClientFfiError> {
-        let view: berry_client_core::SessionView = parse_json(&session_view_json, "SessionView")?;
+        let view: berry_client_kernel::SessionView = parse_json(&session_view_json, "SessionView")?;
         Ok(Arc::new(Self {
-            inner: std::sync::Mutex::new(berry_client_core::TimelineRenderModel::from_view(
+            inner: std::sync::Mutex::new(berry_client_kernel::TimelineRenderModel::from_view(
                 &view,
                 max_rows.map(|rows| rows as usize),
             )),
@@ -280,7 +279,7 @@ impl TimelinePresenterFfi {
             .inner
             .lock()
             .map_err(|_| ClientFfiError::message("timeline presenter lock poisoned"))?;
-        let patch = berry_client_core::presenters::api::timeline_patch_step(
+        let patch = berry_client_kernel::presenters::api::timeline_patch_step(
             &mut model,
             &session_view_json,
             &changes_json,

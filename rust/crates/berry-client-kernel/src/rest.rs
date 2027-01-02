@@ -1368,7 +1368,7 @@ fn decode_session_value(value: Value) -> Result<SessionDto, ClientError> {
 }
 
 /// Map a non-2xx HTTP response body to [`ClientError`].
-pub(crate) fn parse_http_error(status: u16, body: &str) -> ClientError {
+pub fn parse_http_error(status: u16, body: &str) -> ClientError {
     let parsed: Option<ErrorEnvelope> = serde_json::from_str(body).ok();
     let (code, message) = match parsed {
         Some(envelope) => (

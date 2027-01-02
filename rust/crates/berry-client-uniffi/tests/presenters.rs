@@ -1,7 +1,7 @@
 //! Integration tests for the W1-07 UniFFI presenter surface and the
 //! strongly-typed `TimelinePatchFfi`.
 
-use berry_client_core::{ClientState, apply_event};
+use berry_client_kernel::{ClientState, apply_event};
 use berry_client_uniffi::{
     TimelinePatchOpFfi, TimelinePresenterFfi, presenter_composer_json, presenter_contract_version,
     presenter_drafts_outbox_json, presenter_interaction_json, presenter_push_route_json,

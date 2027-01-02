@@ -15,8 +15,8 @@ use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use berry_client_core::rest::{SessionListPage, SessionListQuery};
-use berry_client_core::*;
+use berry_client_kernel::rest::{SessionListPage, SessionListQuery};
+use berry_client_kernel::*;
 use berry_protocol::{
     AttachmentRef, BerryEvent, CreateSessionRequest, EventBatchKind, EventCursor,
     GoalCommandRequest, HubHello, PatchSessionRequest, PlanResponseRequest, SessionDto,

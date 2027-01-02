@@ -6,7 +6,7 @@
 //! * [`fault`] — event-stream fault injection (drop, duplicate, swap, seq gap)
 //!   used by the replay / dedup / cursor-order gates;
 //! * [`trace`] — the **one golden trace fixture** that berry-domain,
-//!   berry-store, berry-client-core and berry-client-wasm all fold, and the
+//!   berry-store, berry-client-kernel and berry-client-wasm all fold, and the
 //!   [`GoldenSummary`] they must converge to (Constitution G1 / G2 / G5 / G7).
 //!
 //! This crate is a development-only dependency. It must never be linked by a

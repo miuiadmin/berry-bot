@@ -14,7 +14,7 @@ use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::get;
-use berry_client_core::*;
+use berry_client_kernel::*;
 use serde_json::{Value, json};
 
 #[derive(Default)]

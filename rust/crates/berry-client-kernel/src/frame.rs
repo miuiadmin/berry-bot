@@ -202,7 +202,7 @@ pub fn parse_hub_frame(frame: &Value) -> HubFrame {
 // ---------------------------------------------------------------------------
 
 /// Percent-encode a path segment or query value (RFC 3986 unreserved kept).
-pub(crate) fn encode_component(input: &str) -> String {
+pub fn encode_component(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
         match byte {

@@ -17,7 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use berry_client_core::{ClientError, ClientState, ClientStorage, OutboxEntry, SessionState};
+use berry_client_kernel::{ClientError, ClientState, ClientStorage, OutboxEntry, SessionState};
 use wasm_bindgen::prelude::*;
 
 /// Coalescing window for localStorage writes.

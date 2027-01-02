@@ -1,9 +1,9 @@
 //! `2.2-W1-01` cross-layer reducer parity: the same 78-event-type trace must
 //! fold to the exact same shared projection in berry-domain, berry-store,
-//! berry-client-core and berry-client-wasm, and unknown events must be safe
+//! berry-client-kernel and berry-client-wasm, and unknown events must be safe
 //! no-ops.
 
-use berry_client_core::{ClientState, apply_event};
+use berry_client_kernel::{ClientState, apply_event};
 use berry_client_wasm::BerryCore;
 use berry_store::SessionStateProjection;
 use berry_testkit::{ALL_EVENTS_SESSION_ID, all_events_trace};

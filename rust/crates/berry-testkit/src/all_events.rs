@@ -2,7 +2,7 @@
 //!
 //! One deterministic current-epoch trace covering every one of the 78
 //! `BerryEventPayload` variants plus an unknown future event. Folded by
-//! `berry-domain`, `berry-store`, `berry-client-core` and
+//! `berry-domain`, `berry-store`, `berry-client-kernel` and
 //! `berry-client-wasm` — all must converge to the same projection.
 
 use berry_protocol::BerryEvent;

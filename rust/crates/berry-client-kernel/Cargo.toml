@@ -1,12 +1,12 @@
 [package]
-name = "berry-client-core"
+name = "berry-client-kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [lib]
-name = "berry_client_core"
+name = "berry_client_kernel"
 path = "src/lib.rs"
 
 [dependencies]
@@ -25,9 +25,6 @@ tokio.workspace = true
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 futures-util = { workspace = true, features = ["sink"] }
 reqwest = { workspace = true, features = ["query", "stream"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
-base64 = "0.22"
-aes-gcm = "0.11"
 
 # wasm32: the same BerryClient (state machine + transport + reconnect +
 # subscriptions + outbox) compiled for the browser. REST goes through
@@ -59,7 +56,6 @@ web-sys = { version = "0.3.108", features = [
 
 [dev-dependencies]
 berry-testkit = { path = "../berry-testkit" }
-aes-gcm = "0.11"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum.workspace = true

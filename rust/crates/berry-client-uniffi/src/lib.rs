@@ -1,6 +1,6 @@
 //! UniFFI bindings for the shared Berry Core client (Kotlin / Swift).
 //!
-//! Thin FFI shell over [`berry_client_core::BerryClient`]:
+//! Thin FFI shell over [`berry_client_kernel::BerryClient`]:
 //!
 //! - [`BerryClientConfigFfi`] (record) → `BerryClientConfig`.
 //! - [`BerryClientFfi`] (object handle) → async commands (`connect_ws`,
@@ -14,16 +14,16 @@
 //! - [`ClientFfiError`] (error enum) wraps `ClientError` as a message string.
 //!
 //! JSON payloads are plain `serde_json` strings matching `berry-protocol` /
-//! `berry-client-core` wire shapes, so adding events does not require
+//! `berry-client-kernel` wire shapes, so adding events does not require
 //! regenerating the binding surface.
 
 use std::sync::Arc;
 
-use berry_client_core::rest::SessionListQuery;
-use berry_client_core::{
-    BerryClient, BerryClientConfig, ClientError, SessionSnapshot, SnapshotState, SqliteStorage,
-    TerminalClient, TerminalConfig, TerminalEvent,
+use berry_client_kernel::rest::SessionListQuery;
+use berry_client_kernel::{
+    BerryClient, BerryClientConfig, ClientError, SessionSnapshot, SnapshotState,
 };
+use berry_client_native::{SqliteStorage, TerminalClient, TerminalConfig, TerminalEvent};
 use berry_protocol::{
     AttachmentRef, BerryEvent, GoalCommandRequest, PatchSessionRequest, PlanResponseRequest,
     SetSessionModeRequest,
@@ -730,7 +730,7 @@ impl BerryClientFfi {
         session_id: String,
         query_json: String,
     ) -> Result<String, ClientFfiError> {
-        let query: berry_client_core::rest::MessageListQuery =
+        let query: berry_client_kernel::rest::MessageListQuery =
             parse_json(&query_json, "MessageListQuery")?;
         let value = self.inner.list_messages_raw(&session_id, query).await?;
         Ok(value.to_string())
@@ -1183,7 +1183,7 @@ pub fn sort_sessions_json(
     mode: String,
     active_first: bool,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::sort_sessions_json(&sessions_json, &mode, active_first)
+    berry_client_kernel::semantics::sort_sessions_json(&sessions_json, &mode, active_first)
         .map_err(semantic_error)
 }
 
@@ -1196,7 +1196,7 @@ pub fn session_attention_json(
     manual_unread_at: Option<i64>,
     tail_followed: bool,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::session_attention_json(
+    berry_client_kernel::semantics::session_attention_json(
         &summary_json,
         last_seen_at,
         manual_unread_given,
@@ -1212,7 +1212,7 @@ pub fn session_job_state_json(
     summary_json: String,
     now: Option<i64>,
 ) -> Result<Option<String>, ClientFfiError> {
-    berry_client_core::semantics::session_job_state_json(&summary_json, now)
+    berry_client_kernel::semantics::session_job_state_json(&summary_json, now)
         .map(|state| state.map(str::to_string))
         .map_err(semantic_error)
 }
@@ -1223,7 +1223,7 @@ pub fn attached_job_claim_json(
     job_json: String,
     now: Option<i64>,
 ) -> Result<Option<String>, ClientFfiError> {
-    berry_client_core::semantics::attached_job_claim_json(&job_json, now)
+    berry_client_kernel::semantics::attached_job_claim_json(&job_json, now)
         .map(|state| state.map(str::to_string))
         .map_err(semantic_error)
 }
@@ -1231,7 +1231,7 @@ pub fn attached_job_claim_json(
 /// Every "in progress" flag of a row at `now`.
 #[uniffi::export]
 pub fn session_in_progress_json(summary_json: String, now: i64) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::session_in_progress_json(&summary_json, now)
+    berry_client_kernel::semantics::session_in_progress_json(&summary_json, now)
         .map_err(semantic_error)
 }
 
@@ -1241,7 +1241,7 @@ pub fn deduplicate_sessions_json(
     rows_json: String,
     selected: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::deduplicate_sessions_json(&rows_json, selected.as_deref())
+    berry_client_kernel::semantics::deduplicate_sessions_json(&rows_json, selected.as_deref())
         .map_err(semantic_error)
 }
 
@@ -1251,7 +1251,7 @@ pub fn prepare_sidebar_sessions_json(
     rows_json: String,
     selected: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::prepare_sidebar_sessions_json(&rows_json, selected.as_deref())
+    berry_client_kernel::semantics::prepare_sidebar_sessions_json(&rows_json, selected.as_deref())
         .map_err(semantic_error)
 }
 
@@ -1262,7 +1262,7 @@ pub fn filter_sessions_status_json(
     status: String,
     selected: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::filter_sessions_status_json(
+    berry_client_kernel::semantics::filter_sessions_status_json(
         &rows_json,
         &status,
         selected.as_deref(),
@@ -1276,14 +1276,14 @@ pub fn filter_working_sessions_json(
     rows_json: String,
     selected: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::filter_working_sessions_json(&rows_json, selected.as_deref())
+    berry_client_kernel::semantics::filter_working_sessions_json(&rows_json, selected.as_deref())
         .map_err(semantic_error)
 }
 
 /// A row's duplicate key (`None` when it has none).
 #[uniffi::export]
 pub fn session_dedup_key_json(row_json: String) -> Result<Option<String>, ClientFfiError> {
-    berry_client_core::semantics::session_dedup_key_json(&row_json).map_err(semantic_error)
+    berry_client_kernel::semantics::session_dedup_key_json(&row_json).map_err(semantic_error)
 }
 
 /// Whether the sidebar shows the row.
@@ -1292,14 +1292,14 @@ pub fn session_should_show_json(
     row_json: String,
     selected: Option<String>,
 ) -> Result<bool, ClientFfiError> {
-    berry_client_core::semantics::session_should_show_json(&row_json, selected.as_deref())
+    berry_client_kernel::semantics::session_should_show_json(&row_json, selected.as_deref())
         .map_err(semantic_error)
 }
 
 /// Whether the row is an inactive empty draft stub.
 #[uniffi::export]
 pub fn session_is_stub_json(row_json: String) -> Result<bool, ClientFfiError> {
-    berry_client_core::semantics::session_is_stub_json(&row_json).map_err(semantic_error)
+    berry_client_kernel::semantics::session_is_stub_json(&row_json).map_err(semantic_error)
 }
 
 /// Session-list search relevance index (`{matchedIds, scores}`) as JSON.
@@ -1308,7 +1308,7 @@ pub fn session_search_index_json(
     rows_json: String,
     query: String,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::session_search_index_json(&rows_json, &query)
+    berry_client_kernel::semantics::session_search_index_json(&rows_json, &query)
         .map_err(semantic_error)
 }
 
@@ -1318,7 +1318,7 @@ pub fn session_search_matches_json(
     row_json: String,
     query: String,
 ) -> Result<bool, ClientFfiError> {
-    berry_client_core::semantics::session_search_matches_json(&row_json, &query)
+    berry_client_kernel::semantics::session_search_matches_json(&row_json, &query)
         .map_err(semantic_error)
 }
 
@@ -1331,7 +1331,7 @@ pub fn group_sessions_json(
     archiving_json: String,
     reopening_json: String,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::group_sessions_json(
+    berry_client_kernel::semantics::group_sessions_json(
         &rows_json,
         &sort,
         active_first,
@@ -1344,7 +1344,8 @@ pub fn group_sessions_json(
 /// Machine groups (in order) from directory groups as JSON.
 #[uniffi::export]
 pub fn group_session_machines_json(groups_json: String) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::group_session_machines_json(&groups_json).map_err(semantic_error)
+    berry_client_kernel::semantics::group_session_machines_json(&groups_json)
+        .map_err(semantic_error)
 }
 
 /// The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
@@ -1354,7 +1355,7 @@ pub fn bucket_running_sessions_json(
     mode: String,
     now: i64,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::semantics::bucket_running_sessions_json(&rows_json, &mode, now)
+    berry_client_kernel::semantics::bucket_running_sessions_json(&rows_json, &mode, now)
         .map_err(semantic_error)
 }
 
@@ -1364,7 +1365,7 @@ pub fn merge_read_state_json(
     current_json: Option<String>,
     incoming_json: String,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::read_state::merge_read_state_json(current_json.as_deref(), &incoming_json)
+    berry_client_kernel::read_state::merge_read_state_json(current_json.as_deref(), &incoming_json)
         .map_err(semantic_error)
 }
 
@@ -1374,8 +1375,11 @@ pub fn read_state_effective_json(
     server_json: String,
     pending_json: Option<String>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::read_state::read_state_effective_json(&server_json, pending_json.as_deref())
-        .map_err(semantic_error)
+    berry_client_kernel::read_state::read_state_effective_json(
+        &server_json,
+        pending_json.as_deref(),
+    )
+    .map_err(semantic_error)
 }
 
 /// A queued read-state intent rebased on an acknowledged state of an
@@ -1386,7 +1390,7 @@ pub fn rebase_queued_read_intent_json(
     in_flight_json: String,
     response_json: String,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::read_state::rebase_queued_intent_json(
+    berry_client_kernel::read_state::rebase_queued_intent_json(
         &queued_json,
         &in_flight_json,
         &response_json,
@@ -1403,7 +1407,7 @@ pub fn read_intent_after_conflict_json(
     restore_json: Option<String>,
     attempts: u32,
 ) -> Result<Option<String>, ClientFfiError> {
-    berry_client_core::read_state::read_intent_after_conflict_json(
+    berry_client_kernel::read_state::read_intent_after_conflict_json(
         &rejected_json,
         &authoritative_json,
         restore_json.as_deref(),
@@ -1419,7 +1423,7 @@ pub fn ack_read_state_json(
     read_revision: i64,
     expected_version: Option<i64>,
 ) -> Result<String, ClientFfiError> {
-    berry_client_core::read_state::ack_read_state_json(
+    berry_client_kernel::read_state::ack_read_state_json(
         &current_json,
         read_revision as f64,
         expected_version.map(|value| value as f64),
@@ -1436,7 +1440,7 @@ use helpers::{cursor_from, empty_to_none, notification_parts};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use berry_client_core::ClientNotification;
+    use berry_client_kernel::ClientNotification;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

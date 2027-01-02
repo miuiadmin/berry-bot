@@ -1,5 +1,5 @@
-use berry_client_core::snapshot_state::SnapshotState;
-use berry_client_core::state::{ClientState, apply_event};
+use berry_client_kernel::snapshot_state::SnapshotState;
+use berry_client_kernel::state::{ClientState, apply_event};
 use berry_protocol::{BerryEvent, EventCursor};
 use serde_json::{Value, json};
 

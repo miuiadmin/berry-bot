@@ -17,7 +17,7 @@ use axum::http::HeaderMap;
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use berry_client_core::*;
+use berry_client_kernel::*;
 use berry_protocol::EventCursor;
 use futures_util::StreamExt;
 use serde_json::{Value, json};

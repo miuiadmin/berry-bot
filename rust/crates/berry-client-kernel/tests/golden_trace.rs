@@ -2,7 +2,7 @@
 //! converge to the same state as the domain kernel, the store projection and
 //! the wasm binding (Constitution G1 / G2 / G5).
 
-use berry_client_core::{ClientState, StateChange, apply_event};
+use berry_client_kernel::{ClientState, StateChange, apply_event};
 use berry_protocol::ToolStatus;
 use berry_testkit::{GoldenSummary, golden_summary, golden_trace};
 

@@ -40,7 +40,7 @@
 //! The `outbox` table carries the four core columns (`client_message_id`,
 //! `session_id`, `text`, `created_at`) plus nullable/default bookkeeping
 //! columns (`attempts`, `last_error`, `command_id`) so a full
-//! [`crate::OutboxEntry`] survives a restart. Saves replace the whole table
+//! [`berry_client_kernel::OutboxEntry`] survives a restart. Saves replace the whole table
 //! inside one transaction (`save_outbox` is a best-effort snapshot write;
 //! errors are logged, never propagated).
 
@@ -51,10 +51,9 @@ use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::client::OutboxEntry;
-use crate::error::ClientError;
-use crate::state::{ClientState, SessionState, now_ms};
-use crate::storage::ClientStorage;
+use berry_client_kernel::{
+    ClientError, ClientState, ClientStorage, OutboxEntry, SessionState, now_ms,
+};
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS kv_state (

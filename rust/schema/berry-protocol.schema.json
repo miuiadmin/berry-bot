@@ -1614,7 +1614,6 @@
                   "type": "integer"
                 },
                 "revision": {
-                  "default": null,
                   "format": "uint64",
                   "minimum": 0,
                   "type": [
@@ -3742,21 +3741,18 @@
         "EventSource": {
           "properties": {
             "agent": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "agentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "attempt": {
-              "default": null,
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -3765,7 +3761,6 @@
               ]
             },
             "backend": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -3776,7 +3771,6 @@
               "default": "system"
             },
             "model": {
-              "default": null,
               "description": "Model the event ran with, when the native frame names one.",
               "type": [
                 "string",
@@ -3784,28 +3778,24 @@
               ]
             },
             "nativeItemId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeSessionId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeTurnId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeType": {
-              "default": null,
               "description": "Native frame/event name that produced this event (e.g. `system/init`,\n`item/completed`, `session/update:tool_call`). Diagnostic + provenance;\nnever required to interpret the payload.",
               "type": [
                 "string",
@@ -3813,14 +3803,12 @@
               ]
             },
             "parentAgentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "phase": {
-              "default": null,
               "description": "Sub-kind phase carried by the native item (Codex agentMessage\n`commentary` / `final_answer` / `partial_answer`, ...).",
               "type": [
                 "string",
@@ -3828,14 +3816,12 @@
               ]
             },
             "producerKind": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "provider": {
-              "default": null,
               "description": "Upstream provider/gateway label when known.",
               "type": [
                 "string",
@@ -6352,14 +6338,12 @@
           "default": "transcript"
         },
         "correlationId": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "epoch": {
-          "default": null,
           "format": "int64",
           "type": [
             "integer",
@@ -6370,7 +6354,6 @@
           "type": "string"
         },
         "ingestedAt": {
-          "default": null,
           "format": "int64",
           "type": [
             "integer",
@@ -6385,11 +6368,9 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "parentEventId": {
-          "default": null,
           "type": [
             "string",
             "null"
@@ -6406,7 +6387,6 @@
           "type": "integer"
         },
         "seq": {
-          "default": null,
           "format": "int64",
           "type": [
             "integer",
@@ -6419,24 +6399,10 @@
         "source": {
           "$ref": "#/$defs/EventSource",
           "default": {
-            "agent": null,
-            "agentId": null,
-            "attempt": null,
-            "backend": null,
-            "kind": "system",
-            "model": null,
-            "nativeItemId": null,
-            "nativeSessionId": null,
-            "nativeTurnId": null,
-            "nativeType": null,
-            "parentAgentId": null,
-            "phase": null,
-            "producerKind": null,
-            "provider": null
+            "kind": "system"
           }
         },
         "sourceSeq": {
-          "default": null,
           "format": "int64",
           "type": [
             "integer",
@@ -6449,7 +6415,6 @@
           "type": "integer"
         },
         "turnId": {
-          "default": null,
           "type": [
             "string",
             "null"
@@ -9914,7 +9879,6 @@
               "type": "integer"
             },
             "revision": {
-              "default": null,
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -15856,14 +15820,12 @@
               "default": "transcript"
             },
             "correlationId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "epoch": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -15874,7 +15836,6 @@
               "type": "string"
             },
             "ingestedAt": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -15889,11 +15850,9 @@
                 {
                   "type": "null"
                 }
-              ],
-              "default": null
+              ]
             },
             "parentEventId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -15910,7 +15869,6 @@
               "type": "integer"
             },
             "seq": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -15923,24 +15881,10 @@
             "source": {
               "$ref": "#/$defs/EventSource",
               "default": {
-                "agent": null,
-                "agentId": null,
-                "attempt": null,
-                "backend": null,
-                "kind": "system",
-                "model": null,
-                "nativeItemId": null,
-                "nativeSessionId": null,
-                "nativeTurnId": null,
-                "nativeType": null,
-                "parentAgentId": null,
-                "phase": null,
-                "producerKind": null,
-                "provider": null
+                "kind": "system"
               }
             },
             "sourceSeq": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -15953,7 +15897,6 @@
               "type": "integer"
             },
             "turnId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -16423,7 +16366,6 @@
                   "type": "integer"
                 },
                 "revision": {
-                  "default": null,
                   "format": "uint64",
                   "minimum": 0,
                   "type": [
@@ -18576,21 +18518,18 @@
         "EventSource": {
           "properties": {
             "agent": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "agentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "attempt": {
-              "default": null,
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -18599,7 +18538,6 @@
               ]
             },
             "backend": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -18610,7 +18548,6 @@
               "default": "system"
             },
             "model": {
-              "default": null,
               "description": "Model the event ran with, when the native frame names one.",
               "type": [
                 "string",
@@ -18618,28 +18555,24 @@
               ]
             },
             "nativeItemId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeSessionId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeTurnId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeType": {
-              "default": null,
               "description": "Native frame/event name that produced this event (e.g. `system/init`,\n`item/completed`, `session/update:tool_call`). Diagnostic + provenance;\nnever required to interpret the payload.",
               "type": [
                 "string",
@@ -18647,14 +18580,12 @@
               ]
             },
             "parentAgentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "phase": {
-              "default": null,
               "description": "Sub-kind phase carried by the native item (Codex agentMessage\n`commentary` / `final_answer` / `partial_answer`, ...).",
               "type": [
                 "string",
@@ -18662,14 +18593,12 @@
               ]
             },
             "producerKind": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "provider": {
-              "default": null,
               "description": "Upstream provider/gateway label when known.",
               "type": [
                 "string",
@@ -21259,21 +21188,18 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "agent": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "agentId": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "attempt": {
-          "default": null,
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -21282,7 +21208,6 @@
           ]
         },
         "backend": {
-          "default": null,
           "type": [
             "string",
             "null"
@@ -21293,7 +21218,6 @@
           "default": "system"
         },
         "model": {
-          "default": null,
           "description": "Model the event ran with, when the native frame names one.",
           "type": [
             "string",
@@ -21301,28 +21225,24 @@
           ]
         },
         "nativeItemId": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "nativeSessionId": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "nativeTurnId": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "nativeType": {
-          "default": null,
           "description": "Native frame/event name that produced this event (e.g. `system/init`,\n`item/completed`, `session/update:tool_call`). Diagnostic + provenance;\nnever required to interpret the payload.",
           "type": [
             "string",
@@ -21330,14 +21250,12 @@
           ]
         },
         "parentAgentId": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "phase": {
-          "default": null,
           "description": "Sub-kind phase carried by the native item (Codex agentMessage\n`commentary` / `final_answer` / `partial_answer`, ...).",
           "type": [
             "string",
@@ -21345,14 +21263,12 @@
           ]
         },
         "producerKind": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "provider": {
-          "default": null,
           "description": "Upstream provider/gateway label when known.",
           "type": [
             "string",
@@ -23406,14 +23322,12 @@
               "default": "transcript"
             },
             "correlationId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "epoch": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -23424,7 +23338,6 @@
               "type": "string"
             },
             "ingestedAt": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -23439,11 +23352,9 @@
                 {
                   "type": "null"
                 }
-              ],
-              "default": null
+              ]
             },
             "parentEventId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -23460,7 +23371,6 @@
               "type": "integer"
             },
             "seq": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -23473,24 +23383,10 @@
             "source": {
               "$ref": "#/$defs/EventSource",
               "default": {
-                "agent": null,
-                "agentId": null,
-                "attempt": null,
-                "backend": null,
-                "kind": "system",
-                "model": null,
-                "nativeItemId": null,
-                "nativeSessionId": null,
-                "nativeTurnId": null,
-                "nativeType": null,
-                "parentAgentId": null,
-                "phase": null,
-                "producerKind": null,
-                "provider": null
+                "kind": "system"
               }
             },
             "sourceSeq": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -23503,7 +23399,6 @@
               "type": "integer"
             },
             "turnId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -23973,7 +23868,6 @@
                   "type": "integer"
                 },
                 "revision": {
-                  "default": null,
                   "format": "uint64",
                   "minimum": 0,
                   "type": [
@@ -26101,21 +25995,18 @@
         "EventSource": {
           "properties": {
             "agent": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "agentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "attempt": {
-              "default": null,
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -26124,7 +26015,6 @@
               ]
             },
             "backend": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -26135,7 +26025,6 @@
               "default": "system"
             },
             "model": {
-              "default": null,
               "description": "Model the event ran with, when the native frame names one.",
               "type": [
                 "string",
@@ -26143,28 +26032,24 @@
               ]
             },
             "nativeItemId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeSessionId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeTurnId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeType": {
-              "default": null,
               "description": "Native frame/event name that produced this event (e.g. `system/init`,\n`item/completed`, `session/update:tool_call`). Diagnostic + provenance;\nnever required to interpret the payload.",
               "type": [
                 "string",
@@ -26172,14 +26057,12 @@
               ]
             },
             "parentAgentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "phase": {
-              "default": null,
               "description": "Sub-kind phase carried by the native item (Codex agentMessage\n`commentary` / `final_answer` / `partial_answer`, ...).",
               "type": [
                 "string",
@@ -26187,14 +26070,12 @@
               ]
             },
             "producerKind": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "provider": {
-              "default": null,
               "description": "Upstream provider/gateway label when known.",
               "type": [
                 "string",
@@ -36343,14 +36224,12 @@
               "default": "transcript"
             },
             "correlationId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "epoch": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -36361,7 +36240,6 @@
               "type": "string"
             },
             "ingestedAt": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -36376,11 +36254,9 @@
                 {
                   "type": "null"
                 }
-              ],
-              "default": null
+              ]
             },
             "parentEventId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -36397,7 +36273,6 @@
               "type": "integer"
             },
             "seq": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -36410,24 +36285,10 @@
             "source": {
               "$ref": "#/$defs/EventSource",
               "default": {
-                "agent": null,
-                "agentId": null,
-                "attempt": null,
-                "backend": null,
-                "kind": "system",
-                "model": null,
-                "nativeItemId": null,
-                "nativeSessionId": null,
-                "nativeTurnId": null,
-                "nativeType": null,
-                "parentAgentId": null,
-                "phase": null,
-                "producerKind": null,
-                "provider": null
+                "kind": "system"
               }
             },
             "sourceSeq": {
-              "default": null,
               "format": "int64",
               "type": [
                 "integer",
@@ -36440,7 +36301,6 @@
               "type": "integer"
             },
             "turnId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -36910,7 +36770,6 @@
                   "type": "integer"
                 },
                 "revision": {
-                  "default": null,
                   "format": "uint64",
                   "minimum": 0,
                   "type": [
@@ -39038,21 +38897,18 @@
         "EventSource": {
           "properties": {
             "agent": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "agentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "attempt": {
-              "default": null,
               "format": "uint32",
               "minimum": 0,
               "type": [
@@ -39061,7 +38917,6 @@
               ]
             },
             "backend": {
-              "default": null,
               "type": [
                 "string",
                 "null"
@@ -39072,7 +38927,6 @@
               "default": "system"
             },
             "model": {
-              "default": null,
               "description": "Model the event ran with, when the native frame names one.",
               "type": [
                 "string",
@@ -39080,28 +38934,24 @@
               ]
             },
             "nativeItemId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeSessionId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeTurnId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "nativeType": {
-              "default": null,
               "description": "Native frame/event name that produced this event (e.g. `system/init`,\n`item/completed`, `session/update:tool_call`). Diagnostic + provenance;\nnever required to interpret the payload.",
               "type": [
                 "string",
@@ -39109,14 +38959,12 @@
               ]
             },
             "parentAgentId": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "phase": {
-              "default": null,
               "description": "Sub-kind phase carried by the native item (Codex agentMessage\n`commentary` / `final_answer` / `partial_answer`, ...).",
               "type": [
                 "string",
@@ -39124,14 +38972,12 @@
               ]
             },
             "producerKind": {
-              "default": null,
               "type": [
                 "string",
                 "null"
               ]
             },
             "provider": {
-              "default": null,
               "description": "Upstream provider/gateway label when known.",
               "type": [
                 "string",

@@ -1,0 +1,29 @@
+[package]
+name = "berry-client-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "berry_client_native"
+path = "src/lib.rs"
+
+[dependencies]
+berry-client-kernel = { path = "../berry-client-kernel" }
+berry-protocol = { path = "../berry-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+reqwest = { workspace = true, features = ["query", "stream"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+base64 = "0.22"
+aes-gcm = "0.11"
+
+[dev-dependencies]
+berry-testkit = { path = "../berry-testkit" }
+axum.workspace = true
+aes-gcm = "0.11"

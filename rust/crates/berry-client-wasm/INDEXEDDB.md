@@ -7,7 +7,7 @@
 
 ## 目标
 
-让 Web 端与 native 端共用同一套 `berry-client-core` 持久化语义：
+让 Web 端与 native 端共用同一套 `berry-client-kernel` 持久化语义：
 
 | 逻辑存储 | 键 | 值 | 说明 |
 |---|---|---|---|
@@ -16,7 +16,7 @@
 | `meta` | key | string | 绑定层簿记（schema 版本、设备信息等） |
 | `outbox` | `clientMessageId` | `OutboxEntry` JSON | 失败待重发 prompt（`load_outbox` / `save_outbox`） |
 
-字段与 SQLite 后端（`crates/berry-client-core/src/sqlite_storage.rs`）一一对应，JSON
+字段与 SQLite 后端（`crates/berry-client-native/src/sqlite_storage.rs`）一一对应，JSON
 即 `serde_json` 线格式（`camelCase`）。`outbox` 另建 `created_at` 索引，读取按
 `createdAt` 升序（与 SQLite `ORDER BY created_at, client_message_id` 对齐）。
 

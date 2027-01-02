@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use berry_client_core::{ClientState, ClientStorage, SqliteStorage, apply_event};
+use berry_client_kernel::{ClientState, ClientStorage, apply_event};
+use berry_client_native::SqliteStorage;
 use berry_protocol::BerryEvent;
 use serde_json::json;
 

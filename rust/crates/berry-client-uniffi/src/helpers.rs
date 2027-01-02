@@ -1,7 +1,7 @@
 //! Private helpers for the UniFFI shell, split out of `lib.rs` to keep the
 //! production file within the architecture line budget.
 
-use berry_client_core::ClientNotification;
+use berry_client_kernel::ClientNotification;
 use berry_protocol::EventCursor;
 use serde_json::json;
 

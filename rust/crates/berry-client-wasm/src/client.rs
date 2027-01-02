@@ -1,18 +1,18 @@
 //! `BerryClientWasm` — the browser handle over the shared
-//! [`berry_client_core::BerryClient`].
+//! [`berry_client_kernel::BerryClient`].
 //!
 //! Unlike [`crate::core::BerryCore`] (the pure state machine the JS host used
 //! to drive with its own `fetch` / `WebSocket` code), this handle owns the
 //! whole client: REST (`reqwest` → browser `fetch`), WebSocket (the page's
-//! `WebSocket` through `berry_client_core::ws`), reconnect + heartbeat,
+//! `WebSocket` through `berry_client_kernel::ws`), reconnect + heartbeat,
 //! per-session subscriptions with local cursors, the snapshot/resync path and
 //! the failed-prompt outbox. It is the same `BerryClient` the native and
 //! UniFFI clients run; the web shell only renders what it reports.
 
 use std::future::Future;
 
-use berry_client_core::rest::SessionListQuery;
-use berry_client_core::{
+use berry_client_kernel::rest::SessionListQuery;
+use berry_client_kernel::{
     BerryClient, BerryClientConfig, ClientError, ClientNotification, ComposerCapabilityModel,
     DraftsOutboxPresenter, OutboxEntry, PromptAck,
 };
@@ -251,7 +251,7 @@ impl BerryClientWasm {
         let Some(view) = self.client.try_session_view(session_id) else {
             return Ok(None);
         };
-        let model = berry_client_core::TimelineRenderModel::from_view(
+        let model = berry_client_kernel::TimelineRenderModel::from_view(
             &view,
             max_rows.map(|rows| rows as usize),
         );
@@ -268,7 +268,7 @@ impl BerryClientWasm {
         let Some(view) = self.client.try_session_view(session_id) else {
             return Ok(None);
         };
-        serde_json::to_string(&berry_client_core::InteractionPresenter::from_view(&view))
+        serde_json::to_string(&berry_client_kernel::InteractionPresenter::from_view(&view))
             .map(Some)
             .map_err(|err| JsValue::from_str(&format!("cannot encode interaction: {err}")))
     }
@@ -303,7 +303,7 @@ impl BerryClientWasm {
         let Some(view) = self.client.try_session_view(session_id) else {
             return Ok(None);
         };
-        serde_json::to_string(&berry_client_core::TurnView::from_view(
+        serde_json::to_string(&berry_client_kernel::TurnView::from_view(
             &view,
             now.map(|value| value as i64),
         ))

@@ -24,7 +24,7 @@ STAMP="$RUST/crates/berry-client-wasm/pkg.source-hash"
 # 这些的每一个字节都进 wasm，或决定它怎么编。
 INPUTS=(
   crates/berry-client-wasm/src crates/berry-client-wasm/Cargo.toml
-  crates/berry-client-core/src crates/berry-client-core/Cargo.toml
+  crates/berry-client-kernel/src crates/berry-client-kernel/Cargo.toml
   crates/berry-protocol/src crates/berry-protocol/Cargo.toml
   crates/berry-domain/src crates/berry-domain/Cargo.toml
   Cargo.toml Cargo.lock

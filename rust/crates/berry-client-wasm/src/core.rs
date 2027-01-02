@@ -1,7 +1,7 @@
 //! Transport-free Berry Core state wrapper shared by the `wasm32` binding
 //! export and native tests.
 //!
-//! This module never touches the network: it wraps [`berry_client_core::ClientState`]
+//! This module never touches the network: it wraps [`berry_client_kernel::ClientState`]
 //! plus the pure state-machine functions (`apply_event`,
 //! `handle_snapshot_required`, `apply_snapshot`, `reset_session_for_resync`)
 //! and the transport-free frame classifier (`parse_hub_frame`). On the web
@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use berry_client_core::presenters::api as presenter_api;
-use berry_client_core::{
+use berry_client_kernel::presenters::api as presenter_api;
+use berry_client_kernel::{
     ClientState, ConnectionState, HubFrame, RemoteSnapshot, SessionSnapshot, SnapshotState,
     StateChange, TimelineRenderModel, append_local_user_message_at, apply_event,
     apply_remote_snapshot, apply_snapshot, apply_snapshot_state, handle_snapshot_required,
@@ -48,7 +48,7 @@ impl std::error::Error for CoreError {}
 
 /// Wall-clock milliseconds since the Unix epoch.
 ///
-/// `berry_client_core::now_ms()` has no system clock on
+/// `berry_client_kernel::now_ms()` has no system clock on
 /// `wasm32-unknown-unknown`, so the wasm build reads JavaScript's `Date.now()`.
 fn current_time_ms() -> i64 {
     #[cfg(target_arch = "wasm32")]
@@ -57,7 +57,7 @@ fn current_time_ms() -> i64 {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        berry_client_core::now_ms()
+        berry_client_kernel::now_ms()
     }
 }
 
@@ -393,7 +393,7 @@ impl BerryCore {
         let Some(view) = self.state.session_view(session_id) else {
             return Ok(None);
         };
-        let presenter = berry_client_core::InteractionPresenter::from_view(&view);
+        let presenter = berry_client_kernel::InteractionPresenter::from_view(&view);
         serde_json::to_string(&presenter)
             .map(Some)
             .map_err(|err| CoreError::new(format!("interaction encode: {err}")))

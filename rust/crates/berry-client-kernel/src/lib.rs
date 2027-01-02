@@ -28,9 +28,9 @@
 //!
 //! Storage: `ClientStorage` is a **sync** trait (load/save whole state or a
 //! single session). This crate ships [`MemoryStorage`] for tests and
-//! in-memory clients, plus [`SqliteStorage`] (native targets only, bundled
-//! SQLite via `rusqlite`) for real persistence; wasm uses `MemoryStorage` /
-//! a JS host backend.
+//! in-memory clients, plus the native-only `SqliteStorage` in
+//! `berry-client-native` (bundled SQLite via `rusqlite`) for real
+//! persistence; wasm uses `MemoryStorage` / a JS host backend.
 //!
 //! Transport: `RestClient` uses `reqwest` over HTTPS; `WsClient` uses
 //! `tokio-tungstenite` (rustls native roots for `wss://`); [`SseClient`] is
@@ -62,16 +62,12 @@ pub mod rest;
 pub mod runtime;
 pub mod semantics;
 pub mod snapshot_state;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod sqlite_storage;
 pub mod sse;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sse_client;
 pub mod state;
 mod status_state;
 pub mod storage;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod terminal;
 pub mod view;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ws.rs"]
@@ -94,16 +90,13 @@ pub use frame::{
 };
 pub use presenters::{
     ComposerCapabilityModel, DraftsOutboxPresenter, InteractionPresenter, PromptWaitView,
-    PushDecoder, PushPayload, SidebarViewModel, TimelinePatch, TimelinePatchOp,
-    TimelineRenderModel, TurnView,
+    SidebarViewModel, TimelinePatch, TimelinePatchOp, TimelineRenderModel, TurnView,
 };
 pub use rest::{MachineDto, MachineListResponse, MessageJson, PromptAck, RestClient};
 pub use snapshot_state::{
     RemoteSnapshot, RemoteSnapshotError, SnapshotPromptEntry, SnapshotState, apply_remote_snapshot,
     apply_snapshot_state,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use sqlite_storage::SqliteStorage;
 pub use sse::{SseDecoder, SseEvent, decode_sse};
 #[cfg(not(target_arch = "wasm32"))]
 pub use sse_client::{
@@ -119,7 +112,5 @@ pub use state::{
     reset_session_for_resync,
 };
 pub use storage::{ClientStorage, MemoryStorage};
-#[cfg(not(target_arch = "wasm32"))]
-pub use terminal::{TERMINAL_RESET_SCREEN, TerminalClient, TerminalConfig, TerminalEvent};
 pub use view::{ClientSnapshot, SessionView};
 pub use ws::{WsClient, WsReceiver, WsSender, connect_split, connect_split_with_token};

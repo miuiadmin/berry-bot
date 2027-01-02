@@ -14,7 +14,8 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use berry_client_core::*;
+use berry_client_kernel::*;
+use berry_client_native::*;
 use serde_json::{Value, json};
 
 fn temp_db_path(label: &str) -> PathBuf {

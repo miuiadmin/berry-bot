@@ -74,10 +74,24 @@ staged_set = set(staged_files()) if staged else None
 FORBIDDEN_DEPS = {
     "berry-protocol": {"tokio", "sqlx", "axum", "reqwest", "rusqlite", "tokio-tungstenite", "berry-store", "berry-hub", "berry-runner"},
     "berry-domain": {"tokio", "sqlx", "axum", "reqwest", "rusqlite", "tokio-tungstenite", "berry-store", "berry-hub", "berry-runner"},
-    "berry-store": {"berry-hub", "berry-runner", "berry-client-core", "axum", "reqwest"},
-    "berry-client-core": {"berry-hub", "berry-store", "berry-runner", "sqlx", "axum"},
+    "berry-store": {"berry-hub", "berry-runner", "berry-client-kernel", "axum", "reqwest"},
+    # W1-07 dual layer: kernel (Wasm + UniFFI) never depends on native-only
+    # crates/SQLite; wasm never depends on the native layer; native never
+    # depends on the shells or server crates.
+    "berry-client-kernel": {
+        "berry-hub", "berry-store", "berry-runner", "sqlx", "axum", "rusqlite",
+        "berry-client-native", "berry-client-wasm", "berry-client-uniffi",
+    },
+    "berry-client-native": {
+        "berry-hub", "berry-store", "berry-runner", "sqlx", "axum",
+        "berry-client-wasm", "berry-client-uniffi",
+    },
+    "berry-client-wasm": {
+        "berry-client-native", "berry-hub", "berry-store", "berry-runner",
+        "sqlx", "axum", "rusqlite",
+    },
     "berry-runner": {"berry-hub", "berry-store", "sqlx", "rusqlite"},
-    "berry-hub": {"berry-runner", "berry-client-core", "berry-client-wasm", "berry-client-uniffi"},
+    "berry-hub": {"berry-runner", "berry-client-kernel", "berry-client-native", "berry-client-wasm", "berry-client-uniffi"},
 }
 
 def parse_cargo_deps(text: str):

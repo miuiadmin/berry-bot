@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use berry_client_core::*;
+use berry_client_kernel::*;
 use serde_json::{Value, json};
 
 fn sample_event() -> Value {

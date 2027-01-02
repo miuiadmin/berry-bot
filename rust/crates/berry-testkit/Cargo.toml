@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Deterministic test foundation for Berry 2.0: fake clock, event-stream fault injection, and the shared golden trace fixture consumed by berry-domain, berry-store, berry-client-core and berry-client-wasm."
+description = "Deterministic test foundation for Berry 2.0: fake clock, event-stream fault injection, and the shared golden trace fixture consumed by berry-domain, berry-store, berry-client-kernel and berry-client-wasm."
 
 [dependencies]
 berry-protocol = { path = "../berry-protocol" }

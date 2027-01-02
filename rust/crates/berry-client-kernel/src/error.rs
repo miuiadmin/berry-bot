@@ -2,7 +2,7 @@
 
 use berry_protocol::RpcError;
 
-/// Every fallible operation in `berry-client-core` returns this error.
+/// Every fallible operation in `berry-client-kernel` returns this error.
 ///
 /// Mapping note for FFI layers: expose `kind()` (or serialize as JSON) so
 /// bindings can map it onto their own exception types.

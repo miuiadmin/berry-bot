@@ -1,5 +1,5 @@
 //! The stream contract across crates: what a runner adapter says of a
-//! stream's place, the page core (`berry-client-core`) reads without losing
+//! stream's place, the page core (`berry-client-kernel`) reads without losing
 //! it — whatever the language. Until c217122e the adapters counted a
 //! stream's `offset` in bytes while every reader counted characters, so a
 //! Chinese turn read as a stream that had lost its place and the page emptied
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use berry_client_core::{ClientState, StateChange, apply_event};
+use berry_client_kernel::{ClientState, StateChange, apply_event};
 use berry_protocol::{BerryEvent, Channel};
 use berry_runner::acp::AcpAdapter;
 use berry_runner::claude::{ClaudeAdapter, ClaudeTurnState, parse_claude_line};
