@@ -301,7 +301,8 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_HUB_VERSION` | crate 版本 | `/health` 返回的 `version`。 |
 | `BERRY_PUBLIC_URL` | 未设 | 中枢的公网地址（如 `https://berry.example.com`）：会话的中继令牌指向 `{url}/api/v1/relay`。未设时会话的中转无法进行，只有本机持 key 的网关可用。 |
 | `BERRY_SECRET_KEY` | 未设 | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
-| `BERRY_SECRET_KEY_PREVIOUS` | 未设 | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。新封存记录写为 `v1\|\|kid(8 hex)\|\|nonce\|\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\|\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
+| `BERRY_SECRET_KEY_PREVIOUS` | 未设 | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。开启 `BERRY_KEYRING_WRITE_V1=1` 后新封存记录写为 `v1\|\|kid(8 hex)\|\|nonce\|\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\|\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
+| `BERRY_KEYRING_WRITE_V1` | `0`（关闭） | 密钥环扩展/收缩开关：`1/true/on/yes` 时新封存记录写 `v1\|\|kid\|\|nonce\|\|ciphertext`，否则写 legacy `nonce\|\|ciphertext`；无论取值，打开均兼容两种格式。全网 Runner 升级完成后再切 `1` 并轮换。 |
 | `BERRY_AUTH_TOKEN_TTL_DAYS` | `30` | 用户 access token 过期天数（无效值回退默认）。 |
 | `BERRY_MODEL_CATALOG_FILE` | 内置 11 条目录 | 模型目录 JSON 路径（`{"models":[...]}` 或裸数组）；非法/缺失/重复 id 启动即失败。 |
 | `BERRY_NOTIFY_WEBHOOK_URL` | 未设禁用 | 出站通知 webhook（POST JSON）。 |

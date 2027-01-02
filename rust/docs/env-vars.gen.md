@@ -79,6 +79,7 @@
 | `BERRY_IMPORTER_SETTINGS` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
 | `BERRY_IMPORTER_SQLITE` | `rust/crates/berry-importer/src/bin/berry-importer.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_IOS_PUSH` | `rust/crates/berry-hub/src/config.rs` | 原生推送（iOS）传输：`relay` / `apns` / `off`。 |
+| `BERRY_KEYRING_WRITE_V1` | `rust/crates/berry-hub/src/state.rs` | 密钥环扩展/收缩开关：`1/true/on/yes` 时新封存记录写 `v1\\|\\|kid\\|\\|nonce\\|\\|ciphertext`，否则写 legacy `nonce\\|\\|ciphertext`；无论取值，打开均兼容两种格式。全网 Runner 升级完成后再切 `1` 并轮换。 |
 | `BERRY_LEGACY_JWT_SECRET_FILE` | `rust/crates/berry-hub/src/auth.rs` | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 |
 | `BERRY_LOG_FORMAT` | `rust/crates/berry-hub/src/main.rs` | `json` 时 Hub 日志以 NDJSON 输出（带 current span 字段），供日志采集；默认纯文本。 |
 | `BERRY_MACHINE_ID` | `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/machine_id.rs` | `runner.hello` 中的稳定 machine id（或 `--machine-id`）。未配置时依次取本机旧安装的 `~/.berry-bot/settings.json` → `machineId`、`runner.state.json` → `startedWithMachineId`（兼容 `~/.hapi`），都没有才用主机名；这样迁移过来的会话仍属于本机。旧 Runner 还在同一机器 ID 下运行时拒绝启动（`BERRY_RUNNER_ALLOW_LEGACY_RUNNER=1` 可越过）。 |

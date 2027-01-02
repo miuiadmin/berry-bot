@@ -28,6 +28,10 @@ pub struct KeyCipher {
     key: Option<[u8; 32]>,
     kid: Option<String>,
     previous: Vec<([u8; 32], String)>,
+    /// When false (rollout default via `BERRY_KEYRING_WRITE_V1=0`), new
+    /// records use the legacy `nonce || ciphertext` format; `open` accepts
+    /// both formats regardless.
+    write_v1: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -91,7 +95,19 @@ impl KeyCipher {
             key,
             kid,
             previous: prev,
+            write_v1: true,
         }
+    }
+
+    /// Select the sealing format during the Expand→Contract rollout. Reading
+    /// accepts both `v1||kid` and legacy records either way.
+    pub fn with_write_v1(mut self, write_v1: bool) -> Self {
+        self.write_v1 = write_v1;
+        self
+    }
+
+    pub fn writes_v1(&self) -> bool {
+        self.write_v1
     }
 
     pub fn is_configured(&self) -> bool {
@@ -127,12 +143,19 @@ impl KeyCipher {
             .encrypt(&nonce, plain)
             .map_err(|err| KeyError::Seal(err.to_string()))
             .map(|sealed| {
-                let mut out = Vec::with_capacity(V1_HEADER_LEN + sealed.len());
-                out.extend_from_slice(KEY_FORMAT_V1);
-                out.extend_from_slice(kid.as_bytes());
-                out.extend_from_slice(&nonce);
-                out.extend_from_slice(&sealed);
-                out
+                if self.write_v1 {
+                    let mut out = Vec::with_capacity(V1_HEADER_LEN + sealed.len());
+                    out.extend_from_slice(KEY_FORMAT_V1);
+                    out.extend_from_slice(kid.as_bytes());
+                    out.extend_from_slice(&nonce);
+                    out.extend_from_slice(&sealed);
+                    out
+                } else {
+                    let mut out = Vec::with_capacity(nonce.len() + sealed.len());
+                    out.extend_from_slice(&nonce);
+                    out.extend_from_slice(&sealed);
+                    out
+                }
             })
     }
 
@@ -238,6 +261,18 @@ mod tests {
         assert!(none.open(&[0u8; 40]).is_err());
         let cipher = KeyCipher::from_secret(Some("text"));
         assert!(cipher.open(&[0u8; 10]).is_err());
+    }
+
+    #[test]
+    fn write_format_switch_defaults_legacy_and_both_open() {
+        let legacy = KeyCipher::from_secret(Some("s")).with_write_v1(false);
+        assert!(!legacy.writes_v1());
+        let legacy_sealed = legacy.seal(b"legacy").unwrap();
+        assert!(!legacy_sealed.starts_with(KEY_FORMAT_V1));
+        assert_eq!(legacy.open(&legacy_sealed).unwrap(), b"legacy");
+        let v1 = KeyCipher::from_secret(Some("s")).with_write_v1(true);
+        assert!(v1.seal(b"x").unwrap().starts_with(KEY_FORMAT_V1));
+        assert_eq!(legacy.open(&v1.seal(b"x").unwrap()).unwrap(), b"x");
     }
 
     #[test]

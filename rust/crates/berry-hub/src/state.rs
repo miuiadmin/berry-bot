@@ -483,10 +483,22 @@ impl AppState {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    Arc::new(KeyCipher::from_secret_with_previous(
-                        config.secret_key.as_deref(),
-                        &previous,
-                    ))
+                    let write_v1 =
+                        std::env::var("BERRY_KEYRING_WRITE_V1")
+                            .ok()
+                            .is_some_and(|value| {
+                                matches!(
+                                    value.trim().to_ascii_lowercase().as_str(),
+                                    "1" | "true" | "on" | "yes"
+                                )
+                            });
+                    Arc::new(
+                        KeyCipher::from_secret_with_previous(
+                            config.secret_key.as_deref(),
+                            &previous,
+                        )
+                        .with_write_v1(write_v1),
+                    )
                 },
                 config.public_url.clone(),
             )
