@@ -4,7 +4,7 @@
  * The old Web talks to the legacy hub over Socket.IO `/terminal` with
  * `terminal:create` / `terminal:ready` / `terminal:output` / `terminal:write`
  * / `terminal:resize` / `terminal:exit` / `terminal:error`. The Rust hub
- * exposes the new protocol on `GET /ws/v1/terminal?token=&sessionId=`
+ * exposes the new protocol on `GET /ws/v1/terminal?sessionId=&ticket=` (30s single-use stream ticket minted over Bearer REST)
  * (`rust/docs/protocol-v1.md` §10):
  *
  *   client → hub: `terminal.open{sessionId, cols, rows, reattach}`,
@@ -37,7 +37,7 @@
  */
 
 import { resolveCoreConfig } from './config'
-import { deriveClientWsUrl, normalizeHubBaseUrl } from './transport'
+import { deriveClientWsUrl, mintStreamTicket as defaultMintStreamTicket, normalizeHubBaseUrl, wsUrlWithTicket } from './transport'
 import type { WebSocketLike } from './transport'
 
 const WS_READY_CONNECTING = 0
@@ -77,6 +77,8 @@ export interface CoreTerminalClientOptions {
     terminalId?: string
     onEvent: (event: CoreTerminalEvent) => void
     webSocketFactory?: (url: string) => WebSocketLike
+    /** Ticket source (tests inject a synchronous stub; production mints over REST). */
+    mintStreamTicket?: (path: string, sessionId?: string) => Promise<string | null> | string | null
     reconnect?: CoreTerminalReconnectOptions
     now?: () => number
     /** Optional hidden probe; when true pause/resume decide reconnection. */
@@ -114,11 +116,17 @@ export function computeTerminalReconnectDelay(attempt: number, options: CoreTerm
     return Math.round(Math.min(max, Math.max(0, raw * jitterFactor)))
 }
 
-export function buildTerminalWsUrl(options: { baseUrl?: string; token: string; sessionId: string }): string {
+export function buildTerminalWsUrl(options: {
+    baseUrl?: string
+    token?: string
+    sessionId: string
+    ticket?: string
+}): string {
     const origin = options.baseUrl ? normalizeHubBaseUrl(options.baseUrl) : resolveCoreConfig().hubOrigin
-    const base = deriveClientWsUrl(origin, options.token || null, '/ws/v1/terminal')
+    const base = deriveClientWsUrl(origin, null, '/ws/v1/terminal')
     const separator = base.includes('?') ? '&' : '?'
-    return `${base}${separator}sessionId=${encodeURIComponent(options.sessionId)}`
+    const url = `${base}${separator}sessionId=${encodeURIComponent(options.sessionId)}`
+    return options.ticket ? wsUrlWithTicket(url, options.ticket) : url
 }
 
 /** UTF-8 text → standard padded base64 (no newlines), matching `terminal.input.data`. */
@@ -164,6 +172,7 @@ export class CoreTerminalClient {
     private readonly terminalIdHint: string | null
     private readonly onEvent: (event: CoreTerminalEvent) => void
     private readonly webSocketFactory: (url: string) => WebSocketLike
+    private readonly mintTicket: (path: string, sessionId?: string) => Promise<string | null> | string | null
     private readonly reconnectOptions: Required<CoreTerminalReconnectOptions>
     private readonly now: () => number
     private readonly isHidden: () => boolean
@@ -189,6 +198,10 @@ export class CoreTerminalClient {
         this.terminalIdHint = options.terminalId ?? null
         this.onEvent = options.onEvent
         this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory
+        this.mintTicket = options.mintStreamTicket ?? ((path, sessionId) => {
+            const origin = this.baseUrl ? normalizeHubBaseUrl(this.baseUrl) : resolveCoreConfig().hubOrigin
+            return defaultMintStreamTicket(origin, this.token, path, { sessionId })
+        })
         this.reconnectOptions = {
             baseDelayMs: options.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_MS,
             factor: options.reconnect?.factor ?? DEFAULT_RECONNECT_FACTOR,
@@ -350,9 +363,37 @@ export class CoreTerminalClient {
         if (this.disposed || !this.wantConnected || this.paused || this.isHidden()) return
         this.clearReconnectTimer()
         const generation = ++this.generation
+        try {
+            const minted = this.mintTicket('/ws/v1/terminal', this.sessionId)
+            if (minted && typeof (minted as Promise<string | null>).then === 'function') {
+                void Promise.resolve(minted).then(
+                    (ticket) => {
+                        if (this.disposed || !this.wantConnected || this.paused || this.isHidden() || generation !== this.generation) return
+                        this.connectSocket(generation, ticket)
+                    },
+                    () => {
+                        if (generation !== this.generation) return
+                        this.emit({ type: 'connect-error', message: 'WebSocket connection failed' })
+                        this.scheduleReconnect()
+                    },
+                )
+                return
+            }
+            this.connectSocket(generation, typeof minted === 'string' ? minted : null)
+        } catch {
+            this.emit({ type: 'connect-error', message: 'WebSocket connection failed' })
+            this.scheduleReconnect()
+        }
+    }
+
+    private connectSocket(generation: number, ticket: string | null): void {
         let socket: WebSocketLike
         try {
-            const url = buildTerminalWsUrl({ baseUrl: this.baseUrl, token: this.token, sessionId: this.sessionId })
+            const url = buildTerminalWsUrl({
+                baseUrl: this.baseUrl,
+                sessionId: this.sessionId,
+                ticket: ticket ?? undefined,
+            })
             socket = this.webSocketFactory(url)
         } catch {
             this.emit({ type: 'connect-error', message: 'WebSocket connection failed' })

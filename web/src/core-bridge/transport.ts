@@ -101,32 +101,81 @@ export function normalizeHubBaseUrl(raw: string): string {
     return parsed.origin
 }
 
-/** Derive `ws(s)://…/ws/v1/client?token=…` from an http(s) hub base URL. */
-export function deriveClientWsUrl(hubBaseUrl: string, token?: string | null, wsPath: string = '/ws/v1/client'): string {
+/**
+ * Derive `ws(s)://…/ws/v1/client` from an http(s) hub base URL. The optional
+ * `token` parameter is ignored (kept for call-site compatibility): 2.2-W0-02
+ * keeps bearer tokens out of URLs and uses 30s single-use stream tickets.
+ */
+export function deriveClientWsUrl(hubBaseUrl: string, _token?: string | null, wsPath: string = '/ws/v1/client'): string {
     const origin = normalizeHubBaseUrl(hubBaseUrl)
     const parsed = new URL(origin)
     parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:'
     const path = wsPath.startsWith('/') ? wsPath : `/${wsPath}`
-    const base = `${parsed.protocol}//${parsed.host}${path}`
-    return token ? wsUrlWithToken(base, token) : base
+    return `${parsed.protocol}//${parsed.host}${path}`
 }
 
 /**
- * Attach the current token to a WS URL, replacing an existing `token=` query
- * parameter (so switching identity never reuses a stale token baked into the
- * URL). Mirrors `berry-client-core::frame::ws_url_with_token`.
+ * Attach a fresh 30s single-use stream ticket to a WS URL, replacing an
+ * existing `ticket=` query parameter so reconnect never replays a consumed
+ * ticket. Mirrors `berry-client-core::frame::ws_url_with_ticket`.
  */
-export function wsUrlWithToken(wsUrl: string, token: string): string {
-    if (!wsUrl || !token) return wsUrl
-    const encoded = encodeURIComponent(token)
-    if (/([?&])token=/.test(wsUrl)) {
-        return wsUrl.replace(/([?&]token=)[^&#]*/, `$1${encoded}`)
+export function wsUrlWithTicket(wsUrl: string, ticket: string): string {
+    if (!wsUrl || !ticket) return wsUrl
+    const encoded = encodeURIComponent(ticket)
+    if (/([?&])ticket=/.test(wsUrl)) {
+        return wsUrl.replace(/([?&]ticket=)[^&#]*/, `$1${encoded}`)
     }
     const hashIndex = wsUrl.indexOf('#')
     const base = hashIndex >= 0 ? wsUrl.slice(0, hashIndex) : wsUrl
     const hash = hashIndex >= 0 ? wsUrl.slice(hashIndex) : ''
     const sep = base.includes('?') ? '&' : '?'
-    return `${base}${sep}token=${encoded}${hash}`
+    return `${base}${sep}ticket=${encoded}${hash}`
+}
+
+/** Mint a 30s single-use stream ticket with the bearer token in a header. */
+export async function mintStreamTicket(
+    hubBaseUrl: string,
+    token: string,
+    path: string,
+    options: { sessionId?: string; fetchImpl?: typeof fetch } = {},
+): Promise<string> {
+    if (!token || !token.trim()) {
+        throw new CoreBridgeError('stream ticket requires a bearer token', { code: 'missing_token' })
+    }
+    const fetchImpl = options.fetchImpl ?? globalThis.fetch
+    if (typeof fetchImpl !== 'function') {
+        throw new CoreBridgeError('fetch is unavailable for stream ticket minting', { code: 'stream_ticket_failed' })
+    }
+    const origin = normalizeHubBaseUrl(hubBaseUrl)
+    const body: Record<string, string> = { path }
+    if (options.sessionId) body.sessionId = options.sessionId
+    let response: Response
+    try {
+        response = await fetchImpl(buildRestUrl(origin, '/api/v1/auth/stream-ticket'), {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+        })
+    } catch (error) {
+        throw new CoreBridgeError(`stream ticket request failed: ${(error as Error).message}`, {
+            code: 'stream_ticket_failed',
+        })
+    }
+    if (!response.ok) {
+        throw new CoreBridgeError(`stream ticket refused (${response.status})`, {
+            code: 'stream_ticket_failed',
+            status: response.status,
+        })
+    }
+    const payload = (await response.json().catch(() => null)) as { ticket?: unknown } | null
+    const ticket = typeof payload?.ticket === 'string' ? payload.ticket.trim() : ''
+    if (!ticket) {
+        throw new CoreBridgeError('stream ticket response missing ticket', { code: 'stream_ticket_failed' })
+    }
+    return ticket
 }
 
 /** Remove any `token=` query value from a URL (for diagnostics). */

@@ -42,13 +42,14 @@ describe('useTerminalSocket — core mode (/ws/v1/terminal)', () => {
             baseUrl: 'http://hub.test',
             token: 'tok-1',
             sessionId: 's1',
-            terminalId: 'term-legacy-1'
+            terminalId: 'term-legacy-1',
+            mintStreamTicket: () => 'ticket-stub'
         }))
         act(() => result.current.onOutput((data) => outputs.push(data)))
         act(() => result.current.onExit((code, signal) => exits.push([code, signal])))
         act(() => result.current.connect(80, 24))
         expect(sockets).toHaveLength(1)
-        expect(sockets[0]!.url).toBe('ws://hub.test/ws/v1/terminal?token=tok-1&sessionId=s1')
+        expect(sockets[0]!.url).toBe('ws://hub.test/ws/v1/terminal?sessionId=s1&ticket=ticket-stub')
         expect(result.current.state).toEqual({ status: 'connecting' })
 
         act(() => {
@@ -94,7 +95,8 @@ describe('useTerminalSocket — core mode (/ws/v1/terminal)', () => {
             baseUrl: 'http://hub.test',
             token: 'tok-1',
             sessionId: 's1',
-            terminalId: 'term-legacy-1'
+            terminalId: 'term-legacy-1',
+            mintStreamTicket: () => 'ticket-stub'
         }))
         act(() => result.current.connect(80, 24))
         expect(result.current.state).toEqual({ status: 'connecting' })
@@ -116,7 +118,8 @@ describe('useTerminalSocket — core mode (/ws/v1/terminal)', () => {
             baseUrl: 'http://hub.test',
             token: 'tok-1',
             sessionId: 's1',
-            terminalId: 'term-legacy-1'
+            terminalId: 'term-legacy-1',
+            mintStreamTicket: () => 'ticket-stub'
         }))
         act(() => result.current.connect(80, 24))
         act(() => {
@@ -147,14 +150,16 @@ describe('useTerminalSocket — core mode (/ws/v1/terminal)', () => {
             token: 'tok-expired',
             sessionId: 's1',
             terminalId: 'term-legacy-1',
-            onAuthError
+            onAuthError,
+            mintStreamTicket: () => 'ticket-refreshed'
         }))
         act(() => result.current.connect(80, 24))
         act(() => sockets[0]!.serverClose(1006, ''))
         await act(async () => { await Promise.resolve(); await Promise.resolve() })
         expect(onAuthError).toHaveBeenCalledTimes(1)
         expect(sockets).toHaveLength(2)
-        expect(sockets[1]!.url).toContain('token=tok-refreshed')
+        expect(sockets[1]!.url).toContain('ticket=ticket-refreshed')
+        expect(sockets[1]!.url).not.toContain('token=')
         unmount()
     })
 })

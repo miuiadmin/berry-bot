@@ -13,8 +13,9 @@ import {
     normalizeHubBaseUrl,
     parseErrorPayload,
     stripTokenFromUrl,
+    mintStreamTicket,
     toLegacyErrorBody,
-    wsUrlWithToken
+    wsUrlWithTicket
 } from './transport'
 import { createFetchRecorder, jsonResponse, type RecordedRequest } from './__fixtures__/test-doubles'
 
@@ -50,20 +51,43 @@ describe('URL / WS URL derivation', () => {
         }
     })
 
-    it('derives ws:// for http and wss:// for https with an encoded token query', () => {
-        expect(deriveClientWsUrl('http://127.0.0.1:8787', 'tok-test')).toBe('ws://127.0.0.1:8787/ws/v1/client?token=tok-test')
-        expect(deriveClientWsUrl('https://hub.example/', 'a:b c&d')).toBe('wss://hub.example/ws/v1/client?token=a%3Ab%20c%26d')
+    it('derives ws:// for http and wss:// for https without embedding a token', () => {
+        expect(deriveClientWsUrl('http://127.0.0.1:8787', 'tok-test')).toBe('ws://127.0.0.1:8787/ws/v1/client')
+        expect(deriveClientWsUrl('https://hub.example/', 'a:b c&d')).toBe('wss://hub.example/ws/v1/client')
         expect(deriveClientWsUrl('https://hub.example', null)).toBe('wss://hub.example/ws/v1/client')
-        expect(deriveClientWsUrl('https://hub.example', 'tok', 'ws/v1/terminal')).toBe('wss://hub.example/ws/v1/terminal?token=tok')
+        expect(deriveClientWsUrl('https://hub.example', 'tok', 'ws/v1/terminal')).toBe('wss://hub.example/ws/v1/terminal')
     })
 
-    it('replaces an existing token= parameter instead of appending a second one', () => {
-        expect(wsUrlWithToken('ws://h/ws/v1/client?token=old&x=1', 'new')).toBe('ws://h/ws/v1/client?token=new&x=1')
-        expect(wsUrlWithToken('ws://h/ws/v1/client?x=1&token=old', 'new')).toBe('ws://h/ws/v1/client?x=1&token=new')
-        expect(wsUrlWithToken('ws://h/ws/v1/client', 'new')).toBe('ws://h/ws/v1/client?token=new')
-        expect(wsUrlWithToken('ws://h/ws/v1/client?x=1', 'new')).toBe('ws://h/ws/v1/client?x=1&token=new')
-        expect(wsUrlWithToken('ws://h/ws/v1/client#frag', 'new')).toBe('ws://h/ws/v1/client?token=new#frag')
-        expect(wsUrlWithToken('ws://h/ws/v1/client', '')).toBe('ws://h/ws/v1/client')
+    it('replaces an existing ticket= parameter instead of appending a second one', () => {
+        expect(wsUrlWithTicket('ws://h/ws/v1/client?ticket=old&x=1', 'new')).toBe('ws://h/ws/v1/client?ticket=new&x=1')
+        expect(wsUrlWithTicket('ws://h/ws/v1/client?x=1&ticket=old', 'new')).toBe('ws://h/ws/v1/client?x=1&ticket=new')
+        expect(wsUrlWithTicket('ws://h/ws/v1/client', 'new')).toBe('ws://h/ws/v1/client?ticket=new')
+        expect(wsUrlWithTicket('ws://h/ws/v1/client?x=1', 'new')).toBe('ws://h/ws/v1/client?x=1&ticket=new')
+        expect(wsUrlWithTicket('ws://h/ws/v1/client#frag', 'new')).toBe('ws://h/ws/v1/client?ticket=new#frag')
+        expect(wsUrlWithTicket('ws://h/ws/v1/client', '')).toBe('ws://h/ws/v1/client')
+    })
+
+    it('mints a stream ticket with the bearer token in a header', async () => {
+        const recorded: Array<{ url: string; init?: RequestInit }> = []
+        const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            recorded.push({ url: String(input), init })
+            return jsonResponse({ ticket: 'tk-1', expiresAt: 123 }, 200)
+        }) as typeof fetch
+        const ticket = await mintStreamTicket('https://hub.example/', TOKEN, '/ws/v1/terminal', {
+            sessionId: 's1',
+            fetchImpl,
+        })
+        expect(ticket).toBe('tk-1')
+        expect(recorded).toHaveLength(1)
+        expect(recorded[0]!.url).toBe('https://hub.example/api/v1/auth/stream-ticket')
+        expect(recorded[0]!.init?.method).toBe('POST')
+        expect((recorded[0]!.init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`)
+        expect(JSON.parse(String(recorded[0]!.init?.body))).toEqual({ path: '/ws/v1/terminal', sessionId: 's1' })
+        await expect(
+            mintStreamTicket('https://hub.example', TOKEN, '/ws/v1/client', {
+                fetchImpl: (async () => jsonResponse({ error: { code: 'unauthorized' } }, 401)) as typeof fetch,
+            }),
+        ).rejects.toMatchObject({ code: 'stream_ticket_failed', status: 401 })
     })
 
     it('strips token values for diagnostics', () => {

@@ -21,6 +21,8 @@ type UseTerminalSocketOptions = {
     terminalId: string
     /** Optional auth refresh hook invoked when `/ws/v1/terminal` signals 401 / expired credentials. */
     onAuthError?: () => Promise<string | null>
+    /** Optional stream-ticket minter override (tests inject a synchronous stub). */
+    mintStreamTicket?: (path: string, sessionId?: string) => Promise<string | null> | string | null
 }
 
 function isDocumentHidden(): boolean {
@@ -45,6 +47,8 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
     const baseUrlRef = useRef(options.baseUrl)
     const onAuthErrorRef = useRef(options.onAuthError)
     onAuthErrorRef.current = options.onAuthError
+    const mintStreamTicketRef = useRef(options.mintStreamTicket)
+    mintStreamTicketRef.current = options.mintStreamTicket
     const readyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const pausedForBackgroundRef = useRef(false)
     const refreshingAuthRef = useRef(false)
@@ -212,7 +216,10 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
                 token,
                 sessionId,
                 terminalId,
-                onEvent: handleEvent
+                onEvent: handleEvent,
+                ...(mintStreamTicketRef.current
+                    ? { mintStreamTicket: (path, sid) => mintStreamTicketRef.current!(path, sid) }
+                    : {})
             })
             coreClientRef.current = client
         } else {

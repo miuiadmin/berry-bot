@@ -33,6 +33,7 @@ function setupClient(overrides: Partial<Parameters<typeof createCoreTerminalClie
         terminalId: 'term-legacy-1',
         onEvent: (event) => events.push(event),
         webSocketFactory: ws.factory,
+        mintStreamTicket: () => 'ticket-stub',
         reconnect: { baseDelayMs: 1_000, factor: 2, maxDelayMs: 30_000, jitter: 0 },
         ...overrides
     })
@@ -48,11 +49,11 @@ afterEach(() => {
 })
 
 describe('terminal base64 / URL helpers', () => {
-    it('builds /ws/v1/terminal URLs with token + sessionId and encodes token', () => {
+    it('builds /ws/v1/terminal URLs with sessionId and optional stream ticket (no token query)', () => {
         expect(buildTerminalWsUrl({ baseUrl: 'https://hub.test', token: 'tok a/b', sessionId: 's 1' }))
-            .toBe('wss://hub.test/ws/v1/terminal?token=tok%20a%2Fb&sessionId=s%201')
-        expect(buildTerminalWsUrl({ baseUrl: 'http://127.0.0.1:8787', token: 't', sessionId: 's1' }))
-            .toBe('ws://127.0.0.1:8787/ws/v1/terminal?token=t&sessionId=s1')
+            .toBe('wss://hub.test/ws/v1/terminal?sessionId=s%201')
+        expect(buildTerminalWsUrl({ baseUrl: 'http://127.0.0.1:8787', sessionId: 's1', ticket: 'tk a/b' }))
+            .toBe('ws://127.0.0.1:8787/ws/v1/terminal?sessionId=s1&ticket=tk%20a%2Fb')
     })
 
     it('round-trips UTF-8 input/output base64 (emoji + CJK)', () => {
@@ -76,7 +77,7 @@ describe('CoreTerminalClient — new protocol mapping', () => {
         client.open(80, 24)
         expect(ws.sockets).toHaveLength(1)
         const socket = ws.sockets[0]!
-        expect(socket.url).toBe('wss://hub.test/ws/v1/terminal?token=tok-secret&sessionId=s1')
+        expect(socket.url).toBe('wss://hub.test/ws/v1/terminal?sessionId=s1&ticket=ticket-stub')
 
         socket.open()
         expect(socket.framesByMethod('terminal.open')).toEqual([
@@ -155,7 +156,7 @@ describe('CoreTerminalClient — new protocol mapping', () => {
         vi.advanceTimersByTime(1)
         expect(ws.sockets).toHaveLength(2)
         const second = ws.sockets[1]!
-        expect(second.url).toBe('wss://hub.test/ws/v1/terminal?token=tok-2&sessionId=s1')
+        expect(second.url).toBe('wss://hub.test/ws/v1/terminal?sessionId=s1&ticket=ticket-stub')
         second.open()
         expect(second.framesByMethod('terminal.open')).toEqual([
             { method: 'terminal.open', params: { sessionId: 's1', cols: 100, rows: 30, reattach: true } }
@@ -195,7 +196,8 @@ describe('CoreTerminalClient — new protocol mapping', () => {
         client.setToken('tok-refreshed')
         client.reconnectNow()
         expect(ws.sockets).toHaveLength(2)
-        expect(ws.sockets[1]!.url).toContain('token=tok-refreshed')
+        expect(ws.sockets[1]!.url).toContain('ticket=ticket-stub')
+        expect(ws.sockets[1]!.url).not.toContain('token=')
     })
 
     it('pauses reconnect while hidden and resumes on demand', () => {

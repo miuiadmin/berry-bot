@@ -48,7 +48,7 @@ export interface BridgeConnectionInfo {
 export interface BerryClientFactoryConfig {
     hubBaseUrl: string
     token: string
-    /** WS endpoint without the token (the client appends `?token=`). */
+    /** WS endpoint without credentials (the client mints and appends `?ticket=`). */
     wsUrl: string
     clientVersion: string
     reconnectBaseDelayMs: number
