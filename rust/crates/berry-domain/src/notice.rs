@@ -44,6 +44,9 @@ struct ContextReading {
     tokens: i64,
 }
 
+#[path = "notice_turn.rs"]
+mod notice_turn;
+
 impl NoticeState {
     pub fn new() -> Self {
         Self::default()
@@ -290,12 +293,25 @@ impl NoticeState {
             P::QuestionResolved { request_id, .. } | P::QuestionCancelled { request_id, .. } => {
                 self.resolve_request_notice(event, &format!("question:{request_id}"))
             }
+            P::TurnEnded {
+                outcome,
+                stop_reason,
+                error,
+                error_id,
+                ..
+            } => self.on_turn_ended(
+                event,
+                outcome,
+                stop_reason.as_deref(),
+                error.as_deref(),
+                error_id.as_deref(),
+            ),
             P::UsageUpdated { usage } => self.on_usage_updated(event, usage),
             _ => Vec::new(),
         }
     }
 
-    fn upsert(&mut self, mut incoming: NoticeRecord) -> NoticeRecord {
+    pub(super) fn upsert(&mut self, mut incoming: NoticeRecord) -> NoticeRecord {
         if let Some(existing) = self.records.get_mut(&incoming.notice_id) {
             existing.merge(&incoming);
             return existing.clone();

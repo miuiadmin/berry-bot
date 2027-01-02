@@ -40,8 +40,11 @@ pub fn should_notify(record: &NoticeRecord) -> bool {
         "permission.requested" | "question.requested" => {
             record.lifecycle == NoticeLifecycle::Started
         }
+        // Turn failures (incl. interrupted/aborted) notify durably; cancelled
+        // turns stay inline and keep the legacy stop-by-client suppression.
+        "turn.failed" => terminal,
         // The legacy pipeline still handles these during the transition.
-        "turn.failed" | "turn.cancelled" | "session.title.changed" => false,
+        "turn.cancelled" | "session.title.changed" => false,
         _ => false,
     }
 }
@@ -244,5 +247,55 @@ mod permission_question_policy_tests {
             ..Default::default()
         };
         assert!(!should_notify(&title));
+    }
+}
+
+#[cfg(test)]
+mod turn_ended_policy_tests {
+    use super::*;
+    use crate::NoticeState;
+    use berry_protocol::{BerryEvent, BerryEventPayload};
+
+    fn turn_ended(outcome: &str, turn_id: Option<&str>) -> BerryEvent {
+        let mut event = BerryEvent::new(
+            "evt-turn-1",
+            "sess-1",
+            berry_protocol::Channel::State,
+            BerryEventPayload::TurnEnded {
+                outcome: outcome.into(),
+                stop_reason: Some("error".into()),
+                num_turns: None,
+                duration_ms: None,
+                error: Some("boom".into()),
+                error_id: Some("err-1".into()),
+                error_kind: None,
+                exit_code: None,
+                signal: None,
+            },
+        );
+        event.turn_id = turn_id.map(str::to_string);
+        event.timestamp = 1_700_000_000_000;
+        event.seq = Some(7);
+        event
+    }
+
+    #[test]
+    fn failed_and_interrupted_turns_notify_but_completed_and_cancelled_do_not() {
+        let mut state = NoticeState::new();
+        assert!(
+            state
+                .apply_event(&turn_ended("completed", Some("t1")))
+                .is_empty()
+        );
+        let failed = state.apply_event(&turn_ended("failed", Some("t2")));
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].code, "turn.failed");
+        assert!(should_notify(&failed[0]));
+        let interrupted = state.apply_event(&turn_ended("interrupted", Some("t3")));
+        assert_eq!(interrupted[0].code, "turn.failed");
+        assert!(should_notify(&interrupted[0]));
+        let cancelled = state.apply_event(&turn_ended("cancelled", Some("t4")));
+        assert_eq!(cancelled[0].code, "turn.cancelled");
+        assert!(!should_notify(&cancelled[0]));
     }
 }
