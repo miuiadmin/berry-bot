@@ -8,6 +8,8 @@
 
 use std::time::Duration;
 
+use sha2::Digest as _;
+
 use berry_domain::NoticeState;
 use berry_protocol::{BerryEvent, NoticeRecord, Origin};
 
@@ -136,6 +138,99 @@ async fn ack_notice(
         "sessionId": session_id,
         "ackedAt": acked_at,
     })))
+}
+
+/// Queue an outbound `agent.notify` record from the real MCP / session-tool
+/// entry points into the durable outbox (`W0-01`). Deduped by the registry
+/// `agent-notify:{session}:{hash}` key for 10 minutes; secrets are redacted
+/// before the record enters the payload.
+pub async fn enqueue_agent_notify(
+    state: &AppState,
+    session_id: Option<&str>,
+    title: &str,
+    message: &str,
+) -> Result<(), crate::error::ApiError> {
+    use berry_protocol::notice_codes::NoticeTopic;
+    use berry_protocol::{NoticeActor, NoticeFamily, NoticeLifecycle, NoticeScope, Severity};
+    let now = now_ms();
+    let title = sanitize_text(&berry_protocol::bots::redact_secrets(title), 200);
+    let message = sanitize_text(&berry_protocol::bots::redact_secrets(message), 2000);
+    let hash = hex::encode(
+        &sha2::Sha256::digest([title.as_bytes(), b"\0", message.as_bytes()].concat())[..6],
+    );
+    let session_key = session_id.unwrap_or("global");
+    let record = NoticeRecord {
+        notice_id: format!("agent-notify:{session_key}:{hash}"),
+        code: "agent.notify".into(),
+        category: NoticeFamily::NoticeLine,
+        topic: NoticeTopic::Agent,
+        severity: Severity::Info,
+        lifecycle: NoticeLifecycle::Instant,
+        scope: NoticeScope {
+            session_id: session_id.map(str::to_string),
+            turn_id: None,
+            visibility: Some("session".into()),
+        },
+        actor: NoticeActor::Agent,
+        title: Some(title),
+        message: Some(message),
+        i18n_key: Some(
+            berry_protocol::notice_codes::spec("agent.notify")
+                .i18n_key
+                .to_string(),
+        ),
+        params: Some(serde_json::json!({ "hash": hash })),
+        created_at: now,
+        updated_at: now,
+        ..Default::default()
+    };
+    let dedupe_spec = berry_protocol::notice_codes::spec(&record.code).dedupe;
+    let dedupe_key = berry_domain::notice_policy::dedupe_key(&record, session_id, None);
+    match state
+        .store
+        .notification_state_claim(
+            &dedupe_key,
+            dedupe_spec.window_ms,
+            dedupe_spec.max_occurrences,
+            now,
+        )
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err(err) => tracing::warn!(
+            error = %err,
+            notice_id = %record.notice_id,
+            "agent.notify dedupe state read failed; allowing notice"
+        ),
+    }
+    let payload = outbox_payload(&record);
+    if payload.is_empty() {
+        return Ok(());
+    }
+    let mut enqueued = false;
+    for (channel, target) in channels_for(&record) {
+        let dedupe = format!("{}:{}:{}", record.notice_id, channel, target);
+        state
+            .store
+            .upsert_notice_outbox(
+                &record.notice_id,
+                &dedupe,
+                session_id,
+                &record.code,
+                channel,
+                target,
+                Some(&payload),
+                now,
+            )
+            .await
+            .map_err(crate::error::ApiError::from_store)?;
+        enqueued = true;
+    }
+    if enqueued {
+        state.notice_wake.notify_one();
+    }
+    Ok(())
 }
 
 async fn record_ack(

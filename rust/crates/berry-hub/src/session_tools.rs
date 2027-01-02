@@ -124,19 +124,30 @@ async fn send_notify(
             "message must not be empty",
         ));
     }
+    let title = req
+        .title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Berry agent".to_string());
+    // W0-01: real entry goes to the durable outbox (redacts secrets, never
+    // spends ServerChan's emergency quota); legacy notifier only when the
+    // planner is explicitly disabled.
+    if state.config.notice_planner {
+        crate::notice_planner::enqueue_agent_notify(
+            &state,
+            Some(&id),
+            &title,
+            &format!("[{id}] {message}"),
+        )
+        .await?;
+        return Ok(Json(json!({ "ok": true })));
+    }
     let Some(notifier) = state.notifier.as_ref() else {
         return Ok(Json(json!({
             "ok": false,
             "reason": "no notification channel is configured on this hub",
         })));
     };
-    let title = req
-        .title
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| "Berry agent".to_string());
-    // D1 / owner-5 / P0 S-02: agent notifications redact secrets and never
-    // spend ServerChan's 5/day emergency outage quota.
     notifier.notify_text_detached(
         crate::notify::Sinks::NoServerChan,
         "agent",
