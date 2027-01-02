@@ -154,6 +154,66 @@ pub fn route_class(method: &Method, path: &str) -> RouteClass {
     RouteClass::Write
 }
 
+/// `BERRY_ALLOW_QUERY_TOKEN` compatibility window (`2.2-W0-02`):
+/// `allow` keeps the legacy query token, `warn` (default) accepts it while
+/// counting/logging each use, and `deny` refuses query-token auth outright
+/// (Bearer header and 30s stream tickets remain accepted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryTokenPolicy {
+    Allow,
+    Warn,
+    Deny,
+}
+
+impl QueryTokenPolicy {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("allow") | Some("0") | Some("off") => Self::Allow,
+            Some("deny") | Some("reject") => Self::Deny,
+            _ => Self::Warn,
+        }
+    }
+}
+
+static QUERY_TOKEN_WARNINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static QUERY_TOKEN_DENIALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn query_token_policy() -> QueryTokenPolicy {
+    let raw = std::env::var("BERRY_ALLOW_QUERY_TOKEN").ok();
+    QueryTokenPolicy::parse(raw.as_deref())
+}
+
+/// Enforce the query-token compatibility window for one surface. Returns Ok
+/// when the request may authenticate from `?token=`, or 401 when policy is
+/// `deny`. `warn` counts/logs and accepts.
+pub fn enforce_query_token(surface: &'static str) -> Result<(), ApiError> {
+    match query_token_policy() {
+        QueryTokenPolicy::Allow => Ok(()),
+        QueryTokenPolicy::Deny => {
+            QUERY_TOKEN_DENIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Err(ApiError::unauthorized(
+                "query token authentication is disabled; use Authorization: Bearer or a stream ticket",
+            ))
+        }
+        QueryTokenPolicy::Warn => {
+            QUERY_TOKEN_WARNINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            tracing::warn!(
+                surface,
+                "deprecated ?token= authentication accepted under BERRY_ALLOW_QUERY_TOKEN=warn"
+            );
+            Ok(())
+        }
+    }
+}
+
+pub fn query_token_warnings_total() -> u64 {
+    QUERY_TOKEN_WARNINGS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn query_token_denials_total() -> u64 {
+    QUERY_TOKEN_DENIALS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Derive the rate-limit bucket key for a request (see module docs).
 pub fn caller_key(headers: &HeaderMap, uri: &Uri) -> String {
     if let Some(token) = bearer_from_headers(headers).or_else(|| query_token(uri)) {
@@ -477,6 +537,28 @@ mod tests {
             route_template(&long).ends_with("/…"),
             "{}",
             route_template(&long)
+        );
+    }
+}
+
+#[cfg(test)]
+mod query_token_policy_tests {
+    use super::QueryTokenPolicy;
+
+    #[test]
+    fn policy_defaults_to_warn_and_parses_allow_deny() {
+        assert_eq!(QueryTokenPolicy::parse(None), QueryTokenPolicy::Warn);
+        assert_eq!(
+            QueryTokenPolicy::parse(Some("  DENY ")),
+            QueryTokenPolicy::Deny
+        );
+        assert_eq!(
+            QueryTokenPolicy::parse(Some("allow")),
+            QueryTokenPolicy::Allow
+        );
+        assert_eq!(
+            QueryTokenPolicy::parse(Some("warn")),
+            QueryTokenPolicy::Warn
         );
     }
 }

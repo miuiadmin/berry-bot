@@ -46,7 +46,7 @@ use crate::state::{
 };
 use crate::storage::ClientStorage;
 use crate::view::{ClientSnapshot, SessionView};
-use crate::ws::{WsReceiver, WsSender, connect_split, ws_url_with_token};
+use crate::ws::{WsReceiver, WsSender, connect_split_with_token};
 #[cfg(not(target_arch = "wasm32"))]
 use futures_util::StreamExt;
 

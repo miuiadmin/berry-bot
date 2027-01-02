@@ -245,12 +245,18 @@ pub async fn terminal_ws_handler(
             Err(err) => return err.into_response(),
         }
     } else {
-        let token = bearer_from_headers(&headers).or_else(|| {
-            query
-                .get("token")
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        });
+        let header_token = bearer_from_headers(&headers);
+        let query_token = query
+            .get("token")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if header_token.is_none()
+            && query_token.is_some()
+            && let Err(err) = crate::http_guard::enforce_query_token("terminal-ws")
+        {
+            return err.into_response();
+        }
+        let token = header_token.or(query_token);
         // No agent tool token (`session-tools`, `bot-tools`, `worker-tools`) may open a host PTY.
         match resolve_caller(&state, token.as_deref()).await {
             Ok(caller) => match crate::auth::refuse_tool_tokens(caller) {

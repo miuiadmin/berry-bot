@@ -25,7 +25,7 @@ use crate::error::ClientError;
 
 pub use crate::frame::{
     HubFrame, RECONNECT_BACKOFF_FACTOR, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS,
-    parse_hub_frame, reconnect_delay, reconnect_delay_ms, ws_url_with_token,
+    parse_hub_frame, reconnect_delay, reconnect_delay_ms,
 };
 
 enum Incoming {
@@ -162,6 +162,16 @@ impl WsReceiver {
 /// Connect to a `ws://` or `wss://` URL (token may be embedded in the query
 /// string) and split the socket into a [`WsSender`] and a [`WsReceiver`].
 pub async fn connect_split(url: &str) -> Result<(WsSender, WsReceiver), ClientError> {
+    connect_split_with_token(url, None).await
+}
+
+/// Browser sockets cannot set Authorization headers; callers mint a 30s
+/// stream ticket into the URL (2.2-W0-02). The token argument is unused and
+/// kept only for signature parity with the native client.
+pub async fn connect_split_with_token(
+    url: &str,
+    _token: Option<&str>,
+) -> Result<(WsSender, WsReceiver), ClientError> {
     let ws = WebSocket::new(url).map_err(|err| ClientError::Ws(js_error_text(&err)))?;
     ws.set_binary_type(web_sys::BinaryType::Arraybuffer);
 
@@ -274,8 +284,8 @@ impl WsClient {
         ws_url: &str,
         token: Option<&str>,
     ) -> Result<Self, ClientError> {
-        let url = ws_url_with_token(ws_url, token);
-        Self::connect(&url).await
+        let (sender, receiver) = connect_split_with_token(ws_url, token).await?;
+        Ok(Self { sender, receiver })
     }
 
     pub fn split(self) -> (WsSender, WsReceiver) {

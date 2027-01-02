@@ -180,7 +180,15 @@ pub async fn runner_ws_handler(
     Query(query): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let token = bearer_from_headers(&headers).or_else(|| query.get("token").cloned());
+    let header_token = bearer_from_headers(&headers);
+    let query_token = query.get("token").cloned().filter(|s| !s.trim().is_empty());
+    if header_token.is_none()
+        && query_token.is_some()
+        && let Err(err) = crate::http_guard::enforce_query_token("runner-ws")
+    {
+        return err.into_response();
+    }
+    let token = header_token.or(query_token);
     if !token_matches(state.config.runner_token.as_deref(), token.as_deref()) {
         return ApiError::unauthorized("invalid or missing runner token").into_response();
     }

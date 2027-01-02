@@ -22,6 +22,7 @@ use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::time::timeout as tokio_timeout;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::error::ClientError;
@@ -176,8 +177,29 @@ pub fn split_stream(stream: WsStream) -> (WsSender, WsReceiver) {
 /// string, e.g. `ws://host/ws/v1/client?token=...`) and split the socket into
 /// a [`WsSender`] and a [`WsReceiver`].
 pub async fn connect_split(url: &str) -> Result<(WsSender, WsReceiver), ClientError> {
+    connect_split_with_token(url, None).await
+}
+
+/// Connect with the client token in `Authorization: Bearer` rather than the
+/// URL query (`2.2-W0-02`). A ticket already present on the URL works too.
+pub async fn connect_split_with_token(
+    url: &str,
+    token: Option<&str>,
+) -> Result<(WsSender, WsReceiver), ClientError> {
+    let mut request = url
+        .into_client_request()
+        .map_err(|err| ClientError::Ws(err.to_string()))?;
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        let value =
+            tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|err| ClientError::Ws(err.to_string()))?;
+        request.headers_mut().insert(
+            tokio_tungstenite::tungstenite::http::header::AUTHORIZATION,
+            value,
+        );
+    }
     let (stream, _response) =
-        crate::runtime::timeout(crate::frame::WS_CONNECT_TIMEOUT, connect_async(url))
+        crate::runtime::timeout(crate::frame::WS_CONNECT_TIMEOUT, connect_async(request))
             .await
             .map_err(|()| ClientError::Ws("websocket connect timed out".to_string()))?
             .map_err(|err| ClientError::Ws(err.to_string()))?;
@@ -210,8 +232,8 @@ impl WsClient {
         ws_url: &str,
         token: Option<&str>,
     ) -> Result<Self, ClientError> {
-        let url = ws_url_with_token(ws_url, token);
-        Self::connect(&url).await
+        let (sender, receiver) = connect_split_with_token(ws_url, token).await?;
+        Ok(Self { sender, receiver })
     }
 
     /// Split into the sender and receiver halves.

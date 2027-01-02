@@ -418,14 +418,13 @@ impl BerryClientInner {
         {
             match self.rest.mint_stream_ticket("/ws/v1/client", None).await {
                 Ok(ticket) => crate::frame::ws_url_with_ticket(&self.config.ws_url, &ticket),
-                Err(_) => {
-                    ws_url_with_token(&self.config.ws_url, self.config.client_token.as_deref())
-                }
+                Err(_) => self.config.ws_url.clone(),
             }
         } else {
-            ws_url_with_token(&self.config.ws_url, None)
+            self.config.ws_url.clone()
         };
-        let (mut sender, receiver) = connect_split(&url).await?;
+        let (mut sender, receiver) =
+            connect_split_with_token(&url, self.config.client_token.as_deref()).await?;
         let hello = HubHello {
             protocol_version: PROTOCOL_VERSION,
             api_version: API_VERSION,

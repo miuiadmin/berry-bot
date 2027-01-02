@@ -268,12 +268,15 @@ pub(crate) async fn require_client_or_query(
     headers: &HeaderMap,
     query: &HashMap<String, String>,
 ) -> Result<Caller, ApiError> {
-    let token = bearer_from_headers(headers).or_else(|| {
-        query
-            .get("token")
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    });
+    let header_token = bearer_from_headers(headers);
+    let query_token = query
+        .get("token")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if header_token.is_none() && query_token.is_some() {
+        crate::http_guard::enforce_query_token("http")?;
+    }
+    let token = header_token.or(query_token);
     refuse_tool_tokens(resolve_caller(state, token.as_deref()).await?)
 }
 

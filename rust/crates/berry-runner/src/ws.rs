@@ -438,34 +438,9 @@ pub(crate) async fn send_json<T: Serialize>(outbox: &Arc<Outbox>, value: &T) -> 
     }
 }
 
-fn percent_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        let keep = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
-        if keep {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 fn build_url(config: &RunnerConfig) -> String {
-    if config.token.is_empty() {
-        return config.hub_url.clone();
-    }
-    let sep = if config.hub_url.contains('?') {
-        '&'
-    } else {
-        '?'
-    };
-    format!(
-        "{}{}token={}",
-        config.hub_url,
-        sep,
-        percent_encode(&config.token)
-    )
+    // 2.2-W0-02: auth travels in Authorization: Bearer; never in the URL.
+    config.hub_url.clone()
 }
 
 /// Open the offline event spool when a spool directory is configured.

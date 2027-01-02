@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{RawQuery, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -39,8 +39,8 @@ use crate::mcp_bridge::{self, Launch};
 struct HttpState {
     launch: Launch,
     sessions: Mutex<HashMap<String, ()>>,
-    /// A per-turn bearer the caller must present (Authorization header or
-    /// `?token=`). `None` only for a stand-in/test server; the Pi bridge always
+    /// A per-turn bearer the caller must present in the Authorization header.
+    /// `None` only for a stand-in/test server; the Pi bridge always
     /// mints one so a stray local process cannot drive the turn's tools.
     token: Option<String>,
 }
@@ -70,9 +70,9 @@ pub(crate) async fn serve(
     Ok((bound, handle))
 }
 
-/// Whether the caller presents the per-turn bearer (header or `?token=`).
+/// Whether the caller presents the per-turn bearer in the Authorization header.
 /// A server with no token configured admits everyone (stand-in/test only).
-fn authed(state: &HttpState, headers: &HeaderMap, query: Option<&str>) -> bool {
+fn authed(state: &HttpState, headers: &HeaderMap) -> bool {
     let Some(token) = state.token.as_deref() else {
         return true;
     };
@@ -82,13 +82,6 @@ fn authed(state: &HttpState, headers: &HeaderMap, query: Option<&str>) -> bool {
         && value.strip_prefix("Bearer ").map(str::trim) == Some(token)
     {
         return true;
-    }
-    if let Some(query) = query {
-        for pair in query.split('&') {
-            if pair.strip_prefix("token=") == Some(token) {
-                return true;
-            }
-        }
     }
     false
 }
@@ -116,10 +109,9 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
 async fn post_mcp(
     State(state): State<Arc<HttpState>>,
     headers: HeaderMap,
-    RawQuery(query): RawQuery,
     body: Bytes,
 ) -> Response {
-    if !authed(&state, &headers, query.as_deref()) {
+    if !authed(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
@@ -172,12 +164,8 @@ async fn post_mcp(
     }
 }
 
-async fn get_mcp(
-    State(state): State<Arc<HttpState>>,
-    headers: HeaderMap,
-    RawQuery(query): RawQuery,
-) -> Response {
-    if !authed(&state, &headers, query.as_deref()) {
+async fn get_mcp(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Response {
+    if !authed(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let Some(sid) = session_id(&headers) else {
@@ -194,12 +182,8 @@ async fn get_mcp(
         .into_response()
 }
 
-async fn delete_mcp(
-    State(state): State<Arc<HttpState>>,
-    headers: HeaderMap,
-    RawQuery(query): RawQuery,
-) -> Response {
-    if !authed(&state, &headers, query.as_deref()) {
+async fn delete_mcp(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Response {
+    if !authed(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if let Some(sid) = session_id(&headers) {
@@ -275,15 +259,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(wrong.status(), 401);
-        // The token in the query (as the Pi URL carries it): admitted.
+        // Query-token auth is migrated off: `?token=` is refused even when correct.
         let ok = client
             .post(format!("{base}?token=s3cret"))
             .json(&init)
             .send()
             .await
             .unwrap();
-        assert_eq!(ok.status(), 200);
-        // The Authorization header works too.
+        assert_eq!(ok.status(), 401);
+        // The Authorization header is the only bearer carrier.
         let hdr = client
             .post(&base)
             .header("Authorization", "Bearer s3cret")

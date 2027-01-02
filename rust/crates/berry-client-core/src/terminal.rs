@@ -29,10 +29,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::ClientError;
-use crate::frame::{HubFrame, reconnect_delay, ws_url_with_ticket, ws_url_with_token};
+use crate::frame::{HubFrame, reconnect_delay, ws_url_with_ticket};
 use crate::rest::RestClient;
 use crate::runtime::{self, MaybeSendSync, TaskHandle};
-use crate::ws::{WsSender, connect_split};
+use crate::ws::{WsSender, connect_split_with_token};
 
 /// Clear scrollback (`3J`), the screen (`2J`) and home the cursor (`H`); sent
 /// as an output event right after a reattached `ready` so the hub's replay
@@ -379,12 +379,10 @@ impl TerminalInner {
                 .await
             {
                 Ok(ticket) => return ws_url_with_ticket(&base, &ticket),
-                Err(_) => {
-                    return ws_url_with_token(&base, self.config.client_token.as_deref());
-                }
+                Err(_) => return base,
             }
         }
-        ws_url_with_token(&base, self.config.client_token.as_deref())
+        base
     }
 
     fn handle_frame(&self, frame: HubFrame) {
@@ -538,24 +536,25 @@ async fn supervise(inner: Arc<TerminalInner>, stop: &mut tokio::sync::watch::Rec
         }
         let (cols, rows) = inner.size();
         let url = inner.open_url().await;
-        let connected = match connect_split(&url).await {
-            Ok(parts) => parts,
-            Err(err) => {
-                let message = err.to_string();
-                inner.emit(TerminalEvent::Error {
-                    terminal_id: None,
-                    code: Some("connect_error".to_string()),
-                    message: format!("Disconnected: {message}"),
-                });
-                let delay = reconnect_delay(attempt);
-                attempt = attempt.saturating_add(1);
-                tokio::select! {
-                    _ = stop.changed() => break,
-                    _ = runtime::sleep(delay) => {}
+        let connected =
+            match connect_split_with_token(&url, inner.config.client_token.as_deref()).await {
+                Ok(parts) => parts,
+                Err(err) => {
+                    let message = err.to_string();
+                    inner.emit(TerminalEvent::Error {
+                        terminal_id: None,
+                        code: Some("connect_error".to_string()),
+                        message: format!("Disconnected: {message}"),
+                    });
+                    let delay = reconnect_delay(attempt);
+                    attempt = attempt.saturating_add(1);
+                    tokio::select! {
+                        _ = stop.changed() => break,
+                        _ = runtime::sleep(delay) => {}
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         let (mut sender, mut receiver) = connected;
         let open = TerminalOpenParams {
             terminal_id: None,

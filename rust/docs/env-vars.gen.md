@@ -14,6 +14,7 @@
 | `BERRY_AGENT_SPEC` | `rust/crates/berry-runner/src/config.rs`, `rust/crates/berry-runner/src/doctor.rs` | agent spec：`claude`、`codex[:cmd]`、`pi[:cmd]`、`acp:<cmd> [args…]`、`mock:<path>` 或声明式 flavor（`dsh`/`cursor`/`opencode`/`kimi`/`hermes`/`grok`/`zcode`/`copilot`/`agy`）。一个 Runner 进程按**会话自己的 `agent`** 选适配器，向中枢上报并提供的是：这个 spec 命名的那种、各 `BERRY_AGENT_SPEC_<AGENT>`（如 `BERRY_AGENT_SPEC_DSH=dsh`）命名的、本机装了的内置 CLI（`claude`/`codex`/`pi`）；声明式 flavor 只有被 spec 点名才提供（默认命令装了不等于能跑）。没有说明 agent 的会话用这个 spec 的 agent。中枢下发的 prompt 带 `session`（agent、model、permissionMode、interactionMode、reasoningEffort），Runner 据此在回合前对齐会话配置。 |
 | `BERRY_ALERTS_DISABLED` | `rust/crates/berry-hub/src/alerts.rs` | 设为 `1`/`true` 时 hub 不启动告警循环（告警扫描整体关闭）。 |
 | `BERRY_ALLOWED_ORIGINS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_ALLOW_QUERY_TOKEN` | `rust/crates/berry-hub/src/http_guard.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_ANDROID_PUSH` | `rust/crates/berry-hub/src/config.rs` | 原生推送（Android）传输：`auto`（配了 FCM 服务账号走 FCM，否则配了中继地址走中继，否则关）/ `fcm` / `relay` / `off`。载荷始终 `berry-push-v1` 端到端加密（见 §3.6b）。 |
 | `BERRY_API_URL` | `rust/crates/berry-runner/src/adapters/acp/interactions.rs`, `rust/crates/berry-runner/src/adapters/codex/runtime.rs`, `rust/crates/berry-runner/src/bot_launch.rs` 等 6 处 | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_APNS_BASE_URL` | `rust/crates/berry-hub/src/config.rs` | APNs 基址覆盖（自建网关 / 测试）。 |

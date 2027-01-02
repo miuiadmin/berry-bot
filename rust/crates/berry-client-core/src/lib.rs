@@ -116,4 +116,4 @@ pub use storage::{ClientStorage, MemoryStorage};
 #[cfg(not(target_arch = "wasm32"))]
 pub use terminal::{TERMINAL_RESET_SCREEN, TerminalClient, TerminalConfig, TerminalEvent};
 pub use view::{ClientSnapshot, SessionView};
-pub use ws::{WsClient, WsReceiver, WsSender, connect_split};
+pub use ws::{WsClient, WsReceiver, WsSender, connect_split, connect_split_with_token};
