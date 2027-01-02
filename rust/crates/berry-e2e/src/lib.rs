@@ -160,6 +160,7 @@ fn admin_url(base: &str) -> String {
 pub struct Binaries {
     pub hub: PathBuf,
     pub runner: PathBuf,
+    pub bot: PathBuf,
     pub mock_agent: PathBuf,
 }
 
@@ -198,9 +199,10 @@ pub fn locate_binaries() -> Option<Binaries> {
     let bins = Binaries {
         hub: dir.join("berry-hub"),
         runner: dir.join("berry-runner"),
+        bot: dir.join("berry-bot"),
         mock_agent: dir.join("berry-test-mock-agent"),
     };
-    if bins.hub.exists() && bins.runner.exists() && bins.mock_agent.exists() {
+    if bins.hub.exists() && bins.runner.exists() && bins.bot.exists() && bins.mock_agent.exists() {
         Some(bins)
     } else {
         None

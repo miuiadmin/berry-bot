@@ -6,7 +6,6 @@
 //!   - `berry-bot import ...`   importer (legacy `berry-importer`)
 //!   - `berry-bot ...`          CLI commands (legacy `berry`)
 //!   - `berry-bot version`      unified BuildStamp JSON
-//!   - `berry-bot mcp-bridge`   internal stdio bridge spawned by the runtime
 //!
 //! Legacy binary entry points (`berry-hub`, `berry-runner`, `berry`,
 //! `berry-importer`) stay as thin wrappers during the migration window and are
@@ -19,15 +18,7 @@ use berry_protocol::BuildStamp;
 /// Runner subcommands that may follow `berry-bot runtime`; anything else (or
 /// nothing at all) is treated as arguments to the default `run` subcommand.
 const RUNTIME_SUBCOMMANDS: &[&str] = &[
-    "run",
-    "doctor",
-    "auth",
-    "version",
-    "usage",
-    "import",
-    "task",
-    "rollback",
-    "mcp-bridge",
+    "run", "doctor", "auth", "version", "usage", "import", "task", "rollback",
 ];
 
 fn build_stamp() -> BuildStamp {
@@ -90,6 +81,11 @@ fn legacy_alias(argv0: &str) -> Option<&'static str> {
 
 fn main() -> ExitCode {
     berry_protocol::env_compat::install_aliases();
+    // Internal marker: tool_transport exposes `berry` on the agent PATH as
+    // this same executable (argv0 alias -> CLI), because berry-bot is the
+    // unified binary. Development thin wrappers leave it unset.
+    // SAFETY: single-threaded before the Tokio runtime starts.
+    unsafe { std::env::set_var("BERRY_BOT_UNIFIED", "1") };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -143,11 +139,6 @@ async fn dispatch(command: &str, args: Vec<String>) -> ExitCode {
             ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
         "import" => berry_importer::cli::run_args(argv_with_program("berry-bot", &args[1..])),
-        // Spawned by the runtime itself as `current_exe() mcp-bridge ...`.
-        "mcp-bridge" => {
-            let code = berry_runner::run_entry(args.clone()).await;
-            ExitCode::from(u8::try_from(code).unwrap_or(1))
-        }
         "cli" => berry_cli::run_args(argv_with_program("berry-bot", &args[1..])).await,
         _ => berry_cli::run_args(argv_with_program("berry-bot", &args)).await,
     }
@@ -181,10 +172,6 @@ mod tests {
         assert_eq!(
             runtime_args(&["doctor".into(), "--json".into()]),
             vec!["doctor", "--json"]
-        );
-        assert_eq!(
-            runtime_args(&["mcp-bridge".into(), "--cwd".into(), "/tmp".into()]),
-            vec!["mcp-bridge", "--cwd", "/tmp"]
         );
     }
 }

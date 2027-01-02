@@ -2,9 +2,9 @@
 
 > **⚠ v0.4 纠偏（2026-12-26 晚）**：**正式前端 = 旧 `web/` 壳改造接 Rust Berry Core（进行中）**，**不新建前端**。`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。本套件当前只提供 **Rust 底层（hub/runner/store/importer/client-core）+ 迁移/部署**：`quickstart.sh` 默认只起 hub+runner+MySQL，**不启动 web-next**（仅本地调试显式 `--prototype-web`）；生产切流必须等「旧 Web 接 Rust Core」完成（W4，见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`）。Rust hub/runner/MySQL/importer/迁移演练等后端部分仍然有效。
 
-> 目标：本地 3 分钟跑起来（Berry Core hub + Berry Agent runner + MySQL；前端口径见上），
+> 目标：本地 3 分钟跑起来（Berry Core `berry-bot hub` + Berry Bot Runtime `berry-bot runtime` + MySQL；前端口径见上），
 > 把旧数据/本地 agent 历史导进来，然后按同一套 Rust 资产部署到服务器长期使用（生产前端待旧 Web 改造完成）。
-> 产品术语：**Berry Core**（服务端 `berry-hub`）/ **Berry Agent**（runner `berry-runner`）/
+> 产品术语：**Berry Core**（服务端 `berry-bot hub`）/ **Berry Bot Runtime**（`berry-bot runtime`，原 runner）/
 > 三端共享 **Berry Core 客户端核心**（`berry-client-core`，Rust → wasm 给旧 Web 壳 / UniFFI 给旧 Android、iOS 壳）。
 
 ---
@@ -26,7 +26,7 @@
 在 `berry-bot/` 仓库根目录执行：
 
 ```bash
-# 默认：内置 mock agent + 本地 MySQL 容器(berry-mysql-local:33308) + hub(8787) + runner
+# 默认：内置 mock agent + 本地 MySQL 容器(berry-mysql-local:33308) + hub(8787) + runtime
 # 不启动 web-next（NO_WEB=1 / quick.env WEB_ENABLED=0）——旧 Web 改造完成前不启动新前端原型
 bash rust/deploy/scripts/quickstart.sh up
 ```
@@ -75,13 +75,13 @@ bash rust/deploy/scripts/quickstart.sh restart --lan --agent claude
 
 ```bash
 bash rust/deploy/scripts/quickstart.sh status
-bash rust/deploy/scripts/quickstart.sh logs hub|runner|web [--follow]
+bash rust/deploy/scripts/quickstart.sh logs hub|runtime|web [--follow]
 bash rust/deploy/scripts/quickstart.sh restart --agent claude   # 切真实 agent（见下）
-bash rust/deploy/scripts/quickstart.sh stop                    # 停 hub/runner（及在跑的原型 web；MySQL/数据保留）
+bash rust/deploy/scripts/quickstart.sh stop                    # 停 hub/runtime（及在跑的原型 web；MySQL/数据保留）
 bash rust/deploy/scripts/quickstart.sh reset --yes             # 彻底清空本地数据 + MySQL 容器
 ```
 
-数据/配置/日志全部在 `~/.berry-rust/`（`quick.env` 权限 600 含 token，并记录 `WEB_ENABLED=0/1`；`data/blobs`、`runner-state`、`runner-spool`、`logs/`、`backups/`）。
+数据/配置/日志全部在 `~/.berry/`（`quick.env` 权限 600 含 token，并记录 `WEB_ENABLED=0/1`；`data/blobs`、`runtime-state`、`runtime-spool`、`logs/`、`backups/`）。
 
 ### 用真实 agent（Claude / Codex / Pi / ACP）
 
@@ -100,8 +100,8 @@ bash rust/deploy/scripts/quickstart.sh restart --agent opencode
 ```
 
 说明：
-- 权限默认 `--permissions defer`：工具调用前会在客户端显示审批卡片（Allow/Reject；当前可用 `--prototype-web` 原型页面验证，正式旧 Web 壳改造中），也可用 `BERRY_RUNNER_PERMISSIONS=auto`（在 quick.env 改 `AGENT_SPEC` 或直接传环境）自动批准；默认建议先 defer。
-- 会话内模型可在 runner 启动参数/env 指定默认（`BERRY_RUNNER_MODEL`），或由 hub `session_config` 下发（客户端模式/模型入口，旧 Web 改造完成后暴露）。
+- 权限默认 `--permissions defer`：工具调用前会在客户端显示审批卡片（Allow/Reject；当前可用 `--prototype-web` 原型页面验证，正式旧 Web 壳改造中），也可用 `BERRY_RUNTIME_PERMISSIONS=auto`（在 quick.env 改 `AGENT_SPEC` 或直接传环境）自动批准；默认建议先 defer。
+- 会话内模型可在 runner 启动参数/env 指定默认（`BERRY_RUNTIME_MODEL`），或由 hub `session_config` 下发（客户端模式/模型入口，旧 Web 改造完成后暴露）。
 - Claude 的 `--permission-mode`、Codex 的 sandbox/collaborationMode 会按客户端「权限/交互模式」在**下一个 turn**生效。
 - 终端：客户端「终端」入口（原型页面顶部按钮）打开 PTY（服务端固定 shell、cwd=会话 cwd；受空闲超时/数量上限保护）。
 - 如果你是在 **Claude Code 会话里**运行 quickstart：脚本会自动给 runner 进程剥离 `ANTHROPIC_*`/`CLAUDE*` 会话注入变量
@@ -125,7 +125,7 @@ bash rust/deploy/scripts/quickstart.sh restart --agent opencode
 
 ### 2.1 先演练：独立临时库 + 临时 hub 全链路校验（推荐）
 
-正式切流前先在隔离环境跑一遍完整演练（默认自动起专用 MySQL 容器 `berry-mysql-rehearsal`：`127.0.0.1:33309`、无持久卷、随容器删除；临时 `berry-hub` 随机端口；**不碰** `~/.berry-rust`、`berry-mysql-local`(33308)、`berry-mysql8-test`(33307)）：
+正式切流前先在隔离环境跑一遍完整演练（默认自动起专用 MySQL 容器 `berry-mysql-rehearsal`：`127.0.0.1:33309`、无持久卷、随容器删除；临时 `berry-bot hub` 随机端口；**不碰** `~/.berry`、`berry-mysql-local`(33308)、`berry-mysql8-test`(33307)）：
 
 ```bash
 bash rust/deploy/scripts/rehearse-legacy-import.sh
@@ -151,7 +151,7 @@ bash rust/deploy/scripts/rehearse-legacy-import.sh --evidence-dir /tmp/berry-m4-
 | `--keep` | 保留容器/hub/临时目录供调试（结束打印清理命令；调试后记得 `docker rm -f berry-mysql-rehearsal` 与 `kill <pid>`） |
 | `--evidence-dir <dir>` | 结束时把 fixture、dry-run/apply 报告、日志、校验 JSON 复制到该目录（默认清理临时目录） |
 | `--fixture <旧库副本>` `[--search-term <词>]` | 用真实旧库的副本演练（复制到临时目录、原文件只读不动；不跑样例专用断言，搜索需 `--search-term`） |
-| `--mysql <url> --yes` | 用外部一次性临时库（**必须显式 `--yes`**；会写入该库且脚本不清理；脚本拒绝 33307/33308 与当前运行栈 `~/.berry-rust/quick.env` 的 DSN） |
+| `--mysql <url> --yes` | 用外部一次性临时库（**必须显式 `--yes`**；会写入该库且脚本不清理；脚本拒绝 33307/33308 与当前运行栈 `~/.berry/quick.env` 的 DSN） |
 | `--port <p>` / `--hub-port <p>` | 覆盖 MySQL 容器宿主端口（默认 33309）/ 临时 hub 端口（默认自动选空闲；拒绝 8787） |
 | `--importer-bin <path>` / `--hub-bin <path>` | 指定二进制（默认查 cargo target / `~/.cargo-target/debug` / `rust/dist/host-*`） |
 
@@ -226,7 +226,7 @@ berry-importer catalog --settings /root/.berry-bot/settings.json --mysql "$MYSQL
 - [ ] **重复导入幂等**：再跑一次 `--apply`，报告应为 `sessions_created=0`、`sessions_existing=sessions_total`、`events_created=0`、`events_deduplicated` = 首次 `events_created`，消息/事件总数不变
 - [ ] **客户端手工验收**：登录、会话列表、打开历史会话看到消息/工具卡/thinking/plan 等、时间线顺序正常（旧 Web 壳改造完成后；本地可先用 `--prototype-web` 原型验证协议链路）
 
-- 目标 MySQL 默认取 `~/.berry-rust/quick.env` 的 `MYSQL_DSN`；也可 `--mysql mysql://user:pass@host:3306/db`；导入器会自动建表/迁移。
+- 目标 MySQL 默认取 `~/.berry/quick.env` 的 `MYSQL_DSN`；也可 `--mysql mysql://user:pass@host:3306/db`；导入器会自动建表/迁移。
 - 导入后的历史会话会出现在读取新 hub 的客户端左侧会话列表（W4 后的旧 `web/` 壳；本地可用 `--prototype-web` 的 web-next 原型验证；`origin=replay` 的历史消息，仅作浏览/参考；继续对话请新建会话）。
 - 旧 TS 的其它资产（bots/推送/语音/relay 等）不在导入范围；旧库保持只读备份，不会修改。
 

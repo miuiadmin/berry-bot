@@ -62,6 +62,7 @@ mod tests {
     #[test]
     fn classifies_host_secrets_and_keeps_explicit_paths() {
         for key in [
+            "BERRY_RUNTIME_TOKEN",
             "BERRY_RUNNER_TOKEN",
             "BERRY_CLIENT_TOKEN",
             "BERRY_SOME_API_KEY",

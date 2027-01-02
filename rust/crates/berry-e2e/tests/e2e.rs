@@ -1721,6 +1721,7 @@ async fn mixed_version_roundtrip(
     let bins = berry_e2e::Binaries {
         hub: hub_bin.unwrap_or(current.hub),
         runner: runner_bin.unwrap_or(current.runner),
+        bot: current.bot,
         mock_agent: current.mock_agent,
     };
 

@@ -94,12 +94,21 @@ pub fn hub_url() -> Option<String> {
 pub struct ToolTransportHandle {
     socket_path: PathBuf,
     session_id: String,
+    /// Turn-scoped directory holding `berry -> <current berry-bot executable>`
+    /// so the agent's PATH resolves the CLI to the exact running build/slot.
+    cli_dir: Option<PathBuf>,
     task: JoinHandle<()>,
 }
 
 impl ToolTransportHandle {
     pub fn socket_path(&self) -> &Path {
         &self.socket_path
+    }
+
+    pub fn cli_bin(&self) -> Option<PathBuf> {
+        self.cli_dir
+            .as_ref()
+            .map(|dir| dir.join(if cfg!(windows) { "berry.exe" } else { "berry" }))
     }
 }
 
@@ -169,6 +178,7 @@ pub fn maybe_spawn_for_turn_with_events_and_turn_id(
 /// Runner/Hub host credentials that must never leak into spawned agent
 /// subprocesses (`2.1-W0-01` / `W2-1` / `RC-P5`).
 const AGENT_STRIPPED_SECRET_ENVS: &[&str] = &[
+    "BERRY_RUNTIME_TOKEN",
     "BERRY_RUNNER_TOKEN",
     "BERRY_CLIENT_TOKEN",
     "BERRY_HUB_TOKEN",
@@ -177,6 +187,7 @@ const AGENT_STRIPPED_SECRET_ENVS: &[&str] = &[
     "BERRY_ADMIN_TOKEN",
     "BERRY_AUTH_TOKEN",
     "DATABASE_URL",
+    "BERRY_RUNTIME_SHIM_SOCK",
     "BERRY_RUNNER_SHIM_SOCK",
 ];
 
@@ -194,30 +205,53 @@ pub fn attach_env(cmd: &mut tokio::process::Command, handle: &Option<ToolTranspo
             cmd.env("BERRY_SESSION_ID", &h.session_id);
         }
     }
+    let mut path_dirs: Vec<PathBuf> = Vec::new();
+    let mut cli_bin: Option<PathBuf> = None;
+    if let Some(handle) = handle
+        && let Some(bin) = handle.cli_bin()
+        && let Some(dir) = bin.parent()
+    {
+        // P12 + 2.2-W0-12: every turn gets a `berry` entry resolving to the
+        // running `berry-bot` executable (single binary, CLI by argv0), so a
+        // draining slot never calls the new active slot's CLI and an install
+        // needs no extra binary.
+        path_dirs.push(dir.to_path_buf());
+        cli_bin = Some(bin);
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        // P12: a turn running on a draining slot keeps invoking the `berry`
-        // CLI beside that slot's `berry-runner`, never the new active slot's.
-        if let Ok(current_path) = std::env::var("PATH") {
-            let mut parts = vec![dir.to_path_buf()];
-            parts.extend(std::env::split_paths(&current_path));
-            if let Ok(joined) = std::env::join_paths(parts) {
-                cmd.env("PATH", joined);
+        if cli_bin.is_none() {
+            let unified = dir.join(if cfg!(windows) {
+                "berry-bot.exe"
+            } else {
+                "berry-bot"
+            });
+            let legacy = dir.join(if cfg!(windows) { "berry.exe" } else { "berry" });
+            if unified.is_file() {
+                cli_bin = Some(unified);
+            } else if legacy.is_file() {
+                cli_bin = Some(legacy);
             }
-        } else {
-            cmd.env("PATH", dir);
         }
-        let unified = dir.join(if cfg!(windows) {
-            "berry-bot.exe"
-        } else {
-            "berry-bot"
-        });
-        let legacy = dir.join(if cfg!(windows) { "berry.exe" } else { "berry" });
-        if unified.is_file() {
-            cmd.env("BERRY_CLI_BIN", unified);
-        } else if legacy.is_file() {
-            cmd.env("BERRY_CLI_BIN", legacy);
+        path_dirs.push(dir.to_path_buf());
+    }
+    if let Some(bin) = cli_bin {
+        cmd.env("BERRY_CLI_BIN", bin);
+    }
+    if !path_dirs.is_empty() {
+        match std::env::var("PATH") {
+            Ok(current_path) => {
+                path_dirs.extend(std::env::split_paths(&current_path));
+                if let Ok(joined) = std::env::join_paths(path_dirs) {
+                    cmd.env("PATH", joined);
+                }
+            }
+            Err(_) => {
+                if let Ok(joined) = std::env::join_paths(path_dirs) {
+                    cmd.env("PATH", joined);
+                }
+            }
         }
     }
     if let Some((slot, generation)) = crate::ab::child_identity() {
@@ -236,6 +270,9 @@ impl Drop for ToolTransportHandle {
     fn drop(&mut self) {
         self.task.abort();
         let _ = std::fs::remove_file(&self.socket_path);
+        if let Some(dir) = self.cli_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
 
@@ -257,6 +294,26 @@ pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<To
     let listener = tokio::net::UnixListener::bind(&socket_path)?;
     std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
 
+    // Expose `berry` on the agent PATH as this exact executable when running
+    // from the unified `berry-bot` binary (argv0 routing dispatches
+    // `berry <cmd>` to CLI subcommands). Development thin wrappers keep the
+    // legacy sibling `berry` lookup in `attach_env`.
+    let unified = std::env::var("BERRY_BOT_UNIFIED")
+        .map(|value| matches!(value.trim(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    let cli_dir = socket_path.with_extension("cli");
+    let _ = std::fs::remove_dir_all(&cli_dir);
+    let cli_dir = if unified
+        && let Ok(exe) = std::env::current_exe()
+        && let Ok(()) = std::fs::create_dir_all(&cli_dir)
+        && std::os::unix::fs::symlink(&exe, cli_dir.join("berry")).is_ok()
+    {
+        Some(cli_dir)
+    } else {
+        let _ = std::fs::remove_dir_all(&cli_dir);
+        None
+    };
+
     let session_id = cfg.session_id.clone();
     let cfg = Arc::new(cfg);
     let http = reqwest::Client::new();
@@ -273,6 +330,7 @@ pub fn spawn_unix_tool_transport(cfg: ToolTransportConfig) -> std::io::Result<To
     Ok(ToolTransportHandle {
         socket_path,
         session_id,
+        cli_dir,
         task,
     })
 }

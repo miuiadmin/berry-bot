@@ -26,6 +26,7 @@
 | `BERRY_BIND_CODE_TTL_MS` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_BLOB_DIR` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_BLOB_MAX_TOTAL_BYTES` | `rust/crates/berry-hub/src/config.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_BOT_UNIFIED` | `rust/crates/berry-bot/src/main.rs`, `rust/crates/berry-runner/src/tool_transport.rs` | 内部标记：由 `berry-bot` 入口设置，`tool_transport` 据此在每回合 PATH 中放置指向当前可执行文件的 `berry` 符号链接（单二进制 argv0 路由到 CLI）。 |
 | `BERRY_CLAUDE_PATH` | `rust/crates/berry-runner/src/adapters/claude/mod.rs`, `rust/crates/berry-runner/src/doctor.rs` | Claude CLI 二进制路径。 |
 | `BERRY_CLAUDE_RESULT_SILENCE_MS` | `rust/crates/berry-runner/src/adapters/claude/mod.rs` | Claude `result` 之后的静默等待窗口（测试可用短值；`0`/非法回退默认）。 |
 | `BERRY_CLIENT_TOKEN` | `rust/crates/berry-cli/src/lib.rs`, `rust/crates/berry-e2e/src/lib.rs`, `rust/crates/berry-hub/src/config.rs` 等 6 处 | 静态管理员（Admin）token。 |
@@ -157,10 +158,11 @@
 | `BERRY_RUNTIME_ROLE` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_ROOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_RUN_DIR` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
-| `BERRY_RUNTIME_SHIM_SOCK` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
+| `BERRY_RUNTIME_SHIM_SOCK` | `rust/crates/berry-runner/src/tool_transport.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_SLOT` | `rust/crates/berry-runner/src/ab.rs`, `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_SPOOL_DIR` | `rust/crates/berry-shim/src/main.rs` | （待补：写入 `rust/docs/architecture.md` §4 后重跑 --generate） |
 | `BERRY_RUNTIME_STATE_DIR` | `rust/crates/berry-shim/src/main.rs` | 数据根：会话状态、auth、spool、A/B runtime 根（`<state_dir>/runtime`）。旧名 `BERRY_RUNNER_STATE_DIR` 在 2.2-W0-12 迁移窗内作别名（`berry-protocol::env_compat` 启动时双向映射）。 |
+| `BERRY_RUNTIME_TOKEN` | `rust/crates/berry-runner/src/tool_transport.rs` | 机器接入 hub 的 runtime token；旧名 `BERRY_RUNNER_TOKEN` 迁移期别名。 |
 | `BERRY_SECRET_KEY` | `rust/crates/berry-hub/src/config.rs` | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
 | `BERRY_SECRET_KEY_PREVIOUS` | `rust/crates/berry-hub/src/state.rs` | 密钥环轮换用：逗号分隔的旧密钥（与 `BERRY_SECRET_KEY` 同格式）。开启 `BERRY_KEYRING_WRITE_V1=1` 后新封存记录写为 `v1\\|\\|kid(8 hex)\\|\\|nonce\\|\\|ciphertext`；旧密钥只参与打开旧记录（含换格式前的 `nonce\\|\\|ciphertext`），不用于封存新 key，也不派生 relay token。 |
 | `BERRY_SERVERCHAN_API_BASE` | `rust/crates/berry-hub/src/notify.rs` | ServerChan API 基址。 |

@@ -456,6 +456,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_RUNNER_REAP_ORPHAN_CHILDREN` | 旧名别名（`BERRY_RUNTIME_REAP_ORPHAN_CHILDREN`）：启动清理孤儿 agent 子进程。 |
 | `BERRY_MACOS_SIGN_IDENTIFIER` | `berry-bot` | macOS 固定签名 identifier；`ota_verify`/`upgrade.rs` 核对 requirement 必须含该 identifier 与 certificate leaf，拒绝 ad-hoc cdhash。 |
 | `BERRY_ALLOW_ADHOC_CODE_SIGNATURE` | 未设 | 仅本地开发逃生门：`1`/`true` 时允许 ad-hoc cdhash 签名通过 `ota_verify`（生产/发布禁用）。 |
+| `BERRY_BOT_UNIFIED` | 未设（统一入口启动时置 `1`） | 内部标记：由 `berry-bot` 入口设置，`tool_transport` 据此在每回合 PATH 中放置指向当前可执行文件的 `berry` 符号链接（单二进制 argv0 路由到 CLI）。 |
 
 ### 测试与检查
 

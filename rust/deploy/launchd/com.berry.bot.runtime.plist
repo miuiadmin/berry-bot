@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.berry.bot.runtime — canonical macOS LaunchAgent for Berry Bot Runtime.
+
+  Supervises the immutable berry-shim when A/B slots are installed; the shim
+  starts <HOME>/.berry/runtime/slots/slot-{a,b}/berry-bot with the `runtime`
+  role. Single-slot hosts may point ProgramArguments directly at
+  <HOME>/.berry/bin/berry-bot runtime run instead.
+
+  Install (launchd does not expand ~ or $HOME):
+    sed "s|<HOME>|$HOME|g" rust/deploy/launchd/com.berry.bot.runtime.plist \
+      > ~/Library/LaunchAgents/com.berry.bot.runtime.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berry.bot.runtime.plist
+  Uninstall:
+    launchctl bootout gui/$(id -u)/com.berry.bot.runtime
+    rm ~/Library/LaunchAgents/com.berry.bot.runtime.plist
+
+  Environment: BERRY_RUNTIME_* variables (legacy BERRY_RUNNER_* accepted during
+  migration) are read from EnvironmentVariables below or a 0600 wrapper script;
+  never put tokens in a world-readable plist.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.berry.bot.runtime</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string><HOME>/.berry/bin/berry-shim</string>
+    <string>run</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string><HOME></string>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>BERRY_RUNTIME_STATE_DIR</key>
+    <string><HOME>/.berry</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>WorkingDirectory</key>
+  <string><HOME></string>
+  <key>StandardOutPath</key>
+  <string><HOME>/.berry/logs/runtime.log</string>
+  <key>StandardErrorPath</key>
+  <string><HOME>/.berry/logs/runtime.log</string>
+</dict>
+</plist>

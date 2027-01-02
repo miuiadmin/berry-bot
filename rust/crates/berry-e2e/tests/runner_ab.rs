@@ -1,5 +1,5 @@
 //! Real-process A/B switch test: berry-hub + berry-shim supervising a real
-//! berry-runner (slot-a) while a long mock-agent turn is running; a candidate
+//! berry-bot runtime (slot-a) while a long mock-agent turn is running; a candidate
 //! in slot-b is cut over, the old generation finishes its turn and exits, and
 //! new traffic runs on the new active generation.
 
@@ -94,18 +94,18 @@ fn shim_install(shim: &Path, runner: &Path, root: &Path) {
     );
 }
 
-fn write_slot_b(runner: &Path, root: &Path) {
+fn write_slot_b(bot: &Path, root: &Path) {
     let dir = root.join("slots").join("slot-b");
     std::fs::create_dir_all(&dir).expect("slot-b dir");
-    std::fs::copy(runner, dir.join("berry-runner")).expect("copy runner into slot-b");
+    std::fs::copy(bot, dir.join("berry-bot")).expect("copy berry-bot into slot-b");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(
-            dir.join("berry-runner"),
+            dir.join("berry-bot"),
             std::fs::Permissions::from_mode(0o755),
         )
-        .expect("chmod slot-b runner");
+        .expect("chmod slot-b berry-bot");
     }
     let manifest = json!({"slot": "b", "installedAtMs": 1});
     std::fs::write(
@@ -369,8 +369,8 @@ async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
         return;
     };
     let shim_bin = bins.runner.with_file_name("berry-shim");
-    if !shim_bin.exists() {
-        eprintln!("skip: berry-shim binary not built");
+    if !shim_bin.exists() || !bins.bot.exists() {
+        eprintln!("skip: berry-shim or berry-bot binary not built");
         db.cleanup().await;
         return;
     }
@@ -412,7 +412,7 @@ async fn bad_signed_tar_zst_package_is_rejected_and_active_slot_stays_up() {
     let root = work.join("runtime");
     let state_dir = work.join("state");
     std::fs::create_dir_all(&state_dir).expect("state dir");
-    shim_install(&shim_bin, &bins.runner, &root);
+    shim_install(&shim_bin, &bins.bot, &root);
     let machine = "m-ab-badsig";
     let hub_url = format!("ws://127.0.0.1:{port}/ws/v1/runner");
     let mock_spec = format!("mock:{}", bins.mock_agent.display());
@@ -539,8 +539,8 @@ async fn real_runner_ab_candidate_cutover_keeps_inflight_turn_and_retires_old_sl
         return;
     };
     let shim_bin = bins.runner.with_file_name("berry-shim");
-    if !shim_bin.exists() {
-        eprintln!("skip: berry-shim binary not built");
+    if !shim_bin.exists() || !bins.bot.exists() {
+        eprintln!("skip: berry-shim or berry-bot binary not built");
         db.cleanup().await;
         return;
     }
@@ -556,8 +556,8 @@ async fn real_runner_ab_candidate_cutover_keeps_inflight_turn_and_retires_old_sl
     let root = work.join("runtime");
     let state_dir = work.join("state");
     std::fs::create_dir_all(&state_dir).expect("state dir");
-    shim_install(&shim_bin, &bins.runner, &root);
-    write_slot_b(&bins.runner, &root);
+    shim_install(&shim_bin, &bins.bot, &root);
+    write_slot_b(&bins.bot, &root);
 
     let machine = "m-ab-e2e";
     let hub_url = format!("ws://127.0.0.1:{port}/ws/v1/runner");
@@ -698,8 +698,8 @@ async fn bad_candidate_is_retried_twice_then_rolled_back_without_disrupting_acti
         return;
     };
     let shim_bin = bins.runner.with_file_name("berry-shim");
-    if !shim_bin.exists() {
-        eprintln!("skip: berry-shim binary not built");
+    if !shim_bin.exists() || !bins.bot.exists() {
+        eprintln!("skip: berry-shim or berry-bot binary not built");
         db.cleanup().await;
         return;
     }
@@ -715,11 +715,11 @@ async fn bad_candidate_is_retried_twice_then_rolled_back_without_disrupting_acti
     let root = work.join("runtime");
     let state_dir = work.join("state");
     std::fs::create_dir_all(&state_dir).expect("state dir");
-    shim_install(&shim_bin, &bins.runner, &root);
+    shim_install(&shim_bin, &bins.bot, &root);
     // Slot-b is a deliberately broken build that exits immediately.
     let bad_dir = root.join("slots").join("slot-b");
     std::fs::create_dir_all(&bad_dir).expect("slot-b dir");
-    let bad_bin = bad_dir.join("berry-runner");
+    let bad_bin = bad_dir.join("berry-bot");
     std::fs::write(&bad_bin, b"#!/bin/sh\nexit 1\n").expect("write broken slot-b");
     #[cfg(unix)]
     {

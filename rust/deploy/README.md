@@ -27,7 +27,7 @@
 - `scripts/host/install-self-heal.sh` — 在主机上装自愈护栏（`host/berry-hub-rescue.sh`、`host/berry-hub-watch.sh`、`systemd/self-heal/`）：中枢连续起不来就换回 last-good
 - `scripts/build-release.sh` — release 构建本机或 Linux musl 交叉产物（→ `rust/dist/`）；其 `rust/dist/web/` 是 web-next 原型打包，**不用于生产**（只发布 Rust 侧可加 `--no-web`）
 - `env/hub.env.example`、`env/runtime.env.example` — hub / Berry Bot Runtime **生产**环境变量模板（新名 `BERRY_RUNTIME_*`；旧 `BERRY_RUNNER_*` 迁移期别名）
-- `systemd/berry-bot-hub.service`、`systemd/berry-bot-runtime.service` — 生产 systemd 单元（`berry-bot hub` / `berry-bot runtime run`）
+- `systemd/berry-bot-hub.service`、`systemd/berry-bot-runtime.service` — 生产 systemd 单元（`berry-bot hub` / `berry-bot runtime run`）；`launchd/com.berry.bot.runtime.plist` — macOS LaunchAgent 模板（`com.berry.bot.runtime`，由 `berry-shim` 守护 `~/.berry/runtime`）
 - `systemd/berry-bot-runtime-ab.service`、`scripts/install-runtime-ab.sh` — Berry Bot Runtime A/B 槽位守护：`berry-shim` 常驻、`slot-a`（单二进制 `berry-bot` + `berry` 兼容 symlink）初始化与把 systemd 监督切到 `berry-shim`（`--switch-unit`）；macOS launchd 同理把 `ProgramArguments` 指向 `berry-shim run`
 - `nginx/berry.conf` — **W4 目标模板**（旧 Web 改造完成后）：nginx 托管旧 Web 静态 + 同源反代 `/api/v1`、`/ws/v1`、`/health` 到 `berry-hub`；当前生产/原型都不部署 web-next 到生产路径
 
